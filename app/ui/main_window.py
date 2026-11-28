@@ -140,19 +140,22 @@ class MainWindow(QMainWindow):
     def _build_menu(self) -> None:
         bar = self.menuBar()
         menus = {
-            "文件": ["选择书库", "导入待整理清单", "退出"],
-            "扫描": ["扫描新书", "停止扫描"],
-            "整理": ["预览整理", "只重命名", "执行整理", "撤销上次整理", "查看整理记录"],
-            "作者": ["作者目录", "合并重复作者"],
-            "系列": ["套书系列", "统一卷号"],
+            "文件": ["选择书库", "导入待整理清单", "—", "退出"],
+            "书库": [
+                "扫描新书", "停止扫描", "—",
+                "预览整理", "只重命名", "执行整理", "撤销上次整理", "查看整理记录", "—",
+                "作者目录", "合并重复作者", "套书系列", "统一卷号",
+            ],
             "阅读": ["在新窗口阅读", "用外部阅读器打开"],
-            "工具": ["清理缓存", "数据库备份"],
-            "设置": ["首选项"],
+            "工具": ["清理缓存", "数据库备份", "—", "首选项"],
             "帮助": ["使用说明", "关于"],
         }
         for menu_name, items in menus.items():
             menu = bar.addMenu(menu_name)
             for item in items:
+                if item == "—":
+                    menu.addSeparator()
+                    continue
                 if item == "退出":
                     action = QAction(item, self)
                     action.setShortcut("Ctrl+Q")

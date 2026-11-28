@@ -55,7 +55,7 @@ def test_main_window_loads_filters_and_shows_details(db, tmp_path, qapp, qt_sett
     assert window.detail._title.text() == "失败书"
     assert window._stat_labels["total"].text() == "书库总数：2"
     assert window.format_filter.count() == 5
-    assert len(window.menuBar().actions()) == 9
+    assert len(window.menuBar().actions()) == 5
 
     window.search_box.setText("离屏测试")
     window._search_timer.stop()
@@ -398,4 +398,5 @@ def test_scan_service_cancel_keeps_committed_rows(db, tmp_path, qapp, monkeypatc
         assert BookRepository(db).count() == results[0]["scanned"]
     finally:
         service.shutdown()
+
 

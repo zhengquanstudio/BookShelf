@@ -9,8 +9,8 @@ from app import config
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_app_version_is_1_1_6():
-    assert config.APP_VERSION == "1.1.6"
+def test_app_version_is_1_1_7():
+    assert config.APP_VERSION == "1.1.7"
 
 
 def test_installer_version_iss_matches_app_version():
@@ -26,3 +26,4 @@ def test_version_info_matches_app_version():
     assert f"filevers={filevers}" in text
     assert f'StringStruct("FileVersion", "{quad}")' in text
     assert f'StringStruct("ProductVersion", "{quad}")' in text
+
