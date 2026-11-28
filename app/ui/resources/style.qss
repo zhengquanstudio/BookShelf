@@ -12,7 +12,7 @@ QMainWindow, #Central {
 }
 
 #TitleBar {
-    background: #1f2125;
+    background: #17181b;
     border-bottom: 1px solid #33383f;
 }
 
@@ -454,7 +454,7 @@ QSplitter::handle:vertical {
 }
 
 QStatusBar {
-    background: #1f2125;
+    background: #17181b;
     color: #6f7681;
     border-top: 1px solid #33383f;
 }
@@ -1136,5 +1136,45 @@ QLineEdit:focus, QTextEdit:focus {
     font-size: 50px;
     min-height: 120px;
     max-height: 120px;
+}
+
+
+/* 关于页介绍卡（1.1.7 / S06） */
+#AboutIntro {
+    background: #25282d;
+    border: 1px solid #33383f;
+    border-radius: 10px;
+}
+
+#AboutTitle {
+    color: #e7e9ee;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#AboutDesc {
+    color: #a3a9b4;
+    font-size: 12px;
+}
+
+/* 数值输入统一外观（1.1.7 / S04）：去掉原生上下箭头，与 Stepper 视觉一致 */
+QSpinBox {
+    background: #25282d;
+    border: 1px solid #33383f;
+    border-radius: 6px;
+    padding: 4px 10px;
+    min-height: 22px;
+}
+
+QSpinBox::up-button, QSpinBox::down-button {
+    width: 0;
+    height: 0;
+    border: 0;
+}
+
+QSpinBox::up-arrow, QSpinBox::down-arrow {
+    width: 0;
+    height: 0;
+    image: none;
 }
 

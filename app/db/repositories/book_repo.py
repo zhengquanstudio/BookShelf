@@ -185,9 +185,12 @@ class BookRepository:
         folder: str | None = None,
         search: str | None = None,
         shelf_only: bool = False,
+        favorite_only: bool = False,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
+        if favorite_only:
+            clauses.append("books.favorite = 1")
         if shelf_only:
             clauses.append(
                 "(books.favorite = 1 OR EXISTS (SELECT 1 FROM reading_state AS shelf_rs "
@@ -242,6 +245,7 @@ class BookRepository:
         folder: str | None = None,
         search: str | None = None,
         shelf_only: bool = False,
+        favorite_only: bool = False,
         sort: str = "updated_at",
         desc: bool = True,
     ) -> list[sqlite3.Row]:
@@ -259,6 +263,7 @@ class BookRepository:
             folder=folder,
             search=search,
             shelf_only=shelf_only,
+            favorite_only=favorite_only,
         )
         sql = (
             "SELECT books.*, authors.name_zh AS author_name, "
@@ -286,6 +291,7 @@ class BookRepository:
         folder: str | None = None,
         search: str | None = None,
         shelf_only: bool = False,
+        favorite_only: bool = False,
     ) -> int:
         where, params = self._where(
             status=status,
@@ -296,6 +302,7 @@ class BookRepository:
             folder=folder,
             search=search,
             shelf_only=shelf_only,
+            favorite_only=favorite_only,
         )
         row = self.db.query_one(f"SELECT COUNT(*) AS n FROM books{where}", tuple(params))
         return int(row["n"]) if row else 0

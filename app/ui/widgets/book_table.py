@@ -187,6 +187,18 @@ class BookTableModel(QAbstractTableModel):
             bottom_right = self.index(len(self._rows) - 1, 0)
             self.dataChanged.emit(top_left, bottom_right, [Qt.CheckStateRole])
 
+    def set_checked(self, book_id: int, checked: bool = True) -> None:
+        """按书籍 ID 设置勾选（全选/批量条用），不依赖行号。"""
+        if checked:
+            self._checked.add(int(book_id))
+        else:
+            self._checked.discard(int(book_id))
+        for row, data in enumerate(self._rows):
+            if data.get("id") == book_id:
+                idx = self.index(row, 0)
+                self.dataChanged.emit(idx, idx, [Qt.CheckStateRole])
+                break
+
     def sort(self, column: int, order: Qt.SortOrder = Qt.DescendingOrder) -> None:  # noqa: N802
         """表头点击触发：不在内存里重排（分页只加载了一部分），通知主窗重读。"""
         key = _SORTABLE_COLS.get(column)
@@ -333,6 +345,8 @@ class BookCellDelegate(QStyledItemDelegate):
         pal = _palette(self._theme, self._accent)
         if key == "title":
             self._paint_title(painter, option, index, pal)
+        elif key == "check":
+            self._paint_check(painter, option, index, pal)
         elif key == "progress":
             self._paint_progress(painter, option, index, pal)
         elif key == "format":
@@ -347,6 +361,35 @@ class BookCellDelegate(QStyledItemDelegate):
         widget = option.widget
         style = widget.style() if widget is not None else QApplication.style()
         style.drawPrimitive(QStyle.PE_PanelItemViewItem, option, painter, widget)
+
+    def _paint_check(self, painter, option, index, pal):
+        """自绘 18px 复选框：状态由 CheckStateRole 决定，整格可点。"""
+        self._draw_panel(painter, option)
+        state = index.data(Qt.CheckStateRole)
+        checked = Qt.CheckState(state) == Qt.Checked if state is not None else False
+        rect = option.rect
+        box = 18
+        box_rect = QRect(
+            rect.center().x() - box // 2,
+            rect.center().y() - box // 2,
+            box,
+            box,
+        )
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(pal["accent"] if checked else pal["line"], 1.2))
+        painter.setBrush(pal["accent"] if checked else QColor(Qt.transparent))
+        painter.drawRoundedRect(box_rect, 4, 4)
+        if checked:
+            pen = QPen(QColor("#ffffff"), 1.8)
+            painter.setPen(pen)
+            path = QPainterPath()
+            x, y, w, h = box_rect.x(), box_rect.y(), box_rect.width(), box_rect.height()
+            path.moveTo(x + w * 0.22, y + h * 0.52)
+            path.lineTo(x + w * 0.42, y + h * 0.72)
+            path.lineTo(x + w * 0.78, y + h * 0.30)
+            painter.drawPath(path)
+        painter.restore()
 
     def _row(self, index: QModelIndex) -> dict[str, Any]:
         model = index.model()
@@ -430,6 +473,16 @@ class BookCellDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         label_w = option.fontMetrics.horizontalAdvance(label)
+        if pct <= 0:
+            # D05：未读不画 0% 空进度条，只留弱化文字
+            painter.setPen(pal["faint"])
+            painter.setFont(option.font)
+            painter.drawText(
+                QRect(rect.right() - label_w - 8, rect.top(), label_w + 4, rect.height()),
+                Qt.AlignVCenter | Qt.AlignRight, label,
+            )
+            painter.restore()
+            return
         total = self.BAR_W + 6 + label_w
         bar_x = rect.right() - 8 - total
         bar_rect = QRect(

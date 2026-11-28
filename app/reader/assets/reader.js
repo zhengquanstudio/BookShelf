@@ -1410,9 +1410,45 @@
 
   window.readerApi = api;
 
+  // 滚轮翻页（1.1.7 / U08）：只对 EPUB 翻页模式生效，累计位移 + 冷却锁，
+  // 避免一次滚动连翻多页；触控板小步位移不会误触发。
+  function bindWheelTurn() {
+    let acc = 0;
+    let lockUntil = 0;
+    let lastAt = 0;
+    const THRESHOLD = 60;
+    const COOLDOWN = 260;
+    const onWheel = (event) => {
+      if (STATE.kind !== "epub") return;
+      if (STATE.prefs && String(STATE.prefs.page_mode || "") === "scroll") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target && event.target.closest && event.target.closest("#sidebar, #selectionBar, #toc")) return;
+      const now = Date.now();
+      if (now < lockUntil) {
+        event.preventDefault();
+        return;
+      }
+      if (now - lastAt > 500) acc = 0;
+      lastAt = now;
+      acc += event.deltaY;
+      if (Math.abs(acc) < THRESHOLD) {
+        event.preventDefault();
+        return;
+      }
+      const forward = acc > 0;
+      acc = 0;
+      lockUntil = now + COOLDOWN;
+      event.preventDefault();
+      if (forward) api.next();
+      else api.prev();
+    };
+    document.addEventListener("wheel", onWheel, { passive: false });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     bindSelectionBar();
     bindSideNav();
+    bindWheelTurn();
     window.addEventListener("resize", scheduleFitPaper);
     document.addEventListener("keyup", handleKey);
     document.addEventListener("mouseup", (event) => {

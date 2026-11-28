@@ -444,10 +444,16 @@ class DetailPanel(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(pm.rect(), 6, 6)
         painter.setClipPath(clip)
+        # D11：详情封面同样只缩不放，避免比例失真
+        pm.fill(QColor("#f1ece2"))
         scaled = cover.scaled(
-            _COVER_W, _COVER_H, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+            _COVER_W, _COVER_H, Qt.KeepAspectRatio, Qt.SmoothTransformation
         )
-        painter.drawPixmap(pm.rect(), scaled)
+        painter.drawPixmap(
+            (pm.width() - scaled.width()) // 2,
+            (pm.height() - scaled.height()) // 2,
+            scaled,
+        )
         painter.end()
         return pm
 

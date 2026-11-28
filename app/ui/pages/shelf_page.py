@@ -116,16 +116,16 @@ class ShelfCardDelegate(QStyledItemDelegate):
             painter.setPen(QColor("#6c5f4b"))
             painter.drawText(cover_rect, int(Qt.AlignCenter), self.placeholder_text(book))
         else:
+            # D11：保持比例完整显示，不裁切、不拉伸；留白用纸色补
             scaled = cover.scaled(
-                cover_rect.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+                cover_rect.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
             )
-            source = scaled.copy(
-                max(0, (scaled.width() - self.COVER_W) // 2),
-                max(0, (scaled.height() - self.COVER_H) // 2),
-                self.COVER_W,
-                self.COVER_H,
+            painter.fillRect(cover_rect, QColor("#efe9dd"))
+            painter.drawPixmap(
+                cover_rect.center().x() - scaled.width() // 2,
+                cover_rect.center().y() - scaled.height() // 2,
+                scaled,
             )
-            painter.drawPixmap(cover_rect, source)
         painter.restore()
 
         title_font = QFont(option.font)

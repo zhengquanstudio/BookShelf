@@ -66,14 +66,19 @@ def test_delete_tag_keeps_books(db) -> None:
     assert BookRepository(db).get(book_id) is not None
 
 
-def test_favorite_tag_is_protected(db) -> None:
+def test_favorite_uses_books_column(db) -> None:
+    """1.1.7：收藏唯一真值是 books.favorite，不再依赖「收藏」标签。"""
     service = LibraryService(db)
     book_id = _book(db, Path("."), "被收藏")
     service.add_favorite([book_id])
 
+    assert BookRepository(db).get(book_id)["favorite"] == 1
+    assert service.tags_for(book_id) == []
     assert service.rename_tag("收藏", "喜欢") == 0
     assert service.delete_tag("收藏") == 0
-    assert service.tags_for(book_id) == ["收藏"]
+
+    assert service.set_favorite([book_id], False) == 1
+    assert BookRepository(db).get(book_id)["favorite"] == 0
 
 
 def test_import_pending_skips_invalid_and_existing(db, tmp_path) -> None:

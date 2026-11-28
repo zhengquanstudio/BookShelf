@@ -42,6 +42,7 @@ class LibraryService:
         sort: str = "added_at",
         desc: bool = True,
         shelf_only: bool = False,
+        favorite_only: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """按导航和搜索条件分页查询；排序和筛选均在 SQL 层完成。"""
         status = _NAV_STATUS.get(nav_key)
@@ -52,6 +53,7 @@ class LibraryService:
             "formats": formats,
             "search": search or None,
             "shelf_only": shelf_only,
+            "favorite_only": favorite_only,
             "tag": tag or None,
             "folder": folder or None,
         }
@@ -144,18 +146,24 @@ class LibraryService:
                 )
             return len(ids)
 
-    def add_favorite(self, book_ids: Sequence[int]) -> int:
+    def set_favorite(self, book_ids: Sequence[int], favorite: bool = True) -> int:
+        """收藏状态唯一真值：books.favorite。旧「收藏」标签只保留数据，不再作为入口。"""
         ids = list(dict.fromkeys(int(book_id) for book_id in book_ids))
         if not ids:
             return 0
+        value = 1 if favorite else 0
         with self.db.transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO tags(name, color) VALUES ('收藏', '#e8b04b')")
-            tag_id = int(conn.execute("SELECT id FROM tags WHERE name = '收藏'").fetchone()["id"])
             conn.executemany(
-                "INSERT OR IGNORE INTO book_tags(book_id, tag_id) VALUES (?, ?)",
-                [(book_id, tag_id) for book_id in ids],
+                "UPDATE books SET favorite = ? WHERE id = ?",
+                [(value, book_id) for book_id in ids],
             )
-            return len(ids)
+        return len(ids)
+
+    def add_favorite(self, book_ids: Sequence[int]) -> int:
+        return self.set_favorite(book_ids, True)
+
+    def remove_favorite(self, book_ids: Sequence[int]) -> int:
+        return self.set_favorite(book_ids, False)
 
     def tags_for(self, book_id: int) -> list[str]:
         rows = self.db.query(

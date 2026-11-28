@@ -473,6 +473,40 @@ class SettingsDialog(QDialog):
         self._row(layout, "页边距", self.reader_margin, "px")
 
     def _group_about(self, layout: QVBoxLayout) -> None:
+        # S06：关于页先给「这是什么」介绍卡，再列路径
+        intro = QFrame()
+        intro.setObjectName("AboutIntro")
+        intro_layout = QVBoxLayout(intro)
+        intro_layout.setContentsMargins(16, 14, 16, 14)
+        intro_layout.setSpacing(6)
+        title = QLabel(f"{config.APP_NAME_CN} BookShelf {config.APP_VERSION}")
+        title.setObjectName("AboutTitle")
+        desc = QLabel(
+            "本地优先的电子书管理器与阅读器：扫描识别 → 归档整理 → 书库分类 → 阅读批注，"
+            "数据全部留在本机，不联网、不登录。"
+        )
+        desc.setWordWrap(True)
+        desc.setObjectName("AboutDesc")
+        license_label = QLabel(
+            "许可证 GPL-3.0　·　阅读区字体：霞鹜文楷、思源黑体/宋体、Literata 等，"
+            "均为 SIL Open Font License 1.1，随包分发。"
+        )
+        license_label.setWordWrap(True)
+        license_label.setObjectName("DetailSub")
+        intro_layout.addWidget(title)
+        intro_layout.addWidget(desc)
+        intro_layout.addWidget(license_label)
+        links = QHBoxLayout()
+        home = QPushButton("项目主页")
+        home.setObjectName("GhostButton")
+        home.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/zhengquanstudio/BookShelf"))
+        )
+        links.addWidget(home)
+        links.addStretch(1)
+        intro_layout.addLayout(links)
+        layout.addWidget(intro)
+
         lang = QLabel("简体中文（zh-CN）")
         self._row(layout, "界面语言", lang, "当前版本仅提供简体中文")
         db_label = QLabel(str(config.DB_PATH))

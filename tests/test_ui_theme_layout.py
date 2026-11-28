@@ -43,7 +43,7 @@ def test_main_window_applies_theme_widths_and_spacing(qapp, db, tmp_path, qt_set
         topbar = window.findChild(QFrame, "TitleBar")
         assert topbar is not None
         assert topbar.minimumHeight() == 52
-        assert window.minimumHeight() == 880
+        assert window.minimumHeight() == 720
 
         window.show()
         window.resize(1024, 640)
@@ -68,3 +68,4 @@ def test_main_window_applies_theme_widths_and_spacing(qapp, db, tmp_path, qt_set
         assert window.nav.maximumWidth() == 260
     finally:
         window.close()
+

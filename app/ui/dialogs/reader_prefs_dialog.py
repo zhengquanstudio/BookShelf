@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import config
+from app.ui.fonts import default_family, list_font_options
 from app.ui.theme_tokens import (
     HIGHLIGHT_COLORS,
     HIGHLIGHT_LIGHT,
@@ -48,9 +49,16 @@ _TAB_ORDER: list[tuple[str, str, str]] = [
     ("about", "其他", "⋯"),
 ]
 
-_CJK_FONTS = ["LXGW WenKai", "Noto Serif CJK SC", "Source Han Serif SC", "Literata"]
-_LATIN_FONTS = ["Literata", "Georgia", "Noto Sans SC", "Inter", "Roboto"]
-_MONO_FONTS = ["Consolas", "JetBrains Mono", "Courier New"]
+def _font_choices(group: str, fallback: str, kind: str = "") -> list[tuple[str, str]]:
+    """按清单生成 (family, 显示名) 选项：系统优先、缺则内置，不可用也保留供置灰提示。"""
+    options = [
+        option
+        for option in list_font_options()
+        if option.group == group and (not kind or option.kind == kind or option.source == "system")
+    ]
+    if not options:
+        return [(fallback, fallback)]
+    return [(option.family, option.display) for option in options]
 
 
 class Toggle(QPushButton):
@@ -210,7 +218,7 @@ class ReaderPrefsDialog(QDialog):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setModal(True)
-        self.resize(660, 560)
+        self.resize(620, 600)
 
         self._build_ui()
         self.load_prefs(prefs)
@@ -441,25 +449,46 @@ class ReaderPrefsDialog(QDialog):
         card = self._card()
         self._row(card, "字体类别", self._combo("font_category",
                  [("serif", "衬线字体"), ("sans", "无衬线字体")], "serif"))
-        self._row(card, "衬线字体", self._combo("reader_font_cjk",
-                 [(f, f) for f in _CJK_FONTS], _CJK_FONTS[0]))
+        self._font_combo = self._combo(
+            "reader_font_cjk",
+            _font_choices("中文", default_family("中文"), kind="serif"),
+            default_family("中文"),
+        )
+        self._row(card, "衬线字体", self._font_combo)
         self._row(card, "忽略出版方字体名称", self._toggle("ignore_publisher_fonts", True))
-        self._row(card, "无衬线字体", self._combo("reader_font_sans",
-                 [(f, f) for f in _LATIN_FONTS], _LATIN_FONTS[0]))
-        self._row(card, "等宽字体", self._combo("reader_font_mono",
-                 [(f, f) for f in _MONO_FONTS], _MONO_FONTS[0]))
+        self._row(card, "无衬线字体", self._combo(
+            "reader_font_sans",
+            _font_choices("中文", default_family("中文"), kind="sans"),
+            default_family("中文")))
+        self._row(card, "西文字体", self._combo(
+            "reader_font_latin", _font_choices("English", ""), ""))
+        self._row(card, "等宽字体", self._combo(
+            "reader_font_mono", _font_choices("系统", "", kind="mono"), ""))
         layout.addWidget(card)
 
         card = self._card()
-        preview = QLabel(
+        self._font_preview = QLabel(
             "掉剪掉，枯枝反而培育起来呢？\nA quiet, deliberate rhythm of reading."
         )
-        preview.setObjectName("FontPreview")
-        preview.setWordWrap(True)
-        card.layout().addWidget(preview)
+        self._font_preview.setObjectName("FontPreview")
+        self._font_preview.setWordWrap(True)
+        self._apply_preview_font()
+        if hasattr(self._font_combo, "currentIndexChanged"):
+            self._font_combo.currentIndexChanged.connect(self._apply_preview_font)
+        card.layout().addWidget(self._font_preview)
         layout.addWidget(card)
         layout.addStretch(1)
         return self._finish_scroll(page)
+
+    def _apply_preview_font(self, *_args) -> None:
+        family = ""
+        if hasattr(self, "_font_combo"):
+            family = str(self._font_combo.currentData() or "")
+        if not family:
+            return
+        font = self._font_preview.font()
+        font.setFamily(family)
+        self._font_preview.setFont(font)
 
     def _build_layout_pane(self) -> QWidget:
         page = self._scroll_host()

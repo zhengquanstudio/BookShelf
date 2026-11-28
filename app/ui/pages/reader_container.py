@@ -596,7 +596,7 @@ class ReaderContainer(QWidget):
         self._chapter_pages: dict[str, int] = {}
         self._icon_buttons: list[IconButton] = []
         self._title_full = ""
-        self._sidebar_visible = True
+        self._sidebar_visible = False  # 1.1.7 / R03：默认折叠，点击顶栏目录展开
         self._sidebar_width = 288
         self._clock_24h = True
         self._syncing = False
@@ -959,6 +959,9 @@ class ReaderContainer(QWidget):
             bridge.searchRequested.connect(self.toggle_search)
             bridge.searchFinished.connect(self._on_search_finished)
             bridge.chromeToggleRequested.connect(self._toggle_chrome)
+            self._auto_turn_timer = QTimer(self)
+            self._auto_turn_timer.setTimerType(Qt.CoarseTimer)
+            self._auto_turn_timer.timeout.connect(self._auto_turn_tick)
             bridge.spreadChanged.connect(self._on_spread_changed)
             bridge.externalRequested.connect(self.open_external)
             bridge.renderingFinished.connect(self._on_rendered)
@@ -2762,6 +2765,7 @@ class ReaderContainer(QWidget):
             self.web.set_prefs(self._reader_prefs())
         self._refresh_toc_meta()
         self._sync_prefs_widgets()
+        self._sync_auto_turn_timer()
 
     def _update_prefs(self, **changes: Any) -> None:
         if self._syncing:
@@ -2778,6 +2782,29 @@ class ReaderContainer(QWidget):
             self.web.set_prefs(prefs)
         self._refresh_toc_meta()
         self._sync_prefs_widgets()
+        self._sync_auto_turn_timer()
+
+    def _sync_auto_turn_timer(self) -> None:
+        """按 auto_turn_sec 启停自动翻页；0 表示关闭。"""
+        timer = getattr(self, "_auto_turn_timer", None)
+        if timer is None:
+            return
+        seconds = int(self._reader_prefs().get("auto_turn_sec") or 0)
+        if seconds <= 0 or not self._web_enabled:
+            timer.stop()
+            return
+        if not timer.isActive():
+            timer.start(seconds * 1000)
+
+    def _auto_turn_tick(self) -> None:
+        percent = float(self._location.get("percent") or 0)
+        if percent >= 100:
+            timer = getattr(self, "_auto_turn_timer", None)
+            if timer is not None:
+                timer.stop()
+            log.info("自动翻页到达末页，已停止")
+            return
+        self.next_page()
 
     def _sync_prefs_widgets(self) -> None:
         prefs = self._reader_prefs()

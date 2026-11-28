@@ -167,6 +167,23 @@ def _normalize_status_values(db: Database) -> None:
         tx.execute("UPDATE books SET status = 'partial' WHERE status = 'need_confirm'")
 
 
+def _sync_legacy_favorites(db: Database) -> None:
+    """把历史「收藏」标签幂等折算进 books.favorite（收藏唯一真值）。
+
+    1.1.6 的 add_favorite 只写标签未写列，导致书架/收藏页看不到。
+    这里只补 0→1，不动已取消的收藏；可重复执行。
+    """
+    try:
+        db.execute(
+            "UPDATE books SET favorite = 1 WHERE favorite = 0 AND id IN ("
+            "SELECT bt.book_id FROM book_tags AS bt JOIN tags AS t ON t.id = bt.tag_id "
+            "WHERE t.name = '收藏')"
+        )
+    except sqlite3.OperationalError as exc:
+        # 老库可能还没有 tags/book_tags（极少见），不影响启动
+        log.debug("跳过收藏标签折算：%s", exc)
+
+
 def _integrity_ok(db: Database) -> bool:
     try:
         row = db.query_one("PRAGMA integrity_check")
@@ -218,6 +235,7 @@ def init_database(db: Database | None = None) -> Database:
                         f"数据库升级 v5 失败，已回滚到升级前备份：{exc}"
                     ) from exc
             _normalize_status_values(db)
+            _sync_legacy_favorites(db)
     except sqlite3.Error as exc:
         raise DatabaseError(f"数据库初始化失败：{exc}") from exc
     log.info(

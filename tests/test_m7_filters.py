@@ -33,17 +33,19 @@ def _book(db, path, name: str, *, status: str = "ok") -> int:
     )
 
 
-def test_tag_filter_and_counts(db, tmp_path) -> None:
+def test_favorite_only_and_counts(db, tmp_path) -> None:
     service = LibraryService(db)
     first = _book(db, tmp_path, "收藏书")
     _book(db, tmp_path, "普通书")
     service.add_favorite([first])
 
-    rows, total = service.query_books(tag="收藏")
+    rows, total = service.query_books(favorite_only=True)
     assert total == 1
     assert rows[0]["id"] == first
-    assert service.tag_counts()[0]["name"] == "收藏"
-    assert service.tag_counts()[0]["count"] == 1
+
+    service.set_favorite([first], False)
+    rows, total = service.query_books(favorite_only=True)
+    assert total == 0 and rows == []
 
 
 def test_folder_view_uses_archive_target(db, tmp_path) -> None:
@@ -95,12 +97,13 @@ def test_ui_favorites_and_clear_filter(qapp, db, tmp_path, qt_settings) -> None:
         assert window.table_model.rowCount() == 2
         window.library.add_favorite([first])
         window._on_nav("favorites")
-        assert window._tag_filter == "收藏"
+        assert window._favorite_only is True
+        assert window._tag_filter == ""
         assert window.table_model.rowCount() == 1
         assert window.table_model.row_data(0)["id"] == first
-        assert window.clear_filter_button.isHidden() is False
 
         window._on_nav("all")
+        assert window._favorite_only is False
         assert window._tag_filter == ""
         assert window.table_model.rowCount() == 2
         assert window.clear_filter_button.isHidden() is True

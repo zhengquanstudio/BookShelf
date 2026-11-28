@@ -78,6 +78,10 @@ def main() -> int:
     app.setApplicationDisplayName(config.APP_NAME_CN)
     app.setOrganizationName(config.APP_NAME)
     _apply_windows_identity(app)
+    # 字体：系统已装优先，未装时注册内置（仅注册缺失项，幂等）
+    from app.ui.fonts import ensure_registered
+
+    ensure_registered()
 
     files = _book_paths(sys.argv)
 

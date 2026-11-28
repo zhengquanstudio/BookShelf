@@ -110,10 +110,26 @@ class MonthlyBarChart(QWidget):
         painter.end()
 
 
+class _SessionRow(QFrame):
+    """最近阅读记录单行：双击打开该书（落在最近阅读位置）。"""
+
+    activated = Signal(int)
+
+    def __init__(self, book_id: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._book_id = int(book_id)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        self.activated.emit(self._book_id)
+        super().mouseDoubleClickEvent(event)
+
+
 class StatsPage(QWidget):
     """四张指标卡 + 近 6 个月图表 + 最近 10 次阅读记录。"""
 
     go_shelf_requested = Signal()
+    open_book_requested = Signal(int)
 
     def __init__(self, db: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -232,16 +248,18 @@ class StatsPage(QWidget):
             self.recent_layout.addWidget(self.go_shelf_button, 0, Qt.AlignCenter)
             return
         for row in rows:
-            frame = QFrame()
+            frame = _SessionRow(int(row["book_id"]))
             frame.setObjectName("StatsSessionRow")
+            frame.activated.connect(self.open_book_requested)
             layout = QHBoxLayout(frame)
             layout.setContentsMargins(10, 8, 10, 8)
             title = QLabel(str(row["title"]))
             title.setObjectName("StatsSessionTitle")
             layout.addWidget(title, 1)
+            pages = int(row["pages"] or 0)
             detail = QLabel(
                 f"{str(row['started_at'])[:10]}  ·  {format_duration(row['seconds'])}  ·  "
-                f"{int(row['pages'] or 0)} 页"
+                f"{pages if pages > 0 else '—'} 页"
             )
             detail.setObjectName("StatsSessionMeta")
             layout.addWidget(detail)

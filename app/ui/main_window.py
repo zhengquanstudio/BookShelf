@@ -91,6 +91,7 @@ class MainWindow(QMainWindow):
         self._nav_display_key = "all"
         self._tag_filter = ""
         self._folder_filter = ""
+        self._favorite_only = False
         self._library_page = 1
         self._library_page_size = 200
         self._library_total = 0
@@ -107,7 +108,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(config.APP_NAME_CN)
         # 右侧详情栏的元数据需要完整显示，窗口过矮会压扁文字
-        self.setMinimumSize(1180, 880)
+        self.setMinimumSize(1100, 720)
         width, height = self.settings.data.get("ui", {}).get(
             "window_size", [1440, 900]
         )
@@ -280,6 +281,11 @@ class MainWindow(QMainWindow):
         cn.setObjectName("BrandCN")
         en = QLabel(config.APP_NAME.upper())
         en.setObjectName("BrandEN")
+        # D01：英文副标 10px + 字距 1.2px，弱化但不能消失
+        en_font = en.font()
+        en_font.setPixelSize(10)
+        en_font.setLetterSpacing(en_font.SpacingType.AbsoluteSpacing, 1.2)
+        en.setFont(en_font)
         text_layout.addWidget(cn)
         text_layout.addWidget(en)
         layout.addWidget(mark)
@@ -347,14 +353,7 @@ class MainWindow(QMainWindow):
         viewseg.layout().addWidget(self._view_grid_btn)
         layout.addWidget(viewseg)
 
-        # 设置齿轮（替换原「设置」文字按钮；菜单仍保留设置项）
-        gear = QPushButton("⚙")
-        gear.setObjectName("IconButton")
-        gear.setToolTip("设置")
-        gear.setFixedSize(30, 30)
-        gear.setCursor(Qt.PointingHandCursor)
-        gear.clicked.connect(lambda: self._open_settings())
-        layout.addWidget(gear)
+        # 设置入口只留左导航与「文件」菜单，顶栏不再放齿轮（1.1.7 / D02）
 
         self.clear_filter_button = QPushButton("清除筛选")
         self.clear_filter_button.setObjectName("GhostButton")
@@ -430,10 +429,14 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(False)
         self.table.verticalHeader().setDefaultSectionSize(56)
         for index, (_name, width, _key) in enumerate(HEADERS):
-            self.table.setColumnWidth(index, width)
+            saved = self.qt_settings.value(f"column/width/{_key}")
+            self.table.setColumnWidth(index, int(saved) if saved else width)
         # 书名列吸收剩余宽度；表头点击排序交给服务端（分页下不能只排已加载行）。
         self.table.setSortingEnabled(True)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
+        # N03：表头拖拽列宽落盘，下次启动还原
+        self.table.horizontalHeader().sectionResized.connect(self._on_column_resized)
         self._cell_delegate = BookCellDelegate(self.table)
         self.table.setItemDelegate(self._cell_delegate)
 
@@ -454,6 +457,8 @@ class MainWindow(QMainWindow):
         self.load_more_button.setVisible(False)
         self.load_more_button.clicked.connect(self._load_more_library)
         center_layout.addWidget(self.load_more_button, 0, Qt.AlignCenter)
+        # 批量条悬浮层占位：底部预留 40px，永远不压住「加载更多」（D03）
+        center_layout.addSpacing(40)
 
         # T6：批量浮动条，悬浮在表格区域底部，随勾选/选中状态显隐。
         self._library_center = center
@@ -496,6 +501,7 @@ class MainWindow(QMainWindow):
         self.shelf_page.query_changed.connect(self._on_shelf_query)
         self.stats_page = StatsPage(self.db)
         self.stats_page.go_shelf_requested.connect(self._go_shelf)
+        self.stats_page.open_book_requested.connect(self._open_book_by_id)
         self.notes_page = NotesPage(self.db)
         self.notes_page.open_locator_requested.connect(self._open_book_at_locator)
         self.notes_page.go_shelf_requested.connect(self._go_shelf)
@@ -545,6 +551,7 @@ class MainWindow(QMainWindow):
 
         self.nav.nav_changed.connect(self._on_nav)
         self.table.selectionModel().currentRowChanged.connect(self._on_selection)
+        self.table.clicked.connect(self._on_row_clicked)
         self.table.verticalScrollBar().valueChanged.connect(self._on_library_scrolled)
         self.table.doubleClicked.connect(self._open_reader)
         self.detail.edit_requested.connect(lambda: self._open_editor(auto_search=False))
@@ -726,6 +733,7 @@ class MainWindow(QMainWindow):
             page_size=self._library_page_size,
             sort=self._library_sort,
             desc=self._library_desc,
+            favorite_only=self._favorite_only,
         )
 
     def _on_shelf_query(self, search: str, sort_key: str, desc: bool) -> None:
@@ -783,7 +791,52 @@ class MainWindow(QMainWindow):
         return stats
 
     def _show_row(self, row: int) -> None:
-        book = self.table_model.row_data(row)
+        self._show_book(self.table_model.row_data(row))
+
+    def _on_column_resized(self, index: int, _old: int, new: int) -> None:
+        if 0 <= index < len(HEADERS) and new > 0:
+            self.qt_settings.setValue(f"column/width/{HEADERS[index][2]}", new)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        width = self.width()
+        narrow = width < 1400
+        for column in (3, 5):  # ISBN / 大小
+            self.table.setColumnHidden(column, narrow)
+
+    def _on_row_clicked(self, index) -> None:
+        """单击即刷新详情：连点同一行也要重画（currentRowChanged 不会重复触发）。"""
+        if not index.isValid():
+            return
+        if index.column() == 0:
+            checked = self.table_model.data(index, Qt.CheckStateRole) == Qt.Checked
+            self.table_model.setData(
+                index,
+                Qt.Unchecked if checked else Qt.Checked,
+                Qt.CheckStateRole,
+            )
+            self._refresh_batch_bar()
+            return
+        self._show_book(self.table_model.row_data(index.row()))
+
+    def _on_header_clicked(self, column: int) -> None:
+        """首列表头三态全选：未全选 → 全选；已全选 → 清空。"""
+        if column != 0:
+            return
+        ids = [self.table_model.book_id(row) for row in range(self.table_model.rowCount())]
+        ids = [book_id for book_id in ids if book_id is not None]
+        if not ids:
+            return
+        checked = set(self.table_model.checked_ids())
+        if set(ids) - checked:
+            unchecked = set(ids) - checked
+            for book_id in unchecked:
+                self.table_model.set_checked(book_id, True)
+        else:
+            self.table_model.clear_checked()
+        self._refresh_batch_bar()
+
+    def _show_book(self, book) -> None:
         if book is None:
             self.detail.clear()
             return
@@ -1387,6 +1440,7 @@ class MainWindow(QMainWindow):
 
     def _on_nav(self, key: str) -> None:
         log.info("导航切换：%s", key)
+        self._favorite_only = False
         if key in _LIBRARY_NAV:
             self._nav_key = key
             self._nav_display_key = key
@@ -1426,7 +1480,8 @@ class MainWindow(QMainWindow):
             self._nav_key = "all"
             self._nav_display_key = "favorites"
             self._folder_filter = ""
-            self._tag_filter = "收藏"
+            self._tag_filter = ""
+            self._favorite_only = True
             self._show_library()
         elif key == "tags":
             self._manage_tags()
@@ -1571,8 +1626,13 @@ class MainWindow(QMainWindow):
         book_id = self._current_book_id()
         if book_id is None:
             return
-        self.library.add_favorite([book_id])
-        self.statusBar().showMessage("已加入收藏", 5000)
+        row = self.table_model.row_data(self.table.currentIndex().row()) or {}
+        favorite = not bool(row.get("favorite"))
+        self.library.set_favorite([book_id], favorite)
+        self.refresh_library()
+        self.statusBar().showMessage(
+            "已加入收藏" if favorite else "已取消收藏", 5000
+        )
 
     def _about(self) -> None:
         box = QMessageBox(self)

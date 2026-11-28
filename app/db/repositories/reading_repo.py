@@ -140,13 +140,15 @@ class ReadingRepository:
         return result
 
     def recent_sessions(self, *, limit: int = 10) -> list[dict[str, Any]]:
-        """最近阅读会话；书名随书库记录实时关联。"""
+        """最近阅读记录：同书同日合并为一行（时长/页数求和，时间取组内最后一次）。"""
         count = max(1, min(100, int(limit)))
         rows = self.db.query(
-            "SELECT rs.id, rs.book_id, rs.started_at, rs.seconds, rs.pages, "
+            "SELECT rs.book_id, MAX(rs.started_at) AS started_at, "
+            "SUM(rs.seconds) AS seconds, SUM(rs.pages) AS pages, "
             "COALESCE(NULLIF(books.title, ''), '未命名') AS title "
             "FROM reading_sessions AS rs JOIN books ON books.id = rs.book_id "
-            "ORDER BY rs.started_at DESC, rs.id DESC LIMIT ?",
+            "GROUP BY rs.book_id, substr(rs.started_at, 1, 10) "
+            "ORDER BY started_at DESC, rs.book_id DESC LIMIT ?",
             (count,),
         )
         return [dict(row) for row in rows]
