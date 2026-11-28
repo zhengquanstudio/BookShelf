@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMainWindow
 
 from ..db.connection import Database
 from ..services.settings_service import SettingsService
+from .app_icon import app_icon
 from .pages.reader_container import ReaderContainer
 
 
@@ -29,6 +30,7 @@ class ReaderWindow(QMainWindow):
         self.setObjectName("ReaderWindow")
         self.book_id = int(book_id)
         self.setWindowTitle(f"{title} · 阅读")
+        self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         if stylesheet:
             self.setStyleSheet(stylesheet)

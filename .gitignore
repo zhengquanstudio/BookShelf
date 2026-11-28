@@ -41,3 +41,8 @@ docs/*.ttc
 !_audit/
 _audit/*
 !_audit/font_check.py
+
+# --- 设计稿渲染图与图标中间产物（1.1.7） ---
+docs/*.png
+docs/ui-redesign/preview/
+docs/icon-candidates/build/

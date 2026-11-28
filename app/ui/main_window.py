@@ -43,6 +43,7 @@ from ..services.organize_service import OrganizeService
 from ..services.series_service import SeriesService
 from ..services.scan_service import ScanService
 from ..services.settings_service import SettingsService
+from .app_icon import app_icon
 from .dialogs.backup_dialog import BackupDialog
 from .dialogs.edit_book_dialog import EditBookDialog
 from .dialogs.preview_dialog import PreviewDialog
@@ -70,6 +71,7 @@ log = get_logger("ui")
 
 _PLACEHOLDER_HINT = "该功能将在后续里程碑实现"
 _LIBRARY_NAV = {"all", "pending", "partial", "archived", "failed"}
+
 
 
 class MainWindow(QMainWindow):
@@ -249,18 +251,27 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(10)
 
-        # 品牌字标（T1）
+        # 品牌字标（T1）：优先用应用图标，缺图标时退回「书」字渐变块
         _ui_cfg = self.settings.data.get("ui") or {}
         _accent = ui_colors(str(_ui_cfg.get("theme") or "dark"))["accent"]
         _accent_dark = QColor(_accent).darker(120).name()
-        mark = QLabel(config.APP_NAME_CN[0])
+        mark = QLabel()
         mark.setObjectName("BrandMark")
         mark.setFixedSize(26, 26)
         mark.setAlignment(Qt.AlignCenter)
-        mark.setStyleSheet(
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-            f" stop:0 {_accent}, stop:1 {_accent_dark});"
-        )
+        _icon = app_icon()
+        if not _icon.isNull():
+            _dpr = self.devicePixelRatioF() or 1.0
+            _pm = _icon.pixmap(round(26 * _dpr), round(26 * _dpr))
+            _pm.setDevicePixelRatio(_dpr)
+            mark.setPixmap(_pm)
+            mark.setStyleSheet("background: transparent;")
+        else:
+            mark.setText(config.APP_NAME_CN[0])
+            mark.setStyleSheet(
+                f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+                f" stop:0 {_accent}, stop:1 {_accent_dark});"
+            )
         text_col = QWidget()
         text_layout = QVBoxLayout(text_col)
         text_layout.setContentsMargins(0, 0, 0, 0)
@@ -1564,13 +1575,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("已加入收藏", 5000)
 
     def _about(self) -> None:
-        QMessageBox.about(
-            self,
-            f"关于 {config.APP_NAME_CN}",
-            f"{config.APP_NAME_CN} BookShelf {config.APP_VERSION}\n\n"
-            "Windows 电子书整理与内嵌阅读器\n"
-            f"数据目录：{config.DATA_DIR}",
+        box = QMessageBox(self)
+        box.setWindowTitle(f"关于 {config.APP_NAME_CN}")
+        box.setWindowIcon(app_icon())
+        box.setIconPixmap(app_icon().pixmap(64, 64))
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            f"<b>{config.APP_NAME_CN} BookShelf {config.APP_VERSION}</b><br>"
+            "本地电子书管家：扫描目录 → 识别元数据 → 按模板整理入库 → 内嵌阅读"
+            " EPUB / PDF / MOBI / AZW3。<br>"
+            "离线优先，不上传书籍、不处理 DRM，数据只存在本机。<br><br>"
+            f"数据目录：{config.DATA_DIR}"
         )
+        box.setStandardButtons(QMessageBox.Ok)
+        box.exec()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         for window in list(self._reader_windows.values()):
