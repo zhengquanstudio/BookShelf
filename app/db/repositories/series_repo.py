@@ -68,7 +68,9 @@ class SeriesRepository:
 
     def list(self, author_id: int | None = None) -> list[sqlite3.Row]:
         sql = (
-            "SELECT s.*, a.name_zh AS author_name FROM series AS s "
+            "SELECT s.*, a.name_zh AS author_name, "
+            "(SELECT COUNT(*) FROM books AS b WHERE b.series_id = s.id) AS book_count "
+            "FROM series AS s "
             "LEFT JOIN authors AS a ON a.id = s.author_id"
         )
         params: tuple[int, ...] = ()

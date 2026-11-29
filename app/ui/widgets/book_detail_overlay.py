@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QPoint, QSettings, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QSettings, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -48,7 +48,10 @@ def _text(value: Any) -> str:
 
 
 class BookDetailOverlay(QFrame):
-    """404px 详情浮层；宿主控制显隐、锚点、校验与所有写操作。"""
+    """404px 详情浮层；宿主控制显隐、锚点、校验与所有写操作。
+
+    1.1.7：点击浮层外自动关闭；书架紧凑模式也提供「编辑元数据」。
+    """
 
     WIDTH = 404
     DRAG_HANDLE_HEIGHT = 40
@@ -56,6 +59,8 @@ class BookDetailOverlay(QFrame):
     save_requested = Signal()
     edit_cancelled = Signal()
     reset_requested = Signal(int)
+    edit_requested = Signal(int)
+    closed = Signal()
 
     def __init__(
         self,
@@ -79,10 +84,16 @@ class BookDetailOverlay(QFrame):
         self._position_store = position_store or self._default_position_store()
         self._drag_offset = QPoint()
         self._dragging = False
+        self._shown_ms = QElapsedTimer()
+        self._shown_ms.start()
         self.setObjectName("ReaderDetailOverlay")
         self.setFixedWidth(self.WIDTH)
         self.setMaximumHeight(600)
         self.hide()
+        # 1.1.7：点浮层外自动关闭（安装到顶层窗口，覆盖表格/列表区域）
+        top = parent.window()
+        self._watched = top if top is not None else parent
+        self._watched.installEventFilter(self)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -151,6 +162,26 @@ class BookDetailOverlay(QFrame):
             max(margin, min(target.x(), max_x)),
             max(margin, min(target.y(), max_y)),
         )
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        """1.1.7：点击浮层以外的区域自动关闭。"""
+        if obj is getattr(self, "_watched", None) and self.isVisible():
+            if event.type() == QEvent.Type.MouseButtonPress:
+                if self._shown_ms.elapsed() < 250:
+                    return False  # 刚弹出，忽略打开它的这次点击
+                if not self.geometry().contains(event.globalPosition().toPoint()):
+                    self._request_close()
+        return False
+
+    def _request_close(self) -> None:
+        if self.is_editing():
+            return  # 编辑中不打断，需用户显式取消/保存
+        self.hide()
+        self.closed.emit()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._shown_ms.restart()
+        super().showEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if (

@@ -129,7 +129,7 @@ class DetailPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
 
         content = QWidget()
         scroll.setWidget(content)
@@ -141,8 +141,10 @@ class DetailPanel(QWidget):
         self._build_meta(layout)
         self._build_paths(layout)
         self._build_intro(layout)
-        self._build_actions(layout)
         layout.addStretch(1)
+
+        # 1.1.7：操作按钮固定在面板底部，与左侧书籍列表框底边齐平
+        self._build_actions(outer)
 
         self._intro_full = ""
         self._intro_expanded = False
@@ -249,6 +251,8 @@ class DetailPanel(QWidget):
         self._intro.setObjectName("DetailIntro")
         self._intro.setWordWrap(True)
         self._intro.setAlignment(Qt.AlignTop)
+        # 1.1.7：无简介也保留空档，版式不因书籍而异
+        self._intro.setMinimumHeight(66)
         wrap = QVBoxLayout()
         wrap.setContentsMargins(16, 0, 16, 12)
         wrap.setSpacing(4)
@@ -295,6 +299,10 @@ class DetailPanel(QWidget):
         grid.addWidget(self._folder_button, 2, 0)
         grid.addWidget(self._favorite_button, 2, 1)
         layout.addWidget(actions)
+
+    def set_favorite_state(self, favorite: bool) -> None:
+        """1.1.7：按当前书收藏状态切换按钮文案（加入收藏 / 取消收藏）。"""
+        self._favorite_button.setText("取消收藏" if favorite else "加入收藏")
 
     def _section(self, title: str, parent_layout: QVBoxLayout) -> QFrame:
         section = QFrame()
@@ -409,6 +417,7 @@ class DetailPanel(QWidget):
         self._intro_toggle.setText("展开")
         self._intro.setText(self._intro_full or "暂无简介")
         self._refresh_intro()
+        self.set_favorite_state(bool(book.get("favorite")))
 
     # ---- 封面渲染 ---------------------------------------------------
     def _render_placeholder(self, title: str) -> QPixmap:

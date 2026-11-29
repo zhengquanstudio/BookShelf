@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
@@ -26,11 +29,37 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...core import naming
+from ...core import naming, pinyin
 from ...db.connection import Database
 from ...services.author_service import AuthorService
 from ...services.library_service import LibraryService
 from ...services.series_service import SeriesService
+
+# 中国古代朝代（用于「朝代·姓名」展示与排序剥离括注）
+_DYNASTIES = {
+    "先秦", "战国", "秦", "汉", "西汉", "东汉", "三国", "魏", "蜀", "吴",
+    "西晋", "东晋", "晋", "南北朝", "南朝", "北朝", "隋", "唐", "五代",
+    "十国", "宋", "北宋", "南宋", "辽", "金", "元", "明", "清", "民国",
+}
+_DYNASTY_PREFIX = re.compile(r"^[（(]([^）)]{1,6})[）)]\s*(.+)$")
+
+
+def _display_name(row: dict[str, Any]) -> str:
+    """1.1.7 目录单行显示规则：
+    - 中国古代作者：「朝代·姓名」；
+    - 中国（无朝代）作者：仅姓名，不加国籍；
+    - 外国作者：姓名（国家）。
+    """
+    name = str(row.get("name_zh") or "").strip()
+    match = _DYNASTY_PREFIX.match(name)
+    dynasty, body = "", name
+    if match and match.group(1) in _DYNASTIES:
+        dynasty, body = match.group(1), match.group(2).strip()
+    country = str(row.get("country") or "").strip()
+    is_chinese = bool(row.get("is_chinese")) or country in ("中国", "")
+    if is_chinese:
+        return f"{dynasty}·{body}" if dynasty else body
+    return f"{body}（{country}）" if country else body
 
 
 class AuthorPage(QWidget):
@@ -47,6 +76,9 @@ class AuthorPage(QWidget):
         self.library = LibraryService(db)
         self._author_rows: list[dict[str, Any]] = []
         self._series_rows: dict[int, dict[str, Any]] = {}
+        self._series_catalog_rows: dict[int, dict[str, Any]] = {}
+        self._current_author_id: int | None = None
+        self._mode = "authors"
         self._build_ui()
         self.refresh()
 
@@ -56,6 +88,28 @@ class AuthorPage(QWidget):
         root.setSpacing(8)
 
         toolbar = QHBoxLayout()
+        # 1.1.7：作者 / 系列两种目录模式（导航「系列」直接落到系列模式）
+        self._mode_btn_authors = QPushButton("作者")
+        self._mode_btn_authors.setObjectName("SegButton")
+        self._mode_btn_authors.setCheckable(True)
+        self._mode_btn_authors.setChecked(True)
+        self._mode_btn_authors.clicked.connect(lambda: self.refresh(mode="authors"))
+        self._mode_btn_series = QPushButton("系列")
+        self._mode_btn_series.setObjectName("SegButton")
+        self._mode_btn_series.setCheckable(True)
+        self._mode_btn_series.clicked.connect(lambda: self.refresh(mode="series"))
+        mode_group = QButtonGroup(self)
+        mode_group.setExclusive(True)
+        mode_group.addButton(self._mode_btn_authors)
+        mode_group.addButton(self._mode_btn_series)
+        mode_seg = QFrame()
+        mode_seg.setObjectName("SegGroup")
+        mode_seg_layout = QHBoxLayout(mode_seg)
+        mode_seg_layout.setContentsMargins(2, 2, 2, 2)
+        mode_seg_layout.setSpacing(2)
+        mode_seg_layout.addWidget(self._mode_btn_authors)
+        mode_seg_layout.addWidget(self._mode_btn_series)
+        toolbar.addWidget(mode_seg)
         for text, handler in (
             ("返回书库", lambda: self.back_requested.emit()),
             ("新建作者", self._new_author),
@@ -93,12 +147,12 @@ class AuthorPage(QWidget):
         panel.setMinimumWidth(240)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 6, 0)
-        title = QLabel("作者目录")
-        title.setObjectName("SectionTitle")
-        layout.addWidget(title)
+        self._catalog_title = QLabel("作者目录")
+        self._catalog_title.setObjectName("SectionTitle")
+        layout.addWidget(self._catalog_title)
         self.author_list = QListWidget()
         self.author_list.setObjectName("AuthorList")
-        self.author_list.currentItemChanged.connect(self._on_author_changed)
+        self.author_list.currentItemChanged.connect(self._on_catalog_changed)
         layout.addWidget(self.author_list, 1)
         return panel
 
@@ -122,8 +176,8 @@ class AuthorPage(QWidget):
         scroll.setFrameShape(QScrollArea.NoFrame)
         host = QWidget()
         self.book_grid = QGridLayout(host)
-        self.book_grid.setContentsMargins(2, 8, 2, 8)
-        self.book_grid.setSpacing(10)
+        self.book_grid.setContentsMargins(6, 10, 6, 10)
+        self.book_grid.setSpacing(16)
         scroll.setWidget(host)
         layout.addWidget(scroll, 1)
 
@@ -184,21 +238,31 @@ class AuthorPage(QWidget):
         return panel
 
     # ---- 数据与渲染 -------------------------------------------------
-    def refresh(self, *_args, select_author: int | None = None) -> None:
+    def refresh(self, *_args, select_author: int | None = None, mode: str | None = None) -> None:
+        if mode in {"authors", "series"}:
+            self._mode = mode
+            if hasattr(self, "_mode_btn_authors"):
+                self._mode_btn_authors.setChecked(mode == "authors")
+                self._mode_btn_series.setChecked(mode == "series")
+        if self._mode == "series":
+            self._catalog_title.setText("系列目录")
+            self._render_series_catalog()
+            return
+        self._catalog_title.setText("作者目录")
         selected = select_author or self._selected_author_id()
         self._author_rows = self.authors.catalog(self.search_box.text())
+        # 1.1.7：按拼音首字母 A–Z 排序（无法判定的归入 #，数字/符号同样落 #）
+        self._author_rows.sort(key=lambda row: pinyin.sort_key(str(row.get("name_zh") or "")))
         self.author_list.blockSignals(True)
         self.author_list.clear()
         target_row = 0
         for index, row in enumerate(self._author_rows):
             author_id = int(row["id"])
-            initial = (str(row["name_zh"] or "?").strip() or "?")[0]
-            country = str(row["country"] or ("中国" if row["is_chinese"] else "国别未知"))
-            item = QListWidgetItem(
-                f"{initial}   {row['name_zh']}\n     {country}                         {row['book_count']} 本"
-            )
+            item = QListWidgetItem(_display_name(row))
             item.setData(Qt.UserRole, author_id)
-            item.setToolTip(str(row["name_orig"] or ""))
+            item.setToolTip(
+                f"{row['name_orig'] or ''}\n{row['book_count']} 本".strip()
+            )
             self.author_list.addItem(item)
             if author_id == selected:
                 target_row = index
@@ -222,24 +286,108 @@ class AuthorPage(QWidget):
         if current is not None:
             self._render_author(int(current.data(Qt.UserRole)))
 
+    def _on_catalog_changed(self, current: QListWidgetItem | None, _previous) -> None:
+        if current is None:
+            return
+        if self._mode == "series":
+            self._show_series_by_id(int(current.data(Qt.UserRole)))
+        else:
+            self._render_author(int(current.data(Qt.UserRole)))
+
+    def _render_series_catalog(self) -> None:
+        """1.1.7 系列模式：左侧目录列出全部系列（名称 · 册数），点选看卷列表。"""
+        rows = [dict(item) for item in self.series.repo.list()]
+        rows.sort(key=lambda item: pinyin.sort_key(str(item.get("name") or "")))
+        self._catalog_title.setText(f"系列目录（{len(rows)}）")
+        self._series_catalog_rows = {int(item["id"]): item for item in rows}
+        self.author_list.blockSignals(True)
+        self.author_list.clear()
+        for item in rows:
+            name = str(item.get("name") or "未命名系列")
+            author = str(item.get("author_name") or "").strip()
+            count = int(item.get("book_count") or 0)
+            label = f"{name} · {author} · {count} 本" if author else f"{name} · {count} 本"
+            list_item = QListWidgetItem(label)
+            list_item.setData(Qt.UserRole, int(item["id"]))
+            self.author_list.addItem(list_item)
+        self.author_list.blockSignals(False)
+        if rows:
+            self.author_list.setCurrentRow(0)
+            self._show_series_by_id(int(rows[0]["id"]))
+        else:
+            self.author_title.setText("暂无系列")
+            self.author_meta.setText("在作者页选中套书后可新建系列，或等待扫描自动识别")
+            self.author_path.setText("—")
+            self._clear_grid()
+            self.series_list.clear()
+            self._series_rows = {}
+            self._render_series(None)
+
+    def _show_series_by_id(self, series_id: int) -> None:
+        row = self._series_catalog_rows.get(series_id)
+        if row is None:
+            return
+        volumes = [dict(book) for book in self.series.repo.volumes(series_id)]
+        author_id = row.get("author_id")
+        if author_id is not None:
+            self._current_author_id = int(author_id)
+        self.author_title.setText(str(row.get("name") or "系列"))
+        self.author_meta.setText(
+            f"{row.get('author_name') or '未指定作者'}  ·  {len(volumes)} 册"
+        )
+        self.author_path.setText("系列视图：点击卡片打开对应书籍")
+        self._clear_grid()
+        columns = max(1, self._grid_columns())
+        for index, book in enumerate(volumes):
+            self.book_grid.addWidget(self._book_card(book), index // columns, index % columns)
+        if not volumes:
+            self.book_grid.addWidget(QLabel("该系列暂无书籍"), 0, 0)
+        self.book_grid.setRowStretch((len(volumes) // columns) + 1, 1)
+        # 右侧详情复用系列面板
+        catalog_row = {
+            "id": series_id,
+            "name": str(row.get("name") or ""),
+            "volumes": volumes,
+            "volume_count": len(volumes),
+            "complete": True,
+            "missing": [],
+            "total_volumes": row.get("total_volumes"),
+        }
+        self._series_rows = {series_id: catalog_row}
+        self.series_list.blockSignals(True)
+        self.series_list.clear()
+        list_item = QListWidgetItem(f"{catalog_row['name']}  ·  {len(volumes)} 卷")
+        list_item.setData(Qt.UserRole, series_id)
+        self.series_list.addItem(list_item)
+        self.series_list.blockSignals(False)
+        self.series_list.setCurrentRow(0)
+        self._render_series(catalog_row)
+
     def _render_author(self, author_id: int, select_series: int | None = None) -> None:
         row = next((item for item in self._author_rows if int(item["id"]) == author_id), None)
         if row is None:
             self._render_empty()
             return
         books = self.authors.books_for(author_id)
-        self.author_title.setText(str(row["name_zh"]))
-        country = str(row["country"] or ("中国" if row["is_chinese"] else "国别未知"))
-        self.author_meta.setText(f"{country}  ·  {len(books)} 本书  ·  原文名 {row['name_orig'] or '—'}")
+        self.author_title.setText(_display_name(row))
+        country = str(row["country"] or "").strip()
+        parts: list[str] = [f"{len(books)} 本书"]
+        if not row["is_chinese"]:
+            parts.insert(0, country or "国别未知")
+        original = str(row["name_orig"] or "")
+        if original and original != str(row["name_zh"]):
+            parts.append(f"原文名 {original}")
+        self.author_meta.setText("  ·  ".join(parts))
         self.author_path.setText(self._directory_text(row, books))
 
         self._clear_grid()
+        columns = max(1, self._grid_columns())
         for index, book in enumerate(books):
             card = self._book_card(book)
-            self.book_grid.addWidget(card, index // 4, index % 4)
+            self.book_grid.addWidget(card, index // columns, index % columns)
         if not books:
             self.book_grid.addWidget(QLabel("该作者下还没有书籍"), 0, 0)
-        self.book_grid.setRowStretch((len(books) // 4) + 1, 1)
+        self.book_grid.setRowStretch((len(books) // columns) + 1, 1)
 
         series_rows = self.series.catalog(author_id)
         self._series_rows = {int(item["id"]): item for item in series_rows}
@@ -277,14 +425,23 @@ class AuthorPage(QWidget):
         card.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         card.setText(f"{book.get('title') or '未命名'}\n{str(book.get('format') or '').upper()}{volume}")
         card.setToolTip(str(book.get("file_path") or ""))
-        card.setIconSize(QSize(88, 116))
-        card.setFixedSize(150, 172)
+        # 1.1.7：封面加大，下方依次为书名与格式/卷号
+        card.setIconSize(QSize(120, 160))
+        card.setFixedSize(136, 214)
         card.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         cover = self.library.cover_for(book)
         if cover is not None:
             card.setIcon(QIcon(cover))
         card.clicked.connect(lambda _=False, book_id=int(book["id"]): self.open_book_requested.emit(book_id))
         return card
+
+    def _grid_columns(self) -> int:
+        """按可用宽度计算列数，保证卡片从左到右依次排满后再换行。"""
+        host = self.book_grid.parentWidget()
+        width = host.width() if host is not None else self.width()
+        if width < 60:  # 尚未完成布局（如离屏测试），按作者列宽兜底
+            width = 560
+        return max(1, (width - 4) // 144)
 
     def _clear_grid(self) -> None:
         while self.book_grid.count():
@@ -477,6 +634,8 @@ class AuthorPage(QWidget):
         QMessageBox.information(self, "导出完成", f"已导出 {count} 卷到：\n{path}")
 
     def _selected_author_id(self) -> int | None:
+        if getattr(self, "_mode", "authors") == "series":
+            return getattr(self, "_current_author_id", None)
         item = self.author_list.currentItem()
         return int(item.data(Qt.UserRole)) if item is not None else None
 

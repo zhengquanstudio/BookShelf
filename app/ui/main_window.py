@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -25,6 +26,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QSpacerItem,
+    QSizePolicy,
     QTableView,
     QHeaderView,
     QVBoxLayout,
@@ -94,6 +97,7 @@ class MainWindow(QMainWindow):
         self._tag_filter = ""
         self._folder_filter = ""
         self._favorite_only = False
+        self._shelf_only = False
         self._library_page = 1
         self._library_page_size = 200
         self._library_total = 0
@@ -101,6 +105,9 @@ class MainWindow(QMainWindow):
         self._library_sort = "added_at"
         self._library_desc = True
         self._settings_from_nav = False
+        self._pending_restart = False
+        self._theme_name = str((self.settings.data.get("ui") or {}).get("theme") or "dark")
+        self._accent_name = str((self.settings.data.get("ui") or {}).get("accent") or "blue")
         self._scan_dialog: ScanDialog | None = None
         self._edit_dialog: EditBookDialog | None = None
         self._preview_dialog: PreviewDialog | None = None
@@ -108,7 +115,8 @@ class MainWindow(QMainWindow):
         self._backup_dialog: BackupDialog | None = None
         self._sample_dialog: SampleLibraryDialog | None = None
 
-        self.setWindowTitle(config.APP_NAME_CN)
+        # 1.1.7：标题带英文名（左上角品牌区已移除，靠标题栏识别应用）
+        self.setWindowTitle(f"{config.APP_NAME_CN} BookShelf")
         # 右侧详情栏的元数据需要完整显示，窗口过矮会压扁文字
         self.setMinimumSize(1100, 720)
         width, height = self.settings.data.get("ui", {}).get(
@@ -116,7 +124,10 @@ class MainWindow(QMainWindow):
         )
         self.resize(int(width), int(height))
 
-        self._build_menu()
+        # 1.1.7：菜单栏（文件/书库/阅读/工具/帮助）已移除，功能全部并入顶栏图标
+        self.menuBar().clear()
+        self.menuBar().setVisible(False)
+        self._build_actions()
         self._build_body()
         self._build_statusbar()
         self._load_style()
@@ -161,13 +172,6 @@ class MainWindow(QMainWindow):
         self.search_box.setFocus(Qt.ShortcutFocusReason)
         self.search_box.selectAll()
 
-    def _favorite_current(self) -> None:
-        book_id = self._current_book_id()
-        if book_id is None:
-            return
-        count = self.library.add_favorite([book_id])
-        self.statusBar().showMessage(f"已加入收藏：{count} 本", 6000)
-
     def _remove_current(self) -> None:
         ids = self._books_for_action()
         if not ids:
@@ -191,181 +195,120 @@ class MainWindow(QMainWindow):
         action.triggered.connect(lambda: self._not_implemented(text))
         return action
 
-    def _build_menu(self) -> None:
-        bar = self.menuBar()
-        menus = {
-            "文件": ["选择书库", "导入待整理清单", "—", "退出"],
-            "书库": [
-                "扫描新书", "停止扫描", "—",
-                "预览整理", "只重命名", "执行整理", "撤销上次整理", "查看整理记录", "—",
-                "作者目录", "合并重复作者", "套书系列", "统一卷号",
-            ],
-            "阅读": ["在新窗口阅读", "用外部阅读器打开"],
-            "工具": ["清理缓存", "数据库备份", "—", "首选项"],
-            "帮助": ["使用说明", "关于"],
-        }
-        for menu_name, items in menus.items():
-            menu = bar.addMenu(menu_name)
-            for item in items:
-                if item == "—":
-                    menu.addSeparator()
-                    continue
-                if item == "退出":
-                    action = QAction(item, self)
-                    action.setShortcut("Ctrl+Q")
-                    action.triggered.connect(self.close)
-                elif item == "关于":
-                    action = QAction(item, self)
-                    action.triggered.connect(self._about)
-                elif item == "选择书库":
-                    action = QAction(item, self)
-                    action.triggered.connect(self._choose_library)
-                elif item == "导入待整理清单":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self._import_pending_list())
-                    menu.addAction(action)
-                    continue
-                elif item == "清理缓存":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self._clear_cache())
-                    menu.addAction(action)
-                    continue
-                elif item == "数据库备份":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self._backup_database())
-                    menu.addAction(action)
-                    continue
-                elif item == "首选项":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self._open_settings())
-                    menu.addAction(action)
-                    continue
-                elif item == "使用说明":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self._show_help())
-                    menu.addAction(action)
-                    continue
-                elif item == "扫描新书":
-                    action = QAction(item, self)
-                    action.setShortcut("Ctrl+N")
-                    action.triggered.connect(self.open_scan_dialog)
-                elif item == "停止扫描":
-                    action = QAction(item, self)
-                    action.setEnabled(False)
-                    action.triggered.connect(self.scan_service.cancel)
-                    self.stop_scan_action = action
-                elif item == "预览整理":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self.open_preview())
-                    menu.addAction(action)
-                    continue
-                elif item == "只重命名":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self.open_preview(auto_rename=True))
-                    menu.addAction(action)
-                    continue
-                elif item == "执行整理":
-                    action = QAction(item, self)
-                    action.triggered.connect(lambda: self.open_preview(auto_execute=True))
-                    menu.addAction(action)
-                    continue
-                elif item == "撤销上次整理":
-                    action = QAction(item, self)
-                    action.triggered.connect(self._undo_last_organize)
-                    menu.addAction(action)
-                    continue
-                elif item == "查看整理记录":
-                    action = QAction(item, self)
-                    action.triggered.connect(self._show_organize_records)
-                    menu.addAction(action)
-                    continue
-                elif item == "在新窗口阅读":
-                    action = QAction(item, self)
-                    action.setShortcut("Ctrl+Return")
-                    action.triggered.connect(lambda: self._open_reader())
-                    menu.addAction(action)
-                    continue
-                elif item == "用外部阅读器打开":
-                    action = QAction(item, self)
-                    action.triggered.connect(self._open_external_current)
-                    menu.addAction(action)
-                    continue
-                elif item in {"作者目录", "套书系列", "合并重复作者", "统一卷号"}:
-                    action = QAction(item, self)
-                    nav_key = "series" if item in {"套书系列", "统一卷号"} else "authors"
-                    action.triggered.connect(lambda _=False, key=nav_key: self._on_nav(key))
-                    menu.addAction(action)
-                    continue
-                else:
-                    action = self._placeholder(item)
+    def _build_actions(self) -> None:
+        """顶栏图标所需的动作集合（1.1.7：原菜单栏功能全部保留在此）。"""
+        self._actions: dict[str, QAction] = {}
+
+        def add(key, text, slot, shortcut=None, enabled=True):
+            action = QAction(text, self)
+            if shortcut:
+                action.setShortcut(shortcut)
+            action.setEnabled(enabled)
+            action.triggered.connect(slot)
+            self._actions[key] = action
+            return action
+
+        add("choose_library", "选择书库", self._choose_library, "Ctrl+O")
+        add("scan", "扫描新书", self.open_scan_dialog, "Ctrl+R")
+        self.stop_scan_action = add(
+            "stop_scan", "停止扫描", self.scan_service.cancel, enabled=False
+        )
+        add("edit_meta", "编辑元数据", lambda: self._open_editor(auto_search=False), "Ctrl+M")
+        add("reidentify", "重新识别（联网）", self._batch_reidentify)
+        add("read", "在新窗口阅读", lambda: self._open_reader(), "Ctrl+Return")
+        add("open_external", "用外部阅读器打开", self._open_external_current)
+        add("preview", "预览整理", lambda: self.open_preview(), "Ctrl+P")
+        add("rename_only", "只重命名", lambda: self.open_preview(auto_rename=True))
+        add("organize", "执行整理", lambda: self.open_preview(auto_execute=True), "Ctrl+E")
+        add("undo_organize", "撤销上次整理", self._undo_last_organize)
+        add("organize_records", "查看整理记录", self._show_organize_records)
+        add("authors", "作者目录", lambda: self._on_nav("authors"))
+        add("series", "套书系列", lambda: self._on_nav("series"))
+        add("merge_authors", "合并重复作者", lambda: self._on_nav("authors"))
+        add("unify_volumes", "统一卷号", lambda: self._on_nav("series"))
+        add("import_pending", "导入待整理清单", self._import_pending_list)
+        add("clear_cache", "清理缓存", self._clear_cache)
+        add("backup", "数据库备份", self._backup_database)
+        add("settings", "首选项", self._open_settings)
+        add("help", "使用说明", self._show_help)
+        add("about", "关于", self._about)
+        add("favorite", "加入收藏", self._favorite_current, "Ctrl+D")
+        add("remove", "从书库移除", self._remove_current, "Del")
+        add("quit", "退出", self.close, "Ctrl+Q")
+
+    def _make_menu_button(self, name, object_name, tooltip, entries) -> QPushButton:
+        """顶栏下拉图标按钮：点击弹出对应功能菜单。"""
+        button = QPushButton()
+        button.setObjectName(object_name)
+        button.setFixedSize(30, 30)
+        button.setIconSize(QSize(20, 20))
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip(tooltip)
+        menu = QMenu(button)
+        for entry in entries:
+            if entry == "—":
+                menu.addSeparator()
+                continue
+            action = self._actions.get(entry)
+            if action is not None:
                 menu.addAction(action)
+        button.setMenu(menu)
+        return button
 
     def _build_topbar(self, header: QFrame) -> None:
-        """单行 52px 顶栏：品牌 | 分段动作 | 执行整理 | 搜索 | 视图切换 | 设置。
+        """单行 52px 顶栏：图标工具条 | 格式 | 搜索 | 视图切换（1.1.7）。
 
-        对应 v4 原型 <header class="topbar">；合并原 38px 标题栏与 60px 工具条。
+        品牌块与菜单栏已移除（参考 Calibre），全部功能以图标呈现。
         """
         layout = QHBoxLayout(header)
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(10)
 
-        # 品牌字标（T1）：优先用应用图标，缺图标时退回「书」字渐变块
-        _ui_cfg = self.settings.data.get("ui") or {}
-        _accent = ui_colors(str(_ui_cfg.get("theme") or "dark"))["accent"]
-        _accent_dark = QColor(_accent).darker(120).name()
-        mark = QLabel()
-        mark.setObjectName("BrandMark")
-        mark.setFixedSize(26, 26)
-        mark.setAlignment(Qt.AlignCenter)
-        _icon = app_icon()
-        if not _icon.isNull():
-            _dpr = self.devicePixelRatioF() or 1.0
-            _pm = _icon.pixmap(round(26 * _dpr), round(26 * _dpr))
-            _pm.setDevicePixelRatio(_dpr)
-            mark.setPixmap(_pm)
-            mark.setStyleSheet("background: transparent;")
-        else:
-            mark.setText(config.APP_NAME_CN[0])
-            mark.setStyleSheet(
-                f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-                f" stop:0 {_accent}, stop:1 {_accent_dark});"
-            )
-        text_col = QWidget()
-        text_layout = QVBoxLayout(text_col)
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(0)
-        cn = QLabel(config.APP_NAME_CN)
-        cn.setObjectName("BrandCN")
-        en = QLabel(config.APP_NAME.upper())
-        en.setObjectName("BrandEN")
-        # D01：英文副标 10px + 字距 1.2px，弱化但不能消失
-        en_font = en.font()
-        en_font.setPixelSize(10)
-        en_font.setLetterSpacing(en_font.SpacingType.AbsoluteSpacing, 1.2)
-        en.setFont(en_font)
-        text_layout.addWidget(cn)
-        text_layout.addWidget(en)
-        layout.addWidget(mark)
-        layout.addWidget(text_col)
-
-        divider = QFrame()
-        divider.setObjectName("TopDivider")
-        layout.addWidget(divider)
-
-        # 五图标工具条（1.1.7 / N02：扫描 / 书库 / 识别 / 整理 / 设置）
+        # 图标工具条：高频动作直接点击，低频动作收进下拉图标
         self._tool_buttons: list[tuple[QPushButton, str]] = []
         self._tool_actions: dict[str, QPushButton] = {}
         for name, object_name, tooltip, slot in (
-            ("scan", "ToolScan", "扫描新书", self.open_scan_dialog),
-            ("library", "ToolLibrary", "书库", self._choose_library),
-            ("meta", "ToolMeta", "识别元数据", lambda: self._open_editor(auto_search=True)),
+            ("scan", "ToolScan", "扫描新书（Ctrl+R）", self.open_scan_dialog),
+            ("library", "ToolLibrary", "选择书库根目录", self._choose_library),
+            ("meta", "ToolMeta", "编辑/识别元数据", lambda: self._open_editor(auto_search=True)),
+            ("read", "ToolRead", "在新窗口阅读当前书", lambda: self._open_reader()),
             ("organize", "ToolOrganize", "整理预览", self.open_preview),
-            ("settings", "ToolSettings", "设置", self._open_settings),
         ):
             button = self._make_tool_button(name, object_name, tooltip, slot)
             self._tool_buttons.append((button, name))
             self._tool_actions[object_name] = button
             layout.addWidget(button)
+
+        library_button = self._make_menu_button(
+            "library", "ToolLibraryMenu", "书库菜单",
+            ("scan", "stop_scan", "—", "preview", "rename_only", "organize",
+             "undo_organize", "organize_records", "—",
+             "authors", "merge_authors", "series", "unify_volumes", "—",
+             "import_pending"),
+        )
+        self._tool_buttons.append((library_button, "library"))
+        layout.addWidget(library_button)
+
+        tools_button = self._make_menu_button(
+            "more", "ToolToolsMenu", "工具",
+            ("clear_cache", "backup", "—", "settings"),
+        )
+        self._tool_buttons.append((tools_button, "more"))
+        layout.addWidget(tools_button)
+
+        help_button = self._make_menu_button(
+            "detail", "ToolHelpMenu", "帮助",
+            ("help", "about"),
+        )
+        self._tool_buttons.append((help_button, "detail"))
+        layout.addWidget(help_button)
+
+        settings_button = self._make_tool_button(
+            "settings", "ToolSettings", "设置", self._open_settings
+        )
+        self._tool_buttons.append((settings_button, "settings"))
+        self._tool_actions["ToolSettings"] = settings_button
+        layout.addWidget(settings_button)
         self._refresh_tool_icons(str((self.settings.data.get("ui") or {}).get("theme") or "dark"))
 
         layout.addStretch(1)
@@ -455,10 +398,10 @@ class MainWindow(QMainWindow):
         self._view_grid_btn.setChecked(mode == "grid")
         if not hasattr(self, "table_stack"):
             return
-        # 顶栏在任何页面都可见；切换视图时回到书库，避免“点了没反应”。
-        self._nav_key = "all"
-        self._nav_display_key = "all"
-        self.nav.set_current_silent("all")
+        # 1.1.7：切换视图保持当前导航上下文（在书架切视图不再跳回全部书籍）。
+        if self._nav_display_key == "shelf":
+            self._on_nav("shelf")
+            return
         self.content_stack.setCurrentWidget(self.content_splitter)
         self.vertical.widget(1).setVisible(True)
         self._mount_shelf_in_library()
@@ -530,8 +473,9 @@ class MainWindow(QMainWindow):
         self.load_more_button.setVisible(False)
         self.load_more_button.clicked.connect(self._load_more_library)
         center_layout.addWidget(self.load_more_button, 0, Qt.AlignCenter)
-        # 批量条悬浮层占位：底部预留 40px，永远不压住「加载更多」（D03）
-        center_layout.addSpacing(40)
+        # 批量条悬浮层占位：预留高度随批量条实际高度调整，永远不压住「加载更多」（D03）
+        self._batch_reserve = QSpacerItem(0, 8, QSizePolicy.Minimum, QSizePolicy.Fixed)
+        center_layout.addSpacerItem(self._batch_reserve)
 
         # T6：批量浮动条，悬浮在表格区域底部，随勾选/选中状态显隐。
         self._library_center = center
@@ -624,6 +568,8 @@ class MainWindow(QMainWindow):
 
         self.nav.nav_changed.connect(self._on_nav)
         self.table.selectionModel().currentRowChanged.connect(self._on_selection)
+        # 1.1.7：鼠标框选/多选 ≥2 行时，左侧勾选框同步打勾
+        self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self.table.clicked.connect(self._on_row_clicked)
         self.table.verticalScrollBar().valueChanged.connect(self._on_library_scrolled)
         self.table.doubleClicked.connect(self._open_reader)
@@ -639,23 +585,28 @@ class MainWindow(QMainWindow):
         panel.setFixedWidth(320)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(4)
+        layout.setSpacing(6)
         header = QLabel("状态统计")
         header.setObjectName("SectionTitle")
         layout.addWidget(header)
+        # 1.1.7：六项统计排成两列，行距紧凑；不再是一行一条的底色长条
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(2)
         self._stat_labels: dict[str, QLabel] = {}
-        for key, name in (
+        for index, (key, name) in enumerate((
             ("total", "书库总数"),
             ("pending", "待整理"),
             ("ok", "已识别"),
             ("partial", "待补全"),
             ("failed", "识别失败"),
             ("archived", "已归档"),
-        ):
+        )):
             label = QLabel(f"{name}：0")
             label.setObjectName("StatRow")
             self._stat_labels[key] = label
-            layout.addWidget(label)
+            grid.addWidget(label, index % 3, index // 3)
+        layout.addLayout(grid)
         layout.addStretch(1)
         return panel
 
@@ -723,6 +674,9 @@ class MainWindow(QMainWindow):
         ui_config = self.settings.data.get("ui") or {}
         theme_name = str(ui_config.get("theme") or "dark")
         accent_name = str(ui_config.get("accent") or "blue")
+        if theme_name != self._theme_name or accent_name != self._accent_name:
+            self._pending_restart = True
+        self._theme_name, self._accent_name = theme_name, accent_name
         qss = load_stylesheet(theme_name, accent_name)
         self.setStyleSheet(qss)
         if self._settings_dialog is not None:
@@ -738,6 +692,18 @@ class MainWindow(QMainWindow):
         self.notes_page.set_theme(theme_name, accent_name)
         self.table.viewport().update()
         self.detail.set_theme(theme_name, accent_name)
+        # 1.1.7：作者/文件夹/帮助/日志面板此前换主题不刷新，统一遍历重绘
+        for page in (
+            self.author_page, self.folder_page, self.help_page,
+            self.log_panel, self.empty_page,
+        ):
+            refresh = getattr(page, "apply_theme", None) or getattr(page, "set_theme", None)
+            if callable(refresh):
+                try:
+                    refresh(theme_name, accent_name)
+                except TypeError:
+                    refresh(theme_name)
+            page.update()
         self._position_batch_bar()
 
     # ---- 书库数据 ---------------------------------------------------
@@ -808,6 +774,7 @@ class MainWindow(QMainWindow):
             sort=self._library_sort,
             desc=self._library_desc,
             favorite_only=self._favorite_only,
+            shelf_only=self._shelf_only,
         )
 
     def _on_shelf_query(self, search: str, sort_key: str, desc: bool) -> None:
@@ -916,10 +883,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        width = self.width()
-        narrow = width < 1400
-        for column in (3, 5):  # ISBN / 大小
-            self.table.setColumnHidden(column, narrow)
+        # 1.1.7：列的显隐完全交给「列设置」右键菜单（N04），不再按宽度自动隐藏，
+        # 避免窄屏下 ISBN/大小列凭空消失、用户找不到信息。
 
     def _on_row_clicked(self, index) -> None:
         """单击即刷新详情：连点同一行也要重画（currentRowChanged 不会重复触发）。"""
@@ -964,6 +929,15 @@ class MainWindow(QMainWindow):
 
     def _on_selection(self, current, _previous) -> None:
         self._show_row(current.row() if current.isValid() else -1)
+
+    def _on_selection_changed(self, selected, _deselected) -> None:
+        """框选/Shift 多选（≥2 行）时并入勾选；单选不自动勾选，避免刷新误勾。"""
+        rows = [index.row() for index in selected.indexes()]
+        if len(rows) < 2:
+            return
+        ids = [self.table_model.book_id(row) for row in rows]
+        if self.table_model.check_rows([book_id for book_id in ids if book_id is not None]):
+            self._refresh_batch_bar()
 
     def _update_status(self, total: int, shown: int | None = None) -> None:
         root = self.settings.data.get("library_root") or "未选择"
@@ -1200,8 +1174,14 @@ class MainWindow(QMainWindow):
         if bar is None or center is None:
             return
         bar.adjustSize()
+        reserve = bar.height() + 20 if bar.isVisible() else 8
+        if self._batch_reserve.geometry().height() != reserve:
+            self._batch_reserve.changeSize(0, reserve, QSizePolicy.Minimum, QSizePolicy.Fixed)
+            center.layout().invalidate()
+        if not bar.isVisible():
+            return
         x = max(8, (center.width() - bar.width()) // 2)
-        y = center.height() - bar.height() - 16
+        y = center.height() - bar.height() - 8
         if y < 8:
             y = 8
         bar.move(x, y)
@@ -1599,11 +1579,22 @@ class MainWindow(QMainWindow):
         if key in _LIBRARY_NAV:
             self._nav_key = key
             self._nav_display_key = key
+            self._shelf_only = False
             self._tag_filter = ""
             self._folder_filter = ""
             self._show_library()
         elif key == "shelf":
             self._nav_display_key = "shelf"
+            self._shelf_only = True
+            if self._library_view_mode != "grid":
+                # 列表模式：用表格显示书架范围（已读/收藏）的书
+                self._nav_key = "all"
+                self._mount_shelf_in_library()
+                self.shelf_page.set_shelf_only(True)
+                self.content_stack.setCurrentWidget(self.content_splitter)
+                self.vertical.widget(1).setVisible(True)
+                self.refresh_library()
+                return
             self._mount_shelf_in_content()
             self.shelf_page.set_shelf_only(True)
             self.content_stack.setCurrentWidget(self.shelf_page)
@@ -1628,12 +1619,14 @@ class MainWindow(QMainWindow):
             self.vertical.widget(1).setVisible(False)
             self.notes_page.refresh()
         elif key in {"authors", "series"}:
+            self._nav_display_key = key
             self.content_stack.setCurrentWidget(self.author_page)
             self.vertical.widget(1).setVisible(True)
-            self.author_page.refresh()
+            self.author_page.refresh(mode="series" if key == "series" else "authors")
         elif key == "favorites":
             self._nav_key = "all"
             self._nav_display_key = "favorites"
+            self._shelf_only = False
             self._folder_filter = ""
             self._tag_filter = ""
             self._favorite_only = True

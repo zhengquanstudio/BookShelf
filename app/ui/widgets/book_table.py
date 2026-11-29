@@ -199,6 +199,22 @@ class BookTableModel(QAbstractTableModel):
                 self.dataChanged.emit(idx, idx, [Qt.CheckStateRole])
                 break
 
+    def check_rows(self, book_ids: Sequence[int]) -> bool:
+        """框选/多选时把选中行并入勾选（只增不减），有变化返回 True。"""
+        added = False
+        for book_id in book_ids:
+            if book_id is None:
+                continue
+            key = int(book_id)
+            if key not in self._checked:
+                self._checked.add(key)
+                added = True
+        if added and self._rows:
+            top_left = self.index(0, 0)
+            bottom_right = self.index(len(self._rows) - 1, 0)
+            self.dataChanged.emit(top_left, bottom_right, [Qt.CheckStateRole])
+        return added
+
     def sort(self, column: int, order: Qt.SortOrder = Qt.DescendingOrder) -> None:  # noqa: N802
         """表头点击触发：不在内存里重排（分页只加载了一部分），通知主窗重读。"""
         key = _SORTABLE_COLS.get(column)

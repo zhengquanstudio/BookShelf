@@ -1,10 +1,19 @@
 /* 书库助手 BookShelf 深色主题（设计 Token 见文档 10.2） */
 
 QWidget {
-    background: #17181b;
+    background: transparent;
     color: #e7e9ee;
     font-family: "Microsoft YaHei UI";
     font-size: 13px;
+}
+
+/* 1.1.7：背景改由具体容器绘制，避免每个 QLabel 自绘底色形成“文字长条”。
+   顶层容器（Central/对话框/独立窗口）必须显式给底色。 */
+#Central, QDialog, #EditBookDialog, #PreviewDialog, #SettingsDialog, #FilterDialog,
+#ScanDialog, #BackupDialog, #ReaderWindow, #ReaderPage, #HelpPage,
+#NotesPage, #AuthorPage, #FolderPage, #ShelfPage, #StatsPage,
+#EmptyLibraryPage, #SampleLibraryDialog {
+    background: #17181b;
 }
 
 QMainWindow, #Central {
@@ -678,9 +687,9 @@ QLineEdit:focus, QTextEdit:focus {
 }
 
 #CodeBlock {
-    background: #151619;
+    background: transparent;
     color: #a3a9b4;
-    border: 1px solid #2c3036;
+    border: 1px solid #33383f;
     border-radius: 6px;
     padding: 5px 8px;
     font-family: Consolas, "Microsoft YaHei UI";
@@ -1075,9 +1084,14 @@ QLineEdit:focus, QTextEdit:focus {
 }
 
 #StatsSessionRow {
-    background: #25282d;
-    border: 1px solid #33383f;
-    border-radius: 8px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #33383f;
+    border-radius: 0;
+}
+
+#StatsSessionRow:last-child {
+    border-bottom: none;
 }
 
 #StatsSessionTitle {

@@ -38,12 +38,13 @@ from ..widgets.empty_state import EmptyState
 
 
 class ShelfCardDelegate(QStyledItemDelegate):
-    """绘制 132×176 封面卡片；只读模型，不持有书籍查询。"""
+    """绘制封面卡片；只读模型，不持有书籍查询。"""
 
-    COVER_W = 132
-    COVER_H = 176
-    CARD_H = 282
-    GAP = 14
+    # 1.1.7：卡片与间距同步加大，网格不再显得过密
+    COVER_W = 150
+    COVER_H = 200
+    CARD_H = 300
+    GAP = 18
 
     def __init__(self, parent: QListView) -> None:
         super().__init__(parent)
@@ -345,9 +346,9 @@ class ShelfPage(QWidget):
 
     def _update_grid(self) -> None:
         width = max(1, self.list.viewport().width())
-        columns = max(3, width // (ShelfCardDelegate.COVER_W + 24))
+        columns = max(3, width // (ShelfCardDelegate.COVER_W + 30))
         available = width - ShelfCardDelegate.GAP * (columns - 1)
-        cell_width = max(156, available // columns)
+        cell_width = max(ShelfCardDelegate.COVER_W + 24, available // columns)
         self.list.setGridSize(QSize(cell_width, ShelfCardDelegate.CARD_H))
         self.list.doItemsLayout()
 
