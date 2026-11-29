@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import re
+import time
 
 from PySide6.QtCore import QEvent, QSettings, QThreadPool, QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QColor, QDesktopServices
@@ -1360,9 +1361,47 @@ class MainWindow(QMainWindow):
     def _clear_preview_dialog(self, *_args) -> None:
         self._preview_dialog = None
 
+    def _prepare_data_migration(self) -> bool:
+        if not self.scan_service.is_running:
+            return True
+        reply = QMessageBox.question(
+            self,
+            "迁移数据目录",
+            "扫描仍在进行。是否取消扫描并开始迁移？\n已扫描入库的数据会保留。",
+        )
+        if reply != QMessageBox.Yes:
+            return False
+        self.scan_service.cancel()
+        for _ in range(100):
+            if not self.scan_service.is_running:
+                break
+            QApplication.processEvents()
+            time.sleep(0.1)
+        if self.scan_service.is_running:
+            QMessageBox.warning(self, "迁移取消", "扫描未能及时停止，已取消迁移。")
+            return False
+        return True
+
+    def _on_data_migrating(self, busy: bool) -> None:
+        self.setEnabled(not busy)
+        if busy:
+            self._migration_original_title = self.windowTitle()
+            self.setWindowTitle(f"[数据迁移中] {self._migration_original_title}")
+            self.statusBar().showMessage("正在迁移数据目录，请勿操作…")
+        else:
+            title = getattr(self, "_migration_original_title", "") or self.windowTitle()
+            self.setWindowTitle(title)
+            self.statusBar().clearMessage()
+
     def _open_settings(self, *, from_nav: bool = False) -> None:
         self._settings_from_nav = from_nav
-        dialog = SettingsDialog(self.db, self.settings, self)
+        dialog = SettingsDialog(
+            self.db,
+            self.settings,
+            self,
+            on_migrating=self._on_data_migrating,
+            cancel_background_tasks=self._prepare_data_migration,
+        )
         dialog.setStyleSheet(self.styleSheet())
         dialog.applied.connect(self._apply_ui_theme)
         dialog.applied.connect(self.refresh_library)

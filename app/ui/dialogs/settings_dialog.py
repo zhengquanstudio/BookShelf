@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import copy
 import html
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -35,6 +37,7 @@ from ... import config
 from ...core.naming import NamingRules, plan_target
 from ...db.connection import Database
 from ...errors import ConfigError
+from ...services.data_dir_service import DataDirMigrator
 from ...services.settings_service import SettingsService
 from ..theme import (
     ACCENT_NAMES,
@@ -113,8 +116,12 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
         *,
         initial_page: str = "",
+        on_migrating: Callable[[bool], None] | None = None,
+        cancel_background_tasks: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._on_migrating = on_migrating
+        self._cancel_background_tasks = cancel_background_tasks
         self.db = db
         self.settings = settings
         self.setObjectName("SettingsDialog")
@@ -313,15 +320,32 @@ class SettingsDialog(QDialog):
         self.source_list.setObjectName("SourceList")
         self.source_list.setFixedHeight(120)
         layout.addWidget(self.source_list)
-        open_data = QPushButton("打开数据目录")
+
+        data_row = QHBoxLayout()
+        data_label = QLabel("数据目录")
+        data_label.setObjectName("SettingLabel")
+        data_label.setFixedWidth(170)
+        data_row.addWidget(data_label)
+        self.data_dir_edit = QLineEdit(str(config.DATA_DIR))
+        self.data_dir_edit.setReadOnly(True)
+        self.data_dir_edit.setFixedWidth(340)
+        data_row.addWidget(self.data_dir_edit)
+        change_dir = QPushButton("更改…")
+        change_dir.setObjectName("GhostButton")
+        change_dir.clicked.connect(self._choose_data_dir)
+        data_row.addWidget(change_dir)
+        open_data = QPushButton("打开当前目录")
         open_data.setObjectName("GhostButton")
         open_data.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.DATA_DIR)))
         )
-        layout.addWidget(open_data)
-        data_hint = QLabel(f"数据目录：{config.DATA_DIR}")
-        data_hint.setObjectName("DetailSub")
-        layout.addWidget(data_hint)
+        data_row.addWidget(open_data)
+        data_row.addStretch(1)
+        layout.addLayout(data_row)
+
+        self.data_hint = QLabel(f"当前数据目录：{config.DATA_DIR}")
+        self.data_hint.setObjectName("DetailSub")
+        layout.addWidget(self.data_hint)
 
     def _group_naming(self, layout: QVBoxLayout) -> None:
         self.author_template_edit = QLineEdit()
@@ -636,6 +660,47 @@ class SettingsDialog(QDialog):
         directory = QFileDialog.getExistingDirectory(self, "选择书库根目录", initial)
         if directory:
             self.library_root_edit.setText(directory)
+
+    def _choose_data_dir(self) -> None:
+        directory = QFileDialog.getExistingDirectory(self, "选择新的数据目录", str(config.DATA_DIR))
+        if not directory:
+            return
+        target = Path(directory).resolve()
+        reply = QMessageBox.question(
+            self,
+            "迁移数据目录",
+            f"将把数据库、缓存和日志复制到：\n{target}\n\n"
+            "原目录会保留，迁移完成后需要重启应用生效。\n"
+            "是否继续？",
+        )
+        if reply != QMessageBox.Yes:
+            return
+        if self._cancel_background_tasks is not None and not self._cancel_background_tasks():
+            QMessageBox.warning(self, "迁移取消", "后台扫描/整理尚未停止，已取消迁移。")
+            return
+        try:
+            self._set_migration_busy(True)
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                result = DataDirMigrator().migrate(target)
+            finally:
+                QApplication.restoreOverrideCursor()
+                self._set_migration_busy(False)
+        except ConfigError as exc:
+            QMessageBox.warning(self, "迁移失败", str(exc))
+            return
+        self.data_dir_edit.setText(str(result.target))
+        self.data_hint.setText(f"当前数据目录（重启后生效）：{result.target}")
+        QMessageBox.information(
+            self,
+            "迁移完成",
+            "数据已复制到新目录，旧目录保留。\n请立即重启书格，使新数据目录生效。",
+        )
+        self.close()
+
+    def _set_migration_busy(self, busy: bool) -> None:
+        if self._on_migrating is not None:
+            self._on_migrating(busy)
 
     def _load_from_settings(self) -> None:
         data = self.settings.data

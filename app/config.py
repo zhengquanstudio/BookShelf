@@ -10,6 +10,7 @@ import copy
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -22,18 +23,69 @@ APP_VERSION = "1.1.7"
 SUPPORTED_EXTENSIONS = (".epub", ".pdf", ".mobi", ".azw3")
 
 
-def _app_data_dir() -> Path:
-    """返回用户数据目录。
+def default_appdata_dir() -> Path:
+    """默认数据目录根：%APPDATA%\\BookShelf（便携版外永远固定在启动引导位置）。"""
+    base = os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / APP_NAME
 
-    便携版（可执行文件同级存在 data 目录，或设置 BOOKSHELF_PORTABLE=1）
-    把配置与数据库写在程序目录下，不做安装器写入。
-    """
+
+def bootstrap_path(root: Path | None = None) -> Path:
+    """数据目录引导文件路径，固定写在默认 APPDATA 下。"""
+    return (root or default_appdata_dir()) / "data_dir.txt"
+
+
+def _writable_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=".bookshelf-dir-", dir=path, delete=True):
+            return True
+    except OSError:
+        return False
+
+
+def _read_data_dir_bootstrap(root: Path | None = None) -> Path | None:
+    """读取 data_dir.txt；目录不存在或不可写时返回 None，由调用方回落默认目录。"""
+    try:
+        raw = bootstrap_path(root).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            return None
+        target = target.resolve()
+    except OSError:
+        return None
+    return target if _writable_dir(target) else None
+
+
+def resolve_data_dir() -> Path:
+    """解析当前数据目录：便携版优先，其次引导文件，最后默认 APPDATA。"""
     if getattr(sys, "frozen", False):
         exe_dir = Path(sys.executable).resolve().parent
         if os.environ.get("BOOKSHELF_PORTABLE") == "1" or (exe_dir / "data").is_dir():
             return exe_dir / "data"
-    base = os.environ.get("APPDATA") or str(Path.home())
-    return Path(base) / APP_NAME
+    target = _read_data_dir_bootstrap()
+    if target is not None:
+        return target
+    return default_appdata_dir()
+
+
+def write_data_dir_bootstrap(target: Path, root: Path | None = None) -> Path:
+    """原子写入数据目录引导文件；只有迁移成功后才调用。"""
+    path = bootstrap_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(str(target.resolve()), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+# 兼容旧内部引用：模块导入时立即解析一次，运行期不再切换。
+def _app_data_dir() -> Path:
+    return resolve_data_dir()
 
 
 DATA_DIR = _app_data_dir()
