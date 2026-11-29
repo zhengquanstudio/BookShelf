@@ -20,6 +20,8 @@ htmlcov/
 # --- 只读参考与素材，不入版本库 ---
 readest-main/
 koodo-reader-dev/
+参考代码/
+docs/reference-shots/
 _archive/
 docs/fonts-src/
 docs/lxgw-wenkai-v1.521/
