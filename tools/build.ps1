@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$InnoCompiler = "",
     [switch]$SkipInstaller
@@ -63,12 +63,12 @@ try {
         & $ISCC "/Q" "installer\BookShelf.iss"
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败，退出码 $LASTEXITCODE" }
 
-        $setup = Get-Item -LiteralPath (Join-Path $releaseDir "BookShelf-Setup-$appVersion.exe") -ErrorAction SilentlyContinue
+        $setup = Get-Item -LiteralPath (Join-Path $releaseDir "BookShelf-Setup-Windows-$appVersion.exe") -ErrorAction SilentlyContinue
         if (-not $setup) { throw "Inno Setup 编译结束但未找到安装包" }
     }
 
-    $checksums = Get-ChildItem -LiteralPath $releaseDir -Filter "BookShelf-Setup-*.exe" -File |
-        Where-Object { $_.Name -eq "BookShelf-Setup-$appVersion.exe" } |
+    $checksums = Get-ChildItem -LiteralPath $releaseDir -Filter "BookShelf-Setup-Windows-*.exe" -File |
+        Where-Object { $_.Name -eq "BookShelf-Setup-Windows-$appVersion.exe" } |
         ForEach-Object {
             $hash = Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256
             "$($hash.Hash.ToLowerInvariant())  $($_.Name)"
@@ -82,3 +82,4 @@ try {
 finally {
     Pop-Location
 }
+

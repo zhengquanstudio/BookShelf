@@ -1,25 +1,85 @@
-# BookShelf 书格
+# 书格 BookShelf
 
-BookShelf 是一个 Windows 桌面电子书书库管理工具，支持 EPUB、PDF、MOBI、AZW3 的扫描、元数据整理、标签与文件夹管理、书库备份恢复和阅读。双击书籍会在独立的阅读窗口中打开，书库界面不受影响。
+书格（BookShelf）是一款面向 Windows 的本地电子书书库管理与阅读工具。它把扫描、元数据整理、标签与系列管理、阅读统计和独立阅读窗口放在一起，书库数据与阅读进度全部保存在本机，不依赖账号或云服务。
 
-当前版本：**1.1.4**。应用界面使用中文，主窗口最小尺寸为 1180×880。EPUB 阅读内核为 foliate-js（与 Readest 同源，MIT 许可），PDF 使用 pdf.js。
+当前版本：**1.1.7**  
+系统要求：Windows 10 / 11（64 位）
 
-## 安装与数据
+## 界面预览
 
-- 使用 `release\BookShelf-Setup-1.1.4.exe` 安装，可在安装向导中自选程序目录；普通用户安装不需要管理员权限。
-- 安装向导使用简体中文；如果 Inno Setup 未附带中文语言文件会自动回退英文。
-- 安装器创建开始菜单图标，可选创建桌面图标与电子书右键菜单。
-- 安装器只把 BookShelf 加入电子书“打开方式”候选，不抢占已有默认程序。
-- 书库数据库、设置、缓存、日志与阅读进度保存在 `%APPDATA%\BookShelf`。
-- 覆盖安装沿用上次程序目录；卸载只清理程序目录，保留 `%APPDATA%\BookShelf`，重装后可继续使用原数据。
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/01-library.jpg" alt="书库列表"></td>
+    <td width="50%"><img src="docs/screenshots/02-grid.jpg" alt="网格书架"></td>
+  </tr>
+  <tr>
+    <td align="center">书库列表：列宽自适应、详情面板与批量操作</td>
+    <td align="center">网格书架：封面卡片、分页加载与书库统计</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/03-reader.jpg" alt="阅读窗口"></td>
+    <td width="50%"><img src="docs/screenshots/04-reader-settings.png" alt="阅读设置"></td>
+  </tr>
+  <tr>
+    <td align="center">独立阅读窗口：无边框、工具栏自动隐藏</td>
+    <td align="center">阅读设置：主题、字体、布局与滚动模式</td>
+  </tr>
+</table>
 
-## 阅读窗口
+## 主要功能
 
-- 双击书籍、右键菜单“在新窗口阅读”或详情页阅读按钮，都会打开独立的阅读窗口；关闭阅读窗口即保存进度。
-- 同一本书只保留一个阅读窗口，重复打开会切换到已有窗口。
-- 设置里的“双击书籍”可改为用外部程序打开。
-- 载入失败或超时时会显示错误页，可直接用系统默认程序打开，或点“重试”。
-- EPUB 由 foliate-js 排版，支持目录跳转、按页翻页、全文搜索、书签、选中高亮与笔记，进度按 CFI 保存；字体、字号、行距、页边距和主题在阅读中即时生效。
+### 书库管理
+
+- 扫描本地目录，识别 EPUB、PDF、MOBI、AZW3 等常见电子书格式。
+- 列表与网格两种浏览方式，支持按书名、作者、系列、标签、格式、阅读状态筛选。
+- 书籍元数据编辑、批量识别、重复书检查、整理预览与撤销。
+- 作者、系列、文件夹、标签、收藏夹多入口管理。
+- 阅读统计与笔记、高亮汇总。
+- 书库备份与恢复；数据库、设置、缓存和日志统一存放在 `%APPDATA%\BookShelf`。
+
+### 阅读体验
+
+- 双击书籍在独立阅读窗口中打开，关闭窗口自动保存进度。
+- EPUB 使用 foliate-js 排版，PDF 使用 pdf.js。
+- 目录跳转、全文搜索、书签、选中高亮与笔记。
+- 翻页 / 滚动两种阅读模式；单页 / 双页布局。
+- 主题、正文字体、字号、行距、页边距即时调整；内置霞鹜文楷、思源宋体、思源黑体等阅读向字体，也可选择系统中已安装字体。
+- 阅读窗口采用无边框设计，顶部工具栏默认隐藏，鼠标移到窗口上边缘时显示书签、搜索、字体、笔记、详情和窗口控制。
+
+## 下载与安装
+
+前往 [GitHub Releases](https://github.com/zhengquanstudio/BookShelf/releases/latest) 下载最新安装包：
+
+```text
+BookShelf-Setup-Windows-1.1.7.exe
+```
+
+- 安装包为简体中文向导，可选择程序目录；普通用户安装不需要管理员权限。
+- 安装器会创建开始菜单项，可选桌面图标与电子书右键菜单。
+- 只把 BookShelf 加入“打开方式”候选，不抢占已有默认程序。
+- 覆盖安装会沿用上次程序目录；卸载默认保留 `%APPDATA%\BookShelf`，重装后可继续使用原书库与阅读进度。
+
+### 版本与文件命名约定
+
+- GitHub Release 标题：`书格 BookShelf V1.1.7`。保留“书格”作为产品中文标识，`V` 只作为版本前缀，方便在 Release 列表中快速区分大版本。
+- Git Tag：`v1.1.7`，遵循 Git 常见的全小写 `v` 约定。
+- 安装包文件名：`BookShelf-Setup-Windows-1.1.7.exe`。文件名保持纯 ASCII，不写中文、不再重复 `V`；`Windows` 明确平台，版本号放最后，便于下载页排序和脚本匹配。
+- 校验文件：Release 中附带 `checksums.txt`，内容为安装包的 SHA256。
+
+## 1.1.7 更新内容
+
+1.1.7 是一次以界面与交互为主的版本更新，重点包括：
+
+- 书库列表在 1366 宽度下自动收起低优先列，书名列不再被挤压；1920 宽度恢复完整列。
+- 网格视图改为每页 300 本，支持“加载更多”和滚动续载，避免大书库一次渲染卡顿。
+- 底部“加载更多”和批量操作条改为真实布局，不再悬浮遮挡表格最后一行；日志区恢复可见。
+- 书籍列表复选框支持单击勾选 / 取消；拖选按起点状态整批勾选或取消，第二次拖动可反向取消。
+- 设置中的“正文字体”改为下拉选择，内置阅读字体优先，系统字体作为补充。
+- 阅读器新增纵向滚动模式，滚轮直接滚动正文；翻页模式保持原样。
+- 阅读窗口去掉系统白色标题栏，顶部工具栏默认隐藏、靠近上边缘自动出现。
+- 阅读设置窗口收窄并关闭横向滚动条；顶部页签改为“图标 + 汉字”，窗口可拖动，关闭按钮固定可见。
+- 笔记页新增可输入的多行编辑区，可保存到选中高亮，也可按当前位置新建独立笔记。
+- 设置、系列、帮助页的横向溢出与空态布局收口。
 
 ## 本地运行
 
@@ -35,46 +95,38 @@ python -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+node tests\test_page_frame.js
 ```
 
 测试应使用临时目录，不得指向真实书库、真实配置或真实备份。
 
-## 一键构建
+## 构建安装包
 
-安装 Inno Setup（自带 `Languages\ChineseSimplified.isl` 时安装向导为中文）后执行：
+安装 Inno Setup 后执行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
 
-脚本会依次生成版本信息、清理旧构建、生成 onedir、编译安装包、复制到 `release\` 并计算 SHA256。也可用 `-InnoCompiler` 指定编译器：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\build.ps1 -InnoCompiler "D:\Inno Setup\ISCC.exe"
-```
-
-产物：
+脚本会生成版本信息、清理旧构建、生成 onedir、编译安装包、复制到 `release\` 并计算 SHA256。产物：
 
 - `dist\BookShelf\BookShelf.exe`：免安装 onedir 主程序，整个 `BookShelf` 目录需一起分发。
-- `release\BookShelf-Setup-1.1.4.exe`：安装包。
+- `release\BookShelf-Setup-Windows-1.1.7.exe`：Windows 安装包。
 - `release\checksums.txt`：安装包 SHA256。
 
-只构建 onedir 时可使用 `-SkipInstaller`。
+只构建 onedir 时可使用 `-SkipInstaller`；也可用 `-InnoCompiler` 指定 Inno Setup 编译器路径。版本号只在 `app\config.py` 的 `APP_VERSION` 修改，`tools\gen_version.py` 会同步生成 EXE 与安装器版本信息。
 
-版本号只在 `app\config.py` 的 `APP_VERSION` 修改；`tools\gen_version.py` 会同步生成 EXE 与安装器版本信息。固定 `AppId` 不得修改，否则无法识别覆盖安装。
+## 数据与隐私
 
-## 首版范围
+- 书库索引、设置、阅读进度、笔记和日志均保存在本机 `%APPDATA%\BookShelf`。
+- 书籍原文件保留在用户自己的目录中，书格不会上传书籍内容。
+- 卸载程序默认只删除程序目录，不删除书库数据。
+- 使用前建议通过应用内“备份与恢复”功能定期备份书库。
 
-首版包含 R0–R3 的正确性修复、必要体验与基础分发能力：元数据合并与规范化、路径安全和整理撤销、分页与窗口状态记忆、数据库备份恢复、分阶段阅读加载、空书库引导，以及 onedir 和 Inno Setup 安装包。1.1.2 起 EPUB 阅读内核为 foliate-js（Readest 同源，MIT），PDF 继续使用 pdf.js。
+## 范围说明
 
-首版明确不包含：
+当前版本聚焦本地书库与阅读，不包含自动更新、云书库/账号、OPDS、插件系统、TTS、划词翻译和格式转换。PDF 仅做阅读，不做 PDF 转 EPUB；不处理 DRM 破解。
 
-- 自动更新与回滚菜单。
-- 三视图、封面墙、虚拟书库与查询 DSL。
-- 完整模板语言。
-- OPDS、WebDAV 与插件系统。
-- TTS、划词翻译与笔记导出。
-- `ebook-convert` 格式转换扩展。
-- 小于 1180×880 的小屏自适应布局。
+## 许可证
 
-安装与覆盖安装的人工验收步骤见 `docs\INSTALL-CHECKLIST.md`。许可证见 `LICENSE` 与 `NOTICE`。
+本项目使用 GPL-3.0 许可证，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。EPUB 阅读内核 foliate-js 与 PDF 内核 pdf.js 遵循各自的开源许可证。

@@ -28,7 +28,7 @@ UninstallDisplayIcon={app}\BookShelf.exe
 UninstallDisplayName=BookShelf
 LicenseFile=..\LICENSE
 OutputDir=..\release
-OutputBaseFilename=BookShelf-Setup-{#AppVersion}
+OutputBaseFilename=BookShelf-Setup-Windows-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -117,3 +117,4 @@ begin
     end;
   end;
 end;
+
