@@ -573,6 +573,9 @@ class MainWindow(QMainWindow):
         self.table.clicked.connect(self._on_row_clicked)
         self.table.pressed.connect(self._on_table_pressed)
         self._drag_check_target: bool | None = None
+        self._drag_start_pos = None
+        self._drag_moved = False
+        self._suppress_checkbox_click = False
         self.table.verticalScrollBar().valueChanged.connect(self._on_library_scrolled)
         self.table.doubleClicked.connect(self._open_reader)
         self.detail.edit_requested.connect(lambda: self._open_editor(auto_search=False))
@@ -918,6 +921,10 @@ class MainWindow(QMainWindow):
         if not index.isValid():
             return
         if index.column() == 0:
+            if getattr(self, "_suppress_checkbox_click", False):
+                self._suppress_checkbox_click = False
+                self._refresh_batch_bar()
+                return
             checked = self.table_model.data(index, Qt.CheckStateRole) == Qt.Checked
             self.table_model.setData(
                 index,
@@ -927,6 +934,7 @@ class MainWindow(QMainWindow):
             self._drag_check_target = None
             self._refresh_batch_bar()
             return
+        self._suppress_checkbox_click = False
         self._show_book(self.table_model.row_data(index.row()))
 
     def _on_header_clicked(self, column: int) -> None:
@@ -1218,8 +1226,21 @@ class MainWindow(QMainWindow):
         ):
             if event.type() == QEvent.Resize:
                 self._apply_column_visibility()
+            elif event.type() == QEvent.MouseButtonPress and obj is self.table.viewport():
+                self._drag_start_pos = event.position()
+                self._drag_moved = False
+            elif event.type() == QEvent.MouseMove and obj is self.table.viewport():
+                if (
+                    event.buttons() & Qt.LeftButton
+                    and self._drag_start_pos is not None
+                    and (event.position() - self._drag_start_pos).manhattanLength() > 4
+                ):
+                    self._drag_moved = True
             elif event.type() == QEvent.MouseButtonRelease and obj is self.table.viewport():
+                self._suppress_checkbox_click = bool(self._drag_moved)
                 self._drag_check_target = None
+                self._drag_moved = False
+                self._drag_start_pos = None
         return super().eventFilter(obj, event)
 
     def _batch_archive(self) -> None:
