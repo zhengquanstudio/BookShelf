@@ -5,8 +5,7 @@
 ## 下载
 
 - Windows 安装包：`BookShelf-Setup-Windows-1.1.7.exe`
-- 校验文件：`checksums.txt`
-- SHA256：`58b873e0b1e5fd79f6fdb4c746958dba4a4357d74ce9d437512da8b41f9cd14d`
+- 校验文件：`checksums.txt`（SHA256 以文件内记录为准）
 
 ## 更新内容
 

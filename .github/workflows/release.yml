@@ -120,7 +120,9 @@ jobs:
             gh release delete-asset $tag "BookShelf-Setup-$ver.exe" --yes 2>$null
             gh release upload $tag $asset "release/checksums.txt" --clobber
             # 删过 tag 再重推时，老 Release 会变成 draft，这里必须显式发布，否则页面看不到
-            gh release edit $tag --draft=false --latest --title $title
+            $editArgs = @($tag, "--draft=false", "--latest", "--title", $title)
+            if (Test-Path $notes) { $editArgs += @("--notes-file", $notes) }
+            gh release edit @editArgs
           } else {
             $ghArgs = @($tag, $asset, "release/checksums.txt",
                         "--title", $title, "--verify-tag")
