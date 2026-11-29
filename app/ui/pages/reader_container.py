@@ -735,7 +735,7 @@ class ReaderContainer(QWidget):
 
         layout.addStretch(1)
 
-        # 右侧 5 图标：书签 / 搜索 / 字体排版 / 笔记 / 更多。
+        # 右侧 5 图标：书签 / 搜索 / 字体排版 / 笔记 / 详情（1.1.7 / R02）。
         self.bookmark_button = self._make_icon(
             "bookmark", "书签", checkable=True, size=30
         )
@@ -750,8 +750,14 @@ class ReaderContainer(QWidget):
         self.note_button = self._make_icon("note", "笔记", size=30)
         self.note_button.clicked.connect(lambda: self._select_sidebar_tab(1))
         layout.addWidget(self.note_button)
+        self.detail_button = self._make_icon("detail", "书籍详情", size=30)
+        self.detail_button.clicked.connect(self._show_book_detail)
+        layout.addWidget(self.detail_button)
+
+        # 保留更多菜单与收藏状态的兼容对象：顶栏不再占一个图标位，
+        # 全屏（F11）、返回（Esc）、收藏仍可通过快捷键/详情面板操作。
         self.more_button = self._make_icon("more", "更多", size=30)
-        self.more_menu = QMenu(self.more_button)
+        self.more_menu = QMenu(self)
         self.more_menu.addAction("全屏（F11）", self._toggle_fullscreen)
         self.more_menu.addAction("返回书库", self._on_back)
         self.more_menu.addAction("快捷键", self._show_shortcut_help)
@@ -759,8 +765,6 @@ class ReaderContainer(QWidget):
         self.favorite_button = self.more_menu.addAction("收藏")
         self.favorite_button.setCheckable(True)
         self.favorite_button.triggered.connect(self._on_favorite)
-        self.more_button.clicked.connect(self._show_more_menu)
-        layout.addWidget(self.more_button)
 
         self._topbar_opacity = QGraphicsOpacityEffect(bar)
         self._topbar_opacity.setOpacity(1.0)
@@ -1703,8 +1707,8 @@ class ReaderContainer(QWidget):
 
     def _position_book_detail(self) -> None:
         self.detail_panel.adjustSize()
-        anchor = self.more_button.mapTo(self, QPoint(0, self.more_button.height() + 6))
-        x = anchor.x() + self.more_button.width() - self.detail_panel.width()
+        anchor = self.detail_button.mapTo(self, QPoint(0, self.detail_button.height() + 6))
+        x = anchor.x() + self.detail_button.width() - self.detail_panel.width()
         x = max(8, min(x, self.width() - self.detail_panel.width() - 8))
         available = max(280, self.height() - anchor.y() - 48)
         self.detail_panel.setMaximumHeight(min(600, available))

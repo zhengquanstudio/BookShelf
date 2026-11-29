@@ -52,8 +52,8 @@ def test_r1_topbar_matches_prototype(reader):
     assert reader.bookmark_button.isCheckable()
     assert [b.icon_name() for b in (
         reader.bookmark_button, reader.search_button, reader.aa_button,
-        reader.note_button, reader.more_button,
-    )] == ["bookmark", "search", "aa", "note", "more"]
+        reader.note_button, reader.detail_button,
+    )] == ["bookmark", "search", "aa", "note", "detail"]
     assert [action.text() for action in reader.more_menu.actions()] == [
         "全屏（F11）",
         "返回书库",

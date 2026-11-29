@@ -7,7 +7,7 @@ from typing import Any
 import re
 import time
 
-from PySide6.QtCore import QEvent, QSettings, QThreadPool, QTimer, Qt, QUrl
+from PySide6.QtCore import QEvent, QSettings, QSize, QThreadPool, QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -45,6 +45,7 @@ from ..services.series_service import SeriesService
 from ..services.scan_service import ScanService
 from ..services.settings_service import SettingsService
 from .app_icon import app_icon
+from . import icons
 from .dialogs.backup_dialog import BackupDialog
 from .dialogs.edit_book_dialog import EditBookDialog
 from .dialogs.preview_dialog import PreviewDialog
@@ -299,25 +300,21 @@ class MainWindow(QMainWindow):
         divider.setObjectName("TopDivider")
         layout.addWidget(divider)
 
-        # 分段动作组（非互斥，点击即触发）
-        seg = self._make_segment()
-        for text, slot in (
-            ("扫描新书", self.open_scan_dialog),
-            ("书库", self._choose_library),
-            ("识别元数据", lambda: self._open_editor(auto_search=True)),
-            ("整理预览", self.open_preview),
+        # 五图标工具条（1.1.7 / N02：扫描 / 书库 / 识别 / 整理 / 设置）
+        self._tool_buttons: list[tuple[QPushButton, str]] = []
+        self._tool_actions: dict[str, QPushButton] = {}
+        for name, object_name, tooltip, slot in (
+            ("scan", "ToolScan", "扫描新书", self.open_scan_dialog),
+            ("library", "ToolLibrary", "书库", self._choose_library),
+            ("meta", "ToolMeta", "识别元数据", lambda: self._open_editor(auto_search=True)),
+            ("organize", "ToolOrganize", "整理预览", self.open_preview),
+            ("settings", "ToolSettings", "设置", self._open_settings),
         ):
-            btn = QPushButton(text)
-            btn.setObjectName("SegButton")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(slot)
-            seg.layout().addWidget(btn)
-        layout.addWidget(seg)
-
-        run_btn = QPushButton("执行整理")
-        run_btn.setObjectName("PrimaryButton")
-        run_btn.clicked.connect(lambda: self.open_preview(auto_execute=True))
-        layout.addWidget(run_btn)
+            button = self._make_tool_button(name, object_name, tooltip, slot)
+            self._tool_buttons.append((button, name))
+            self._tool_actions[object_name] = button
+            layout.addWidget(button)
+        self._refresh_tool_icons(str((self.settings.data.get("ui") or {}).get("theme") or "dark"))
 
         layout.addStretch(1)
 
@@ -364,6 +361,22 @@ class MainWindow(QMainWindow):
         self.clear_filter_button.clicked.connect(self._clear_filters)
         self.clear_filter_button.setVisible(False)
         layout.addWidget(self.clear_filter_button)
+
+    def _make_tool_button(self, name: str, object_name: str, tooltip: str, slot) -> QPushButton:
+        btn = QPushButton()
+        btn.setObjectName(object_name)
+        btn.setFixedSize(30, 30)
+        btn.setIconSize(QSize(20, 20))
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.NoFocus)
+        btn.setToolTip(tooltip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _refresh_tool_icons(self, theme_name: str) -> None:
+        color = ui_colors(theme_name)["muted"]
+        for button, name in getattr(self, "_tool_buttons", []):
+            button.setIcon(icons.icon(name, color=color, size=20))
 
     def _make_segment(self) -> QFrame:
         frame = QFrame()
@@ -659,6 +672,7 @@ class MainWindow(QMainWindow):
         if self._settings_dialog is not None:
             self._settings_dialog.setStyleSheet(qss)
             self._settings_dialog.refresh_theme()
+        self._refresh_tool_icons(theme_name)
         self.nav.setFixedWidth(int(ui_config.get("nav_width", 236)))
         self.detail.setFixedWidth(int(ui_config.get("detail_width", 384)))
         self.table_model.set_theme(theme_name, accent_name)

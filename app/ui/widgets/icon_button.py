@@ -13,12 +13,7 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QPushButton, QWidget
 
-ICONS_DIR = Path(__file__).resolve().parent.parent / "resources" / "icons"
-
-
-def icon_path(name: str) -> Path:
-    """返回图标文件路径；调用方按 basename 取图，不带扩展名。"""
-    return ICONS_DIR / f"{name}.svg"
+from ..icons import colored_svg, icon_path
 
 
 class IconButton(QPushButton):
@@ -65,10 +60,9 @@ class IconButton(QPushButton):
 
     # ---- 内部 -------------------------------------------------------
     def _render_icon(self) -> None:
-        path = icon_path(self._name)
-        if not path.is_file():
+        if not icon_path(self._name).is_file():
             return
-        svg = path.read_text(encoding="utf-8").replace("currentColor", self._color)
+        svg = colored_svg(self._name, self._color)
         renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
         side = self.iconSize().width()
         # 2 倍渲染后交给 QIcon 缩放，高 DPI 屏不糊。
