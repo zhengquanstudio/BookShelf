@@ -54,16 +54,11 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { throw "ISCC 未安装成功" }
           "ISCC=$iscc"
-          # 官方中文语言包 Inno Setup 不自带，补一份，保证安装包是简体中文界面
+          # 中文语言包改为本地复制（v1.1.6 时 URL 404），不再联网下载。
           $langDir = Join-Path (Split-Path $iscc -Parent) "Languages"
           New-Item -ItemType Directory -Force -Path $langDir | Out-Null
-          $url = "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl"
-          try {
-            Invoke-WebRequest -Uri $url -OutFile (Join-Path $langDir "ChineseSimplified.isl") -TimeoutSec 30
-            "中文语言包已下载"
-          } catch {
-            "中文语言包下载失败，安装包将回退英文（不阻断构建）：$($_.Exception.Message)"
-          }
+          Copy-Item "installer/languages/ChineseSimplified.isl" (Join-Path $langDir "ChineseSimplified.isl") -Force
+          "中文语言包已从本地复制"
 
       - name: 打包 exe + 安装包
         id: build
@@ -117,8 +112,8 @@ jobs:
           $ver = "${{ steps.ver.outputs.version }}"
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$ver" }
           $notes = "docs/release-notes-v$ver.md"
-          $exists = $false
-          try { gh release view $tag *> $null; $exists = $true } catch { }
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
           if ($exists) {
             gh release upload $tag "release/BookShelf-Setup-$ver.exe" "release/checksums.txt" --clobber
             # 删过 tag 再重推时，老 Release 会变成 draft，这里必须显式发布，否则页面看不到
