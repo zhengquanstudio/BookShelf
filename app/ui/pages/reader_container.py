@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QMenu,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -358,6 +359,12 @@ def _reader_qss(theme: ReaderPalette) -> str:
     QPushButton#ReaderTool:checked {{ background: {theme.panel}; border-color: {theme.accent}; color: {theme.accent}; }}
     QPushButton#ReaderBack {{ background: transparent; color: {theme.ink}; border: 0; border-radius: 7px; padding: 6px 10px; }}
     QPushButton#ReaderBack:hover {{ background: {theme.panel}; }}
+    QPushButton#ReaderWinBtn, QPushButton#ReaderWinClose {{
+        background: transparent; color: {theme.muted}; border: 0;
+        border-radius: 6px; font-size: 12px;
+    }}
+    QPushButton#ReaderWinBtn:hover, QPushButton#ReaderWinClose:hover {{ background: {hover}; color: {theme.ink}; }}
+    QPushButton#ReaderWinClose:hover {{ background: #c94b4b; color: #ffffff; }}
     QPushButton#ReaderTabButton {{
         background: transparent; color: {theme.muted}; border: 0;
         border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 10px;
@@ -371,6 +378,12 @@ def _reader_qss(theme: ReaderPalette) -> str:
     #ReaderNoteList::item, #ReaderBookmarkList::item {{ padding: 7px 8px; border-radius: 6px; color: {theme.ink}; }}
     #ReaderNoteList::item:hover, #ReaderBookmarkList::item:hover {{ background: {theme.panel}; }}
     #ReaderNoteList::item:selected, #ReaderBookmarkList::item:selected {{ background: {theme.panel}; color: {theme.ink}; }}
+    QPlainTextEdit#ReaderNoteEditor {{
+        background: {theme.panel}; color: {theme.ink};
+        border: 1px solid {theme.border}; border-radius: 8px;
+        padding: 6px 8px; selection-background-color: {theme.accent};
+    }}
+    QPlainTextEdit#ReaderNoteEditor:focus {{ border-color: {theme.accent}; }}
     #ReaderSearchBar {{ background: {theme.chrome}; border-bottom: 1px solid {theme.border}; }}
     QLineEdit#ReaderSearchEdit {{
         background: {theme.panel}; color: {theme.ink};
@@ -716,7 +729,7 @@ class ReaderContainer(QWidget):
         layout.setSpacing(6)
 
         self.toc_button = self._make_icon(
-            "toc", "显示/隐藏目录（Ctrl+B）", checkable=True, checked=True, size=30
+            "toc", "显示/隐藏目录（Ctrl+B）", checkable=True, checked=True, size=34
         )
         self.toc_button.clicked.connect(self._toggle_toc)
         layout.addWidget(self.toc_button)
@@ -738,26 +751,47 @@ class ReaderContainer(QWidget):
 
         # 右侧 5 图标：书签 / 搜索 / 字体排版 / 笔记 / 详情（1.1.7 / R02）。
         self.bookmark_button = self._make_icon(
-            "bookmark", "书签", checkable=True, size=30
+            "bookmark", "书签", checkable=True, size=34
         )
         self.bookmark_button.clicked.connect(self._toggle_bookmarks)
         layout.addWidget(self.bookmark_button)
-        self.search_button = self._make_icon("search", "搜索正文（Ctrl+F）", size=30)
+        self.search_button = self._make_icon("search", "搜索正文（Ctrl+F）", size=34)
         self.search_button.clicked.connect(self.toggle_search)
         layout.addWidget(self.search_button)
-        self.aa_button = self._make_icon("aa", "阅读设置：字体、版面、主题", size=30)
+        self.aa_button = self._make_icon("aa", "阅读设置：字体、版面、主题", size=34)
         self.aa_button.clicked.connect(self._show_prefs)
         layout.addWidget(self.aa_button)
-        self.note_button = self._make_icon("note", "笔记", size=30)
+        self.note_button = self._make_icon("note", "笔记", size=34)
         self.note_button.clicked.connect(lambda: self._select_sidebar_tab(1))
         layout.addWidget(self.note_button)
-        self.detail_button = self._make_icon("detail", "书籍详情", size=30)
+        self.detail_button = self._make_icon("detail", "书籍详情", size=34)
         self.detail_button.clicked.connect(self._show_book_detail)
         layout.addWidget(self.detail_button)
 
+        # 无边框窗口控制：默认随顶栏一起隐藏，光标移到顶部才出现。
+        layout.addSpacing(6)
+        self._win_min = QPushButton("—")
+        self._win_min.setObjectName("ReaderWinBtn")
+        self._win_min.setToolTip("最小化")
+        self._win_min.setFixedSize(30, 26)
+        self._win_min.clicked.connect(lambda: self.window().showMinimized())
+        layout.addWidget(self._win_min)
+        self._win_max = QPushButton("□")
+        self._win_max.setObjectName("ReaderWinBtn")
+        self._win_max.setToolTip("最大化 / 还原")
+        self._win_max.setFixedSize(30, 26)
+        self._win_max.clicked.connect(self._toggle_window_max)
+        layout.addWidget(self._win_max)
+        self._win_close = QPushButton("✕")
+        self._win_close.setObjectName("ReaderWinClose")
+        self._win_close.setToolTip("关闭阅读窗口（Esc 返回书库）")
+        self._win_close.setFixedSize(30, 26)
+        self._win_close.clicked.connect(lambda: self.window().close())
+        layout.addWidget(self._win_close)
+
         # 保留更多菜单与收藏状态的兼容对象：顶栏不再占一个图标位，
         # 全屏（F11）、返回（Esc）、收藏仍可通过快捷键/详情面板操作。
-        self.more_button = self._make_icon("more", "更多", size=30)
+        self.more_button = self._make_icon("more", "更多", size=34)
         self.more_menu = QMenu(self)
         self.more_menu.addAction("全屏（F11）", self._toggle_fullscreen)
         self.more_menu.addAction("返回书库", self._on_back)
@@ -872,9 +906,25 @@ class ReaderContainer(QWidget):
         self.note_list.setObjectName("ReaderNoteList")
         self.note_list.setFrameShape(QFrame.NoFrame)
         self.note_list.itemDoubleClicked.connect(self._jump_bookmark)
+        self.note_list.currentItemChanged.connect(self._load_note_into_editor)
         layout.addWidget(self.note_list, 1)
 
+        self.note_editor = QPlainTextEdit()
+        self.note_editor.setObjectName("ReaderNoteEditor")
+        self.note_editor.setPlaceholderText("在这里写笔记…（选中上方高亮可编辑其想法）")
+        self.note_editor.setMinimumHeight(96)
+        self.note_editor.setMaximumHeight(150)
+        layout.addWidget(self.note_editor)
+
         row = QHBoxLayout()
+        self.note_save_button = QPushButton("保存笔记")
+        self.note_save_button.setObjectName("GhostButton")
+        self.note_save_button.clicked.connect(self._save_note)
+        row.addWidget(self.note_save_button)
+        self.note_new_button = QPushButton("新建笔记")
+        self.note_new_button.setObjectName("GhostButton")
+        self.note_new_button.clicked.connect(self._new_note)
+        row.addWidget(self.note_new_button)
         delete_button = QPushButton("删除笔记")
         delete_button.setObjectName("GhostButton")
         delete_button.clicked.connect(self._delete_note)
@@ -2482,17 +2532,61 @@ class ReaderContainer(QWidget):
             self.bookmark_list.addItem(node)
 
     def _refresh_notes(self) -> None:
-        """笔记页只列 kind=highlight 的标注。"""
+        """笔记页列出高亮想法与独立笔记，选中后可在下方继续写。"""
         self.note_list.clear()
         if not self._book_id:
             return
-        for row in self.repo.list_bookmarks(self._book_id, kind="highlight"):
-            label = str(row["text"] or row["note"] or "未命名")[:36]
+        for row in self.repo.list_bookmarks(self._book_id):
+            kind = str(row["kind"] or "highlight")
+            if kind not in {"highlight", "note"}:
+                continue
+            text = str(row["text"] or "")
+            note = str(row["note"] or "")
+            label = (text or note or "未命名")[:36]
             node = QListWidgetItem(f"✎  {label}")
             node.setData(Qt.UserRole, int(row["id"]))
             node.setData(Qt.UserRole + 1, str(row["locator_json"] or ""))
-            node.setToolTip(str(row["note"] or row["text"] or ""))
+            node.setData(Qt.UserRole + 2, note)
+            node.setToolTip(note or text)
             self.note_list.addItem(node)
+
+    def _load_note_into_editor(self, current, _previous=None) -> None:
+        if current is None:
+            self.note_editor.clear()
+            return
+        self.note_editor.setPlainText(str(current.data(Qt.UserRole + 2) or ""))
+
+    def _new_note(self) -> None:
+        self.note_list.clearSelection()
+        self.note_editor.clear()
+        self.note_editor.setFocus()
+
+    def _save_note(self) -> None:
+        if not self._book_id:
+            return
+        text = self.note_editor.toPlainText().strip()
+        if not text:
+            QMessageBox.information(self, "笔记", "请先输入笔记内容。")
+            return
+        item = self.note_list.currentItem()
+        if item is not None:
+            note_id = int(item.data(Qt.UserRole) or 0)
+            if note_id:
+                self.repo.update_bookmark_note(note_id, text)
+                self._refresh_notes()
+                return
+        locator = self._saved_locator()
+        if not locator:
+            QMessageBox.information(self, "笔记", "请先翻到正文再新建笔记。")
+            return
+        self.repo.add_bookmark(
+            self._book_id,
+            json.dumps(locator, ensure_ascii=False),
+            chapter=str(self._location.get("label") or "") or None,
+            note=text,
+            kind="note",
+        )
+        self._refresh_notes()
 
     def _delete_note(self) -> None:
         item = self.note_list.currentItem()
@@ -2730,6 +2824,7 @@ class ReaderContainer(QWidget):
             "margin_px": legacy,
             "column_count": 2 if _as_int(data.get("column_count"), 1) == 2 else 1,
             "page_mode": "spread" if str(data.get("page_mode")) == "spread" else "single",
+            "scroll_mode": "scroll" if str(data.get("scroll_mode")) == "scroll" else "page",
             "page_width": min(900, max(420, _as_int(data.get("page_width"), 560))),
             "fixed_page_width": _as_bool(data.get("fixed_page_width"), True),
             "disable_double_click": _as_bool(data.get("disable_double_click"), False),
@@ -3138,6 +3233,16 @@ class ReaderContainer(QWidget):
         self.bottombar.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._animate_chrome(False)
 
+    def hide_chrome_initial(self) -> None:
+        """阅读窗口打开时顶栏/底栏先收起，鼠标移到上下边缘再出现。"""
+        self._chrome_hide_timer.stop()
+        self._chrome_visible = False
+        self._topbar_opacity.setOpacity(0.0)
+        self._bottombar_opacity.setOpacity(0.0)
+        self.topbar.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.bottombar.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._position_chrome()
+
     def _toggle_chrome(self) -> None:
         """点击正文中间：淡出时先恢复；否则收起或呼出顶栏与底栏。"""
         if not self._chrome_visible:
@@ -3169,6 +3274,15 @@ class ReaderContainer(QWidget):
             window.showNormal()
         else:
             window.showFullScreen()
+
+    def _toggle_window_max(self) -> None:
+        window = self.window()
+        if window.isMaximized() or window.isFullScreen():
+            window.showNormal()
+            self._win_max.setText("□")
+        else:
+            window.showMaximized()
+            self._win_max.setText("❐")
 
     def _bind_shortcuts(self) -> None:
         """按规范 §3.6 注册快捷键；正文 iframe 内只保留 Escape。"""
@@ -3280,3 +3394,4 @@ class ReaderContainer(QWidget):
         error = open_with_system(path)
         if error:
             self._show_error(error)
+

@@ -48,6 +48,7 @@ from ..theme import (
     normalize_theme,
     ui_colors,
 )
+from ..fonts import default_family, list_font_options, resolve_family
 from ..widgets.stepper import Stepper
 
 _PAGES = (
@@ -482,8 +483,13 @@ class SettingsDialog(QDialog):
         self._row(layout, "请求最小间隔", self.meta_rate, "ms")
 
     def _group_fonts(self, layout: QVBoxLayout) -> None:
-        self.reader_font = QLineEdit()
+        self.reader_font = QComboBox()
         self.reader_font.setFixedWidth(340)
+        self.reader_font.setObjectName("ReaderFontCombo")
+        for option in list_font_options():
+            if not option.available:
+                continue
+            self.reader_font.addItem(option.display, option.family)
         self._row(layout, "正文字体", self.reader_font)
         self.reader_font_size = Stepper(10, 40, 1, 17)
         self._row(layout, "字号", self.reader_font_size, "px")
@@ -765,7 +771,12 @@ class SettingsDialog(QDialog):
         self._refresh_preset_combo()
 
         _select_data(self.reader_theme, reader.get("theme", "light"))
-        self.reader_font.setText(str(reader.get("font_family") or "Noto Serif CJK SC"))
+        font_value = str(reader.get("font_family") or "").strip()
+        option = resolve_family(font_value) if font_value else None
+        index = self.reader_font.findData(option.family if option else font_value)
+        if index < 0:
+            index = self.reader_font.findData(default_family("中文"))
+        self.reader_font.setCurrentIndex(max(0, index))
         self.reader_font_size.set_value(int(reader.get("font_size", 15)))
         self.reader_line_height.set_value(float(reader.get("line_height", 1.98)))
         self.reader_margin.set_value(int(reader.get("margin_px", 64)))
@@ -835,7 +846,7 @@ class SettingsDialog(QDialog):
             },
             "reader": {
                 "theme": str(self.reader_theme.currentData() or "light"),
-                "font_family": self.reader_font.text().strip(),
+                "font_family": str(self.reader_font.currentData() or self.reader_font.currentText()).strip(),
                 "font_size": int(self.reader_font_size.value()),
                 "line_height": float(self.reader_line_height.value()),
                 "margin_px": int(self.reader_margin.value()),

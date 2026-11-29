@@ -337,11 +337,18 @@
     applyPalette();
     applyTexture();
     applyFixedPageWidth();
+    applyScrollMode();
     if (STATE.foliate) {
       layoutFoliate();
       applyFoliateStyles();
       applyTurnStyle();
     }
+  }
+
+  /** 滚动模式：整页纵向连续滚动，滚轮交给原生滚动条。 */
+  function applyScrollMode() {
+    const scroll = String((STATE.prefs && STATE.prefs.scroll_mode) || "page") === "scroll";
+    if (document.body) document.body.classList.toggle("scroll-mode", scroll);
   }
 
   /** 把「页宽固定」开关同步到 DOM class（CSS 决定纸面是否钉宽）。 */
@@ -554,14 +561,15 @@
     const right = Math.max(0, num(prefs.margin_right, legacy));
     const layout = computeSpread();
     const metrics = paperMetrics();
+    const scrollMode = String(prefs.scroll_mode || "page") === "scroll";
     applySpreadMode(layout.spread, layout.pageWidth, layout.frameWidth, layout.gap);
-    renderer.setAttribute("flow", "paginated");
+    renderer.setAttribute("flow", scrollMode ? "scrolled" : "paginated");
     renderer.setAttribute("gap", layout.spread ? layout.gap + "px" : "8%");
     renderer.setAttribute("margin-top", top + "px");
     renderer.setAttribute("margin-bottom", bottom + "px");
     renderer.setAttribute("margin-left", left + "px");
     renderer.setAttribute("margin-right", right + "px");
-    renderer.setAttribute("max-column-count", layout.spread ? "2" : "1");
+    renderer.setAttribute("max-column-count", scrollMode ? "1" : (layout.spread ? "2" : "1"));
     renderer.setAttribute("max-inline-size", metrics.width + "px");
     renderer.setAttribute("max-block-size", metrics.height + "px");
     applyFoliateStyles();
@@ -575,11 +583,12 @@
     applySpreadMode(layout.spread, layout.pageWidth, layout.frameWidth, layout.gap);
     document.documentElement.style.setProperty("--page-max", metrics.width + "px");
     if (STATE.foliate && STATE.foliate.renderer) {
+      const scrollMode = String((STATE.prefs && STATE.prefs.scroll_mode) || "page") === "scroll";
       STATE.foliate.renderer.setAttribute("max-inline-size", metrics.width + "px");
       STATE.foliate.renderer.setAttribute("max-block-size", metrics.height + "px");
       STATE.foliate.renderer.setAttribute(
         "max-column-count",
-        layout.spread ? "2" : "1"
+        scrollMode ? "1" : (layout.spread ? "2" : "1")
       );
     }
     if (STATE.pdf) relayoutPdf();
@@ -1431,7 +1440,7 @@
     const COOLDOWN = 260;
     const onWheel = (event) => {
       if (STATE.kind !== "epub") return;
-      if (STATE.prefs && String(STATE.prefs.page_mode || "") === "scroll") return;
+      if (STATE.prefs && String(STATE.prefs.scroll_mode || "") === "scroll") return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target && event.target.closest && event.target.closest("#sidebar, #selectionBar, #toc")) return;
       const now = Date.now();

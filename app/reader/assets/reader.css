@@ -101,6 +101,11 @@ body.fixed-page-width #paper {
   width: var(--page-max);
 }
 
+/* 滚动模式：保持纸面高度=视口，由 foliate 内部容器纵向滚动。 */
+body.scroll-mode #paper {
+  height: calc(100vh - 28px);
+}
+
 /* 背景纹理：纸面与 PDF 页共享同一套纹理类，EPUB 正文由 foliate 内部另注入。 */
 body.texture-paper #paper,
 body.texture-paper .pdf-page {

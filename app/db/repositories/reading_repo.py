@@ -206,6 +206,15 @@ class ReadingRepository:
         )
         return [dict(row) for row in rows]
 
+    def update_bookmark_note(self, bookmark_id: int, note: str) -> int:
+        """更新一条标注的笔记文本；返回受影响行数。"""
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE bookmarks SET note = ? WHERE id = ?",
+                (str(note or ""), int(bookmark_id)),
+            )
+            return cur.rowcount
+
     def delete_bookmark(self, bookmark_id: int) -> int:
         with self.db.transaction() as conn:
             cur = conn.execute("DELETE FROM bookmarks WHERE id = ?", (bookmark_id,))

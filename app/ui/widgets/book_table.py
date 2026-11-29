@@ -199,21 +199,28 @@ class BookTableModel(QAbstractTableModel):
                 self.dataChanged.emit(idx, idx, [Qt.CheckStateRole])
                 break
 
-    def check_rows(self, book_ids: Sequence[int]) -> bool:
-        """框选/多选时把选中行并入勾选（只增不减），有变化返回 True。"""
-        added = False
+    def set_rows_checked(self, book_ids: Sequence[int], checked: bool = True) -> bool:
+        """按一批书籍 ID 统一勾选/取消（拖选首行决定方向），有变化返回 True。"""
+        changed = False
         for book_id in book_ids:
             if book_id is None:
                 continue
             key = int(book_id)
-            if key not in self._checked:
+            if checked and key not in self._checked:
                 self._checked.add(key)
-                added = True
-        if added and self._rows:
+                changed = True
+            elif not checked and key in self._checked:
+                self._checked.discard(key)
+                changed = True
+        if changed and self._rows:
             top_left = self.index(0, 0)
             bottom_right = self.index(len(self._rows) - 1, 0)
             self.dataChanged.emit(top_left, bottom_right, [Qt.CheckStateRole])
-        return added
+        return changed
+
+    def check_rows(self, book_ids: Sequence[int]) -> bool:
+        """兼容旧调用：把选中行并入勾选（只增不减）。"""
+        return self.set_rows_checked(book_ids, True)
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.DescendingOrder) -> None:  # noqa: N802
         """表头点击触发：不在内存里重排（分页只加载了一部分），通知主窗重读。"""
@@ -377,6 +384,12 @@ class BookCellDelegate(QStyledItemDelegate):
         widget = option.widget
         style = widget.style() if widget is not None else QApplication.style()
         style.drawPrimitive(QStyle.PE_PanelItemViewItem, option, painter, widget)
+
+    def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802
+        """复选框列交给主窗 clicked 统一反转，避免默认委托再切换一次。"""
+        if index.isValid() and index.column() == 0:
+            return False
+        return super().editorEvent(event, model, option, index)
 
     def _paint_check(self, painter, option, index, pal):
         """自绘 18px 复选框：状态由 CheckStateRole 决定，整格可点。"""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -139,35 +139,36 @@ class _ThemeCard(QPushButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
-        self.setFixedSize(72, 84)
+        self.setFixedSize(64, 76)
         self.setObjectName("ThemeCard")
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         p = self._palette
+        w = self.width()
+        h = self.height()
         painter.setBrush(QColor(p.page))
         painter.setPen(QColor(p.border))
-        painter.drawRoundedRect(1, 1, 70, 82, 10, 10)
+        painter.drawRoundedRect(1, 1, w - 2, h - 2, 9, 9)
         painter.setPen(QColor(p.ink))
-        painter.setFont(self.font())
         f = painter.font()
-        f.setPointSize(16)
+        f.setPointSize(14)
         f.setBold(True)
         painter.setFont(f)
-        painter.drawText(0, 8, 72, 40, Qt.AlignCenter, "Aa")
-        f.setPointSize(9)
+        painter.drawText(0, 6, w, 34, Qt.AlignCenter, "Aa")
+        f.setPointSize(8)
         f.setBold(False)
         painter.setFont(f)
         painter.setPen(QColor(p.muted))
-        painter.drawText(0, 52, 72, 28, Qt.AlignCenter, p.label)
+        painter.drawText(0, h - 30, w, 24, Qt.AlignCenter, p.label)
         if self.isChecked():
             painter.setPen(QColor(p.accent))
             pen = painter.pen()
             pen.setWidth(2)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(2, 2, 68, 80, 9, 9)
+            painter.drawRoundedRect(2, 2, w - 4, h - 4, 8, 8)
 
 
 class _HlDot(QPushButton):
@@ -219,8 +220,10 @@ class ReaderPrefsDialog(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setModal(True)
         self.resize(620, 600)
+        self._drag_offset: QPoint | None = None
 
         self._build_ui()
+        self._panel.installEventFilter(self)
         self.load_prefs(prefs)
         self.apply_palette(palette)
 
@@ -238,30 +241,30 @@ class ReaderPrefsDialog(QDialog):
         root.setContentsMargins(16, 14, 16, 16)
         root.setSpacing(10)
 
-        # 顶部：页签 + 标题 + 关闭
+        # 顶部：每个页签直接带汉字标签（Reddit 式），右侧只留关闭。
         head = QHBoxLayout()
-        head.setSpacing(4)
+        head.setSpacing(5)
         self._tab_group = QButtonGroup(self)
-        self._tab_group.setExclusive(True)
         self._tab_buttons: dict[str, QPushButton] = {}
-        for key, _title, glyph in _TAB_ORDER:
-            button = QPushButton(glyph)
+        for key, title, glyph in _TAB_ORDER:
+            button = QPushButton(f"{glyph} {title}")
             button.setCheckable(True)
-            button.setFixedSize(38, 34)
+            button.setMinimumWidth(74)
+            button.setFixedHeight(36)
             button.setCursor(Qt.PointingHandCursor)
             button.setFocusPolicy(Qt.NoFocus)
             button.setObjectName("PrefsTab")
-            button.setToolTip(_title)
+            button.setToolTip(title)
             button.clicked.connect(lambda _=False, k=key: self._switch_tab(k))
             head.addWidget(button)
             self._tab_group.addButton(button)
             self._tab_buttons[key] = button
         head.addStretch(1)
-        self._title_label = QLabel("主题")
+        self._title_label = QLabel("")
         self._title_label.setObjectName("PrefsTitle")
-        head.addWidget(self._title_label)
+        self._title_label.setVisible(False)
         self._close_button = QPushButton("✕")
-        self._close_button.setFixedSize(28, 28)
+        self._close_button.setFixedSize(30, 30)
         self._close_button.setCursor(Qt.PointingHandCursor)
         self._close_button.setFocusPolicy(Qt.NoFocus)
         self._close_button.setObjectName("PrefsClose")
@@ -602,8 +605,28 @@ class ReaderPrefsDialog(QDialog):
         page = QScrollArea()
         page.setWidgetResizable(True)
         page.setObjectName("PrefsScroll")
+        page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        host.setMinimumWidth(0)
+        host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         page.setWidget(host)
         return page
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """无边框弹窗：拖动顶部空白或标题区域移动窗口。"""
+        if obj is self._panel:
+            if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                if event.position().y() <= 66:
+                    self._drag_offset = (
+                        event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                    )
+                    return True
+            elif event.type() == QEvent.MouseMove and self._drag_offset is not None:
+                self.move(event.globalPosition().toPoint() - self._drag_offset)
+                return True
+            elif event.type() == QEvent.MouseButtonRelease:
+                self._drag_offset = None
+        return super().eventFilter(obj, event)
 
     # ---- 数据读写 ---------------------------------------------------
     def _defaults(self) -> dict[str, Any]:
@@ -744,15 +767,16 @@ class ReaderPrefsDialog(QDialog):
         #PrefsTitle {{ color: {p.ink}; font-size: 14px; font-weight: 600; }}
         #PrefsTab {{
             background: transparent; color: {p.muted};
-            border: 0; border-radius: 9px; font-size: 15px;
+            border: 0; border-radius: 9px; font-size: 13px;
         }}
         #PrefsTab:hover {{ background: {mix(p.ink, p.page, 0.08)}; color: {p.ink}; }}
         #PrefsTab:checked {{
             background: {mix(p.accent, p.page, 0.16)}; color: {p.accent};
+            font-weight: 600;
         }}
         #PrefsClose {{
             background: transparent; color: {p.muted};
-            border: 0; border-radius: 8px; font-size: 14px;
+            border: 0; border-radius: 9px; font-size: 17px;
         }}
         #PrefsClose:hover {{ background: {mix(p.ink, p.page, 0.1)}; color: {p.ink}; }}
         #PrefsSect {{

@@ -571,6 +571,8 @@ class MainWindow(QMainWindow):
         # 1.1.7：鼠标框选/多选 ≥2 行时，左侧勾选框同步打勾
         self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self.table.clicked.connect(self._on_row_clicked)
+        self.table.pressed.connect(self._on_table_pressed)
+        self._drag_check_target: bool | None = None
         self.table.verticalScrollBar().valueChanged.connect(self._on_library_scrolled)
         self.table.doubleClicked.connect(self._open_reader)
         self.detail.edit_requested.connect(lambda: self._open_editor(auto_search=False))
@@ -903,6 +905,14 @@ class MainWindow(QMainWindow):
         if hasattr(self, "table"):
             self._apply_column_visibility()
 
+    def _on_table_pressed(self, index) -> None:
+        """记下拖选起点：起点已勾选则本次拖动整体取消，反之整体勾选。"""
+        if not index.isValid():
+            self._drag_check_target = None
+            return
+        checked = self.table_model.data(index, Qt.CheckStateRole) == Qt.Checked
+        self._drag_check_target = not checked
+
     def _on_row_clicked(self, index) -> None:
         """单击即刷新详情：连点同一行也要重画（currentRowChanged 不会重复触发）。"""
         if not index.isValid():
@@ -914,6 +924,7 @@ class MainWindow(QMainWindow):
                 Qt.Unchecked if checked else Qt.Checked,
                 Qt.CheckStateRole,
             )
+            self._drag_check_target = None
             self._refresh_batch_bar()
             return
         self._show_book(self.table_model.row_data(index.row()))
@@ -948,12 +959,17 @@ class MainWindow(QMainWindow):
         self._show_row(current.row() if current.isValid() else -1)
 
     def _on_selection_changed(self, selected, _deselected) -> None:
-        """框选/Shift 多选（≥2 行）时并入勾选；单选不自动勾选，避免刷新误勾。"""
-        rows = [index.row() for index in selected.indexes()]
+        """拖选 ≥2 行时按起点状态整体勾选/取消，再拖一次即反向。"""
+        rows = sorted({index.row() for index in selected.indexes()})
         if len(rows) < 2:
             return
+        target = getattr(self, "_drag_check_target", None)
+        if target is None:
+            return
         ids = [self.table_model.book_id(row) for row in rows]
-        if self.table_model.check_rows([book_id for book_id in ids if book_id is not None]):
+        if self.table_model.set_rows_checked(
+            [book_id for book_id in ids if book_id is not None], bool(target)
+        ):
             self._refresh_batch_bar()
 
     def _update_status(self, total: int, shown: int | None = None) -> None:
@@ -1202,6 +1218,8 @@ class MainWindow(QMainWindow):
         ):
             if event.type() == QEvent.Resize:
                 self._apply_column_visibility()
+            elif event.type() == QEvent.MouseButtonRelease and obj is self.table.viewport():
+                self._drag_check_target = None
         return super().eventFilter(obj, event)
 
     def _batch_archive(self) -> None:
