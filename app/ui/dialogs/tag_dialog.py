@@ -1,10 +1,12 @@
-"""M7 标签管理：筛选、重命名、合并与删除。"""
+"""D12：标签管理弹窗（左列表 + 右详情 + 底部三键）。"""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -13,9 +15,9 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QSplitter,
     QStackedWidget,
     QVBoxLayout,
-    QWidget,
 )
 
 from ...services.library_service import FAVORITE_TAG, LibraryService
@@ -23,35 +25,33 @@ from ..widgets.empty_state import EmptyState
 
 
 class TagManagerDialog(QDialog):
-    """标签列表 + 管理按钮；应用筛选时把标签名写入 selected_value。"""
-
-    def __init__(self, library: LibraryService, parent: QWidget | None = None) -> None:
+    def __init__(self, library: LibraryService, parent=None) -> None:
         super().__init__(parent)
         self.library = library
-        self.selected_value = ""
-        self.setObjectName("TagManagerDialog")
         self.setWindowTitle("标签管理")
-        self.resize(600, 560)
+        self.resize(860, 560)
+        self.selected_value: str = ""
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 14)
-        layout.setSpacing(10)
-        layout.addWidget(
-            QLabel(
-                "双击标签按它筛选书库；重命名到已有名称时会自动合并两个标签。"
-                "「收藏」是内置标签，不能重命名或删除。"
-            )
-        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(12)
 
         self.search_box = QLineEdit()
-        self.search_box.setObjectName("SearchBox")
         self.search_box.setPlaceholderText("搜索标签…")
         self.search_box.setClearButtonEnabled(True)
-        self.search_box.textChanged.connect(self._filter_items)
-        layout.addWidget(self.search_box)
+        self.search_box.textChanged.connect(lambda _text: self._filter_items(self.search_box.text()))
+        root.addWidget(self.search_box)
 
+        splitter = QSplitter(Qt.Horizontal)
+        root.addWidget(splitter, 1)
+
+        left = QFrame()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(8)
         self.tag_list = QListWidget()
-        self.tag_list.itemDoubleClicked.connect(lambda _item: self._apply())
+        self.tag_list.itemDoubleClicked.connect(lambda _item: self.apply())
+        self.tag_list.currentItemChanged.connect(self._on_current_changed)
         self.tag_stack = QStackedWidget()
         self.tag_stack.addWidget(self.tag_list)
         self.empty_state = EmptyState(
@@ -63,134 +63,176 @@ class TagManagerDialog(QDialog):
             compact=True,
         )
         self.tag_stack.addWidget(self.empty_state)
-        layout.addWidget(self.tag_stack, 1)
+        left_layout.addWidget(self.tag_stack)
+        splitter.addWidget(left)
 
-        buttons = QHBoxLayout()
-        for text, handler in (
-            ("重命名", self._rename),
-            ("合并到…", self._merge),
-            ("删除", self._delete),
-        ):
-            button = QPushButton(text)
-            button.setObjectName("GhostButton")
-            button.clicked.connect(handler)
-            buttons.addWidget(button)
-        buttons.addStretch(1)
-        cancel_button = QPushButton("关闭")
-        cancel_button.setObjectName("GhostButton")
-        cancel_button.clicked.connect(self.reject)
-        buttons.addWidget(cancel_button)
-        apply_button = QPushButton("按此标签筛选")
-        apply_button.setObjectName("PrimaryButton")
-        apply_button.clicked.connect(self._apply)
-        buttons.addWidget(apply_button)
-        layout.addLayout(buttons)
+        right = QFrame()
+        right.setObjectName("TagDetailPanel")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(16, 16, 16, 16)
+        right_layout.setSpacing(10)
+        self.detail_title = QLabel("先选一个标签")
+        self.detail_title.setObjectName("PageTitle")
+        right_layout.addWidget(self.detail_title)
+        self.detail_count = QLabel("书数：—")
+        self.detail_count.setObjectName("DetailSub")
+        right_layout.addWidget(self.detail_count)
+        self.detail_last = QLabel("最近使用：—")
+        self.detail_last.setObjectName("DetailSub")
+        right_layout.addWidget(self.detail_last)
+        right_layout.addSpacing(6)
+        rename_label = QLabel("重命名")
+        rename_label.setObjectName("DetailSub")
+        right_layout.addWidget(rename_label)
+        self.rename_input = QLineEdit()
+        self.rename_input.setPlaceholderText("输入新标签名")
+        right_layout.addWidget(self.rename_input)
+        right_layout.addStretch(1)
+        self.reason_label = QLabel("先选一个标签")
+        self.reason_label.setObjectName("DetailSub")
+        right_layout.addWidget(self.reason_label)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        self.rename_button = QPushButton("重命名")
+        self.rename_button.setObjectName("PrimaryButton")
+        self.rename_button.clicked.connect(self._rename)
+        bottom.addWidget(self.rename_button)
+        self.merge_combo = QComboBox()
+        self.merge_combo.setEditable(True)
+        self.merge_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.merge_combo.setPlaceholderText("合并到…")
+        bottom.addWidget(self.merge_combo, 1)
+        self.merge_button = QPushButton("合并到…")
+        self.merge_button.clicked.connect(self._merge)
+        bottom.addWidget(self.merge_button)
+        bottom.addStretch(1)
+        self.delete_button = QPushButton("删除")
+        self.delete_button.setObjectName("DangerButton")
+        self.delete_button.clicked.connect(self._delete)
+        bottom.addWidget(self.delete_button)
+        self.close_button = QPushButton("关闭")
+        self.close_button.clicked.connect(self.reject)
+        bottom.addWidget(self.close_button)
+        root.addLayout(bottom)
 
         self._refresh()
+        self._on_current_changed()
 
-    # ---- 数据 -------------------------------------------------------
-    def _refresh(self, select: str | None = None) -> None:
-        entries = self.library.tag_counts()
-        current = select or self._current_name()
+    def _entries(self) -> list[dict]:
+        return [row for row in self.library.tag_counts() if str(row.get("name")) != FAVORITE_TAG]
+
+    def _refresh(self) -> None:
+        entries = self._entries()
         self.tag_list.blockSignals(True)
         self.tag_list.clear()
-        target_row = -1
-        for index, entry in enumerate(entries):
-            name = str(entry["name"])
-            suffix = "（内置）" if name == FAVORITE_TAG else ""
-            item = QListWidgetItem(f"{name}    {int(entry.get('count') or 0)} 本{suffix}")
-            item.setData(Qt.UserRole, name)
-            item.setToolTip(name)
+        target_row = 0
+        for index, row in enumerate(entries):
+            item = QListWidgetItem(f"{row.get('name')}  ·  {row.get('count', 0)} 本")
+            item.setData(Qt.UserRole, str(row.get("name")))
             self.tag_list.addItem(item)
-            if name == current:
-                target_row = index
         self.tag_list.blockSignals(False)
         self._filter_items(self.search_box.text())
         self.tag_stack.setCurrentWidget(self.tag_list if entries else self.empty_state)
+        self._refresh_merge_targets()
         if entries:
             self.tag_list.setCurrentRow(max(0, target_row))
+        else:
+            self._on_current_changed()
 
-    def _names(self) -> list[str]:
-        return [
-            str(self.tag_list.item(index).data(Qt.UserRole))
-            for index in range(self.tag_list.count())
-        ]
+    def _refresh_merge_targets(self, exclude: str = "") -> None:
+        current_text = self.merge_combo.currentText()
+        self.merge_combo.blockSignals(True)
+        self.merge_combo.clear()
+        for row in self._entries():
+            name = str(row.get("name"))
+            if name != exclude:
+                self.merge_combo.addItem(name)
+        if current_text and current_text != exclude:
+            index = self.merge_combo.findText(current_text)
+            self.merge_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.merge_combo.blockSignals(False)
 
     def _current_name(self) -> str:
         item = self.tag_list.currentItem()
-        return str(item.data(Qt.UserRole) or "") if item is not None else ""
+        return str(item.data(Qt.UserRole)) if item else ""
 
     def _filter_items(self, text: str) -> None:
-        keyword = text.strip().lower()
-        for index in range(self.tag_list.count()):
-            item = self.tag_list.item(index)
+        keyword = (text or "").strip().lower()
+        for i in range(self.tag_list.count()):
+            item = self.tag_list.item(i)
             item.setHidden(bool(keyword) and keyword not in item.text().lower())
 
-    # ---- 操作 -------------------------------------------------------
-    def _ensure_editable(self, name: str) -> bool:
-        if name == FAVORITE_TAG:
-            QMessageBox.information(
-                self, "标签管理", "「收藏」是内置标签，不能重命名、合并或删除。"
-            )
-            return False
-        return True
-
-    def _apply(self) -> None:
+    def _on_current_changed(self, *_args) -> None:
         name = self._current_name()
-        if not name:
-            return
-        self.selected_value = name
-        self.accept()
+        has_selection = bool(name)
+        if has_selection:
+            summary = self.library.tag_summary(name)
+            self.detail_title.setText(name)
+            self.detail_count.setText(f"书数：{summary['book_count']}")
+            last_used = summary.get("last_used")
+            self.detail_last.setText(f"最近使用：{str(last_used)[:10] if last_used else '—'}")
+            self.rename_input.setText(name)
+            self.reason_label.setText("")
+        else:
+            self.detail_title.setText("先选一个标签")
+            self.detail_count.setText("书数：—")
+            self.detail_last.setText("最近使用：—")
+            self.rename_input.clear()
+            self.reason_label.setText("先选一个标签，才能重命名、合并或删除")
+        self.rename_button.setEnabled(has_selection)
+        self.merge_button.setEnabled(has_selection)
+        self.delete_button.setEnabled(has_selection)
+        self.merge_combo.setEnabled(has_selection)
+        self._refresh_merge_targets(name)
 
     def _rename(self) -> None:
         name = self._current_name()
-        if not name or not self._ensure_editable(name):
+        if not name:
             return
-        new_name, ok = QInputDialog.getText(
-            self, "重命名标签", "新名称：", text=name
-        )
-        new_name = (new_name or "").strip()
-        if not ok or not new_name or new_name == name:
+        new_name = self.rename_input.text().strip()
+        if not new_name or new_name == name:
+            QMessageBox.information(self, "重命名", "请输入不同于当前标签的新名称。")
             return
-        count = self.library.rename_tag(name, new_name)
-        if new_name in self._names():
-            message = f"已合并到「{new_name}」，涉及 {count} 本书。"
-        else:
-            message = f"已重命名为「{new_name}」，涉及 {count} 本书。"
-        self._refresh(select=new_name)
-        QMessageBox.information(self, "标签管理", message)
+        self.library.rename_tag(name, new_name)
+        self._refresh()
+        self._select_name(new_name)
 
     def _merge(self) -> None:
         name = self._current_name()
-        if not name or not self._ensure_editable(name):
+        target = self.merge_combo.currentText().strip()
+        if not name or not target or target == name:
+            QMessageBox.information(self, "合并", "请选择一个不同的目标标签。")
             return
-        others = [item for item in self._names() if item != name]
-        if not others:
-            QMessageBox.information(self, "合并标签", "请先选择来源标签，并确保还有另一个标签。")
-            return
-        target, ok = QInputDialog.getItem(
-            self, "合并标签", f"把「{name}」合并到：", others, 0, False
-        )
-        if not ok or not target:
-            return
-        count = self.library.rename_tag(name, target)
-        self._refresh(select=target)
-        QMessageBox.information(self, "合并标签", f"已合并，涉及 {count} 本书。")
+        self.library.rename_tag(name, target)
+        self._refresh()
+        self._select_name(target)
 
     def _delete(self) -> None:
         name = self._current_name()
-        if not name or not self._ensure_editable(name):
+        if not name:
             return
-        answer = QMessageBox.question(
+        summary = self.library.tag_summary(name)
+        text, ok = QInputDialog.getText(
             self,
             "删除标签",
-            f"将删除标签「{name}」及其书籍关联（书籍本身不会删除），是否继续？",
+            f"将从 {summary['book_count']} 本书移除该标签。\n输入“{name}”确认删除：",
         )
-        if answer != QMessageBox.Yes:
+        if not ok or text.strip() != name:
             return
-        count = self.library.delete_tag(name)
+        self.library.delete_tag(name)
         self._refresh()
-        QMessageBox.information(self, "标签管理", f"已删除标签，涉及 {count} 本书。")
 
+    def _select_name(self, name: str) -> None:
+        for i in range(self.tag_list.count()):
+            item = self.tag_list.item(i)
+            if str(item.data(Qt.UserRole)) == name:
+                self.tag_list.setCurrentRow(i)
+                return
 
-__all__ = ["TagManagerDialog"]
+    def apply(self) -> None:
+        self.selected_value = self._current_name()
+        self.accept()

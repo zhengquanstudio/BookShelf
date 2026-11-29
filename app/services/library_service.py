@@ -71,6 +71,19 @@ class LibraryService:
         )
         return [dict(row) for row in rows]
 
+    def tag_summary(self, name: str) -> dict[str, Any]:
+        row = self.db.query(
+            "SELECT COUNT(bt.book_id) AS book_count, "
+            "MAX(b.updated_at) AS last_used "
+            "FROM tags AS t "
+            "LEFT JOIN book_tags AS bt ON bt.tag_id = t.id "
+            "LEFT JOIN books AS b ON b.id = bt.book_id "
+            "WHERE t.name = ?",
+            (str(name),),
+        )
+        item = dict(row[0]) if row else {}
+        return {"book_count": int(item.get("book_count") or 0), "last_used": item.get("last_used")}
+
     def folders(self) -> list[dict[str, Any]]:
         """按书实际所在目录聚合（整理成功的书算归档目录）。"""
         rows = self.db.query(

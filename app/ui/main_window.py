@@ -8,7 +8,7 @@ import re
 import time
 
 from PySide6.QtCore import QEvent, QSettings, QSize, QThreadPool, QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QColor, QDesktopServices
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -128,8 +128,60 @@ class MainWindow(QMainWindow):
 
         self.scan_service.running_changed.connect(self._on_scan_running)
         self.scan_service.finished.connect(self._on_scan_finished)
+        self._build_shortcuts()
         self.refresh_library()
         log.info("主窗口已就绪")
+
+    # ---- 快捷键（文档 11.2） ---------------------------------------
+    def _build_shortcuts(self) -> None:
+        """主窗口级快捷键；阅读态自身快捷键由 ReaderWindow 处理。"""
+        spec = (
+            ("Ctrl+O", self._choose_library),
+            ("Ctrl+R", self.open_scan_dialog),
+            ("Ctrl+M", lambda: self._open_editor(auto_search=True)),
+            ("Ctrl+P", lambda: self.open_preview()),
+            ("Ctrl+E", lambda: self.open_preview(auto_execute=True)),
+            ("Ctrl+D", self._favorite_current),
+            ("F5", self.refresh_library),
+            ("Del", self._remove_current),
+        )
+        for key, slot in spec:
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setContext(Qt.ApplicationShortcut)
+            shortcut.activated.connect(slot)
+        # Ctrl+F 优先把焦点交给搜索框；阅读窗口会在活动时自行吞掉。
+        search = QShortcut(QKeySequence("Ctrl+F"), self)
+        search.setContext(Qt.ApplicationShortcut)
+        search.activated.connect(self._focus_search_box)
+
+    def _focus_search_box(self) -> None:
+        widget = QApplication.focusWidget()
+        if widget is not None and isinstance(widget, (QLineEdit,)) and widget is not self.search_box:
+            return  # 已经在编辑框中，交给控件自身
+        self.search_box.setFocus(Qt.ShortcutFocusReason)
+        self.search_box.selectAll()
+
+    def _favorite_current(self) -> None:
+        book_id = self._current_book_id()
+        if book_id is None:
+            return
+        count = self.library.add_favorite([book_id])
+        self.statusBar().showMessage(f"已加入收藏：{count} 本", 6000)
+
+    def _remove_current(self) -> None:
+        ids = self._books_for_action()
+        if not ids:
+            return
+        answer = QMessageBox.question(
+            self,
+            "从书库移除",
+            f"将移除 {len(ids)} 本书的库记录，原始文件不会删除，是否继续？",
+        )
+        if answer != QMessageBox.Yes:
+            return
+        count = self.library.remove_books(ids)
+        self.refresh_library()
+        self.statusBar().showMessage(f"已移除 {count} 条记录", 6000)
 
     # ---- 菜单 / 工具栏 ---------------------------------------------
     def _placeholder(self, text: str, shortcut: str | None = None) -> QAction:
