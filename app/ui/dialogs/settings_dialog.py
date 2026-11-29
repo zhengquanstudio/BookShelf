@@ -326,6 +326,19 @@ class SettingsDialog(QDialog):
         self.source_list.setFixedHeight(120)
         layout.addWidget(self.source_list)
 
+        # S02：源目录添加/移除按钮（只改配置不动磁盘）。
+        source_btn_row = QHBoxLayout()
+        add_source = QPushButton("添加源目录…")
+        add_source.setObjectName("GhostButton")
+        add_source.clicked.connect(self._add_source_dir)
+        source_btn_row.addWidget(add_source)
+        remove_source = QPushButton("移除选中")
+        remove_source.setObjectName("GhostButton")
+        remove_source.clicked.connect(self._remove_source_dir)
+        source_btn_row.addWidget(remove_source)
+        source_btn_row.addStretch(1)
+        layout.addLayout(source_btn_row)
+
         data_row = QHBoxLayout()
         data_label = QLabel("数据目录")
         data_label.setObjectName("SettingLabel")
@@ -636,6 +649,20 @@ class SettingsDialog(QDialog):
         directory = QFileDialog.getExistingDirectory(self, "选择书库根目录", initial)
         if directory:
             self.library_root_edit.setText(directory)
+
+    def _add_source_dir(self) -> None:
+        directory = QFileDialog.getExistingDirectory(self, "添加源目录", str(Path.home()))
+        if not directory:
+            return
+        normalized = str(Path(directory).resolve())
+        existing = [self.source_list.item(i).text() for i in range(self.source_list.count())]
+        if normalized in existing:
+            return
+        self.source_list.addItem(normalized)
+
+    def _remove_source_dir(self) -> None:
+        for item in self.source_list.selectedItems():
+            self.source_list.takeItem(self.source_list.row(item))
 
     def _choose_data_dir(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, "选择新的数据目录", str(config.DATA_DIR))
