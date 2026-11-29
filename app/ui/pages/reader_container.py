@@ -704,6 +704,7 @@ class ReaderContainer(QWidget):
             on_restore=self._restore_embedded_metadata,
         )
         self.detail_panel.save_requested.connect(self._save_book_detail_edit)
+        self.detail_panel.reset_requested.connect(self._reset_detail_overlay_position)
         self.search_bar.hide()
 
     def _build_topbar(self) -> QWidget:
@@ -1713,6 +1714,13 @@ class ReaderContainer(QWidget):
         available = max(280, self.height() - anchor.y() - 48)
         self.detail_panel.setMaximumHeight(min(600, available))
         self.detail_panel.move(x, anchor.y())
+        # R07：若该书保存了拖动位置，优先还原；越界时由组件自动钳制。
+        self.detail_panel.restore_saved_position(self._book_id)
+
+    def _reset_detail_overlay_position(self, book_id: int) -> None:
+        if book_id and book_id != self._book_id:
+            return
+        self._position_book_detail()
 
     def _populate_book_detail(self) -> None:
         progress_row = self.repo.get_progress(self._book_id) if self._book_id else None
@@ -1727,6 +1735,7 @@ class ReaderContainer(QWidget):
                 log.info("暂不能计算归档路径：%s", exc)
         self.detail_panel.populate(
             self._book,
+            book_id=self._book_id,
             tags=LibraryService(self.db).tags_for(self._book_id) if self._book_id else [],
             progress=progress,
             archive_path=archive_path,

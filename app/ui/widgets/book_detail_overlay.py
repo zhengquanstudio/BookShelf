@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, QSettings, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -51,9 +51,11 @@ class BookDetailOverlay(QFrame):
     """404px 详情浮层；宿主控制显隐、锚点、校验与所有写操作。"""
 
     WIDTH = 404
+    DRAG_HANDLE_HEIGHT = 40
 
     save_requested = Signal()
     edit_cancelled = Signal()
+    reset_requested = Signal(int)
 
     def __init__(
         self,
@@ -68,10 +70,15 @@ class BookDetailOverlay(QFrame):
         on_restore: Callable[[], None] | None = None,
         library: Any | None = None,
         compact: bool = False,
+        position_store: QSettings | None = None,
     ) -> None:
         super().__init__(parent)
         self._library = library
         self._compact = compact
+        self._book_id: int | None = None
+        self._position_store = position_store or self._default_position_store()
+        self._drag_offset = QPoint()
+        self._dragging = False
         self.setObjectName("ReaderDetailOverlay")
         self.setFixedWidth(self.WIDTH)
         self.setMaximumHeight(600)
@@ -90,6 +97,99 @@ class BookDetailOverlay(QFrame):
         if compact:
             # 书架只读详情：不暴露依赖阅读器上下文的编辑/位置操作。
             self.view_actions.hide()
+
+    @staticmethod
+    def _default_position_store() -> QSettings:
+        return QSettings("BookShelf", "ReaderDetailOverlay")
+
+    def set_position_store(self, store: QSettings) -> None:
+        self._position_store = store
+
+    def _position_key(self, book_id: int | None) -> str:
+        return f"reader/detail_overlay_pos/{int(book_id or 0)}"
+
+    def set_book_id(self, book_id: int | None) -> None:
+        self._book_id = int(book_id) if book_id else None
+
+    def restore_saved_position(self, book_id: int | None) -> bool:
+        key = self._position_key(book_id)
+        value = self._position_store.value(key)
+        if not value:
+            return False
+        try:
+            x_text, y_text = str(value).split(",", 1)
+            x, y = int(x_text), int(y_text)
+        except ValueError:
+            return False
+        self.move(self._constrained_position(QPoint(x, y)))
+        return True
+
+    def save_position(self) -> None:
+        if self._book_id is None:
+            return
+        key = self._position_key(self._book_id)
+        self._position_store.setValue(key, f"{self.x()},{self.y()}")
+        self._position_store.sync()
+
+    def clear_saved_position(self, book_id: int | None) -> None:
+        self._position_store.remove(self._position_key(book_id))
+        self._position_store.sync()
+
+    def reset_to_default(self) -> None:
+        if self._book_id is not None:
+            self.clear_saved_position(self._book_id)
+        self.reset_requested.emit(int(self._book_id or 0))
+
+    def _constrained_position(self, target: QPoint) -> QPoint:
+        parent = self.parentWidget()
+        if parent is None:
+            return target
+        margin = 8
+        max_x = max(margin, parent.width() - self.width() - margin)
+        max_y = max(margin, parent.height() - self.height() - margin)
+        return QPoint(
+            max(margin, min(target.x(), max_x)),
+            max(margin, min(target.y(), max_y)),
+        )
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if (
+            event.button() == Qt.LeftButton
+            and event.position().y() <= self.DRAG_HANDLE_HEIGHT
+            and self.childAt(event.position().toPoint()) is not self.close_button
+        ):
+            self._dragging = True
+            self._drag_offset = event.position().toPoint()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._dragging and self.parentWidget() is not None:
+            parent_pos = self.parentWidget().mapFromGlobal(event.globalPosition().toPoint())
+            self.move(self._constrained_position(parent_pos - self._drag_offset))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._dragging:
+            self._dragging = False
+            self.save_position()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if (
+            event.button() == Qt.LeftButton
+            and event.position().y() <= self.DRAG_HANDLE_HEIGHT
+        ):
+            self.reset_to_default()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def _build_header(self) -> QHBoxLayout:
         head = QHBoxLayout()
         head.setContentsMargins(16, 16, 10, 10)
@@ -379,6 +479,7 @@ class BookDetailOverlay(QFrame):
         row = self._library.books.get(int(book_id))
         if row is None:
             return False
+        self.set_book_id(book_id)
         book = dict(row)
         progress_row = self._library.db.query_one(
             "SELECT percent, total_seconds FROM reading_state WHERE book_id = ?", (int(book_id),)
@@ -402,6 +503,7 @@ class BookDetailOverlay(QFrame):
         self,
         book: dict[str, Any],
         *,
+        book_id: int | None = None,
         tags: list[str] | None = None,
         progress: dict[str, Any] | None = None,
         archive_path: str = "",
@@ -409,6 +511,8 @@ class BookDetailOverlay(QFrame):
         current_page: int = 0,
         total_pages: int = 0,
     ) -> None:
+        if book_id is not None:
+            self.set_book_id(book_id)
         title = str(
             book.get("title") or Path(str(book.get("file_path") or "")).stem or "未命名"
         )
