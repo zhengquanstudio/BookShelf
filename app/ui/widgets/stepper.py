@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 
@@ -33,17 +33,20 @@ class Stepper(QWidget):
         self._decimals = max(0, int(decimals))
         self._value = self._clamp(value)
         self.setObjectName("Stepper")
+        # 键盘可达：整个 Stepper 接收焦点，方向键在此统一处理，按钮保持 NoFocus。
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("数值步进器")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self.minus_button = self._make_button("−", "−")
+        self.minus_button = self._make_button("−", "−", "减少")
         self.value_label = QLabel(self._format(self._value))
         self.value_label.setObjectName("StepValue")
         self.value_label.setAlignment(Qt.AlignCenter)
         self.value_label.setFixedWidth(44)
-        self.plus_button = self._make_button("+", "+")
+        self.plus_button = self._make_button("+", "+", "增加")
 
         layout.addStretch(1)
         layout.addWidget(self.minus_button)
@@ -73,11 +76,12 @@ class Stepper(QWidget):
         self.set_value(self._value + direction * self._step, emit=True)
 
     # ---- 内部 -------------------------------------------------------
-    def _make_button(self, text: str, tip: str) -> QPushButton:
+    def _make_button(self, text: str, tip: str, accessible: str) -> QPushButton:
         button = QPushButton(text)
         button.setObjectName("StepBtn")
         button.setFixedSize(34, 30)
         button.setToolTip(tip)
+        button.setAccessibleName(accessible)
         button.setCursor(Qt.PointingHandCursor)
         button.setFocusPolicy(Qt.NoFocus)
         button.setAutoRepeat(True)
@@ -101,6 +105,21 @@ class Stepper(QWidget):
     def _update_buttons(self) -> None:
         self.minus_button.setEnabled(self._value > self._minimum + 1e-9)
         self.plus_button.setEnabled(self._value < self._maximum - 1e-9)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Up):
+            self.step_by(1)  # step_by 内部走 _clamp，到上限不再越界
+            event.accept()
+            return
+        if key in (Qt.Key_Minus, Qt.Key_Underscore, Qt.Key_Down):
+            self.step_by(-1)  # 到下限不再越界
+            event.accept()
+            return
+        if key == Qt.Key_Escape:
+            event.ignore()  # Esc 交回父级，不消费
+            return
+        super().keyPressEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         delta = event.angleDelta().y()
