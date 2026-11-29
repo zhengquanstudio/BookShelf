@@ -10,12 +10,12 @@
 AppId={{8F3C2A11-5B7D-4E9A-9C21-BOOKSHELF0001}}
 AppName=BookShelf
 AppVersion={#AppVersion}
-AppVerName=BookShelf {#AppVersion}
+AppVerName=书格 {#AppVersion}
 AppPublisher=BookShelf contributors
 VersionInfoVersion={#AppVersionQuad}
 VersionInfoProductVersion={#AppVersionQuad}
 DefaultDirName={autopf}\BookShelf
-DefaultGroupName=BookShelf
+DefaultGroupName=书格
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 UsePreviousAppDir=yes
@@ -25,7 +25,7 @@ CloseApplications=yes
 RestartApplications=no
 SetupIconFile=..\app\ui\resources\app.ico
 UninstallDisplayIcon={app}\BookShelf.exe
-UninstallDisplayName=BookShelf
+UninstallDisplayName=书格 BookShelf
 LicenseFile=..\LICENSE
 OutputDir=..\release
 OutputBaseFilename=BookShelf-Setup-Windows-{#AppVersion}
@@ -49,8 +49,8 @@ english.FinishedLabel=Setup has finished installing [name] on your computer.%n%n
 #endif
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
-Name: "contextmenu"; Description: "在电子书右键菜单中添加“用 BookShelf 阅读”"; GroupDescription: "附加任务："; Flags: unchecked
+Name: "desktopicon"; Description: "创建桌面快捷方式（书格）"; GroupDescription: "附加任务："
+Name: "contextmenu"; Description: "在电子书右键菜单中添加“用书格阅读”"; GroupDescription: "附加任务："; Flags: unchecked
 
 [Files]
 Source: "..\dist\BookShelf\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -59,18 +59,25 @@ Source: "..\dist\BookShelf\*"; DestDir: "{app}"; Flags: ignoreversion recursesub
 ; 1.1.2 及更早版本把依赖放在 _internal；升级到平铺布局时清掉旧目录，避免遗留近 400 MB 文件。
 Type: filesandordirs; Name: "{app}\_internal"
 
+; 旧版按用户安装写入“用户桌面/用户开始菜单”，新版改为管理员安装写入“公共桌面”。
+; 两个位置同名会同时显示两个图标，因此升级前清掉旧入口；新入口随后由 [Icons] 重建。
+Type: files; Name: "{userdesktop}\BookShelf.lnk"
+Type: files; Name: "{autodesktop}\BookShelf.lnk"
+Type: filesandordirs; Name: "{userprograms}\BookShelf"
+Type: filesandordirs; Name: "{commonprograms}\BookShelf"
+
 [Run]
 ; 安装完成后可选启动；runascurrentuser 避免以管理员令牌启动普通应用。
-Filename: "{app}\BookShelf.exe"; Description: "启动 书格 BookShelf"; Flags: nowait postinstall skipifsilent runascurrentuser
+Filename: "{app}\BookShelf.exe"; Description: "启动 书格"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Icons]
-Name: "{group}\BookShelf"; Filename: "{app}\BookShelf.exe"; WorkingDir: "{app}"
-Name: "{group}\卸载 BookShelf"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\BookShelf"; Filename: "{app}\BookShelf.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\书格"; Filename: "{app}\BookShelf.exe"; WorkingDir: "{app}"
+Name: "{group}\卸载 书格"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\书格"; Filename: "{app}\BookShelf.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
 ; “打开方式”候选，不抢占用户已有的默认打开程序。
-Root: HKCU; Subkey: "Software\Classes\BookShelf.ebook"; ValueType: string; ValueName: ""; ValueData: "BookShelf 电子书"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\BookShelf.ebook"; ValueType: string; ValueName: ""; ValueData: "书格电子书"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\BookShelf.ebook\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\BookShelf.exe,0"
 Root: HKCU; Subkey: "Software\Classes\BookShelf.ebook\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BookShelf.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\Applications\BookShelf.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "书格 BookShelf"; Flags: uninsdeletekey
@@ -81,16 +88,16 @@ Root: HKCU; Subkey: "Software\Classes\.mobi\OpenWithProgids"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\.azw3\OpenWithProgids"; ValueType: string; ValueName: "BookShelf.ebook"; ValueData: ""; Flags: uninsdeletevalue
 
 ; 可选的右键菜单，仅在用户勾选 contextmenu 任务时创建。
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.epub\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用 BookShelf 阅读"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.epub\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用书格阅读"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.epub\shell\BookShelfRead"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BookShelf.exe,0"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.epub\shell\BookShelfRead\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BookShelf.exe"" ""%1"""; Tasks: contextmenu
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用 BookShelf 阅读"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用书格阅读"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\BookShelfRead"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BookShelf.exe,0"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\BookShelfRead\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BookShelf.exe"" ""%1"""; Tasks: contextmenu
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mobi\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用 BookShelf 阅读"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mobi\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用书格阅读"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mobi\shell\BookShelfRead"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BookShelf.exe,0"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mobi\shell\BookShelfRead\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BookShelf.exe"" ""%1"""; Tasks: contextmenu
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.azw3\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用 BookShelf 阅读"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.azw3\shell\BookShelfRead"; ValueType: string; ValueName: ""; ValueData: "用书格阅读"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.azw3\shell\BookShelfRead"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\BookShelf.exe,0"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.azw3\shell\BookShelfRead\command"; ValueType: string; ValueName: ""; ValueData: """{app}\BookShelf.exe"" ""%1"""; Tasks: contextmenu
 
