@@ -506,6 +506,10 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
         # N03：表头拖拽列宽落盘，下次启动还原
         self.table.horizontalHeader().sectionResized.connect(self._on_column_resized)
+        # N04：表头右键菜单显隐列，配置写 QSettings("column/visible/<key>")
+        self.table.horizontalHeader().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.horizontalHeader().customContextMenuRequested.connect(self._show_column_menu)
+        self._apply_column_visibility()
         self._cell_delegate = BookCellDelegate(self.table)
         self.table.setItemDelegate(self._cell_delegate)
 
@@ -866,6 +870,49 @@ class MainWindow(QMainWindow):
     def _on_column_resized(self, index: int, _old: int, new: int) -> None:
         if 0 <= index < len(HEADERS) and new > 0:
             self.qt_settings.setValue(f"column/width/{HEADERS[index][2]}", new)
+
+    # ---- N04 列设置 --------------------------------------------------
+    def _apply_column_visibility(self) -> None:
+        """按 QSettings("column/visible/<key>") 显示/隐藏列；书名列不可隐藏。"""
+        for index, (_name, _width, key) in enumerate(HEADERS):
+            if key == "title":
+                self.table.setColumnHidden(index, False)
+                continue
+            visible = self.qt_settings.value(f"column/visible/{key}", "1")
+            self.table.setColumnHidden(index, str(visible) not in {"1", "true", "True"})
+
+    def _show_column_menu(self, pos) -> None:
+        menu = QMenu(self.table.horizontalHeader())
+        for index, (name, _width, key) in enumerate(HEADERS):
+            if key == "check":
+                continue
+            action = QAction(name, menu)
+            action.setCheckable(True)
+            action.setChecked(not self.table.isColumnHidden(index))
+            if key == "title":
+                action.setEnabled(False)
+            action.triggered.connect(
+                lambda _checked=False, idx=index, k=key: self._toggle_column(idx, k)
+            )
+            menu.addAction(action)
+        menu.addSeparator()
+        reset = menu.addAction("重置为默认")
+        reset.triggered.connect(self._reset_column_visibility)
+        menu.exec(self.table.horizontalHeader().mapToGlobal(pos))
+
+    def _toggle_column(self, index: int, key: str) -> None:
+        visible = self.table.isColumnHidden(index)
+        self.table.setColumnHidden(index, not visible)
+        self.qt_settings.setValue(f"column/visible/{key}", "1" if visible else "0")
+        self.qt_settings.sync()
+
+    def _reset_column_visibility(self) -> None:
+        for _index, (_name, _width, key) in enumerate(HEADERS):
+            if key == "check":
+                continue
+            self.qt_settings.remove(f"column/visible/{key}")
+        self.qt_settings.sync()
+        self._apply_column_visibility()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
