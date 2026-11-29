@@ -47,6 +47,7 @@ from ..theme import (
     normalize_theme,
     ui_colors,
 )
+from ..widgets.stepper import Stepper
 
 _PAGES = (
     ("appearance", "外观与主题"),
@@ -283,13 +284,9 @@ class SettingsDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        self.nav_width = QSpinBox()
-        self.nav_width.setRange(180, 320)
-        self.nav_width.setFixedWidth(120)
+        self.nav_width = Stepper(180, 320, 5, 236)
         self._row(layout, "左栏宽度", self.nav_width, "px")
-        self.detail_width = QSpinBox()
-        self.detail_width.setRange(300, 520)
-        self.detail_width.setFixedWidth(120)
+        self.detail_width = Stepper(300, 520, 8, 384)
         self._row(layout, "右栏宽度", self.detail_width, "px")
 
     def _group_reader(self, layout: QVBoxLayout) -> None:
@@ -397,13 +394,9 @@ class SettingsDialog(QDialog):
         self.delete_empty_dirs = QCheckBox("移动整理后清理变空的源目录")
         layout.addWidget(self.delete_empty_dirs)
 
-        self.max_title_spin = QSpinBox()
-        self.max_title_spin.setRange(20, 300)
-        self.max_title_spin.setFixedWidth(120)
+        self.max_title_spin = Stepper(20, 300, 10, 120)
         self._row(layout, "书名最大长度", self.max_title_spin, "字符")
-        self.max_path_spin = QSpinBox()
-        self.max_path_spin.setRange(80, 320)
-        self.max_path_spin.setFixedWidth(120)
+        self.max_path_spin = Stepper(80, 320, 10, 250)
         self._row(layout, "完整路径上限", self.max_path_spin, "字符，超长时自动缩短书名")
 
         preset_row = QHBoxLayout()
@@ -436,14 +429,9 @@ class SettingsDialog(QDialog):
         self.scan_ignore_hidden = QCheckBox("忽略隐藏文件与目录")
         for box in (self.scan_recursive, self.scan_incremental, self.scan_ignore_hidden):
             layout.addWidget(box)
-        self.scan_min_size = QSpinBox()
-        self.scan_min_size.setRange(0, 10240)
-        self.scan_min_size.setSuffix(" KB")
-        self.scan_min_size.setFixedWidth(120)
-        self._row(layout, "最小文件大小", self.scan_min_size, "小于该值的文件视为损坏并跳过")
-        self.scan_workers = QSpinBox()
-        self.scan_workers.setRange(1, 16)
-        self.scan_workers.setFixedWidth(120)
+        self.scan_min_size = Stepper(0, 10240, 10, 50)
+        self._row(layout, "最小文件大小", self.scan_min_size, "KB，小于该值的文件视为损坏并跳过")
+        self.scan_workers = Stepper(1, 16, 1, 4)
         self._row(layout, "扫描线程数", self.scan_workers, "机械硬盘建议 2–4")
 
     def _group_meta(self, layout: QVBoxLayout) -> None:
@@ -462,46 +450,26 @@ class SettingsDialog(QDialog):
             self.meta_googlebooks,
         ):
             layout.addWidget(box)
-        self.meta_auto = QSpinBox()
-        self.meta_auto.setRange(50, 100)
-        self.meta_auto.setFixedWidth(120)
+        self.meta_auto = Stepper(50, 100, 5, 85)
         self._row(layout, "自动应用阈值", self.meta_auto, "匹配度达到该值自动写入")
-        self.meta_confirm = QSpinBox()
-        self.meta_confirm.setRange(0, 100)
-        self.meta_confirm.setFixedWidth(120)
+        self.meta_confirm = Stepper(0, 100, 5, 60)
         self._row(layout, "待确认阈值", self.meta_confirm, "低于自动阈值但高于该值时进入待确认")
-        self.meta_daily_limit = QSpinBox()
-        self.meta_daily_limit.setRange(0, 5000)
-        self.meta_daily_limit.setFixedWidth(120)
+        self.meta_daily_limit = Stepper(0, 5000, 50, 500)
         self._row(layout, "每日请求上限", self.meta_daily_limit)
-        self.meta_ttl = QSpinBox()
-        self.meta_ttl.setRange(1, 365)
-        self.meta_ttl.setSuffix(" 天")
-        self.meta_ttl.setFixedWidth(120)
-        self._row(layout, "缓存有效期", self.meta_ttl)
-        self.meta_rate = QSpinBox()
-        self.meta_rate.setRange(0, 10000)
-        self.meta_rate.setSuffix(" ms")
-        self.meta_rate.setFixedWidth(120)
-        self._row(layout, "请求最小间隔", self.meta_rate)
+        self.meta_ttl = Stepper(1, 365, 7, 30)
+        self._row(layout, "缓存有效期", self.meta_ttl, "天")
+        self.meta_rate = Stepper(0, 10000, 100, 2000)
+        self._row(layout, "请求最小间隔", self.meta_rate, "ms")
 
     def _group_fonts(self, layout: QVBoxLayout) -> None:
         self.reader_font = QLineEdit()
         self.reader_font.setFixedWidth(340)
         self._row(layout, "正文字体", self.reader_font)
-        self.reader_font_size = QSpinBox()
-        self.reader_font_size.setRange(10, 40)
-        self.reader_font_size.setFixedWidth(120)
+        self.reader_font_size = Stepper(10, 40, 1, 17)
         self._row(layout, "字号", self.reader_font_size, "px")
-        self.reader_line_height = QDoubleSpinBox()
-        self.reader_line_height.setRange(1.0, 3.0)
-        self.reader_line_height.setSingleStep(0.02)
-        self.reader_line_height.setDecimals(2)
-        self.reader_line_height.setFixedWidth(120)
+        self.reader_line_height = Stepper(1.0, 3.0, 0.02, 1.95, decimals=2)
         self._row(layout, "行距", self.reader_line_height)
-        self.reader_margin = QSpinBox()
-        self.reader_margin.setRange(0, 240)
-        self.reader_margin.setFixedWidth(120)
+        self.reader_margin = Stepper(0, 240, 4, 54)
         self._row(layout, "页边距", self.reader_margin, "px")
 
     def _group_about(self, layout: QVBoxLayout) -> None:
@@ -727,8 +695,8 @@ class SettingsDialog(QDialog):
         self.scan_recursive.setChecked(bool(scan.get("recursive", True)))
         self.scan_incremental.setChecked(bool(scan.get("incremental", True)))
         self.scan_ignore_hidden.setChecked(bool(scan.get("ignore_hidden", True)))
-        self.scan_min_size.setValue(int(scan.get("min_size_kb", 50)))
-        self.scan_workers.setValue(int(scan.get("workers", 4)))
+        self.scan_min_size.set_value(int(scan.get("min_size_kb", 50)))
+        self.scan_workers.set_value(int(scan.get("workers", 4)))
 
         self.meta_network.setChecked(bool(meta.get("enable_network", True)))
         self.meta_douban.setChecked(bool(sources.get("douban", True)))
@@ -736,11 +704,11 @@ class SettingsDialog(QDialog):
         self.meta_kongfz.setChecked(bool(sources.get("kongfz", False)))
         self.meta_openlibrary.setChecked(bool(sources.get("openlibrary", True)))
         self.meta_googlebooks.setChecked(bool(sources.get("googlebooks", True)))
-        self.meta_auto.setValue(int(meta.get("confidence_auto", 85)))
-        self.meta_confirm.setValue(int(meta.get("confidence_confirm", 60)))
-        self.meta_daily_limit.setValue(int(sources.get("daily_limit", 500)))
-        self.meta_ttl.setValue(int(sources.get("cache_ttl_days", 30)))
-        self.meta_rate.setValue(int(sources.get("rate_limit_ms", 2000)))
+        self.meta_auto.set_value(int(meta.get("confidence_auto", 85)))
+        self.meta_confirm.set_value(int(meta.get("confidence_confirm", 60)))
+        self.meta_daily_limit.set_value(int(sources.get("daily_limit", 500)))
+        self.meta_ttl.set_value(int(sources.get("cache_ttl_days", 30)))
+        self.meta_rate.set_value(int(sources.get("rate_limit_ms", 2000)))
 
         self.author_template_edit.setText(
             str(naming.get("author_dir_template") or "{作者} [{国家}]")
@@ -758,22 +726,22 @@ class SettingsDialog(QDialog):
         )
         self.series_subdir.setChecked(bool(naming.get("series_subdir", False)))
         self.delete_empty_dirs.setChecked(bool(organize.get("delete_empty_dirs", True)))
-        self.max_title_spin.setValue(int(naming.get("max_title_len", 120)))
-        self.max_path_spin.setValue(int(naming.get("max_path_len", 250)))
+        self.max_title_spin.set_value(int(naming.get("max_title_len", 120)))
+        self.max_path_spin.set_value(int(naming.get("max_path_len", 250)))
         self._refresh_preset_combo()
 
         _select_data(self.reader_theme, reader.get("theme", "light"))
         self.reader_font.setText(str(reader.get("font_family") or "Noto Serif CJK SC"))
-        self.reader_font_size.setValue(int(reader.get("font_size", 15)))
-        self.reader_line_height.setValue(float(reader.get("line_height", 1.98)))
-        self.reader_margin.setValue(int(reader.get("margin_px", 64)))
+        self.reader_font_size.set_value(int(reader.get("font_size", 15)))
+        self.reader_line_height.set_value(float(reader.get("line_height", 1.98)))
+        self.reader_margin.set_value(int(reader.get("margin_px", 64)))
         _select_data(self.open_mode_combo, reader.get("open_mode", "window"))
 
         self._selected_theme = normalize_theme(ui.get("theme", "dark"))
         self._selected_accent = normalize_accent(ui.get("accent", "blue"))
         self._update_theme_controls()
-        self.nav_width.setValue(int(ui.get("nav_width", 220)))
-        self.detail_width.setValue(int(ui.get("detail_width", 384)))
+        self.nav_width.set_value(int(ui.get("nav_width", 220)))
+        self.detail_width.set_value(int(ui.get("detail_width", 384)))
         self._refresh_examples()
 
     def _refresh_preset_combo(self) -> None:
