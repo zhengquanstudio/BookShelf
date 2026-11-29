@@ -102,9 +102,9 @@ jobs:
       - name: 上传构建产物（供手动下载）
         uses: actions/upload-artifact@v4
         with:
-          name: BookShelf-Setup-${{ steps.ver.outputs.version }}
+          name: BookShelf-Setup-Windows-${{ steps.ver.outputs.version }}
           path: |
-            release/BookShelf-Setup-*.exe
+            release/BookShelf-Setup-Windows-*.exe
             release/checksums.txt
           retention-days: 30
 
@@ -115,16 +115,20 @@ jobs:
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$ver" }
-          $notes = "docs/release-notes-v$ver.md"
+          $asset = "release/BookShelf-Setup-Windows-$ver.exe"
+          $title = "书格 BookShelf V$ver"
+          $notes = "docs/release-v$ver.md"
           gh release view $tag *> $null
           $exists = ($LASTEXITCODE -eq 0)
           if ($exists) {
-            gh release upload $tag "release/BookShelf-Setup-$ver.exe" "release/checksums.txt" --clobber
+            # 1.1.6 及以前使用 BookShelf-Setup-x.y.z.exe；升级到新命名时清掉旧附件，避免下载页出现两份。
+            gh release delete-asset $tag "BookShelf-Setup-$ver.exe" --yes 2>$null
+            gh release upload $tag $asset "release/checksums.txt" --clobber
             # 删过 tag 再重推时，老 Release 会变成 draft，这里必须显式发布，否则页面看不到
-            gh release edit $tag --draft=false --latest --title "书格 $ver"
+            gh release edit $tag --draft=false --latest --title $title
           } else {
-            $ghArgs = @($tag, "release/BookShelf-Setup-$ver.exe", "release/checksums.txt",
-                        "--title", "书格 $ver", "--verify-tag")
+            $ghArgs = @($tag, $asset, "release/checksums.txt",
+                        "--title", $title, "--verify-tag")
             if (Test-Path $notes) { $ghArgs += @("--notes-file", $notes) } else { $ghArgs += @("--generate-notes") }
             gh release create @ghArgs
           }
