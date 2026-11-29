@@ -75,7 +75,6 @@ def main() -> int:
     base_font.setPointSize(9)
     app.setFont(base_font)
     app.setApplicationName(config.APP_NAME)
-    app.setApplicationDisplayName(config.APP_NAME_CN)
     app.setOrganizationName(config.APP_NAME)
     _apply_windows_identity(app)
     # 字体：系统已装优先，未装时注册内置（仅注册缺失项，幂等）

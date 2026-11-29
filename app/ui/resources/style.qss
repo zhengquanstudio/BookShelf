@@ -275,7 +275,7 @@ QTableView {
     alternate-background-color: #1f2125;
     border: none;
     color: #e7e9ee;
-    selection-background-color: rgba(79, 140, 247, 0.10);
+    selection-background-color: rgba(79, 140, 247, 0.20);
     selection-color: #e7e9ee;
     gridline-color: #33383f;
 }

@@ -57,42 +57,40 @@ def test_icon_registry_covers_required_icons(qapp):
         assert not icons.icon(name, "#123456", 20).isNull()
 
 
-def test_main_window_has_five_toolbar_icons(window, qapp):
+def test_main_window_has_seven_toolbar_actions(window, qapp):
     expected = {
         "ToolScan": "扫描新书",
-        "ToolLibrary": "书库",
         "ToolMeta": "识别元数据",
+        "ToolRead": "阅读",
         "ToolOrganize": "整理预览",
-        "ToolSettings": "设置",
+        "ToolLibraryMenu": "书库菜单",
+        "ToolToolsMenu": "工具",
+        "ToolHelpMenu": "帮助",
     }
     buttons = {}
     for name, prefix in expected.items():
         button = window.findChild(QPushButton, name)
         assert button is not None, name
-        # 书库按钮 tooltip 为“选择书库根目录”，其余与期望一致且可能带快捷键
         assert prefix in button.toolTip()
         assert not button.icon().isNull()
         buttons[name] = button
 
     with (
         patch.object(window, "open_scan_dialog") as scan,
-        patch.object(window, "_choose_library") as library,
         patch.object(window, "_open_editor") as meta,
+        patch.object(window, "_open_reader") as read,
         patch.object(window, "open_preview") as organize,
-        patch.object(window, "_open_settings") as settings_,
     ):
         buttons["ToolScan"].click()
-        buttons["ToolLibrary"].click()
         buttons["ToolMeta"].click()
+        buttons["ToolRead"].click()
         buttons["ToolOrganize"].click()
-        buttons["ToolSettings"].click()
         qapp.processEvents()
 
     scan.assert_called_once()
-    library.assert_called_once()
     meta.assert_called_once_with(auto_search=True)
+    read.assert_called_once()
     organize.assert_called_once()
-    settings_.assert_called_once()
 
 
 def test_reader_topbar_uses_detail_instead_of_more(reader, qapp):

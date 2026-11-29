@@ -26,8 +26,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
-    QSpacerItem,
-    QSizePolicy,
     QTableView,
     QHeaderView,
     QVBoxLayout,
@@ -240,7 +238,7 @@ class MainWindow(QMainWindow):
         """顶栏下拉图标按钮：点击弹出对应功能菜单。"""
         button = QPushButton()
         button.setObjectName(object_name)
-        button.setFixedSize(30, 30)
+        button.setFixedSize(32, 32)
         button.setIconSize(QSize(20, 20))
         button.setCursor(Qt.PointingHandCursor)
         button.setToolTip(tooltip)
@@ -269,7 +267,6 @@ class MainWindow(QMainWindow):
         self._tool_actions: dict[str, QPushButton] = {}
         for name, object_name, tooltip, slot in (
             ("scan", "ToolScan", "扫描新书（Ctrl+R）", self.open_scan_dialog),
-            ("library", "ToolLibrary", "选择书库根目录", self._choose_library),
             ("meta", "ToolMeta", "编辑/识别元数据", lambda: self._open_editor(auto_search=True)),
             ("read", "ToolRead", "在新窗口阅读当前书", lambda: self._open_reader()),
             ("organize", "ToolOrganize", "整理预览", self.open_preview),
@@ -303,12 +300,6 @@ class MainWindow(QMainWindow):
         self._tool_buttons.append((help_button, "detail"))
         layout.addWidget(help_button)
 
-        settings_button = self._make_tool_button(
-            "settings", "ToolSettings", "设置", self._open_settings
-        )
-        self._tool_buttons.append((settings_button, "settings"))
-        self._tool_actions["ToolSettings"] = settings_button
-        layout.addWidget(settings_button)
         self._refresh_tool_icons(str((self.settings.data.get("ui") or {}).get("theme") or "dark"))
 
         layout.addStretch(1)
@@ -360,7 +351,7 @@ class MainWindow(QMainWindow):
     def _make_tool_button(self, name: str, object_name: str, tooltip: str, slot) -> QPushButton:
         btn = QPushButton()
         btn.setObjectName(object_name)
-        btn.setFixedSize(30, 30)
+        btn.setFixedSize(32, 32)
         btn.setIconSize(QSize(20, 20))
         btn.setCursor(Qt.PointingHandCursor)
         btn.setFocusPolicy(Qt.NoFocus)
@@ -440,11 +431,13 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(False)
         self.table.verticalHeader().setDefaultSectionSize(56)
+        self.table.viewport().installEventFilter(self)
         for index, (_name, width, _key) in enumerate(HEADERS):
             saved = self.qt_settings.value(f"column/width/{_key}", width, type=int)
             self.table.setColumnWidth(index, saved if saved and saved > 0 else width)
         # 书名列吸收剩余宽度；表头点击排序交给服务端（分页下不能只排已加载行）。
         self.table.setSortingEnabled(True)
+        self.table.horizontalHeader().setSortIndicatorShown(True)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
         # N03：表头拖拽列宽落盘，下次启动还原
@@ -472,19 +465,23 @@ class MainWindow(QMainWindow):
         self.load_more_button.setFixedWidth(260)
         self.load_more_button.setVisible(False)
         self.load_more_button.clicked.connect(self._load_more_library)
-        center_layout.addWidget(self.load_more_button, 0, Qt.AlignCenter)
-        # 批量条悬浮层占位：预留高度随批量条实际高度调整，永远不压住「加载更多」（D03）
-        self._batch_reserve = QSpacerItem(0, 8, QSizePolicy.Minimum, QSizePolicy.Fixed)
-        center_layout.addSpacerItem(self._batch_reserve)
 
-        # T6：批量浮动条，悬浮在表格区域底部，随勾选/选中状态显隐。
+        # 底部操作区使用真实布局，不再用悬浮层压住表格最后一行（1.1.7 / D03）。
         self._library_center = center
-        self.batch_bar = BatchBar(center)
+        footer = QWidget()
+        footer.setObjectName("LibraryFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 0, 0, 6)
+        footer_layout.setSpacing(6)
+        footer_layout.addWidget(self.load_more_button, 0, Qt.AlignHCenter)
+        self.batch_bar = BatchBar(footer)
         self.batch_bar.archive_requested.connect(self._batch_archive)
         self.batch_bar.move_requested.connect(self._batch_move)
         self.batch_bar.reidentify_requested.connect(self._batch_reidentify)
         self.batch_bar.export_requested.connect(self._batch_export)
         self.batch_bar.clear_requested.connect(self._batch_clear_selection)
+        footer_layout.addWidget(self.batch_bar, 0, Qt.AlignHCenter)
+        center_layout.addWidget(footer, 0)
         self.table_model.dataChanged.connect(self._refresh_batch_bar)
         self.table.selectionModel().selectionChanged.connect(self._refresh_batch_bar)
         center.installEventFilter(self)
@@ -516,6 +513,7 @@ class MainWindow(QMainWindow):
         self.shelf_page.scan_requested.connect(self.open_scan_dialog)
         self.shelf_page.set_shelf_only(False)
         self.shelf_page.query_changed.connect(self._on_shelf_query)
+        self.shelf_page.page_changed.connect(self._on_shelf_page_changed)
         self.stats_page = StatsPage(self.db)
         self.stats_page.go_shelf_requested.connect(self._go_shelf)
         self.stats_page.open_book_requested.connect(self._open_book_by_id)
@@ -557,11 +555,13 @@ class MainWindow(QMainWindow):
 
         self.vertical = QSplitter(Qt.Vertical)
         self.vertical.setObjectName("VerticalSplitter")
+        self.vertical.setChildrenCollapsible(False)
         self.vertical.addWidget(self.body_splitter)
         self.vertical.addWidget(self.bottom_splitter)
         self.vertical.setStretchFactor(0, 1)
         self.vertical.setStretchFactor(1, 0)
-        self.vertical.setSizes([680, 140])
+        self.bottom_splitter.setMinimumHeight(120)
+        self.vertical.setSizes([760, 120])
 
         root.addWidget(self.vertical, 1)
         self.setCentralWidget(central)
@@ -784,6 +784,13 @@ class MainWindow(QMainWindow):
         self.search_box.setText(search)
         self.search_box.blockSignals(False)
 
+    def _on_shelf_page_changed(self, total: int, shown: int) -> None:
+        current = self.content_stack.currentWidget()
+        if current is self.shelf_page or (
+            self._library_view_mode == "grid" and current is self.content_splitter
+        ):
+            self._update_status(total, shown)
+
     def _on_table_sort(self, sort_key: str, desc: bool) -> None:
         self._library_sort = sort_key
         self._library_desc = desc
@@ -840,13 +847,21 @@ class MainWindow(QMainWindow):
 
     # ---- N04 列设置 --------------------------------------------------
     def _apply_column_visibility(self) -> None:
-        """按 QSettings("column/visible/<key>") 显示/隐藏列；书名列不可隐藏。"""
+        """按 QSettings 显隐列；窄屏再额外收起低优先列，保证书名可读。"""
+        width = self.table.viewport().width() if hasattr(self, "table") else 0
+        if width <= 0:
+            width = 900
+        auto_hidden: set[str] = set()
+        if width < 640:
+            auto_hidden = {"isbn", "added", "size", "status"}
+        elif width < 900:
+            auto_hidden = {"isbn", "added", "size"}
         for index, (_name, _width, key) in enumerate(HEADERS):
             if key == "title":
                 self.table.setColumnHidden(index, False)
                 continue
             visible = self.qt_settings.value(f"column/visible/{key}", True, type=bool)
-            self.table.setColumnHidden(index, not visible)
+            self.table.setColumnHidden(index, (not visible) or key in auto_hidden)
 
     def _show_column_menu(self, pos) -> None:
         menu = QMenu(self.table.horizontalHeader())
@@ -883,8 +898,10 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        # 1.1.7：列的显隐完全交给「列设置」右键菜单（N04），不再按宽度自动隐藏，
-        # 避免窄屏下 ISBN/大小列凭空消失、用户找不到信息。
+        # 窄屏自动收起低优先列（ISBN/添加时间/大小），书名保持可读；
+        # 用户手动显隐仍由「列设置」控制，宽度恢复后自动还原。
+        if hasattr(self, "table"):
+            self._apply_column_visibility()
 
     def _on_row_clicked(self, index) -> None:
         """单击即刷新详情：连点同一行也要重画（currentRowChanged 不会重复触发）。"""
@@ -1169,27 +1186,22 @@ class MainWindow(QMainWindow):
         self._position_batch_bar()
 
     def _position_batch_bar(self) -> None:
+        """批量条现在是底部布局的一部分，这里只刷新尺寸，不再手动移动。"""
         bar = getattr(self, "batch_bar", None)
-        center = getattr(self, "_library_center", None)
-        if bar is None or center is None:
-            return
-        bar.adjustSize()
-        reserve = bar.height() + 20 if bar.isVisible() else 8
-        if self._batch_reserve.geometry().height() != reserve:
-            self._batch_reserve.changeSize(0, reserve, QSizePolicy.Minimum, QSizePolicy.Fixed)
-            center.layout().invalidate()
-        if not bar.isVisible():
-            return
-        x = max(8, (center.width() - bar.width()) // 2)
-        y = center.height() - bar.height() - 8
-        if y < 8:
-            y = 8
-        bar.move(x, y)
-        bar.raise_()
+        if bar is not None and bar.isVisible():
+            bar.adjustSize()
+            layout = bar.parentWidget().layout() if bar.parentWidget() else None
+            if layout is not None:
+                layout.activate()
 
     def eventFilter(self, obj, event):  # noqa: N802
         if obj is getattr(self, "_library_center", None) and event.type() == QEvent.Resize:
             self._position_batch_bar()
+        if obj is getattr(self, "table", None) or (
+            hasattr(self, "table") and obj is self.table.viewport()
+        ):
+            if event.type() == QEvent.Resize:
+                self._apply_column_visibility()
         return super().eventFilter(obj, event)
 
     def _batch_archive(self) -> None:
@@ -1636,7 +1648,10 @@ class MainWindow(QMainWindow):
         elif key == "folders":
             self._show_folders()
         elif key == "settings":
-            self._open_settings(from_nav=True)
+            # 设置是模态对话框，打开时把左侧导航恢复到原页面，避免“高亮设置、内容还是旧页”。
+            previous = self._nav_display_key
+            self.nav.set_current_silent(previous)
+            self._open_settings()
         elif key == "help":
             self._show_help()
         else:

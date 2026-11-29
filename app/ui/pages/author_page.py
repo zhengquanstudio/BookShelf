@@ -181,9 +181,9 @@ class AuthorPage(QWidget):
         scroll.setWidget(host)
         layout.addWidget(scroll, 1)
 
-        series_title = QLabel("系列 / 套书")
-        series_title.setObjectName("SectionTitle")
-        layout.addWidget(series_title)
+        self.series_title = QLabel("系列 / 套书")
+        self.series_title.setObjectName("SectionTitle")
+        layout.addWidget(self.series_title)
         self.series_list = QListWidget()
         self.series_list.setObjectName("SeriesList")
         self.series_list.setMaximumHeight(170)
@@ -219,6 +219,7 @@ class AuthorPage(QWidget):
         )
         layout.addWidget(self.volume_list, 1)
 
+        self.series_action_buttons: list[QPushButton] = []
         for text, handler in (
             ("统一卷号", self._normalize_volumes),
             ("手动补卷", self._manual_volume),
@@ -230,6 +231,8 @@ class AuthorPage(QWidget):
             button = QPushButton(text)
             button.setObjectName("GhostButton")
             button.clicked.connect(handler)
+            button.setEnabled(False)
+            self.series_action_buttons.append(button)
             layout.addWidget(button)
         hint = QLabel("识别依据：同作者、书名主干相似且卷号存在；手动合并与拆分只修改库记录。")
         hint.setObjectName("DetailSub")
@@ -245,9 +248,11 @@ class AuthorPage(QWidget):
                 self._mode_btn_authors.setChecked(mode == "authors")
                 self._mode_btn_series.setChecked(mode == "series")
         if self._mode == "series":
+            self._set_series_strip_visible(False)
             self._catalog_title.setText("系列目录")
             self._render_series_catalog()
             return
+        self._set_series_strip_visible(True)
         self._catalog_title.setText("作者目录")
         selected = select_author or self._selected_author_id()
         self._author_rows = self.authors.catalog(self.search_box.text())
@@ -272,6 +277,11 @@ class AuthorPage(QWidget):
             self._render_author(int(self._author_rows[target_row]["id"]))
         else:
             self._render_empty()
+
+    def _set_series_strip_visible(self, visible: bool) -> None:
+        if hasattr(self, "series_title"):
+            self.series_title.setVisible(visible)
+            self.series_list.setVisible(visible)
 
     def _render_empty(self) -> None:
         self.author_title.setText("暂无作者")
@@ -454,6 +464,8 @@ class AuthorPage(QWidget):
 
     def _render_series(self, row: dict[str, Any] | None) -> None:
         self.volume_list.clear()
+        for button in getattr(self, "series_action_buttons", []):
+            button.setEnabled(row is not None)
         if row is None:
             self.series_name.setText("请选择系列")
             self.series_state.setText("—")

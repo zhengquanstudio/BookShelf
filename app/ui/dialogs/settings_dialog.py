@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QTextEdit,
@@ -200,7 +201,9 @@ class SettingsDialog(QDialog):
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setObjectName("SettingsPageScroll")
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
+        inner.setMinimumWidth(0)
         layout = QVBoxLayout(inner)
         layout.setContentsMargins(22, 18, 22, 24)
         layout.setSpacing(10)
@@ -232,8 +235,12 @@ class SettingsDialog(QDialog):
         if hint:
             note = QLabel(hint)
             note.setObjectName("DetailSub")
-            row.addWidget(note)
-        row.addStretch(1)
+            note.setWordWrap(True)
+            note.setMinimumWidth(120)
+            note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            row.addWidget(note, 1)
+        else:
+            row.addStretch(1)
         layout.addLayout(row)
 
     @staticmethod

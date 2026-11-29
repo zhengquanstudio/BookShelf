@@ -91,7 +91,7 @@ class ShelfCardDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(tokens["accent"] if selected else tokens["line"]), 1))
+        painter.setPen(QPen(QColor(tokens["accent"] if selected else tokens["line"]), 2 if selected else 1))
         painter.setBrush(QColor(tokens["panel"]))
         painter.drawRoundedRect(card, 12, 12)
 
@@ -188,12 +188,15 @@ class ShelfCardDelegate(QStyledItemDelegate):
 
 
 class ShelfPage(QWidget):
-    """我的书架：有阅读记录或已收藏的书，共用书库模型与筛选状态。"""
+    """我的书架网格视图；书库网格模式复用同一页面。"""
 
     open_requested = Signal(int)
     go_library_requested = Signal()
     scan_requested = Signal()
     query_changed = Signal(str, str, bool)
+    page_changed = Signal(int, int)
+
+    PAGE_SIZE = 300
 
     SORTS = (
         ("按阅读进度", "progress"),
@@ -208,6 +211,8 @@ class ShelfPage(QWidget):
         self.model = model
         self.library = library
         self.total = 0
+        self._page = 1
+        self._loading_more = False
         self._shelf_only = True
         self._desc = True
         self._format_name = ""
@@ -270,6 +275,13 @@ class ShelfPage(QWidget):
         self.stack.addWidget(self.empty_page)
         root.addWidget(self.stack, 1)
 
+        self.load_more_button = QPushButton("加载更多")
+        self.load_more_button.setObjectName("GhostButton")
+        self.load_more_button.setFixedWidth(280)
+        self.load_more_button.setVisible(False)
+        self.load_more_button.clicked.connect(self._load_more)
+        root.addWidget(self.load_more_button, 0, Qt.AlignHCenter)
+
         self.detail_overlay = BookDetailOverlay(
             self,
             on_close=self._hide_details,
@@ -284,6 +296,7 @@ class ShelfPage(QWidget):
         self.order_button.clicked.connect(self._toggle_order)
         self.list.clicked.connect(self._on_card_clicked)
         self.list.doubleClicked.connect(self._on_card_opened)
+        self.list.verticalScrollBar().valueChanged.connect(self._maybe_load_more)
         self._update_grid()
 
     @property
@@ -293,6 +306,9 @@ class ShelfPage(QWidget):
     def set_shelf_only(self, enabled: bool) -> None:
         """书架页只显示已读/收藏；书库网格模式显示当前书库查询的全部结果。"""
         self._shelf_only = bool(enabled)
+        # 书库网格复用顶栏全局搜索；只有独立「我的书架」才显示页内搜索，避免双入口。
+        if hasattr(self, "search_box"):
+            self.search_box.setVisible(self._shelf_only)
         if self._shelf_only:
             self.empty_hint.setText("书架还空着，去书库挑一本")
             self.go_library_button.setText("去书库")
@@ -320,23 +336,57 @@ class ShelfPage(QWidget):
         self.delegate.set_theme(theme, accent)
         self.list.viewport().update()
 
-    def refresh(self) -> None:
-        rows, total = self.library.query_books(
+    def _query_page(self, page: int) -> tuple[list[dict[str, Any]], int]:
+        return self.library.query_books(
             nav_key="all",
             search=self.search_box.text(),
             format_name=self._format_name,
             tag=self._tag_filter,
             folder=self._folder_filter,
-            page=1,
-            page_size=1000,
+            page=page,
+            page_size=self.PAGE_SIZE,
             sort=str(self.sort_combo.currentData() or "progress"),
             desc=self._desc,
             shelf_only=self._shelf_only,
         )
+
+    def refresh(self) -> None:
+        rows, total = self._query_page(1)
         self.model.set_rows(rows)
         self.total = total
+        self._page = 1
+        self._loading_more = False
         self.stack.setCurrentWidget(self.list if rows else self.empty_page)
+        self.list.verticalScrollBar().setValue(0)
+        self._update_load_more()
+        self.page_changed.emit(total, len(rows))
         self._update_grid()
+
+    def _load_more(self) -> None:
+        if self._loading_more or len(self.model._rows) >= self.total:
+            return
+        self._loading_more = True
+        try:
+            rows, total = self._query_page(self._page + 1)
+            self._page += 1
+            self.total = total
+            self.model.append_rows(rows)
+            self._update_load_more()
+            self.page_changed.emit(total, len(self.model._rows))
+        finally:
+            self._loading_more = False
+
+    def _maybe_load_more(self, value: int) -> None:
+        scroll = self.list.verticalScrollBar()
+        if self.load_more_button.isVisible() and value >= max(0, scroll.maximum() - 40):
+            self._load_more()
+
+    def _update_load_more(self) -> None:
+        shown = len(self.model._rows)
+        remaining = shown < self.total
+        self.load_more_button.setVisible(remaining)
+        if remaining:
+            self.load_more_button.setText(f"加载更多（已显示 {shown} / 共 {self.total} 本）")
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

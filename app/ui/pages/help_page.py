@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QTextOption
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -112,6 +112,9 @@ class HelpPage(QWidget):
         browser = QTextBrowser()
         browser.setObjectName("HelpBrowser")
         browser.setOpenExternalLinks(True)
+        browser.setLineWrapMode(QTextBrowser.WidgetWidth)
+        browser.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        browser.document().setDefaultFont(browser.font())
         browser.setHtml(
             _HELP_HTML.format(
                 db_path=config.DB_PATH,
