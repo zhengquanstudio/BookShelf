@@ -498,8 +498,8 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(False)
         self.table.verticalHeader().setDefaultSectionSize(56)
         for index, (_name, width, _key) in enumerate(HEADERS):
-            saved = self.qt_settings.value(f"column/width/{_key}")
-            self.table.setColumnWidth(index, int(saved) if saved else width)
+            saved = self.qt_settings.value(f"column/width/{_key}", width, type=int)
+            self.table.setColumnWidth(index, saved if saved and saved > 0 else width)
         # 书名列吸收剩余宽度；表头点击排序交给服务端（分页下不能只排已加载行）。
         self.table.setSortingEnabled(True)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -878,8 +878,8 @@ class MainWindow(QMainWindow):
             if key == "title":
                 self.table.setColumnHidden(index, False)
                 continue
-            visible = self.qt_settings.value(f"column/visible/{key}", "1")
-            self.table.setColumnHidden(index, str(visible) not in {"1", "true", "True"})
+            visible = self.qt_settings.value(f"column/visible/{key}", True, type=bool)
+            self.table.setColumnHidden(index, not visible)
 
     def _show_column_menu(self, pos) -> None:
         menu = QMenu(self.table.horizontalHeader())
@@ -903,7 +903,7 @@ class MainWindow(QMainWindow):
     def _toggle_column(self, index: int, key: str) -> None:
         visible = self.table.isColumnHidden(index)
         self.table.setColumnHidden(index, not visible)
-        self.qt_settings.setValue(f"column/visible/{key}", "1" if visible else "0")
+        self.qt_settings.setValue(f"column/visible/{key}", bool(visible))
         self.qt_settings.sync()
 
     def _reset_column_visibility(self) -> None:
