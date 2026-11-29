@@ -316,6 +316,14 @@ class SettingsDialog(QDialog):
         row.addStretch(1)
         layout.addLayout(row)
 
+        # S08：根目录变更提示，常驻显示，避免用户误以为旧目录会自动迁移。
+        root_hint = QLabel(
+            "书库根目录只影响新归档位置；旧目录中的书不会自动移动或删除，需要手动整理。"
+        )
+        root_hint.setObjectName("DetailSub")
+        root_hint.setWordWrap(True)
+        layout.addWidget(root_hint)
+
         self.source_list = QListWidget()
         self.source_list.setObjectName("SourceList")
         self.source_list.setFixedHeight(120)
