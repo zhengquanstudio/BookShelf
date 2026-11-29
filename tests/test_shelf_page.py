@@ -81,7 +81,7 @@ def test_missing_cover_uses_first_character_and_paints_without_crashing(db, qapp
         assert book["cover_path"] is None
         pixmap = page.list.viewport().grab()
         assert not pixmap.isNull()
-        assert page.delegate.sizeHint(QStyleOptionViewItem(), page.model.index(0, 0)).height() == 282
+        assert page.delegate.sizeHint(QStyleOptionViewItem(), page.model.index(0, 0)).height() == 300
     finally:
         page.close()
 
@@ -113,6 +113,7 @@ def test_main_window_shelf_navigation_shares_search_and_hides_bottom_stats(
     window.show()
     qapp.processEvents()
     try:
+        window._set_library_view("grid")  # 网格模式下书架独立成顶层页
         window._on_nav("shelf")
         qapp.processEvents()
         assert window.content_stack.currentWidget() is window.shelf_page

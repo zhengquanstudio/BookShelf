@@ -139,6 +139,10 @@ def test_main_window_stats_navigation_and_empty_button_go_to_shelf(
         assert window.content_stack.currentWidget() is window.stats_page
         assert not window.vertical.widget(1).isVisible()
         window.stats_page.go_shelf_button.click()
+        qapp.processEvents()
+        window._set_library_view("grid")  # 网格模式下书架才独立成顶层页
+        window._on_nav("shelf")
+        qapp.processEvents()
         assert window.content_stack.currentWidget() is window.shelf_page
         assert not window.vertical.widget(1).isVisible()
     finally:

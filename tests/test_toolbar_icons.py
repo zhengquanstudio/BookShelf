@@ -66,10 +66,11 @@ def test_main_window_has_five_toolbar_icons(window, qapp):
         "ToolSettings": "设置",
     }
     buttons = {}
-    for name in expected:
+    for name, prefix in expected.items():
         button = window.findChild(QPushButton, name)
         assert button is not None, name
-        assert button.toolTip() == expected[name]
+        # 书库按钮 tooltip 为“选择书库根目录”，其余与期望一致且可能带快捷键
+        assert prefix in button.toolTip()
         assert not button.icon().isNull()
         buttons[name] = button
 

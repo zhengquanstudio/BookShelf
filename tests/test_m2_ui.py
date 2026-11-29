@@ -55,7 +55,7 @@ def test_main_window_loads_filters_and_shows_details(db, tmp_path, qapp, qt_sett
     assert window.detail._title.text() == "失败书"
     assert window._stat_labels["total"].text() == "书库总数：2"
     assert window.format_filter.count() == 5
-    assert len(window.menuBar().actions()) == 5
+    assert len(window.menuBar().actions()) == 0  # 1.1.7 菜单栏已移除
 
     window.search_box.setText("离屏测试")
     window._search_timer.stop()

@@ -124,8 +124,10 @@ def test_batch_bar_shows_hides_and_counts_checked(db, tmp_path, qapp, qt_setting
     window = _make_window(db, tmp_path, qapp, qt_settings)
     try:
         model = window.table_model
-        # 取消 refresh 时的自动选中，初始应隐藏
+        # 取消选中与勾选，初始应隐藏（选中/勾选任一为空时都不显示）
         window.table.clearSelection()
+        model.clear_checked()
+        window._refresh_batch_bar()
         qapp.processEvents()
         assert not window.batch_bar.isVisible()
 
