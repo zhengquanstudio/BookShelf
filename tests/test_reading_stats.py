@@ -116,7 +116,7 @@ def test_stats_page_empty_keeps_axes_slots_and_real_shelf_button(db, qapp):
         assert all(label.text() == "0" for label in page.metric_values.values())
         assert len(page.chart._data) == 6
         assert all(item["seconds"] == 0 for item in page.chart._data)
-        assert page.empty_label.text() == "暂无阅读记录，去读几本书吧"
+        assert page.empty_label.text() == "去读几本书吧，读完一页后这里就会出现你的阅读轨迹"
         clicked = []
         page.go_shelf_requested.connect(lambda: clicked.append(True))
         page.go_shelf_button.click()

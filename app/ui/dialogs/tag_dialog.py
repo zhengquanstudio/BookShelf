@@ -13,11 +13,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ...services.library_service import FAVORITE_TAG, LibraryService
+from ..widgets.empty_state import EmptyState
 
 
 class TagManagerDialog(QDialog):
@@ -50,7 +52,18 @@ class TagManagerDialog(QDialog):
 
         self.tag_list = QListWidget()
         self.tag_list.itemDoubleClicked.connect(lambda _item: self._apply())
-        layout.addWidget(self.tag_list, 1)
+        self.tag_stack = QStackedWidget()
+        self.tag_stack.addWidget(self.tag_list)
+        self.empty_state = EmptyState(
+            "还没有标签",
+            "给书打上标签后，可以在这里重命名、合并或删除标签。",
+            "",
+            "empty_note",
+            parent=self,
+            compact=True,
+        )
+        self.tag_stack.addWidget(self.empty_state)
+        layout.addWidget(self.tag_stack, 1)
 
         buttons = QHBoxLayout()
         for text, handler in (
@@ -93,6 +106,7 @@ class TagManagerDialog(QDialog):
                 target_row = index
         self.tag_list.blockSignals(False)
         self._filter_items(self.search_box.text())
+        self.tag_stack.setCurrentWidget(self.tag_list if entries else self.empty_state)
         if entries:
             self.tag_list.setCurrentRow(max(0, target_row))
 

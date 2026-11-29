@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from ..theme import chrome_tokens
 from ..widgets.book_detail_overlay import BookDetailOverlay
 from ..widgets.book_table import BookTableModel
+from ..widgets.empty_state import EmptyState
 
 
 class ShelfCardDelegate(QStyledItemDelegate):
@@ -252,29 +253,19 @@ class ShelfPage(QWidget):
         self.list.setItemDelegate(self.delegate)
         self.stack.addWidget(self.list)
 
-        self.empty_page = QFrame()
-        self.empty_page.setObjectName("ShelfEmpty")
-        empty = QVBoxLayout(self.empty_page)
-        empty.setContentsMargins(30, 60, 30, 60)
-        empty.setSpacing(12)
-        empty.addStretch(1)
-        skeleton = QLabel("▦")
-        skeleton.setObjectName("ShelfEmptySkeleton")
-        skeleton.setAlignment(Qt.AlignCenter)
-        empty.addWidget(skeleton)
-        self.empty_title = QLabel("暂无数据")
-        self.empty_title.setObjectName("PageTitle")
-        self.empty_title.setAlignment(Qt.AlignCenter)
-        empty.addWidget(self.empty_title)
-        self.empty_hint = QLabel("书架还空着，去书库挑一本")
-        self.empty_hint.setObjectName("DetailSub")
-        self.empty_hint.setAlignment(Qt.AlignCenter)
-        empty.addWidget(self.empty_hint)
-        self.go_library_button = QPushButton("去书库")
-        self.go_library_button.setObjectName("PrimaryButton")
+        self.empty_state = EmptyState(
+            "暂无数据",
+            "书架还空着，去书库挑一本",
+            "去书库",
+            "empty_shelf",
+            parent=self,
+        )
+        self.empty_state.setObjectName("ShelfEmpty")
+        self.empty_title = self.empty_state.title_label
+        self.empty_hint = self.empty_state.desc_label
+        self.go_library_button = self.empty_state.action_button
         self.go_library_button.clicked.connect(self._on_empty_action)
-        empty.addWidget(self.go_library_button, 0, Qt.AlignCenter)
-        empty.addStretch(1)
+        self.empty_page = self.empty_state
         self.stack.addWidget(self.empty_page)
         root.addWidget(self.stack, 1)
 

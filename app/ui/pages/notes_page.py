@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from ...db.repositories.reading_repo import ReadingRepository
 from ..theme import is_light_theme
 from ..theme_tokens import resolve_highlight_color
+from ..widgets.empty_state import EmptyState
 
 
 class NoteRow(QFrame):
@@ -152,30 +153,19 @@ class NotesPage(QWidget):
         self.tree.setFrameShape(QFrame.NoFrame)
         self.stack.addWidget(self.tree)
 
-        self.empty_page = QFrame()
-        self.empty_page.setObjectName("NotesEmpty")
-        empty = QVBoxLayout(self.empty_page)
-        empty.setContentsMargins(30, 60, 30, 60)
-        empty.setSpacing(12)
-        empty.addStretch(1)
-        self.empty_skeleton = QLabel("✎")
-        self.empty_skeleton.setObjectName("NotesEmptySkeleton")
-        self.empty_skeleton.setAlignment(Qt.AlignCenter)
-        empty.addWidget(self.empty_skeleton)
-        self.empty_title = QLabel("暂无数据")
-        self.empty_title.setObjectName("PageTitle")
-        self.empty_title.setAlignment(Qt.AlignCenter)
-        empty.addWidget(self.empty_title)
-        self.empty_hint = QLabel(self.EMPTY_TEXT[self.category])
-        self.empty_hint.setObjectName("DetailSub")
-        self.empty_hint.setAlignment(Qt.AlignCenter)
-        self.empty_hint.setWordWrap(True)
-        empty.addWidget(self.empty_hint)
-        self.go_shelf_button = QPushButton("去书架")
-        self.go_shelf_button.setObjectName("PrimaryButton")
+        self.empty_state = EmptyState(
+            "暂无数据",
+            self.EMPTY_TEXT[self.category],
+            "去书架",
+            "empty_note",
+            parent=self,
+        )
+        self.empty_state.setObjectName("NotesEmpty")
+        self.empty_title = self.empty_state.title_label
+        self.empty_hint = self.empty_state.desc_label
+        self.go_shelf_button = self.empty_state.action_button
         self.go_shelf_button.clicked.connect(self.go_shelf_requested)
-        empty.addWidget(self.go_shelf_button, 0, Qt.AlignCenter)
-        empty.addStretch(1)
+        self.empty_page = self.empty_state
         self.stack.addWidget(self.empty_page)
         root.addWidget(self.stack, 1)
         self.refresh()
@@ -189,7 +179,6 @@ class NotesPage(QWidget):
             return
         self.category = category
         self.tab_buttons[category].setChecked(True)
-        self.empty_skeleton.setText({"note": "✎", "highlight": "▨", "bookmark": "▮"}[category])
         self.refresh()
 
     def set_theme(self, theme: str, _accent: str = "blue") -> None:

@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.widgets.empty_state import EmptyState
+
 
 class EmptyLibraryPage(QWidget):
     scan_requested = Signal()
@@ -26,28 +28,21 @@ class EmptyLibraryPage(QWidget):
         self.setObjectName("EmptyLibraryPage")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(40, 48, 40, 48)
-        layout.setSpacing(16)
-        layout.addStretch(1)
+        layout.setSpacing(12)
 
-        title = QLabel("从第一个文件夹开始")
-        title.setObjectName("PageTitle")
-        title.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title)
-        explanation = QLabel(
+        self.empty_state = EmptyState(
+            "从第一个文件夹开始",
             "BookShelf 会按作者 / 系列 / 卷号归档。\n"
-            "选择存放电子书的文件夹，扫描后即可在这里统一浏览和阅读。"
+            "选择存放电子书的文件夹，扫描后即可在这里统一浏览和阅读。",
+            "选择文件夹扫描",
+            "empty_library",
+            parent=self,
         )
-        explanation.setObjectName("DetailSub")
-        explanation.setWordWrap(True)
-        explanation.setAlignment(Qt.AlignCenter)
-        self.explanation = explanation
-        layout.addWidget(explanation)
-
-        self.scan_button = QPushButton("选择文件夹扫描")
-        self.scan_button.setObjectName("PrimaryButton")
+        self.scan_button = self.empty_state.action_button
         self.scan_button.setMinimumWidth(220)
         self.scan_button.clicked.connect(self.scan_requested)
-        layout.addWidget(self.scan_button, 0, Qt.AlignCenter)
+        self.explanation = self.empty_state.desc_label
+        layout.addWidget(self.empty_state, 1)
 
         self.sample_link = QLabel('<a href="sample">先看看示例书库</a>')
         self.sample_link.setObjectName("EmptyLibraryLink")
@@ -61,7 +56,6 @@ class EmptyLibraryPage(QWidget):
         note.setWordWrap(True)
         note.setAlignment(Qt.AlignCenter)
         layout.addWidget(note)
-        layout.addStretch(1)
 
 
 class SampleLibraryDialog(QDialog):

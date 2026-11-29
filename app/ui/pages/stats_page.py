@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ...db.repositories.reading_repo import ReadingRepository
 from ..theme import chrome_tokens
+from ..widgets.empty_state import EmptyState
 
 
 def format_duration(seconds: int) -> str:
@@ -238,14 +239,18 @@ class StatsPage(QWidget):
         self.empty_label = None
         self.go_shelf_button = None
         if not rows:
-            self.empty_label = QLabel("暂无阅读记录，去读几本书吧")
-            self.empty_label.setObjectName("DetailSub")
-            self.empty_label.setAlignment(Qt.AlignCenter)
-            self.recent_layout.addWidget(self.empty_label)
-            self.go_shelf_button = QPushButton("去书架")
-            self.go_shelf_button.setObjectName("PrimaryButton")
+            empty = EmptyState(
+                "暂无阅读记录",
+                "去读几本书吧，读完一页后这里就会出现你的阅读轨迹",
+                "去书架",
+                "empty_stats",
+                parent=self,
+                compact=True,
+            )
+            self.empty_label = empty.desc_label
+            self.go_shelf_button = empty.action_button
             self.go_shelf_button.clicked.connect(self.go_shelf_requested)
-            self.recent_layout.addWidget(self.go_shelf_button, 0, Qt.AlignCenter)
+            self.recent_layout.addWidget(empty)
             return
         for row in rows:
             frame = _SessionRow(int(row["book_id"]))
