@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from app.db.repositories.book_repo import BookRepository
 from app.db.repositories.reading_repo import ReadingRepository
@@ -282,3 +282,54 @@ def test_t10_toc_current_row_paints_position_tag(qapp):
     # 当前章右侧画出强调色「当前位置」胶囊；非当前章右侧无强调色。
     assert accent_in_right_band(render(True))
     assert not accent_in_right_band(render(False))
+
+
+def test_r08_bottom_bar_has_three_fixed_sections(qapp, reader):
+    reader.resize(1600, 900)
+    reader.show()
+    qapp.processEvents()
+
+    left = reader.bottombar.findChild(QWidget, "ReaderBottomLeft")
+    middle = reader.bottombar.findChild(QWidget, "ReaderBottomMiddle")
+    right = reader.bottombar.findChild(QWidget, "ReaderBottomRight")
+    assert left is not None and middle is not None and right is not None
+    assert left.width() == 240
+    assert right.width() == 200
+    assert reader.bottom_title_label.objectName() == "ReaderBottomTitle"
+    assert reader.remaining_label.isVisible()
+
+    # 页码距右区的位置在 1280 / 1600 / 1920 下保持不变：右区固定、中间拉伸。
+    right_gaps = set()
+    for width in (1280, 1600, 1920):
+        reader.resize(width, 900)
+        qapp.processEvents()
+        right_edge = reader.page_label.mapToGlobal(QPoint(0, 0)).x() + reader.page_label.width()
+        right_gaps.add(reader.width() - right_edge)
+    assert len(right_gaps) == 1
+
+
+def test_r08_narrow_width_hides_remaining_time(qapp, reader):
+    reader.resize(1600, 900)
+    reader.show()
+    qapp.processEvents()
+    assert reader.remaining_label.isVisible()
+
+    reader.resize(1100, 700)
+    qapp.processEvents()
+    assert reader.remaining_label.isHidden()
+
+    reader.resize(1280, 800)
+    qapp.processEvents()
+    assert reader.remaining_label.isVisible()
+
+
+def test_r08_bottom_title_shows_book_and_chapter(qapp, reader):
+    reader.resize(1600, 900)
+    reader.show()
+    reader._book = {"title": "测试书名", "author_raw": "测试作者", "format": "epub"}
+    reader._location = {"title": "第一章  开始"}
+    reader._update_header()
+    qapp.processEvents()
+    assert "测试书名" in reader.bottom_title_label.text()
+    assert "第一章" in reader.bottom_title_label.text()
+    assert "测试书名" in reader.bottom_title_label.toolTip()

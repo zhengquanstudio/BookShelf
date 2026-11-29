@@ -1066,40 +1066,65 @@ class ReaderContainer(QWidget):
         bar.setObjectName("ReaderBottomBar")
         bar.setFixedHeight(38)
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(14, 0, 14, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(8)
 
+        # R08：三分区底栏。左/右宽度固定，中间自适应，页码位置不再抖动。
+        left = QWidget()
+        left.setObjectName("ReaderBottomLeft")
+        left.setFixedWidth(240)
+        left_layout = QHBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(6)
+        self.bottom_title_label = QLabel("—")
+        self.bottom_title_label.setObjectName("ReaderBottomTitle")
+        self.bottom_title_label.setMinimumWidth(0)
+        left_layout.addWidget(self.bottom_title_label, 1)
+        layout.addWidget(left)
+
+        middle = QWidget()
+        middle.setObjectName("ReaderBottomMiddle")
+        middle_layout = QHBoxLayout(middle)
+        middle_layout.setContentsMargins(0, 0, 0, 0)
+        middle_layout.setSpacing(8)
         self.progress = InkDotProgress()
         self.progress.sliderReleased.connect(self._on_slider)
         self.progress.valueChanged.connect(self._on_progress_preview)
         self.progress_slider = self.progress  # 兼容旧调用点
-        layout.addWidget(self.progress, 1)
-
+        middle_layout.addWidget(self.progress, 1)
         self.page_label = QLabel("— / —")
         self.page_label.setObjectName("ReaderPageLabel")
         self.page_label.setMinimumWidth(64)
         self.page_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        layout.addWidget(self.page_label)
+        middle_layout.addWidget(self.page_label)
+        layout.addWidget(middle, 1)
+
+        right = QWidget()
+        right.setObjectName("ReaderBottomRight")
+        right.setMinimumWidth(200)
+        right.setFixedWidth(200)
+        right_layout = QHBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(6)
 
         self.remaining_label = QLabel("本章剩余 —")
         self.remaining_label.setObjectName("ReaderRemaining")
         self.remaining_label.setToolTip("读几页后开始估算")
-        layout.addWidget(self.remaining_label)
-
-        layout.addStretch(1)
+        self.remaining_label.setMinimumWidth(0)
+        right_layout.addWidget(self.remaining_label)
 
         self.clock_label = QLabel("--:--")
         self.clock_label.setObjectName("ReaderClock")
         self.clock_label.setMinimumWidth(40)
         self.clock_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.clock_label)
+        right_layout.addWidget(self.clock_label)
 
         self.battery = _BatteryIcon()
-        layout.addWidget(self.battery)
+        right_layout.addWidget(self.battery)
 
         self.prev_button = self._make_icon("prev_page", "上一页（←）", size=28)
         self.prev_button.clicked.connect(self.prev_page)
-        layout.addWidget(self.prev_button)
+        right_layout.addWidget(self.prev_button)
 
         self.page_input = QLineEdit()
         self.page_input.setObjectName("ReaderPageInput")
@@ -1107,11 +1132,12 @@ class ReaderContainer(QWidget):
         self.page_input.setAlignment(Qt.AlignCenter)
         self.page_input.setPlaceholderText("—")
         self.page_input.returnPressed.connect(self._goto_page_input)
-        layout.addWidget(self.page_input)
+        right_layout.addWidget(self.page_input)
 
         self.next_button = self._make_icon("next_page", "下一页（→）", size=28)
         self.next_button.clicked.connect(self.next_page)
-        layout.addWidget(self.next_button)
+        right_layout.addWidget(self.next_button)
+        layout.addWidget(right)
 
         # 字号步进保留为隐藏实例：快捷键 / prefs 同步仍依赖它；
         # 可见控件已移到顶栏 Aa 弹窗，T14/T17 接入阅读设置弹窗。
@@ -2073,6 +2099,15 @@ class ReaderContainer(QWidget):
                 )
             )
         self.title_label.setToolTip(self._title_full or book)
+        if hasattr(self, "bottom_title_label"):
+            self.bottom_title_label.setText(
+                self.bottom_title_label.fontMetrics().elidedText(
+                    self._title_full or book,
+                    Qt.ElideRight,
+                    max(40, self.bottom_title_label.width() - 4),
+                )
+            )
+            self.bottom_title_label.setToolTip(self._title_full or book)
 
     def _mark_drm(self) -> None:
         if not self._book_id:
@@ -2518,6 +2553,8 @@ class ReaderContainer(QWidget):
             self.loading_overlay.setGeometry(self._center.rect())
         if hasattr(self, "detail_panel") and self.detail_panel.isVisible():
             self._position_book_detail()
+        if hasattr(self, "bottombar"):
+            self._sync_bottom_density()
         self._elide_title()
 
     # ---- 阅读会话（D2） ---------------------------------------------
@@ -2530,6 +2567,7 @@ class ReaderContainer(QWidget):
             window.installEventFilter(self)
             self._filtered_window = window
         self._ensure_session()
+        self._sync_bottom_density()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._end_session()
@@ -2735,11 +2773,16 @@ class ReaderContainer(QWidget):
         flags = self._header_footer()
         self.progress.setVisible(flags["progress"])
         self.page_label.setVisible(flags["progress"])
-        self.remaining_label.setVisible(
-            flags["remaining_time"] or flags["remaining_pages"]
-        )
+        self._sync_bottom_density(flags)
         self.clock_label.setVisible(flags["clock"])
         self._clock_24h = flags["clock_24h"]
+
+    def _sync_bottom_density(self, flags: dict[str, bool] | None = None) -> None:
+        """R08：窄窗口隐藏“本章剩余”，给右区翻页控件让空间。"""
+        flags = flags or self._header_footer()
+        remaining_on = flags["remaining_time"] or flags["remaining_pages"]
+        wide_enough = self.width() >= 1200
+        self.remaining_label.setVisible(remaining_on and wide_enough)
 
     def _update_clock(self) -> None:
         now = QTime.currentTime()
