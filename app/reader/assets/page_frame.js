@@ -35,12 +35,23 @@
     return true;
   }
 
+  function clamp(value, minValue, maxValue) {
+    return Math.min(maxValue, Math.max(minValue, value));
+  }
+
+  // 1.1.7 / R05：页框常量。chrome = 顶栏 44 + 底栏 38 + 上下呼吸 16×2；
+  // 1280 是双页最低可用宽度，避免 1366 级别窗口挤出半页。
+  const GAP = 24;
+  const CHROME_H = 44 + 38 + 16 * 2;
+  const MIN_SPREAD_USABLE = 1280;
+
   /**
    * @param {{width:number,height:number}} viewport 画布内尺寸（已剔除 padding）
    * @param {object} prefs reader prefs
    * @param {"epub"|"pdf"|string} kind
    * @returns {{width:number,height:number,spread:boolean,pageWidth:number,
-   *           desired:number,fixed:boolean,maxColumnCount:number,widthCap:number,usable:number}}
+   *           desired:number,fixed:boolean,maxColumnCount:number,widthCap:number,
+   *           usable:number,frameWidth:number,gap:number,limitH:number}}
    */
   function computeFrame(viewport, prefs, kind) {
     prefs = prefs || {};
@@ -52,6 +63,7 @@
     const vw = Math.max(0, num(viewport && viewport.width, 0));
     const vh = Math.max(0, num(viewport && viewport.height, 0));
     const height = Math.max(320, vh || 640);
+    const limitH = Math.max(320, Math.floor(height - CHROME_H));
 
     let spread = false;
     let pageWidth;
@@ -69,14 +81,17 @@
         Math.max(0, num(prefs.margin_left, legacy)) +
         Math.max(0, num(prefs.margin_right, legacy));
       usable = Math.max(320, (vw || desired) - hMargin);
-      const fixed = isTruthyFixed(prefs.fixed_page_width);
-      // 固定：钉在 page_width；流式：放宽到 max_column_width。
-      widthCap = fixed ? desired : maxCol;
+      // R05：页宽同时受 560 上限、max_column_width 与高度 3:4 比例约束。
+      widthCap = Math.min(560, maxCol, Math.floor(limitH * 3 / 4));
       const wantSpread = String(prefs.page_mode) === "spread";
-      spread = wantSpread && usable >= desired * 2 + 48; // 48 给中缝与余量
-      pageWidth = spread
-        ? Math.min(widthCap, Math.max(320, Math.floor(usable / 2)))
-        : Math.min(widthCap, usable);
+      pageWidth = clamp(320, widthCap, usable);
+      spread =
+        wantSpread &&
+        usable >= MIN_SPREAD_USABLE &&
+        usable >= 2 * pageWidth + GAP;
+      if (spread) {
+        pageWidth = clamp(320, widthCap, Math.floor((usable - GAP) / 2));
+      }
     }
 
     return {
@@ -89,6 +104,9 @@
       maxColumnCount: spread ? 2 : 1,
       widthCap: widthCap,
       usable: usable,
+      frameWidth: spread ? 2 * pageWidth + GAP : pageWidth,
+      gap: GAP,
+      limitH: limitH,
     };
   }
 

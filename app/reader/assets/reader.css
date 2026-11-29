@@ -347,7 +347,7 @@ body.pdf-mode #viewer {
 
 /* R2：双页摊开 —— 纸面放宽到两页宽，中间画书脊阴影，关闭翻页过渡名。 */
 #paper[data-page-mode="spread"] {
-  max-width: min(100%, calc(var(--page-max, 560px) * 2));
+  max-width: min(100%, var(--frame-width, calc(var(--page-max, 560px) * 2)));
   view-transition-name: none !important;
 }
 

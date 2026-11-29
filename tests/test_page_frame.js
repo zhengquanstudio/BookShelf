@@ -44,7 +44,9 @@ test("fluid (fixed_page_width=false) widens up to max_column_width", () => {
   };
   const f = BSPageFrame.computeFrame(vp(2400, 900), prefs, "epub");
   assert.strictEqual(f.fixed, false);
-  assert.strictEqual(f.width, 920);
+  // R05：流式也受 560 页宽上限约束，不再放宽到 920。
+  assert.strictEqual(f.width, 560);
+  assert.strictEqual(f.widthCap, 560);
 });
 
 test("fluid shrinks to fit a narrow viewport", () => {
@@ -56,7 +58,8 @@ test("fluid shrinks to fit a narrow viewport", () => {
     margin_right: 0,
   };
   const f = BSPageFrame.computeFrame(vp(600, 900), prefs, "epub");
-  assert.strictEqual(f.width, 600);
+  // R05：高度比例上限先于可用宽度收敛，页宽钉到 560。
+  assert.strictEqual(f.width, 560);
 });
 
 test("page height follows viewport height (fixed frame, not content)", () => {
@@ -109,7 +112,36 @@ test("fixed_page_width string 'false' is treated as fluid", () => {
   const prefs = { fixed_page_width: "false", margin_left: 0, margin_right: 0 };
   const f = BSPageFrame.computeFrame(vp(2400, 900), prefs, "epub");
   assert.strictEqual(f.fixed, false);
-  assert.strictEqual(f.width, 920);
+  // R05：流式也受 560 页宽上限约束，不再放宽到 920。
+  assert.strictEqual(f.width, 560);
+  assert.strictEqual(f.widthCap, 560);
+});
+
+test("R05: 1366x768 falls back to single page and reports frame metrics", () => {
+  const f = BSPageFrame.computeFrame(vp(1366, 768), { page_mode: "spread" }, "epub");
+  assert.strictEqual(f.spread, false);
+  assert.strictEqual(f.maxColumnCount, 1);
+  assert.strictEqual(f.gap, 24);
+  assert.strictEqual(f.limitH, 654);
+  assert.strictEqual(f.width, 490);
+  assert.strictEqual(f.frameWidth, 490);
+});
+
+test("R05: 1600x900 activates spread with 24px gap and 560px pages", () => {
+  const f = BSPageFrame.computeFrame(vp(1600, 900), { page_mode: "spread" }, "epub");
+  assert.strictEqual(f.spread, true);
+  assert.strictEqual(f.maxColumnCount, 2);
+  assert.strictEqual(f.width, 560);
+  assert.strictEqual(f.frameWidth, 1144);
+  assert.strictEqual(f.gap, 24);
+});
+
+test("R05: ultra tall viewport does not expand page width beyond 560", () => {
+  const f = BSPageFrame.computeFrame(vp(2400, 2000), { page_mode: "spread" }, "epub");
+  assert.strictEqual(f.spread, true);
+  assert.strictEqual(f.width, 560);
+  assert.strictEqual(f.frameWidth, 1144);
+  assert.ok(f.limitH > f.width);
 });
 
 console.log("\n" + passed + " tests passed");

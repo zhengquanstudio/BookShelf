@@ -505,17 +505,28 @@
   /** 摊开与单页宽度：纯逻辑委托 BSPageFrame（T16 固定页框，单测覆盖）。 */
   function computeSpread() {
     if (typeof BSPageFrame === "undefined" || !BSPageFrame.computeFrame) {
-      return { spread: false, pageWidth: 560 };
+      return { spread: false, pageWidth: 560, frameWidth: 560, gap: 24, limitH: 526 };
     }
     const frame = BSPageFrame.computeFrame(viewportSize(), STATE.prefs || {}, STATE.kind);
-    return { spread: frame.spread, pageWidth: frame.pageWidth };
+    return {
+      spread: frame.spread,
+      pageWidth: frame.pageWidth,
+      frameWidth: frame.frameWidth,
+      gap: frame.gap,
+      limitH: frame.limitH,
+    };
   }
 
-  /** 把摊开状态写到 DOM（dataset / --page-max），变化时回传 Python。 */
-  function applySpreadMode(spread, pageWidth) {
+  /** 把摊开状态写到 DOM（dataset / --page-max / --frame-width），变化时回传 Python。 */
+  function applySpreadMode(spread, pageWidth, frameWidth, gap) {
     const paper = document.getElementById("paper");
     if (paper) paper.dataset.pageMode = spread ? "spread" : "single";
     document.documentElement.style.setProperty("--page-max", pageWidth + "px");
+    document.documentElement.style.setProperty(
+      "--frame-width",
+      (frameWidth || pageWidth) + "px"
+    );
+    document.documentElement.style.setProperty("--page-gap", (gap || 24) + "px");
     if (lastSpreadActive !== spread) {
       lastSpreadActive = spread;
       const b = bridge();
@@ -543,9 +554,9 @@
     const right = Math.max(0, num(prefs.margin_right, legacy));
     const layout = computeSpread();
     const metrics = paperMetrics();
-    applySpreadMode(layout.spread, layout.pageWidth);
+    applySpreadMode(layout.spread, layout.pageWidth, layout.frameWidth, layout.gap);
     renderer.setAttribute("flow", "paginated");
-    renderer.setAttribute("gap", layout.spread ? "6%" : "8%");
+    renderer.setAttribute("gap", layout.spread ? layout.gap + "px" : "8%");
     renderer.setAttribute("margin-top", top + "px");
     renderer.setAttribute("margin-bottom", bottom + "px");
     renderer.setAttribute("margin-left", left + "px");
@@ -561,7 +572,7 @@
   function fitPaper() {
     const metrics = paperMetrics();
     const layout = computeSpread();
-    applySpreadMode(layout.spread, layout.pageWidth);
+    applySpreadMode(layout.spread, layout.pageWidth, layout.frameWidth, layout.gap);
     document.documentElement.style.setProperty("--page-max", metrics.width + "px");
     if (STATE.foliate && STATE.foliate.renderer) {
       STATE.foliate.renderer.setAttribute("max-inline-size", metrics.width + "px");
