@@ -1,1 +1,0 @@
-ChineseSimplified.isl placeholder

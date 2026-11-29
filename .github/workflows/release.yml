@@ -58,11 +58,6 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { throw "ISCC 未安装成功" }
           "ISCC=$iscc"
-          # 中文语言包改为本地复制（v1.1.6 时 URL 404），不再联网下载。
-          $langDir = Join-Path (Split-Path $iscc -Parent) "Languages"
-          New-Item -ItemType Directory -Force -Path $langDir | Out-Null
-          Copy-Item "installer/languages/ChineseSimplified.isl" (Join-Path $langDir "ChineseSimplified.isl") -Force
-          "中文语言包已从本地复制"
 
       - name: 打包 exe + 安装包
         id: build
