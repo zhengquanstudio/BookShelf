@@ -1,0 +1,67 @@
+# 书格 Rust 核心（R0 骨架）
+
+> 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
+> 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`：老客户端继续可用，Rust 核心逐个模块接管，
+> 达到功能对等后再下线老代码。
+
+## 目录
+
+```text
+rust/
+├── Cargo.toml                  # workspace
+├── crates/
+│   ├── bookshelf-core/         # 共享核心（格式无关）
+│   │   └── src/
+│   │       ├── model.rs        # BookManifest / Metadata / Chapter / ResourceEntry
+│   │       ├── hash.rs         # quick_hash / full_md5（与 Python 逐字节一致）
+│   │       ├── scan.rs         # 目录扫描 + 增量比对
+│   │       ├── db.rs           # SQLite（只读旧库 / 新库 v5 建表）
+│   │       ├── naming.rs       # 命名与归档路径规则
+│   │       └── parser/         # EbookParser trait + epub / text / fallback
+│   └── bookshelf-cli/          # 命令行验证器（R0 用）
+└── README.md
+```
+
+## R0 能力
+
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| `quick_hash` / `full_md5` | 已实现 | 公式与 `app/core/hashing.py` 完全一致，有测试锁死 |
+| 目录扫描 | 已实现 | 递归、隐藏过滤、体积过滤、扩展名过滤、增量比对 |
+| SQLite | 已实现 | 只读打开旧库；新库按 v5 DDL 建表 |
+| 命名规则 | 部分实现 | 非法字符/清理/模板渲染/路径上限；NFKC、国别、冲突后缀留待后续 |
+| EPUB 解析 | 基础实现 | OPF 元数据、书脊、资源、封面；NAV/NCX 标题待补 |
+| TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
+| PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
+| Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
+
+## 常用命令
+
+```powershell
+# 编译与测试
+cd E:\BookShelf\rust
+cargo build
+cargo test --workspace
+
+# 单文件指纹（与 Python 对拍用）
+.\target\debug\bookshelf-cli.exe hash "D:\书库\活着.epub"
+
+# 扫描目录
+.\target\debug\bookshelf-cli.exe scan "D:\书库" --min-size-kb 50
+
+# 解析单本书
+.\target\debug\bookshelf-cli.exe parse "D:\书库\活着.epub"
+
+# 只读检查现有库（不会写）
+.\target\debug\bookshelf-cli.exe db-check "$env:APPDATA\BookShelf\library.db"
+
+# 按 v5 结构新建空库（只在临时目录用）
+.\target\debug\bookshelf-cli.exe init-db .\_tmp\new.db
+```
+
+## 三条硬约束
+
+1. **迁移期 Rust 端只读旧库**。`library.db` 的主写方仍是 Python 客户端，避免双写打架。
+2. **核心不排版**。`BookManifest` 只描述"有什么"，不描述"长什么样"；分页、字体、翻页动画归 Web 层。
+3. **第三方 crate 一律包在 trait 后面**。`ebook-rs`、`docboss`、`trad`、`kittentts` 这些还是 0.x，
+   直接散落在业务代码里以后换不动。

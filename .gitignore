@@ -29,6 +29,11 @@ docs/SiYuanSongTiRegular/
 docs/XiaMingXinSong/
 *.zip
 
+# --- Rust 核心（R0 起） ---
+rust/target/
+rust/**/target/
+Cargo.lock.bak
+
 # --- 打包产物 ---
 installer/BookShelf-Setup-*.exe
 *.iss.bak

@@ -1,0 +1,18 @@
+[package]
+name = "bookshelf-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "书格 Rust 核心的命令行验证器（R0 阶段：扫描 / 哈希 / 解析 / 数据库自检）"
+
+[[bin]]
+name = "bookshelf-cli"
+path = "src/main.rs"
+
+[dependencies]
+bookshelf-core = { path = "../bookshelf-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

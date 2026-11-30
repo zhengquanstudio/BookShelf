@@ -1,0 +1,20 @@
+[package]
+name = "bookshelf-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "书格 Rust 共享核心：书籍模型、扫描、哈希、SQLite、解析归一化"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+md-5.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
+encoding_rs.workspace = true
+chrono.workspace = true
