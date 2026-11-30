@@ -108,6 +108,7 @@ fn split_chapters(text: &str, format: BookFormat) -> Vec<Chapter> {
                 id: format!("ch{index}"),
                 title: current_title.clone(),
                 href: format!("offset:{current_start}"),
+                fragment: None,
                 level: 1,
             });
             current_start = offset;
@@ -122,6 +123,7 @@ fn split_chapters(text: &str, format: BookFormat) -> Vec<Chapter> {
         id: format!("ch{index}"),
         title: current_title,
         href: format!("offset:{current_start}"),
+        fragment: None,
         level: 1,
     });
     chapters

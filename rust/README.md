@@ -1,8 +1,8 @@
-# 书格 Rust 核心（R0 骨架）
+# 书格 Rust 核心（R0 + R1-01）
 
 > 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
-> 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`：老客户端继续可用，Rust 核心逐个模块接管，
-> 达到功能对等后再下线老代码。
+> 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析进展见 `docs/书格-Rust迁移-R1-01-目录解析.md`：
+> 老客户端继续可用，Rust 核心逐个模块接管，达到功能对等后再下线老代码。
 
 ## 目录
 
@@ -17,12 +17,12 @@ rust/
 │   │       ├── scan.rs         # 目录扫描 + 增量比对
 │   │       ├── db.rs           # SQLite（只读旧库 / 新库 v5 建表）
 │   │       ├── naming.rs       # 命名与归档路径规则
-│   │       └── parser/         # EbookParser trait + epub / text / fallback
-│   └── bookshelf-cli/          # 命令行验证器（R0 用）
+│   │       └── parser/         # EbookParser trait + epub / epub_toc / text / fallback
+│   └── bookshelf-cli/          # 命令行验证器
 └── README.md
 ```
 
-## R0 能力
+## 能力
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
@@ -30,9 +30,11 @@ rust/
 | 目录扫描 | 已实现 | 递归、隐藏过滤、体积过滤、扩展名过滤、增量比对 |
 | SQLite | 已实现 | 只读打开旧库；新库按 v5 DDL 建表 |
 | 命名规则 | 部分实现 | 非法字符/清理/模板渲染/路径上限；NFKC、国别、冲突后缀留待后续 |
-| EPUB 解析 | 基础实现 | OPF 元数据、书脊、资源、封面；NAV/NCX 标题待补 |
+| EPUB 解析 | 已实现 | OPF 元数据、书脊、资源、封面；包内路径大小写不敏感校正 |
+| EPUB 目录 | 已实现（R1-01） | NAV + NCX 双后端、层级、锚点、章节标题回填、标题兜底 |
 | TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
 | PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
+| CFI 生成/解析 | 未开始 | R1-02 |
 | Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
 
 ## 常用命令

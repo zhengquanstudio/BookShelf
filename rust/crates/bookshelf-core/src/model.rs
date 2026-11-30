@@ -87,6 +87,10 @@ pub struct Chapter {
     pub title: Option<String>,
     /// 包内相对路径，前端按需向核心要内容
     pub href: String,
+    /// 文件内锚点（EPUB `#fragment`）；为空表示从文件开头
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment: Option<String>,
+    /// 目录层级，1 为顶层
     pub level: u8,
 }
 

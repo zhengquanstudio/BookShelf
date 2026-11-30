@@ -133,11 +133,15 @@ fn cmd_parse(args: &[String]) -> Result<()> {
         "language": manifest.metadata.language,
         "publisher": manifest.metadata.publisher,
         "chapters": manifest.chapters.len(),
+        "titled_chapters": manifest.chapters.iter().filter(|c| c.title.is_some()).count(),
+        "toc_entries": manifest.toc.len(),
+        "toc_kind": manifest.extra.get("toc_kind"),
         "resources": manifest.resources.len(),
         "cover": manifest.cover_href,
         "locator": format!("{:?}", manifest.locator_scheme),
         "warnings": manifest.warnings,
         "first_chapters": manifest.chapters.iter().take(3).collect::<Vec<_>>(),
+        "first_toc": manifest.toc.iter().take(5).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&summary)?);
     Ok(())

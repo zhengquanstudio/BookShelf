@@ -5,6 +5,7 @@
 //! 前端拿到 manifest 后按需按章节向核心索取资源字节，排版交给 Web 阅读器。
 
 mod epub;
+mod epub_toc;
 mod fallback;
 mod text;
 

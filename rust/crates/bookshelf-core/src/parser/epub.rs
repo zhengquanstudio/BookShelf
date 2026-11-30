@@ -1,20 +1,21 @@
-//! EPUB 解析（R0 基础版）：container.xml → OPF → 元数据 + 书脊 + 资源 + 封面。
+//! EPUB 解析（R0 + R1-01）：container.xml → OPF → 元数据 + 书脊 + 资源 + 封面 + 目录。
 //!
 //! 明确不做的事：不解析 CSS、不取正文 HTML 片段（正文按需按章节向核心索取）、
-//! 不生成 CFI。`locator_scheme` 先给 `Cfi`，具体 CFI 生成放到 R2。
+//! 不生成 CFI。`locator_scheme` 先给 `Cfi`，具体 CFI 生成放到 R1-02。
 //!
-//! 兼容取舍：EPUB3 nav 与 EPUB2 NCX 的**标题**暂不解析，章节 title 留空，
-//! 记一条 warning；这样目录层级不会错，但早期版本目录显示为"第 N 节"。
+//! 目录（R1-01）：EPUB3 走 nav 文档，EPUB2 走 NCX；两者都解析成
+//! 「标题 + 目标 + 层级」写进 `manifest.toc`，并用目标路径回填书脊章节标题。
 
 use crate::model::{
     BookFormat, BookManifest, Chapter, LocatorScheme, Metadata, ResourceEntry,
 };
+use crate::parser::epub_toc::{self, TocKind};
 use crate::parser::EbookParser;
 use anyhow::{anyhow, Context, Result};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 pub struct EpubParser;
@@ -32,12 +33,19 @@ impl EbookParser for EpubParser {
         let file = File::open(path)
             .with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
+        // 包内真实文件名表（小写 → 原名）。EPUB 里路径大小写写错非常常见：
+        // container.xml 写 `ops/fb.opf`，压缩包内实为 `OPS/fb.opf`。
+        let names = build_name_index(&mut zip);
 
         // 1. container.xml → OPF 路径
         let container = read_entry(&mut zip, "META-INF/container.xml")?
             .ok_or_else(|| anyhow!("缺少 META-INF/container.xml"))?;
-        let opf_path = find_rootfile(&container)
+        let opf_hint = find_rootfile(&container)
             .ok_or_else(|| anyhow!("container.xml 中找不到 rootfile full-path"))?;
+        let opf_path = names
+            .get(&opf_hint.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or(opf_hint);
 
         // 2. OPF → 元数据 / manifest / spine
         let opf = read_entry(&mut zip, &opf_path)?
@@ -51,13 +59,13 @@ impl EbookParser for EpubParser {
         let mut manifest = BookManifest {
             format: BookFormat::Epub,
             path: path.display().to_string(),
-            metadata: data.metadata,
+            metadata: data.metadata.clone(),
             locator_scheme: LocatorScheme::Cfi,
             ..Default::default()
         };
 
         for item in &data.items {
-            let href = resolve_href(&opf_dir, &item.href);
+            let href = resolve_href_real(&names, &opf_dir, &item.href);
             manifest.resources.push(ResourceEntry {
                 id: item.id.clone(),
                 href: href.clone(),
@@ -71,34 +79,99 @@ impl EbookParser for EpubParser {
 
         // 3. 书脊 → 章节（顺序即阅读顺序）
         let mut missing: Vec<String> = Vec::new();
-        for (idx, idref) in data.spine.iter().enumerate() {
+        for idref in &data.spine {
             match data.items.iter().find(|i| &i.id == idref) {
                 Some(item) => {
-                    let href = resolve_href(&opf_dir, &item.href);
+                    let href = resolve_href_real(&names, &opf_dir, &item.href);
                     manifest.chapters.push(Chapter {
                         id: item.id.clone(),
                         title: None,
                         href,
+                        fragment: None,
                         level: 1,
                     });
                 }
                 None => missing.push(idref.clone()),
             }
-            let _ = idx;
         }
 
-        // 4. 封面
+        // 4. 目录：EPUB3 nav 优先，其次 EPUB2 NCX；回填章节标题并输出层级
+        if let Some((toc_path, kind)) = locate_toc(&names, &data, &opf_dir) {
+            let toc_dir = PathBuf::from(&toc_path)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default();
+            match epub_toc::read_toc(&mut zip, &toc_path, kind) {
+                Ok(entries) if !entries.is_empty() => {
+                    let titled = entries.iter().filter(|e| !e.title.is_empty()).count();
+                    for (n, entry) in entries.into_iter().enumerate() {
+                        let (target, fragment) = split_fragment(&entry.href);
+                        let href = resolve_href_real(&names, &toc_dir, target);
+                        let title = if entry.title.is_empty() {
+                            None
+                        } else {
+                            Some(entry.title.clone())
+                        };
+                        // 目录目标落在书脊章节上时，把标题回填给章节
+                        if let Some(t) = title.as_ref() {
+                            if let Some(ch) =
+                                manifest.chapters.iter_mut().find(|c| c.href == href)
+                            {
+                                if ch.title.is_none() {
+                                    ch.title = Some(t.clone());
+                                }
+                            }
+                        }
+                        manifest.toc.push(Chapter {
+                            id: format!("toc{n}"),
+                            title,
+                            href,
+                            fragment,
+                            level: entry.level,
+                        });
+                    }
+                    manifest.extra.insert(
+                        "toc_kind".into(),
+                        match kind {
+                            TocKind::Nav => "nav".into(),
+                            TocKind::Ncx => "ncx".into(),
+                        },
+                    );
+                    manifest
+                        .extra
+                        .insert("toc_entries".into(), manifest.toc.len().to_string());
+                    if titled == 0 {
+                        manifest
+                            .warnings
+                            .push("目录条目全部没有标题文本".into());
+                    }
+                }
+                Ok(_) => manifest.warnings.push(format!(
+                    "目录文件 {} 存在但没有解析出条目",
+                    toc_kind_name(kind)
+                )),
+                Err(err) => manifest
+                    .warnings
+                    .push(format!("目录解析失败：{err}")),
+            }
+        } else {
+            manifest
+                .warnings
+                .push("未找到目录（NAV/NCX），章节标题留空".into());
+        }
+
+        // 5. 封面
         let cover_id = data.cover_id.clone();
         manifest.cover_href = cover_id
             .as_ref()
             .and_then(|id| data.items.iter().find(|i| &i.id == id))
-            .map(|i| resolve_href(&opf_dir, &i.href))
+            .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
             .or_else(|| {
                 // EPUB3 标准：properties 里带 cover-image
                 data.items
                     .iter()
                     .find(|i| i.properties.contains("cover-image"))
-                    .map(|i| resolve_href(&opf_dir, &i.href))
+                    .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
             })
             .or_else(|| {
                 // 大量 EPUB2 既没有 meta cover 也没有 properties，
@@ -109,8 +182,11 @@ impl EbookParser for EpubParser {
                         i.media_type.starts_with("image/")
                             && i.id.to_ascii_lowercase().contains("cover")
                     })
-                    .map(|i| resolve_href(&opf_dir, &i.href))
+                    .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
             });
+
+        // 6. 章节标题兜底：目录没覆盖到的章节，读它自己文档里的 h1/h2/title
+        fill_titles_from_docs(&mut zip, &mut manifest);
 
         manifest.extra.insert("opf".into(), opf_path);
         manifest
@@ -129,11 +205,6 @@ impl EbookParser for EpubParser {
                 missing.join(", ")
             ));
         }
-        if data.toc_skipped {
-            manifest
-                .warnings
-                .push("目录标题（NAV/NCX）尚未解析，章节标题暂为空".into());
-        }
         if manifest.metadata.title.is_none() {
             let stem = path
                 .file_stem()
@@ -148,14 +219,152 @@ impl EbookParser for EpubParser {
     }
 }
 
-fn read_entry(zip: &mut zip::ZipArchive<File>, name: &str) -> Result<Option<String>> {
-    let mut file = match zip.by_name(name) {
+/// 目录没覆盖到的章节，用章节文档自身的 h1 / h2 / `dc:title` 兜底。
+///
+/// 门槛：未命名章节超过 900 个时跳过（一本 1500 篇的扫描版漫画逐篇解压会明显拖慢整库扫描）。
+fn fill_titles_from_docs<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    manifest: &mut BookManifest,
+) {
+    let pending: Vec<usize> = manifest
+        .chapters
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.title.is_none())
+        .map(|(i, _)| i)
+        .collect();
+
+    if pending.is_empty() {
+        return;
+    }
+    if pending.len() > 900 {
+        manifest.warnings.push(format!(
+            "{} 个章节不在目录中，已跳过标题兜底（数量过多）",
+            pending.len()
+        ));
+        return;
+    }
+
+    let book_title = manifest.metadata.title.clone().unwrap_or_default();
+    let mut filled = 0usize;
+    for idx in pending {
+        let href = manifest.chapters[idx].href.clone();
+        if let Ok(Some(head)) = read_head(zip, &href, 12 * 1024) {
+            if let Some(title) = extract_heading(&head, &book_title) {
+                manifest.chapters[idx].title = Some(title);
+                filled += 1;
+            }
+        }
+    }
+    if filled > 0 {
+        manifest
+            .extra
+            .insert("titles_from_doc".into(), filled.to_string());
+    }
+}
+
+/// 只读文件开头一段，足够拿到 `<head>` 里的标题。
+fn read_head<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: usize,
+) -> Result<Option<String>> {
+    let file = match zip.by_name(name) {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let mut buf = Vec::with_capacity(limit);
+    file.take(limit as u64).read_to_end(&mut buf)?;
+    Ok(Some(String::from_utf8_lossy(&buf).to_string()))
+}
+
+/// 从 HTML 片段里取标题：h1 → h2 → title，且排除与书名相同的值
+/// （多数生成器把 `<title>` 直接写成书名，拿来当章节名是错的）。
+fn extract_heading(head: &str, book_title: &str) -> Option<String> {
+    let lower = head.to_ascii_lowercase();
+    for tag in ["h1", "h2", "title"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}");
+        let Some(pos) = lower.find(&open) else { continue };
+        let Some(gt) = lower[pos..].find('>') else { continue };
+        let start = pos + gt + 1;
+        let Some(end) = lower[start..].find(&close) else { continue };
+        let text = strip_tags(&head[start..start + end]);
+        if text.is_empty() {
+            continue;
+        }
+        let norm_book = book_title.trim().to_ascii_lowercase();
+        if !norm_book.is_empty() && text.to_ascii_lowercase() == norm_book {
+            continue;
+        }
+        return Some(text);
+    }
+    None
+}
+
+/// 去掉内联标签并压缩空白（`<span>第一章</span>` → `第一章`）。
+fn strip_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Option<String>> {    let resolved = match find_entry_name(zip, name) {
+        Some(n) => n,
+        None => return Ok(None),
+    };
+    let mut file = match zip.by_name(&resolved) {
         Ok(f) => f,
         Err(_) => return Ok(None),
     };
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
     Ok(Some(String::from_utf8_lossy(&buf).to_string()))
+}
+
+/// 精确命中优先；否则在包内文件名里做一次大小写不敏感匹配，返回真实名字。
+fn find_entry_name<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
+    if zip.by_name(name).is_ok() {
+        return Some(name.to_string());
+    }
+    let target = name.to_ascii_lowercase();
+    zip.file_names()
+        .find(|n| n.to_ascii_lowercase() == target)
+        .map(|n| n.to_string())
+}
+
+/// 包内文件名索引：小写 → 真实名字。
+fn build_name_index<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+) -> std::collections::HashMap<String, String> {
+    zip.file_names()
+        .map(|n| (n.to_ascii_lowercase(), n.to_string()))
+        .collect()
+}
+
+/// 解析 href 并**校正成压缩包内真实大小写**；找不到就保留声明路径。
+fn resolve_href_real(
+    names: &std::collections::HashMap<String, String>,
+    dir: &Path,
+    href: &str,
+) -> String {
+    let decoded = resolve_href(dir, href);
+    if let Some(real) = names.get(&decoded.to_ascii_lowercase()) {
+        return real.clone();
+    }
+    let raw = resolve_href(dir, &percent_decode(href));
+    if let Some(real) = names.get(&raw.to_ascii_lowercase()) {
+        return real.clone();
+    }
+    decoded
 }
 
 fn find_rootfile(container_xml: &str) -> Option<String> {
@@ -194,7 +403,10 @@ struct OpfData {
     items: Vec<OpfItem>,
     spine: Vec<String>,
     cover_id: Option<String>,
-    toc_skipped: bool,
+    /// manifest 中 properties 带 `nav` 的导航文档 id（EPUB3）
+    nav_id: Option<String>,
+    /// `<spine toc="...">` 指向的 NCX id（EPUB2）
+    spine_toc: Option<String>,
 }
 
 fn parse_opf(xml: &str) -> Result<OpfData> {
@@ -216,7 +428,21 @@ fn parse_opf(xml: &str) -> Result<OpfData> {
                         collecting = Some(name);
                         buf.clear();
                     }
-                    "item" => data.items.push(read_item(&e)),
+                    "item" => {
+                        let item = read_item(&e);
+                        if item.properties.split_whitespace().any(|p| p == "nav") {
+                            data.nav_id = Some(item.id.clone());
+                        }
+                        data.items.push(item);
+                    }
+                    "spine" => {
+                        for attr in e.attributes().flatten() {
+                            if attr.key.local_name().as_ref() == b"toc" {
+                                data.spine_toc =
+                                    Some(String::from_utf8_lossy(&attr.value).to_string());
+                            }
+                        }
+                    }
                     "itemref" => {
                         for attr in e.attributes().flatten() {
                             if attr.key.local_name().as_ref() == b"idref" {
@@ -243,14 +469,17 @@ fn parse_opf(xml: &str) -> Result<OpfData> {
                             data.cover_id = Some(content);
                         }
                     }
-                    "nav" => data.toc_skipped = true,
+                    "nav" => {}
                     _ => {}
                 }
             }
-            Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+            Ok(Event::Empty(e)) => {                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if name == "item" {
-                    data.items.push(read_item(&e));
+                    let item = read_item(&e);
+                    if item.properties.split_whitespace().any(|p| p == "nav") {
+                        data.nav_id = Some(item.id.clone());
+                    }
+                    data.items.push(item);
                 }
                 if name == "itemref" {
                     for attr in e.attributes().flatten() {
@@ -363,6 +592,98 @@ fn normalize_path(path: &str) -> String {
     parts.join("/")
 }
 
+/// 拆出 `#fragment`：`Text/ch2.xhtml#s1` → (`Text/ch2.xhtml`, Some("s1"))
+fn split_fragment(href: &str) -> (&str, Option<String>) {
+    match href.split_once('#') {
+        Some((path, frag)) if !frag.is_empty() => (path, Some(frag.to_string())),
+        Some((path, _)) => (path, None),
+        None => (href, None),
+    }
+}
+
+fn toc_kind_name(kind: TocKind) -> &'static str {
+    match kind {
+        TocKind::Nav => "nav",
+        TocKind::Ncx => "ncx",
+    }
+}
+
+/// 找目录文档：EPUB3 nav → spine@toc 指向的 NCX → 按 media-type/扩展名兜底。
+fn locate_toc(
+    names: &std::collections::HashMap<String, String>,
+    data: &OpfData,
+    opf_dir: &Path,
+) -> Option<(String, TocKind)> {
+    let mut candidates: Vec<(String, TocKind)> = Vec::new();
+
+    let push = |candidates: &mut Vec<(String, TocKind)>, id: &Option<String>, kind: TocKind| {
+        if let Some(id) = id {
+            if let Some(item) = data.items.iter().find(|i| &i.id == id) {
+                for path in candidate_paths(opf_dir, &item.href) {
+                    candidates.push((path, kind));
+                }
+            }
+        }
+    };
+
+    // EPUB3 nav 优先：有 nav 文档时它的结构最全（含 anchors 与层级）
+    push(&mut candidates, &data.nav_id, TocKind::Nav);
+    push(&mut candidates, &data.spine_toc, TocKind::Ncx);
+
+    // 兜底：media-type 或扩展名
+    for item in &data.items {
+        let mt = item.media_type.to_ascii_lowercase();
+        let ext = item.href.to_ascii_lowercase();
+        let kind = if mt == "application/x-dtbncx+xml" || ext.ends_with(".ncx") {
+            TocKind::Ncx
+        } else if mt == "application/xhtml+xml" && ext.contains("nav") {
+            TocKind::Nav
+        } else {
+            continue;
+        };
+        for path in candidate_paths(opf_dir, &item.href) {
+            candidates.push((path, kind));
+        }
+    }
+
+    candidates.into_iter().find_map(|(path, kind)| {
+        names
+            .get(&path.to_ascii_lowercase())
+            .map(|real| (real.clone(), kind))
+    })
+}
+
+/// ZIP 内部文件名可能是解码后的（含空格）也可能是原始百分号编码，两种都试。
+fn candidate_paths(opf_dir: &Path, href: &str) -> Vec<String> {
+    let decoded = resolve_href(opf_dir, href);
+    let raw_resolved = resolve_href(opf_dir, &percent_decode(href));
+    if decoded == raw_resolved {
+        vec![decoded]
+    } else {
+        vec![decoded, raw_resolved]
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,5 +718,47 @@ mod tests {
         assert_eq!(data.metadata.isbn.as_deref(), Some("9787506365437"));
         assert_eq!(data.spine, vec!["c1".to_string()]);
         assert_eq!(data.items.len(), 2);
+    }
+
+    #[test]
+    fn detects_nav_and_ncx_from_opf() {
+        let opf = r#"<package version="2.0">
+  <metadata/>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="nav" href="Text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="nav"/></spine>
+</package>"#;
+        let data = parse_opf(opf).unwrap();
+        assert_eq!(data.nav_id.as_deref(), Some("nav"));
+        assert_eq!(data.spine_toc.as_deref(), Some("ncx"));
+    }
+
+    #[test]
+    fn splits_fragments() {
+        assert_eq!(split_fragment("a/b.xhtml#s1"), ("a/b.xhtml", Some("s1".into())));
+        assert_eq!(split_fragment("a/b.xhtml#"), ("a/b.xhtml", None));
+        assert_eq!(split_fragment("a/b.xhtml"), ("a/b.xhtml", None));
+    }
+
+    #[test]
+    fn decodes_percent_encoded_names() {
+        assert_eq!(percent_decode("Text/%E4%B8%AD.xhtml"), "Text/中.xhtml");
+        assert_eq!(percent_decode("a%20b.xhtml"), "a b.xhtml");
+        assert_eq!(percent_decode("plain.xhtml"), "plain.xhtml");
+    }
+
+    #[test]
+    fn extracts_heading_prefers_h1_and_skips_book_title() {
+        let doc = r#"<html><head><title>巨流河</title></head>
+<body><h1 class="c"><span>第一章</span> 家世</h1></body></html>"#;
+        assert_eq!(
+            extract_heading(doc, "巨流河").as_deref(),
+            Some("第一章 家世")
+        );
+
+        let plain = r#"<html><head><title>巨流河</title></head><body><p>无标题</p></body></html>"#;
+        assert_eq!(extract_heading(plain, "巨流河"), None);
     }
 }
