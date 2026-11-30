@@ -13,11 +13,14 @@
 //!
 //! 前端只做两件事：`scan_books` 拉列表、`open_book` 拉目录，其余全靠协议。
 
+// 发布版不要黑框：把入口切到 windows 子系统（debug 版保留控制台方便看日志）
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bookshelf_core::db;
+use bookshelf_core::{batch, db};
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use serde::{Deserialize, Serialize};
@@ -206,6 +209,115 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
         });
     }
     cards
+}
+
+// ---------------------------------------------------------------- 批量操作
+
+fn appdata_base() -> PathBuf {
+    std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("BookShelf")
+}
+
+fn undo_file() -> PathBuf {
+    appdata_base().join("batch-undo.json")
+}
+
+fn trash_root() -> PathBuf {
+    appdata_base().join("trash")
+}
+
+/// 一次批量动作的回滚记录：要么是库里的字段快照，要么是回收站的搬运清单。
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data")]
+enum UndoAction {
+    Db(Vec<batch::BookSnapshot>),
+    Trash(Vec<batch::TrashItem>),
+}
+
+fn save_undo(action: &UndoAction) -> Result<(), String> {
+    let path = undo_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string(action).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("撤销记录写不进去: {e}"))
+}
+
+fn take_undo() -> Option<UndoAction> {
+    let path = undo_file();
+    let data = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    serde_json::from_str(&data).ok()
+}
+
+fn rw_conn() -> Result<rusqlite::Connection, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("还没有书库，先扫描".into());
+    }
+    db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))
+}
+
+/// 批量改阅读状态：unread / reading / finished。
+#[tauri::command]
+fn batch_state(keys: Vec<String>, state: String) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
+    let out = batch::set_read_state(&mut conn, &keys, &state).map_err(|e| e.to_string())?;
+    save_undo(&UndoAction::Db(snaps))?;
+    Ok(out)
+}
+
+/// 批量收藏 / 取消收藏。
+#[tauri::command]
+fn batch_favorite(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
+    let out = batch::set_favorite(&mut conn, &keys, value).map_err(|e| e.to_string())?;
+    save_undo(&UndoAction::Db(snaps))?;
+    Ok(out)
+}
+
+/// 批量加标签，`tags` 用逗号分隔多个。
+#[tauri::command]
+fn batch_tags(keys: Vec<String>, tags: String) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
+    let out = batch::add_tags(&mut conn, &keys, &tags).map_err(|e| e.to_string())?;
+    save_undo(&UndoAction::Db(snaps))?;
+    Ok(out)
+}
+
+/// 批量移入回收站：文件真搬到 APPDATA\BookShelf\trash\<批次>\。
+#[tauri::command]
+fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let (out, items) =
+        batch::trash(&mut conn, &keys, &trash_root()).map_err(|e| format!("移入回收站失败: {e}"))?;
+    if !items.is_empty() {
+        save_undo(&UndoAction::Trash(items))?;
+    }
+    Ok(out)
+}
+
+/// 撤销上一次批量动作（只保留一步）。
+#[tauri::command]
+fn batch_undo() -> Result<batch::BatchOutcome, String> {
+    let Some(action) = take_undo() else {
+        return Err("没有可撤销的批量操作".into());
+    };
+    let mut conn = rw_conn()?;
+    match action {
+        UndoAction::Db(snaps) => batch::restore(&mut conn, &snaps).map_err(|e| e.to_string()),
+        UndoAction::Trash(items) => batch::untrash(&mut conn, &items).map_err(|e| e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn batch_undo_available() -> bool {
+    undo_file().exists()
 }
 
 /// 详情面板：按 key 取一本书的完整元数据。
@@ -445,7 +557,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R3-05 搜索",
+        "stage": "R3-08 批量操作",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -457,6 +569,11 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
             .unwrap_or_default(),
         // 启动时自动打开第一本书的详情（自动化核对用）
         "detail": std::env::args().any(|a| a == "--detail"),
+        // 启动时进入批量模式并预选前 N 本（自动化核对用）
+        "selmode": std::env::args().any(|a| a == "--selmode" || a.starts_with("--select=")),
+        "select": std::env::args()
+            .find_map(|a| a.strip_prefix("--select=").map(|s| s.parse::<usize>().unwrap_or(0)))
+            .unwrap_or(0),
         "books": books().lock().unwrap().len(),
         "thumbs": thumbs().lock().unwrap().len(),
     })
@@ -727,6 +844,12 @@ fn main() {
             library_facets,
             library_books,
             book_detail,
+            batch_state,
+            batch_favorite,
+            batch_tags,
+            batch_trash,
+            batch_undo,
+            batch_undo_available,
             scan_books,
             open_book,
             save_position,

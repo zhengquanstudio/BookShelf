@@ -20,7 +20,7 @@
 use anyhow::{anyhow, bail, Result};
 use bookshelf_core::book::image_ext;
 use bookshelf_core::{
-    book::EpubBook, db, hash, parser, scan, thumb as thumb_mod, CoverCache, ThumbCache,
+    batch, book::EpubBook, db, hash, parser, scan, thumb as thumb_mod, CoverCache, ThumbCache,
     DEFAULT_THUMB_H, DEFAULT_THUMB_W,
 };
 use std::path::Path;
@@ -56,6 +56,7 @@ fn run() -> Result<()> {
         "facets" => cmd_facets(&args[1..]),
         "query" => cmd_query(&args[1..]),
         "detail" => cmd_detail(&args[1..]),
+        "batch" => cmd_batch(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -245,6 +246,54 @@ fn cmd_query(args: &[String]) -> Result<()> {
             r.format,
             r.file_path
         );
+    }
+    Ok(())
+}
+
+/// 批量操作验证：`batch <db> --action state --value finished --first N`。
+fn cmd_batch(args: &[String]) -> Result<()> {
+    let path = match args.first() {
+        Some(p) => Path::new(p),
+        None => bail!("用法: bookshelf-cli batch <library.db> --action state|fav|tag --value X [--first N | --keys a,b]"),
+    };
+    let action = arg_value(args, "--action").unwrap_or_else(|| "state".into());
+    let value = arg_value(args, "--value").unwrap_or_default();
+    let first = arg_value(args, "--first").and_then(|v| v.parse::<i64>().ok());
+    let keys: Vec<String> = match arg_value(args, "--keys") {
+        Some(list) => list.split(',').map(|s| s.trim().to_string()).collect(),
+        None => {
+            let probe = db::open_readonly(path)?;
+            let rows = db::query_books(&probe, &db::BookFilter::default(), first.unwrap_or(50))?;
+            rows.into_iter().map(|r| r.quick_hash).collect()
+        }
+    };
+
+    let mut conn = db::open_readwrite(path)?;
+    let t = std::time::Instant::now();
+    match action.as_str() {
+        "state" => {
+            let snaps = batch::snapshot(&conn, &keys)?;
+            let out = batch::set_read_state(&mut conn, &keys, &value)?;
+            println!("{}（{} ms，快照 {} 本）", out.message, t.elapsed().as_millis(), snaps.len());
+            let undo = batch::restore(&mut conn, &snaps)?;
+            println!("撤销：{}", undo.message);
+        }
+        "fav" => {
+            let v = value != "0" && value != "false";
+            let snaps = batch::snapshot(&conn, &keys)?;
+            let out = batch::set_favorite(&mut conn, &keys, v)?;
+            println!("{}（{} ms）", out.message, t.elapsed().as_millis());
+            let undo = batch::restore(&mut conn, &snaps)?;
+            println!("撤销：{}", undo.message);
+        }
+        "tag" => {
+            let snaps = batch::snapshot(&conn, &keys)?;
+            let out = batch::add_tags(&mut conn, &keys, &value)?;
+            println!("{}（{} ms）", out.message, t.elapsed().as_millis());
+            let undo = batch::restore(&mut conn, &snaps)?;
+            println!("撤销：{}", undo.message);
+        }
+        other => bail!("未知批量动作: {other}"),
     }
     Ok(())
 }

@@ -143,6 +143,8 @@ pub struct BookFilter {
     pub tag: Option<String>,
     /// 搜索词：书名 / 作者 / 文件路径任一命中即可（大小写不敏感）
     pub q: Option<String>,
+    /// 是否把已进回收站的书也算进来（默认 false，回收站里的不出现在书架）
+    pub include_trash: bool,
 }
 
 /// 按筛选条件读书架。`limit < 0` 表示不限。
@@ -191,6 +193,10 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         vals.push(like.clone());
         vals.push(like.clone());
         vals.push(like);
+    }
+
+    if !f.include_trash {
+        conds.push("COALESCE(status, '') <> 'trash'".to_string());
     }
 
     let where_sql = if conds.is_empty() {
@@ -371,7 +377,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     out.total = conn
         .query_row(
-            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%')",
+            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'",
             rusqlite::params![prefix],
             |row| row.get(0),
         )
@@ -380,7 +386,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     out.authors = top_list(
         conn,
         "SELECT author_raw AS name, COUNT(*) AS c FROM books
-         WHERE (?1 = '' OR file_path LIKE ?1 || '%')
+         WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'
            AND author_raw IS NOT NULL AND TRIM(author_raw) <> ''
          GROUP BY author_raw ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
@@ -390,7 +396,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     out.series = top_list(
         conn,
         "SELECT se.name AS name, COUNT(*) AS c FROM books b JOIN series se ON se.id = b.series_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
          GROUP BY se.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -400,7 +406,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         conn,
         "SELECT tg.name AS name, COUNT(*) AS c FROM book_tags bt
          JOIN tags tg ON tg.id = bt.tag_id JOIN books b ON b.id = bt.book_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
          GROUP BY tg.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -408,7 +414,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     // 文件夹：按根目录后的第一段路径聚类
     let mut stmt = conn.prepare(
-        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%')",
+        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'",
     )?;
     let paths: Vec<String> = stmt
         .query_map(rusqlite::params![prefix], |row| row.get::<_, String>(0))?

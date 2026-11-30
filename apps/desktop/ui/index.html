@@ -131,6 +131,40 @@
   .list .muted { color: var(--muted); }
   .list .path { color: #9a9182; font-size: 11.5px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  #selmode.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  /* ---------- 批量选择 ---------- */
+  .grid.selmode .card { cursor: pointer; }
+  .grid.selmode .card.sel, #grid.selmode tbody tr.sel { box-shadow: 0 0 0 2px var(--accent) inset; }
+  .card .tick {
+    position: absolute; top: 6px; left: 6px; z-index: 3; width: 20px; height: 20px;
+    border-radius: 50%; background: rgba(255, 255, 255, .92); border: 1px solid #d6cdb8;
+    display: none; align-items: center; justify-content: center; font-size: 12px; color: #8a7a5d;
+  }
+  .grid.selmode .card .tick { display: flex; }
+  #grid.selmode .card .tick, #grid.selmode tbody .tick { display: flex; }
+  .card.sel .tick, tbody tr.sel .tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .card.sel .tick::after, tbody tr.sel .tick::after { content: "✓"; }
+  .list .tickcell { width: 30px; }
+  tbody .tick { position: static; margin: 0 auto; }
+  .batchbar {
+    position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 130%);
+    background: #fffdf8; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(60, 45, 20, .22); padding: 10px 14px; z-index: 40;
+    display: flex; align-items: center; gap: 8px; transition: transform .2s ease, opacity .2s;
+    opacity: 0; pointer-events: none; max-width: calc(100vw - 40px); flex-wrap: wrap;
+  }
+  .batchbar.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+  .batchbar .cnt { font-size: 12.5px; color: #6a6152; margin-right: 6px; white-space: nowrap; }
+  .batchbar button { padding: 6px 12px; font-size: 12.5px; }
+  .batchbar input { padding: 6px 8px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; width: 150px; }
+  .batchbar .danger { color: #a33b2c; border-color: #e6c0b8; background: #fff4f1; }
+  .toast {
+    position: fixed; left: 50%; bottom: 84px; transform: translate(-50%, 20px);
+    background: #3a342b; color: #fff; font-size: 13px; padding: 9px 16px; border-radius: 9px;
+    opacity: 0; transition: opacity .2s, transform .2s; z-index: 50; pointer-events: none; max-width: 70vw;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
   /* ---------- 详情面板 ---------- */
   .detail {
     position: fixed; top: 0; right: 0; bottom: 0; width: 382px; background: #fff;
@@ -231,6 +265,7 @@
     <button data-view="grid" class="on">网格</button>
     <button data-view="list">列表</button>
   </div>
+  <button id="selmode" title="批量选择（Ctrl 点选 / Shift 连选）">批量</button>
   <div class="grow"></div>
   <div class="stat" id="stat">—</div>
 </header>
@@ -278,6 +313,21 @@
   <div class="grid" id="grid"></div>
 </main>
 </div>
+
+<div class="batchbar" id="batchbar">
+  <span class="cnt" id="bCount">已选 0 本</span>
+  <button id="bTag">加标签</button>
+  <input id="bTagInput" type="text" placeholder="标签，逗号分隔" style="display:none">
+  <button id="bTagOk" style="display:none">确定</button>
+  <button id="bUnread">未读</button>
+  <button id="bReading">在读</button>
+  <button id="bFinished">已读</button>
+  <button id="bFav">收藏</button>
+  <button id="bTrash" class="danger">移入回收站</button>
+  <button id="bUndo">撤销</button>
+  <button id="bClear">取消选择</button>
+</div>
+<div class="toast" id="toast"></div>
 
 <aside class="detail" id="detail">
   <div class="dh">
@@ -524,8 +574,13 @@ async function scan() {
 }
 
 function render(list) {
-  if (viewMode === "list") return renderList(list);
-  return renderGrid(list);
+  currentList = list;
+  if (viewMode === "list") {
+    renderList(list);
+  } else {
+    renderGrid(list);
+  }
+  applySelMode();
 }
 
 function renderGrid(list) {
@@ -536,9 +591,15 @@ function renderGrid(list) {
     grid.innerHTML = '<div class="empty">这个目录下没找到 EPUB</div>';
     return;
   }
-  for (const b of list) {
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
     const card = document.createElement("div");
     card.className = "card";
+    card.dataset.key = b.key;
+    const tick = document.createElement("span");
+    tick.className = "tick";
+    tick.textContent = "";
+    card.appendChild(tick);
     const frame = document.createElement("div");
     frame.className = "frame";
     if (b.cover) {
@@ -567,9 +628,12 @@ function renderGrid(list) {
     a.className = "a";
     a.textContent = b.author || "未知作者";
     card.append(frame, t, a);
-    // 单击看详情，双击直接进阅读器
-    card.onclick = () => showDetail(b);
-    card.ondblclick = () => openBook(b);
+    // 单击看详情（批量模式下改勾选），双击直接进阅读器
+    card.onclick = (ev) => (selMode ? clickSelect(b, i, card, ev) : showDetail(b));
+    card.ondblclick = () => {
+      if (!selMode) openBook(b);
+    };
+    if (selection.has(b.key)) card.classList.add("sel");
     grid.appendChild(card);
   }
 }
@@ -587,12 +651,21 @@ function renderList(list) {
 
   const table = document.createElement("table");
   const thead = document.createElement("thead");
-  thead.innerHTML = "<tr><th></th><th>书名</th><th>作者</th><th>格式</th><th>大小</th><th>状态</th><th>路径</th></tr>";
+  thead.innerHTML = "<tr><th class=\"tickcell\"></th><th></th><th>书名</th><th>作者</th><th>格式</th><th>大小</th><th>状态</th><th>路径</th></tr>";
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  for (const b of list) {
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
     const tr = document.createElement("tr");
+    tr.dataset.key = b.key;
+
+    const tdTick = document.createElement("td");
+    tdTick.className = "tickcell";
+    const tick = document.createElement("span");
+    tick.className = "tick";
+    tick.textContent = "";
+    tdTick.appendChild(tick);
 
     const tdCover = document.createElement("td");
     tdCover.style.width = "48px";
@@ -630,15 +703,144 @@ function renderList(list) {
     tdPath.className = "path";
     tdPath.textContent = b.path || "";
 
-    tr.append(tdCover, tdTitle, tdAuthor, tdFmt, tdSize, tdState, tdPath);
-    tr.onclick = () => showDetail(b);
-    tr.ondblclick = () => openBook(b);
+    tr.append(tdTick, tdCover, tdTitle, tdAuthor, tdFmt, tdSize, tdState, tdPath);
+    tr.onclick = (ev) => (selMode ? clickSelect(b, i, tr, ev) : showDetail(b));
+    tr.ondblclick = () => {
+      if (!selMode) openBook(b);
+    };
+    if (selection.has(b.key)) tr.classList.add("sel");
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   box.appendChild(table);
   grid.appendChild(box);
 }
+
+// ---------- 批量操作 ----------
+let selMode = false;
+let selection = new Set();   // 已勾选的 quick_hash
+let lastIdx = -1;            // Shift 连选的锚点
+let currentList = [];        // 当前渲染出来的书（全选要用）
+let undoAvail = false;
+
+function applySelMode() {
+  $("grid").classList.toggle("selmode", selMode);
+  $("selmode").classList.toggle("on", selMode);
+  $("batchbar").classList.toggle("on", selMode);
+  updateBar();
+}
+
+function updateBar() {
+  $("bCount").textContent = `已选 ${selection.size} 本`;
+  $("bUndo").disabled = !undoAvail;
+}
+
+function setSelMode(on) {
+  selMode = on;
+  if (!on) clearSelection();
+  applySelMode();
+}
+
+function clearSelection() {
+  selection.clear();
+  lastIdx = -1;
+  for (const el of document.querySelectorAll(".card.sel, tbody tr.sel")) el.classList.remove("sel");
+  updateBar();
+}
+
+function clickSelect(b, i, el, ev) {
+  if (ev.shiftKey && lastIdx >= 0) {
+    // Shift 连选：把锚点到当前项之间整段纳入（不反转已选项）
+    const [a, z] = lastIdx < i ? [lastIdx, i] : [i, lastIdx];
+    for (let k = a; k <= z; k++) {
+      const item = currentList[k];
+      if (!item) continue;
+      selection.add(item.key);
+    }
+  } else {
+    if (selection.has(b.key)) selection.delete(b.key);
+    else selection.add(b.key);
+    lastIdx = i;
+  }
+  refreshSelClasses();
+  updateBar();
+}
+
+function refreshSelClasses() {
+  for (const el of document.querySelectorAll(".card, tbody tr")) {
+    el.classList.toggle("sel", selection.has(el.dataset.key));
+  }
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
+}
+
+async function runBatch(kind, args, confirmText) {
+  if (!selection.size) {
+    toast("先选几本再操作");
+    return;
+  }
+  const keys = [...selection];
+  if (confirmText && !window.confirm(confirmText)) return;
+  try {
+    const out = await invoke(kind, Object.assign({ keys }, args || {}));
+    toast((out && out.message) || "已处理");
+    undoAvail = true;
+  } catch (e) {
+    toast("失败：" + e);
+    return;
+  }
+  clearSelection();
+  await loadLibrary();
+  applySelMode();
+}
+
+$("selmode").onclick = () => setSelMode(!selMode);
+$("bClear").onclick = () => setSelMode(false);
+$("bUnread").onclick = () => runBatch("batch_state", { state: "unread" });
+$("bReading").onclick = () => runBatch("batch_state", { state: "reading" });
+$("bFinished").onclick = () => runBatch("batch_state", { state: "finished" });
+$("bFav").onclick = () => runBatch("batch_favorite", { value: true });
+
+$("bTag").onclick = () => {
+  const input = $("bTagInput");
+  const ok = $("bTagOk");
+  const show = input.style.display === "none";
+  input.style.display = show ? "" : "none";
+  ok.style.display = show ? "" : "none";
+  if (show) input.focus();
+};
+$("bTagOk").onclick = async () => {
+  const tags = $("bTagInput").value.trim();
+  if (!tags) return toast("标签不能为空");
+  await runBatch("batch_tags", { tags });
+  $("bTagInput").value = "";
+  $("bTagInput").style.display = "none";
+  $("bTagOk").style.display = "none";
+};
+
+$("bTrash").onclick = () =>
+  runBatch("batch_trash", {}, `把选中的 ${selection.size} 本书移进回收站？文件会搬到本机应用数据目录，可撤销。`);
+
+$("bUndo").onclick = async () => {
+  try {
+    const out = await invoke("batch_undo");
+    toast((out && out.message) || "已撤销");
+    undoAvail = false;
+  } catch (e) {
+    toast("撤销失败：" + e);
+    return;
+  }
+  clearSelection();
+  await loadLibrary();
+  applySelMode();
+};
 
 // ---------- 详情面板 ----------
 let detailBook = null;   // 当前详情面板对应的书
@@ -761,8 +963,11 @@ async function showDetail(b) {
 
 $("dClose").onclick = closeDetail;
 window.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && $("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
+  if (ev.key !== "Escape") return;
+  if ($("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
     closeDetail();
+  } else if (selMode) {
+    setSelMode(false);
   }
 });
 
@@ -961,6 +1166,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 (async () => {
   bindFilters();
   let wantDetail = false;
+  let wantSel = 0;
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
@@ -980,13 +1186,25 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
       $("fSort").value = info.sort;
     }
     wantDetail = !!(info && info.detail);
+    if (info && info.selmode) wantSel = Math.max(1, info.select || 1);
   } catch (e) {
     console.warn("app_info 失败", e);
     $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
   await loadLibrary();
+  try {
+    undoAvail = await invoke("batch_undo_available");
+  } catch (e) {}
+  updateBar();
+  if (wantSel) {
+    setSelMode(true);
+    for (let i = 0; i < Math.min(wantSel, currentList.length); i++) selection.add(currentList[i].key);
+    refreshSelClasses();
+    updateBar();
+  }
   if (wantDetail && books.length) showDetail(books[0]);
 })();
 </script>
 </body>
 </html>
+

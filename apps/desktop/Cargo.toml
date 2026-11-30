@@ -17,6 +17,7 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 walkdir = { workspace = true }
 chrono = { workspace = true }
+rusqlite = { workspace = true }
 
 [[bin]]
 name = "bookshelf-desktop"

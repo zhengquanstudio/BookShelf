@@ -216,6 +216,7 @@ dependencies = [
  "anyhow",
  "bookshelf-core",
  "chrono",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",
