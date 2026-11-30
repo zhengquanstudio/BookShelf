@@ -208,6 +208,17 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
     cards
 }
 
+/// 详情面板：按 key 取一本书的完整元数据。
+#[tauri::command]
+fn book_detail(key: String) -> Result<Option<db::BookDetail>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e}"))
+}
+
 /// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
 #[tauri::command]
 fn library_facets(root: String) -> Result<db::Facets, String> {
@@ -444,6 +455,8 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
         "sort": std::env::args()
             .find_map(|a| a.strip_prefix("--sort=").map(|s| s.to_string()))
             .unwrap_or_default(),
+        // 启动时自动打开第一本书的详情（自动化核对用）
+        "detail": std::env::args().any(|a| a == "--detail"),
         "books": books().lock().unwrap().len(),
         "thumbs": thumbs().lock().unwrap().len(),
     })
@@ -713,6 +726,7 @@ fn main() {
             open_library,
             library_facets,
             library_books,
+            book_detail,
             scan_books,
             open_book,
             save_position,

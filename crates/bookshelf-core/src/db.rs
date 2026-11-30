@@ -7,7 +7,7 @@
 //!    保证历史数据可读。
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -263,6 +263,105 @@ fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// 详情面板用的整行元数据。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookDetail {
+    pub id: i64,
+    pub quick_hash: String,
+    pub file_path: String,
+    pub format: String,
+    pub file_size: i64,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author: Option<String>,
+    pub isbn: Option<String>,
+    pub publisher: Option<String>,
+    pub publish_date: Option<String>,
+    pub language: Option<String>,
+    pub series: Option<String>,
+    pub volume: Option<String>,
+    pub description: Option<String>,
+    pub page_count: Option<i64>,
+    pub cover_path: Option<String>,
+    pub meta_source: Option<String>,
+    pub confidence: Option<f64>,
+    pub status: Option<String>,
+    pub drm_protected: bool,
+    pub favorite: bool,
+    pub read_state: String,
+    pub added_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// 按 quick_hash（也就是前端的 key）取一本书的完整元数据。
+pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDetail>> {
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.quick_hash, b.file_path, b.format, b.file_size,
+                b.title, b.subtitle, b.author_raw, b.isbn, b.publisher, b.publish_date, b.language,
+                se.name, COALESCE(b.volume, b.volume_raw), b.description, b.page_count, b.cover_path,
+                b.meta_source, b.confidence, b.status, b.drm_protected, b.favorite, b.read_state,
+                b.added_at, b.updated_at
+         FROM books b
+         LEFT JOIN series se ON se.id = b.series_id
+         WHERE b.quick_hash = ?1
+         LIMIT 1",
+    )?;
+
+    let detail = stmt
+        .query_row(rusqlite::params![quick_hash], |row| {
+            Ok(BookDetail {
+                id: row.get(0)?,
+                quick_hash: row.get(1)?,
+                file_path: row.get(2)?,
+                format: row.get(3)?,
+                file_size: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                title: row.get(5)?,
+                subtitle: row.get(6)?,
+                author: row.get(7)?,
+                isbn: row.get(8)?,
+                publisher: row.get(9)?,
+                publish_date: row.get(10)?,
+                language: row.get(11)?,
+                series: row.get(12)?,
+                volume: row.get(13)?,
+                description: row.get(14)?,
+                page_count: row.get(15)?,
+                cover_path: row.get(16)?,
+                meta_source: row.get(17)?,
+                confidence: row.get(18)?,
+                status: row.get(19)?,
+                drm_protected: row.get::<_, i64>(20)? != 0,
+                favorite: row.get::<_, i64>(21)? != 0,
+                read_state: row.get(22)?,
+                added_at: row.get(23)?,
+                updated_at: row.get(24)?,
+                tags: Vec::new(),
+            })
+        })
+        .optional()?;
+
+    let mut detail = match detail {
+        Some(d) => d,
+        None => return Ok(None),
+    };
+
+    // 标签表可能不存在，查失败就当没有
+    detail.tags = conn
+        .prepare(
+            "SELECT tg.name FROM book_tags bt JOIN tags tg ON tg.id = bt.tag_id
+             WHERE bt.book_id = ?1 ORDER BY tg.name",
+        )
+        .and_then(|mut s| {
+            let rows = s.query_map(rusqlite::params![detail.id], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .unwrap_or_default();
+
+    Ok(Some(detail))
 }
 
 /// 聚合左栏用到的作者 / 系列 / 标签 / 文件夹；`root` 为空则统计全库。

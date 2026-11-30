@@ -131,6 +131,48 @@
   .list .muted { color: var(--muted); }
   .list .path { color: #9a9182; font-size: 11.5px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  /* ---------- 详情面板 ---------- */
+  .detail {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 382px; background: #fff;
+    border-left: 1px solid var(--line); box-shadow: -14px 0 34px rgba(60, 45, 20, .13);
+    transform: translateX(102%); transition: transform .22s ease; z-index: 30;
+    display: flex; flex-direction: column;
+  }
+  .detail.on { transform: translateX(0); }
+  .dh {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); background: #fbf9f5;
+  }
+  .dh .dt { flex: 1; font-size: 13.5px; font-weight: 600; line-height: 1.4; max-height: 3.8em; overflow: hidden; }
+  .dh .x { border: 0; background: transparent; color: var(--muted); font-size: 15px; padding: 2px 6px; }
+  .db { flex: 1; overflow: auto; padding: 16px; }
+  .db .big {
+    width: 168px; aspect-ratio: 2 / 3; margin: 0 auto 14px; border-radius: 6px; overflow: hidden;
+    background: #ece7dc; box-shadow: 0 10px 24px rgba(60, 45, 20, .16); position: relative;
+  }
+  .db .big img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .db .big .ph {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 12px; text-align: center; font-size: 12px; color: #7d7466;
+    background: linear-gradient(160deg, #efeade, #e2dacb);
+  }
+  .db .sub { text-align: center; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+  .db dl { margin: 0; display: grid; grid-template-columns: 74px 1fr; gap: 7px 10px; font-size: 12.5px; }
+  .db dt { color: #8c8474; }
+  .db dd { margin: 0; word-break: break-all; }
+  .db .sec-h {
+    margin: 18px 0 7px; font-size: 11.5px; letter-spacing: .08em; color: #6a6152; font-weight: 600;
+  }
+  .db .desc {
+    font-size: 12.5px; line-height: 1.75; color: #4a443a; background: #faf7f0;
+    border: 1px solid #efe9dc; border-radius: 8px; padding: 10px 12px; max-height: 210px; overflow: auto; white-space: pre-wrap;
+  }
+  .db .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .db .tag {
+    font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: #efe7d6; color: #6a5334;
+  }
+  .df { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; background: #fbf9f5; }
+
   /* ---------- 阅读器 ---------- */
   .reader {
     position: fixed; inset: 0; background: var(--paper); display: none; flex-direction: column; z-index: 50;
@@ -236,6 +278,18 @@
   <div class="grid" id="grid"></div>
 </main>
 </div>
+
+<aside class="detail" id="detail">
+  <div class="dh">
+    <div class="dt" id="dTitle">—</div>
+    <button class="x" id="dClose" title="关闭">✕</button>
+  </div>
+  <div class="db" id="dBody"></div>
+  <div class="df">
+    <button class="primary" id="dRead">开始阅读</button>
+    <button id="dPath">复制路径</button>
+  </div>
+</aside>
 
 <section class="reader" id="reader">
   <header>
@@ -513,7 +567,9 @@ function renderGrid(list) {
     a.className = "a";
     a.textContent = b.author || "未知作者";
     card.append(frame, t, a);
-    card.onclick = () => openBook(b);
+    // 单击看详情，双击直接进阅读器
+    card.onclick = () => showDetail(b);
+    card.ondblclick = () => openBook(b);
     grid.appendChild(card);
   }
 }
@@ -575,13 +631,140 @@ function renderList(list) {
     tdPath.textContent = b.path || "";
 
     tr.append(tdCover, tdTitle, tdAuthor, tdFmt, tdSize, tdState, tdPath);
-    tr.onclick = () => openBook(b);
+    tr.onclick = () => showDetail(b);
+    tr.ondblclick = () => openBook(b);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   box.appendChild(table);
   grid.appendChild(box);
 }
+
+// ---------- 详情面板 ----------
+let detailBook = null;   // 当前详情面板对应的书
+
+function rowOf(dl, k, v) {
+  if (v === undefined || v === null || String(v).trim() === "") return;
+  const dt = document.createElement("dt");
+  dt.textContent = k;
+  const dd = document.createElement("dd");
+  dd.textContent = v;
+  dl.append(dt, dd);
+}
+
+function closeDetail() {
+  $("detail").classList.remove("on");
+  detailBook = null;
+}
+
+async function showDetail(b) {
+  detailBook = b;
+  $("dTitle").textContent = b.title || "(无标题)";
+  $("dBody").innerHTML = '<div class="sub">正在读取详情…</div>';
+  $("detail").classList.add("on");
+
+  let d = null;
+  try {
+    d = await invoke("book_detail", { key: b.key });
+  } catch (e) {
+    console.warn("详情读取失败", e);
+  }
+  // 面板已经换成别的书时丢弃这次结果
+  if (detailBook !== b) return;
+
+  const box = $("dBody");
+  box.innerHTML = "";
+
+  const big = document.createElement("div");
+  big.className = "big";
+  const img = document.createElement("img");
+  img.src = `${BASE}/thumb/${b.key}`;
+  img.onerror = () => {
+    img.remove();
+    const ph = document.createElement("div");
+    ph.className = "ph";
+    ph.textContent = (b.title || "").slice(0, 20);
+    big.appendChild(ph);
+  };
+  big.appendChild(img);
+  box.appendChild(big);
+
+  const sub = document.createElement("div");
+  sub.className = "sub";
+  sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
+  box.appendChild(sub);
+
+  const dl = document.createElement("dl");
+  rowOf(dl, "作者", (d && d.author) || b.author);
+  rowOf(dl, "副标题", d && d.subtitle);
+  rowOf(dl, "系列", d && d.series);
+  rowOf(dl, "卷次", d && d.volume);
+  rowOf(dl, "出版社", d && d.publisher);
+  rowOf(dl, "出版日期", d && d.publish_date);
+  rowOf(dl, "ISBN", d && d.isbn);
+  rowOf(dl, "语言", d && d.language);
+  rowOf(dl, "页数", d && d.page_count);
+  rowOf(dl, "格式", (b.fmt || "epub").toUpperCase());
+  rowOf(dl, "大小", sizeText(b.size));
+  rowOf(dl, "状态", stateText(b.state));
+  if (d && d.favorite) rowOf(dl, "收藏", "已收藏");
+  rowOf(dl, "元数据来源", d && d.meta_source);
+  rowOf(dl, "更新时间", d && (d.updated_at || d.added_at));
+  box.appendChild(dl);
+
+  if (d && d.tags && d.tags.length) {
+    const h = document.createElement("div");
+    h.className = "sec-h";
+    h.textContent = "标签";
+    const tags = document.createElement("div");
+    tags.className = "tags";
+    for (const t of d.tags) {
+      const s = document.createElement("span");
+      s.className = "tag";
+      s.textContent = t;
+      tags.appendChild(s);
+    }
+    box.append(h, tags);
+  }
+
+  const hs = document.createElement("div");
+  hs.className = "sec-h";
+  hs.textContent = "简介";
+  box.appendChild(hs);
+  const desc = document.createElement("div");
+  desc.className = "desc";
+  desc.textContent = (d && d.description) || "库里没有记简介（R4 抓取元数据时补）";
+  box.appendChild(desc);
+
+  const hp = document.createElement("div");
+  hp.className = "sec-h";
+  hp.textContent = "文件";
+  const pathBox = document.createElement("div");
+  pathBox.className = "desc";
+  pathBox.textContent = (d && d.file_path) || b.path || "";
+  box.append(hp, pathBox);
+
+  $("dRead").onclick = () => {
+    const target = detailBook || b;
+    closeDetail();
+    openBook(target);
+  };
+  $("dPath").onclick = () => {
+    const p = (d && d.file_path) || b.path || "";
+    navigator.clipboard.writeText(p).then(
+      () => ($("dPath").textContent = "已复制"),
+      () => ($("dPath").textContent = "复制失败")
+    );
+    setTimeout(() => ($("dPath").textContent = "复制路径"), 1500);
+  };
+}
+
+$("dClose").onclick = closeDetail;
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && $("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
+    closeDetail();
+  }
+});
 
 async function openBook(b) {
   $("rtitle").textContent = b.title || "(无标题)";
@@ -777,6 +960,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 
 (async () => {
   bindFilters();
+  let wantDetail = false;
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
@@ -795,11 +979,13 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
       filterState.sort = info.sort;
       $("fSort").value = info.sort;
     }
+    wantDetail = !!(info && info.detail);
   } catch (e) {
     console.warn("app_info 失败", e);
     $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
   await loadLibrary();
+  if (wantDetail && books.length) showDetail(books[0]);
 })();
 </script>
 </body>

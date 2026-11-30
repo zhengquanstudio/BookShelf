@@ -55,6 +55,7 @@ fn run() -> Result<()> {
         "thumbs" => cmd_thumbs(&args[1..]),
         "facets" => cmd_facets(&args[1..]),
         "query" => cmd_query(&args[1..]),
+        "detail" => cmd_detail(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -87,6 +88,7 @@ fn print_usage() {
     println!("  bookshelf-cli cfi parse|gen|index ...              CFI 解析 / 生成 / 章节对齐");
     println!("  bookshelf-cli thumb <file> [--dir D] [--size 256x384]  单本封面缩略图");
     println!("  bookshelf-cli thumbs <dir> [--out-dir D] [--limit N]    批量缩略图");
+    println!("  bookshelf-cli detail <library.db> [--key H]             单本完整元数据（详情面板同源）");
     println!("  bookshelf-cli facets <library.db> [--root DIR]          左栏分类聚合（作者/系列/标签/文件夹）");
     println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
 }
@@ -243,6 +245,45 @@ fn cmd_query(args: &[String]) -> Result<()> {
             r.format,
             r.file_path
         );
+    }
+    Ok(())
+}
+
+/// 详情面板取数：`detail <db> --key <quick_hash>`，不带 key 就取库里第一本。
+fn cmd_detail(args: &[String]) -> Result<()> {
+    let path = match args.first() {
+        Some(p) => Path::new(p),
+        None => bail!("用法: bookshelf-cli detail <library.db> [--key <quick_hash>]"),
+    };
+    let conn = db::open_readonly(path)?;
+    let key = match arg_value(args, "--key") {
+        Some(k) => k,
+        None => {
+            let rows = db::query_books(&conn, &db::BookFilter::default(), 1)?;
+            match rows.first() {
+                Some(r) => r.quick_hash.clone(),
+                None => bail!("库里没有书"),
+            }
+        }
+    };
+    let t = std::time::Instant::now();
+    match db::book_detail(&conn, &key)? {
+        Some(d) => {
+            println!("详情读取 {} ms", t.elapsed().as_millis());
+            println!("  标题      {}", d.title.as_deref().unwrap_or("(无标题)"));
+            println!("  副标题    {}", d.subtitle.as_deref().unwrap_or(""));
+            println!("  作者      {}", d.author.as_deref().unwrap_or(""));
+            println!("  系列/卷  {} / {}", d.series.as_deref().unwrap_or("-"), d.volume.as_deref().unwrap_or("-"));
+            println!("  出版      {} {}", d.publisher.as_deref().unwrap_or("-"), d.publish_date.as_deref().unwrap_or(""));
+            println!("  ISBN      {}", d.isbn.as_deref().unwrap_or("-"));
+            println!("  语言/页数 {} / {:?}", d.language.as_deref().unwrap_or("-"), d.page_count);
+            println!("  格式/大小 {} / {} KB", d.format, d.file_size / 1024);
+            println!("  状态      {} / 收藏 {}", d.read_state, d.favorite);
+            println!("  标签      {:?}", d.tags);
+            println!("  简介      {}", d.description.as_deref().unwrap_or("(空)"));
+            println!("  路径      {}", d.file_path);
+        }
+        None => println!("库里没有 key = {key} 的书"),
     }
     Ok(())
 }
