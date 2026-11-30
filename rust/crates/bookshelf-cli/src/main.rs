@@ -53,6 +53,7 @@ fn run() -> Result<()> {
         "cfi" => cmd_cfi(&args[1..]),
         "thumb" => cmd_thumb(&args[1..]),
         "thumbs" => cmd_thumbs(&args[1..]),
+        "preview" => cmd_preview(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -575,6 +576,318 @@ fn cmd_thumbs(args: &[String]) -> Result<()> {
         }))?
     );
     Ok(())
+}
+
+/// 生成静态预览：书库页 + 阅读页，全部是本地文件，双击就能看。
+///
+/// 目的：在 Tauri 之前先用最便宜的方式验证"Rust 产出的东西在浏览器里长什么样"——
+/// 封面网格、目录、正文排版、图片能否显示。同时验证协议 URL → 相对文件路径的映射。
+fn cmd_preview(args: &[String]) -> Result<()> {
+    let root = match args.first() {
+        Some(d) => Path::new(d),
+        None => bail!("用法: bookshelf-cli preview <dir> [--out D] [--limit N] [--size 256x384]"),
+    };
+    let mut out_dir = std::path::PathBuf::from("_preview");
+    let mut limit = 24usize;
+    let mut size = (DEFAULT_THUMB_W, DEFAULT_THUMB_H);
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    out_dir = std::path::PathBuf::from(v);
+                }
+            }
+            "--limit" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    limit = v.parse().unwrap_or(limit);
+                }
+            }
+            "--size" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    size = parse_size(v)?;
+                }
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    std::fs::create_dir_all(&out_dir)?;
+    let covers = out_dir.join("covers");
+    std::fs::create_dir_all(&covers)?;
+    let res_root = out_dir.join("res");
+    std::fs::create_dir_all(&res_root)?;
+
+    let mut cards: Vec<(String, String, String, String)> = Vec::new(); // (key, title, author, cover_rel)
+    let mut reader_book: Option<(String, String, Vec<(String, String, String)>)> = None;
+
+    let mut seen = 0usize;
+    let mut failed = 0usize;
+    for entry in walkdir::WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+        if seen >= limit {
+            break;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| !e.eq_ignore_ascii_case("epub"))
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let manifest = match parser::default_registry().parse(path) {
+            Ok(m) => m,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        let key = match hash::quick_hash(path) {
+            Ok(k) => k,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        seen += 1;
+
+        let title = manifest
+            .metadata
+            .title
+            .clone()
+            .unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+        let author = manifest.metadata.author_raw.clone().unwrap_or_default();
+
+        // 封面
+        let mut cover_rel = String::new();
+        if let Ok(mut book) = EpubBook::open(path) {
+            if let Ok(Some(cover)) = book.read_cover() {
+                if let Ok(jpeg) = bookshelf_core::thumb::make_thumb(&cover.bytes, size.0, size.1) {
+                    let name = format!("{key}.jpg");
+                    let target = covers.join(&name);
+                    if std::fs::write(&target, &jpeg).is_ok() {
+                        cover_rel = format!("covers/{name}");
+                    }
+                }
+            }
+        }
+
+        // 第一本书额外导出正文与资源，做阅读页
+        if reader_book.is_none() && !manifest.chapters.is_empty() {
+            if let Ok(mut book) = EpubBook::open(path) {
+                let mut chapters = Vec::new();
+                let mut idx = 0usize;
+                for ch in manifest.chapters.iter() {
+                    if chapters.len() >= 3 {
+                        break;
+                    }
+                    idx += 1;
+                    let r = match book.read_chapter_for_render(&ch.href, "bookshelf://res/") {
+                        Ok(r) => r,
+                        Err(_) => continue,
+                    };
+                    // 跳过纯图片页（封面 / 插图页），只留真有文字的章节
+                    if visible_text_len(&r.html) < 120 {
+                        continue;
+                    }
+                    let book_res_dir = res_root.join(&key);
+                    let mut exported = 0usize;
+                    for rf in &r.refs {
+                        if let Ok(res) = book.read_resource(rf) {
+                            // refs 里的路径可能是百分号编码（协议回调的真实形态），
+                            // 落盘要用解码后的名字，浏览器请求编码路径时才会命中。
+                            let rel = url_decode(rf);
+                            let target = book_res_dir.join(&rel);
+                            if let Some(parent) = target.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            if std::fs::write(&target, &res.bytes).is_ok() {
+                                exported += 1;
+                            }
+                        }
+                    }
+                    // 协议 URL → 相对路径；章节文件放在输出根目录，故相对路径即 res/<key>/...
+                    let html = r.html.replace("bookshelf://res/", &format!("res/{key}/"));
+                    let chapter_rel = format!("chapter-{}.html", chapters.len() + 1);
+                    let _ = std::fs::write(out_dir.join(&chapter_rel), html.as_bytes());
+                    let title = ch
+                        .title
+                        .clone()
+                        .unwrap_or_else(|| format!("未命名章节 #{idx}"));
+                    chapters.push((
+                        title,
+                        chapter_rel,
+                        format!("{} 个资源 / {} 字", exported, visible_text_len(&r.html)),
+                    ));
+                }
+                if !chapters.is_empty() {
+                    reader_book = Some((title.clone(), author.clone(), chapters));
+                }
+            }
+        }
+
+        cards.push((key, title, author, cover_rel));
+    }
+
+    // 书库页
+    let mut grid = String::new();
+    for (key, title, author, cover) in &cards {
+        let img = if cover.is_empty() {
+            "<div class=\"no-cover\">无封面</div>".to_string()
+        } else {
+            format!("<img src=\"{cover}\" alt=\"\" loading=\"lazy\">")
+        };
+        grid.push_str(&format!(
+            "<a class=\"card\" href=\"{}\">{img}<div class=\"meta\"><div class=\"t\">{}</div><div class=\"a\">{}</div></div><div class=\"k\">{}</div></a>\n",
+            if reader_book.is_some() { "reader.html" } else { "#" },
+            html_escape(title),
+            html_escape(author),
+            &key[..8.min(key.len())],
+        ));
+    }
+    let library_html = format!(
+        r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>书格 · 预览</title>
+<style>
+body{{margin:0;background:#f4f2ee;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#2a2620}}
+header{{padding:22px 32px 10px;display:flex;align-items:baseline;gap:12px}}
+h1{{font-size:20px;margin:0;letter-spacing:.08em}}
+.sub{{color:#8a8275;font-size:12px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:22px;padding:18px 32px 48px}}
+.card{{text-decoration:none;color:inherit;display:block}}
+.card img,.no-cover{{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;box-shadow:0 6px 18px rgba(40,30,10,.13);background:#e7e2d8}}
+.no-cover{{display:flex;align-items:center;justify-content:center;color:#a09889}}
+.meta{{padding-top:8px}}
+.t{{font-size:13px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}
+.a{{font-size:11px;color:#8a8275;margin-top:3px}}
+.k{{font-size:10px;color:#b8b0a2;margin-top:2px;font-family:ui-monospace,monospace}}
+</style>
+<header><h1>书格</h1><span class="sub">Rust 预览 · {count} 本 · 封面走 thumb，正文走 render</span></header>
+<div class="grid">
+{grid}</div></html>"#,
+        count = cards.len(),
+        grid = grid
+    );
+    std::fs::write(out_dir.join("index.html"), library_html)?;
+
+    // 阅读页
+    if let Some((title, author, chapters)) = &reader_book {
+        let mut nav = String::new();
+        let mut iframe_src = "";
+        for (idx, (t, href, note)) in chapters.iter().enumerate() {
+            if idx == 0 {
+                iframe_src = href;
+            }
+            nav.push_str(&format!("<li><a href=\"{href}\" target=\"view\">{}</a><span>{note}</span></li>\n",
+                html_escape(t)));
+        }
+        let reader_html = format!(
+            r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>书格 · {title}</title>
+<style>
+body{{margin:0;background:#efece5;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#2a2620;display:flex;flex-direction:column;height:100vh}}
+header{{padding:14px 24px;border-bottom:1px solid #ded8cc;display:flex;gap:14px;align-items:baseline}}
+h1{{font-size:16px;margin:0}}
+.a{{font-size:12px;color:#8a8275}}
+.wrap{{flex:1;display:flex;min-height:0}}
+nav{{width:260px;overflow:auto;border-right:1px solid #ded8cc;padding:12px 8px 40px}}
+nav a{{display:block;padding:8px 12px;border-radius:6px;color:#403a30;text-decoration:none;font-size:13px}}
+nav a:hover{{background:#e5dfd3}}
+nav span{{display:block;font-size:10px;color:#a9a193;padding:0 12px 6px}}
+iframe{{flex:1;border:0;background:#fff}}
+.bar{{padding:6px 24px;font-size:11px;color:#8a8275;border-top:1px solid #ded8cc}}
+</style>
+<header><h1>{title}</h1><span class="a">{author}</span></header>
+<div class="wrap"><nav>{nav}</nav><iframe name="view" src="{iframe_src}"></iframe></div>
+<div class="bar">正文由 Rust read_chapter_for_render 产出；图片经 bookshelf://res/ 改写成相对路径后由浏览器直接读取</div>
+</html>"#,
+            title = html_escape(title),
+            author = html_escape(author),
+            nav = nav,
+            iframe_src = iframe_src
+        );
+        std::fs::write(out_dir.join("reader.html"), reader_html)?;
+    }
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "out": out_dir.display().to_string(),
+            "library": out_dir.join("index.html").display().to_string(),
+            "reader": reader_book.as_ref().map(|_| out_dir.join("reader.html").display().to_string()),
+            "books": cards.len(),
+            "with_cover": cards.iter().filter(|c| !c.3.is_empty()).count(),
+            "failed": failed,
+            "chapters_exported": reader_book.as_ref().map(|r| r.2.len()).unwrap_or(0),
+        }))?
+    );
+    Ok(())
+}
+
+/// 百分号解码（只处理 %XX，不动 +），用于把协议 URL 还原成磁盘文件名。
+fn url_decode(s: &str) -> String {
+    let src = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(src.len());
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == b'%' && i + 2 < src.len() {
+            let hi = (src[i + 1] as char).to_digit(16);
+            let lo = (src[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(src[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 粗略统计 HTML 里的可见文字量，用来区分"正文页"和"封面 / 插图页"。
+fn visible_text_len(html: &str) -> usize {
+    let mut out = 0usize;
+    let mut in_tag = false;
+    let mut skipping = 0usize; // 0 = 正常，1 = 在 script/style 内
+    let mut tag = String::new();
+    for ch in html.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let t = tag.trim_start_matches('/').to_ascii_lowercase();
+                if t.starts_with("script") || t.starts_with("style") {
+                    skipping = if tag.starts_with('/') { 0 } else { 1 };
+                }
+            }
+            _ if in_tag => tag.push(ch),
+            _ if skipping == 0 => {
+                if !ch.is_whitespace() {
+                    out += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn html_escape(s: &str) -> String {    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn parse_size(v: &str) -> Result<(u32, u32)> {
