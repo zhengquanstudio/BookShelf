@@ -1,0 +1,104 @@
+# 书格 BookShelf
+
+本地电子书库与阅读器。**Rust 核心 + Tauri 2 桌面壳 + 纯静态 Web 前端**，单个安装包约 2.5 MB，不依赖运行时，不做云端上传。
+
+![书格书库界面](docs/screenshots/library.png)
+
+## 现在能做什么（v0.1.0）
+
+| 能力 | 状态 |
+| --- | --- |
+| 目录扫描（递归 / 隐藏过滤 / 体积过滤 / 扩展名过滤 / 增量比对） | ✅ |
+| 文件指纹 `quick_hash`（前 64 KB + 体积） | ✅ |
+| EPUB 解析：OPF 元数据、书脊、资源、四级封面兜底 | ✅ |
+| EPUB 目录：NAV + NCX 双后端、层级、锚点、标题回填 | ✅ |
+| 按章正文、任意包内资源取字节、章节相对路径重写 | ✅ |
+| 封面缩略图 256×384（短边贴满、居中裁切、不放大） | ✅ |
+| CFI 解析与生成（`parent,start,end` 三段式） | ✅ |
+| SQLite：按 v5 表结构建库、`books` 表幂等写入 | ✅ |
+| 书库网格界面、章节阅读页、目录侧栏 | ✅ |
+| 阅读位置记忆（重启后回到原处） | ✅ |
+| Windows NSIS 安装包 | ✅ |
+| 列表视图 / 分类 / 搜索 / 筛选 / 排序 | 🚧 |
+| 元数据抓取与编辑、OPF 写回 | 🚧 |
+| 阅读设置、书签、笔记、朗读、统计 | 🚧 |
+| PDF / MOBI / AZW3 渲染 | 🚧 |
+
+完整路线见 [docs/路线图.md](docs/路线图.md)。
+
+## 下载
+
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
+
+```
+BookShelf-Setup-Windows-0.1.0.exe
+```
+
+安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
+
+## 从源码构建
+
+需要 Rust 1.85+、Node.js（只为 Tauri CLI）。
+
+```powershell
+npm i -g @tauri-apps/cli@2
+
+cd apps/desktop
+tauri build --bundles nsis
+# 产物：target/release/bundle/nsis/BookShelf_<版本>_x64-setup.exe
+```
+
+只想跑起来看效果：
+
+```powershell
+cargo build --release
+.\target\release\bookshelf-desktop.exe --root=D:\你的书库目录
+```
+
+命令行验证器（不依赖界面，用于回归）：
+
+```powershell
+cargo build --release
+.\target\release\bookshelf-cli.exe scan  <书库目录> --json
+.\target\release\bookshelf-cli.exe parse <某本.epub>
+.\target\release\bookshelf-cli.exe thumb <某本.epub> --out .\thumbs
+```
+
+## 目录结构
+
+```text
+.
+├── Cargo.toml                 # workspace
+├── crates/
+│   ├── bookshelf-core/        # 格式无关核心
+│   │   └── src/
+│   │       ├── model.rs       # BookManifest / Metadata / Chapter / ResourceEntry
+│   │       ├── hash.rs        # quick_hash / full_md5
+│   │       ├── scan.rs        # 目录扫描 + 增量比对
+│   │       ├── db.rs          # SQLite 建表 / 只读检查 / books 表 upsert
+│   │       ├── naming.rs      # 命名与归档路径规则
+│   │       ├── book.rs        # 按需读取章节 / 资源 / 封面
+│   │       ├── cover.rs       # 封面落盘缓存（原子写）
+│   │       ├── rewrite.rs     # 章节相对引用 → bookshelf://res/
+│   │       ├── cfi.rs         # CFI 解析 / 生成
+│   │       ├── thumb.rs       # 封面缩略图缓存
+│   │       └── parser/        # EbookParser trait + epub / epub_toc / text / fallback
+│   └── bookshelf-cli/         # 命令行验证器
+├── apps/
+│   └── desktop/               # Tauri 2 桌面壳
+│       ├── src/main.rs        # 命令 + 自定义协议（thumb / res / chapter）
+│       ├── ui/index.html      # 纯静态前端（无构建步骤）
+│       └── tauri.conf.json
+└── docs/                      # 路线图、打包与发版说明、截图
+```
+
+## 架构要点
+
+- **三层分工**：解析归一化（Rust，`bookshelf-core`）→ 渲染呈现（Web 前端，iframe + 自定义协议）→ 扩展能力（Rust trait 插件化，后续）。
+- **零前端构建**：`frontendDist: "ui"` 直接吃静态 HTML，不引 npm 依赖、不需要 dev server、不会因为 node_modules 炸掉安装包。
+- **自定义协议**：`/thumb/<key>`、`/res/<key>/<包内路径>`、`/chapter/<key>/<href>`，章节里的相对图片引用在读取时被重写成绝对资源 URL。
+- **只读优先**：扫描、解析、渲染全部无副作用；写库走显式命令（`bookshelf-cli import`），不碰历史库。
+
+## 许可证
+
+GPL-3.0，见 [LICENSE](LICENSE)。

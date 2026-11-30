@@ -1,0 +1,11 @@
+# 构建产物
+/target/
+**/target/
+
+# Tauri 生成
+apps/desktop/gen/
+
+# 本地
+*.log
+.DS_Store
+Thumbs.db
