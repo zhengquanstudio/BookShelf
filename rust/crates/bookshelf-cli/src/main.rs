@@ -17,9 +17,12 @@
 //! bookshelf-cli renderall <file> [--limit N]
 //! ```
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use bookshelf_core::book::image_ext;
-use bookshelf_core::{book::EpubBook, db, hash, parser, scan, CoverCache};
+use bookshelf_core::{
+    book::EpubBook, db, hash, parser, scan, thumb as thumb_mod, CoverCache, ThumbCache,
+    DEFAULT_THUMB_H, DEFAULT_THUMB_W,
+};
 use std::path::Path;
 
 fn main() {
@@ -48,6 +51,8 @@ fn run() -> Result<()> {
         "render" => cmd_render(&args[1..]),
         "renderall" => cmd_renderall(&args[1..]),
         "cfi" => cmd_cfi(&args[1..]),
+        "thumb" => cmd_thumb(&args[1..]),
+        "thumbs" => cmd_thumbs(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -76,6 +81,8 @@ fn print_usage() {
     println!("  bookshelf-cli render <file> <href> [--prefix P] [--out F]  取已改写引用的章节正文");
     println!("  bookshelf-cli renderall <file> [--limit N]          渲染全书章节并计时");
     println!("  bookshelf-cli cfi parse|gen|index ...              CFI 解析 / 生成 / 章节对齐");
+    println!("  bookshelf-cli thumb <file> [--dir D] [--size 256x384]  单本封面缩略图");
+    println!("  bookshelf-cli thumbs <dir> [--out-dir D] [--limit N]    批量缩略图");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -356,6 +363,231 @@ fn cmd_res(args: &[String]) -> Result<()> {
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+/// 单本缩略图。
+fn cmd_thumb(args: &[String]) -> Result<()> {
+    let file = match args.first() {
+        Some(f) => Path::new(f),
+        None => bail!("用法: bookshelf-cli thumb <file> [--dir D] [--size 256x384] [--out F]"),
+    };
+    let mut dir: Option<String> = None;
+    let mut size = (DEFAULT_THUMB_W, DEFAULT_THUMB_H);
+    let mut out: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dir" => {
+                i += 1;
+                dir = args.get(i).cloned();
+            }
+            "--size" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    size = parse_size(v)?;
+                }
+            }
+            "--out" => {
+                i += 1;
+                out = args.get(i).cloned();
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let key = hash::quick_hash(file)?;
+    let mut book = EpubBook::open(file)?;
+    let started = std::time::Instant::now();
+    let thumb = thumb_mod::thumb_for_book(&mut book, size.0, size.1)?;
+    let Some((cover_href, bytes)) = thumb else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "file": file.display().to_string(),
+                "key": key,
+                "cover": null,
+                "note": "这本书没有封面（四级兜底都没找到）",
+            }))?
+        );
+        return Ok(());
+    };
+
+    let mut report = serde_json::json!({
+        "file": file.display().to_string(),
+        "key": key,
+        "cover_href": cover_href,
+        "size": format!("{}x{}", size.0, size.1),
+        "bytes": bytes.len(),
+        "elapsed_ms": started.elapsed().as_millis(),
+    });
+    if let Some(d) = &dir {
+        let cache = ThumbCache::new(d, size.0, size.1)?;
+        let (path, fresh) = cache.ensure(&key, &book.read_cover()?.map(|c| c.bytes).unwrap_or_default())?;
+        report["written"] = serde_json::json!(path.display().to_string());
+        report["fresh"] = serde_json::json!(fresh);
+    }
+    if let Some(target) = out {
+        std::fs::write(&target, &bytes)?;
+        report["out"] = serde_json::json!(target);
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// 批量：扫目录里所有受支持格式，逐本产出缩略图。
+fn cmd_thumbs(args: &[String]) -> Result<()> {
+    let root = match args.first() {
+        Some(d) => Path::new(d),
+        None => bail!("用法: bookshelf-cli thumbs <dir> [--out-dir D] [--size 256x384] [--limit N]"),
+    };
+    let mut out_dir: Option<String> = None;
+    let mut size = (DEFAULT_THUMB_W, DEFAULT_THUMB_H);
+    let mut limit = usize::MAX;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out-dir" => {
+                i += 1;
+                out_dir = args.get(i).cloned();
+            }
+            "--size" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    size = parse_size(v)?;
+                }
+            }
+            "--limit" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    limit = v.parse().unwrap_or(usize::MAX);
+                }
+            }
+            "--verbose" => {}
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+    let verbose = args.iter().any(|a| a == "--verbose");
+    let dir = out_dir.unwrap_or_else(|| "_thumbs".to_string());
+    let cache = ThumbCache::new(&dir, size.0, size.1)?;
+
+    let started = std::time::Instant::now();
+    let mut seen = 0usize;
+    let mut made = 0usize;
+    let mut cached = 0usize;
+    let mut no_cover = 0usize;
+    let mut failed = 0usize;
+    let mut non_epub = 0usize;
+    let mut bytes_out = 0usize;
+
+    for entry in walkdir::WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !bookshelf_core::SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
+            continue;
+        }
+        if ext != "epub" {
+            non_epub += 1;
+            continue;
+        }
+        if seen >= limit {
+            break;
+        }
+        seen += 1;
+        let book_started = std::time::Instant::now();
+
+        let key = match hash::quick_hash(path) {
+            Ok(k) => k,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        if cache.has(&key) {
+            cached += 1;
+            continue;
+        }
+        let mut book = match EpubBook::open(path) {
+            Ok(b) => b,
+            Err(_) => {
+                failed += 1;
+                if verbose {
+                    eprintln!("[skip {seen}] 不是可读的 EPUB -> {}", path.display());
+                }
+                continue;
+            }
+        };
+        let outcome = match thumb_mod::thumb_for_book(&mut book, size.0, size.1) {
+            Ok(Some((_, bytes))) => match cache.store(&key, &bytes) {
+                Ok(_) => {
+                    made += 1;
+                    bytes_out += bytes.len();
+                    "made"
+                }
+                Err(_) => {
+                    failed += 1;
+                    "store_failed"
+                }
+            },
+            Ok(None) => {
+                no_cover += 1;
+                "no_cover"
+            }
+            Err(_) => {
+                failed += 1;
+                "decode_failed"
+            }
+        };
+        if verbose {
+            eprintln!(
+                "[{seen}] {} ms {} -> {}",
+                book_started.elapsed().as_millis(),
+                outcome,
+                path.display()
+            );
+        }
+    }
+
+    let elapsed = started.elapsed();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "root": root.display().to_string(),
+            "out_dir": dir,
+            "size": format!("{}x{}", size.0, size.1),
+            "seen": seen,
+            "made": made,
+            "cached": cached,
+            "no_cover": no_cover,
+            "failed": failed,
+            "skipped_non_epub": non_epub,
+            "bytes_written": bytes_out,
+            "elapsed_ms": elapsed.as_millis(),
+            "ms_per_book": if seen > 0 { (elapsed.as_secs_f64() * 1000.0 / seen as f64 * 100.0).round() / 100.0 } else { 0.0 },
+        }))?
+    );
+    Ok(())
+}
+
+fn parse_size(v: &str) -> Result<(u32, u32)> {
+    let (w, h) = v
+        .split_once('x')
+        .or_else(|| v.split_once('X'))
+        .ok_or_else(|| anyhow!("尺寸写法应为 256x384: {v}"))?;
+    let w: u32 = w.trim().parse().map_err(|_| anyhow!("宽度不是数字: {v}"))?;
+    let h: u32 = h.trim().parse().map_err(|_| anyhow!("高度不是数字: {v}"))?;
+    if w < 16 || h < 16 {
+        bail!("尺寸太小（最小 16x16）: {v}");
+    }
+    Ok((w, h))
 }
 
 /// CFI 自检：解析 / 生成 / 与书的章节表对齐。

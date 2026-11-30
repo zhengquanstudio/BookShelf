@@ -1,9 +1,9 @@
-# 书格 Rust 核心（R0 + R1-01 + R1-02/03 + R1-04 + R1-05）
+# 书格 Rust 核心（R0 → R1-06 全部完成）
 
 > 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
 > 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析见 `docs/书格-Rust迁移-R1-01-目录解析.md`，
 > 封面与正文见 `docs/书格-Rust迁移-R1-02-封面与正文.md`，资源协议见 `docs/书格-Rust迁移-R1-04-资源协议.md`，
-> CFI 见 `docs/书格-Rust迁移-R1-05-CFI.md`：
+> CFI 见 `docs/书格-Rust迁移-R1-05-CFI.md`，缩略图见 `docs/书格-Rust迁移-R1-06-缩略图.md`：
 > 老客户端继续可用，Rust 核心逐个模块接管，达到功能对等后再下线老代码。
 
 ## 目录
@@ -23,6 +23,7 @@ rust/
 │   │       ├── cover.rs        # 封面落盘缓存（原子写，键为 quick_hash）
 │   │       ├── rewrite.rs      # 章节内相对引用 → bookshelf://res/ 协议 URL
 │   │       ├── cfi.rs          # CFI 解析 / 生成（与 foliate-js 双向一致）
+│   │       ├── thumb.rs        # 封面缩略图（256×384 JPEG，原子写缓存）
 │   │       └── parser/         # EbookParser trait + epub / epub_toc / text / fallback
 │   └── bookshelf-cli/          # 命令行验证器
 └── README.md
@@ -44,6 +45,7 @@ rust/
 | TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
 | PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
 | CFI 生成/解析 | 已实现（R1-05） | parent,start,end 三段式；23 条老库真实 CFI 往返一致，与 foliate-js 双向一致 |
+| 封面缩略图 | 已实现（R1-06） | 256×384 JPEG 等比裁切；24 ms/本；按尺寸命名、命中即跳过 |
 | Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
 
 ## 常用命令
@@ -72,6 +74,10 @@ cargo test --workspace
 # CFI 自检（解析 / 生成 / 章节对齐）
 .\target\release\bookshelf-cli.exe cfi parse "epubcfi(/6/30!/4,/12/1:88,/16/1:59)"
 .\target\release\bookshelf-cli.exe cfi index "D:\书库\活着.epub"
+
+# 封面缩略图
+.\target\release\bookshelf-cli.exe thumb  "D:\书库\活着.epub" --dir .\_thumbs
+.\target\release\bookshelf-cli.exe thumbs "D:\书库" --out-dir .\_thumbs --limit 200 --verbose
 
 # 只读检查现有库（不会写）
 .\target\debug\bookshelf-cli.exe db-check "$env:APPDATA\BookShelf\library.db"

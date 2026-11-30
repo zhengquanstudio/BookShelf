@@ -18,3 +18,4 @@ zip.workspace = true
 quick-xml.workspace = true
 encoding_rs.workspace = true
 chrono.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }

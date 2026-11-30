@@ -11,6 +11,7 @@ name = "bookshelf-cli"
 path = "src/main.rs"
 
 [dependencies]
+walkdir.workspace = true
 bookshelf-core = { path = "../bookshelf-core" }
 anyhow.workspace = true
 serde.workspace = true
