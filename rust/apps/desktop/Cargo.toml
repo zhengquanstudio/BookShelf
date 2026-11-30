@@ -1,0 +1,22 @@
+[package]
+name = "bookshelf-desktop"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "书格桌面端（Tauri v2 壳：书库网格 + 阅读页）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+bookshelf-core = { path = "../../crates/bookshelf-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+walkdir = { workspace = true }
+
+[[bin]]
+name = "bookshelf-desktop"
+path = "src/main.rs"

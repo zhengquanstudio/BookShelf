@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/bookshelf-core",
     "crates/bookshelf-cli",
+    "apps/desktop",
 ]
 
 [workspace.package]
