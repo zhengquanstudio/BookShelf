@@ -7,9 +7,13 @@
 //! - `db`：只读访问旧库 + 新库初始化（表结构与 Python v5 对齐）
 //! - `naming`：命名模板、非法字符、路径长度（纯规则）
 //! - `parser`：`EbookParser` trait 与各格式后端
+//! - `book`：按需求章节正文 / 资源字节 / 封面（不改文件）
+//! - `cover`：封面字节落盘缓存
 //!
 //! 原则：解析归 Rust，排版归 Web。核心不产出像素、不做分页。
 
+pub mod book;
+pub mod cover;
 pub mod db;
 pub mod hash;
 pub mod model;
@@ -17,6 +21,8 @@ pub mod naming;
 pub mod parser;
 pub mod scan;
 
+pub use book::{ChapterSource, EpubBook, ResourceBytes};
+pub use cover::CoverCache;
 pub use model::{BookFormat, BookManifest, Chapter, Metadata, ResourceEntry};
 pub use parser::{default_registry, EbookParser, ParserRegistry};
 

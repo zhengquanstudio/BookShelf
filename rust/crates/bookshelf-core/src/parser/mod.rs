@@ -4,7 +4,7 @@
 //! **核心只输出 `BookManifest`，不输出 HTML 片段、不排版、不分页、不持有一整本书的内容。**
 //! 前端拿到 manifest 后按需按章节向核心索取资源字节，排版交给 Web 阅读器。
 
-mod epub;
+pub(crate) mod epub;
 mod epub_toc;
 mod fallback;
 mod text;

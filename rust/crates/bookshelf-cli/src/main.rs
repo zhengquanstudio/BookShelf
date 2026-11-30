@@ -10,10 +10,14 @@
 //! bookshelf-cli parse <file>
 //! bookshelf-cli db-check <path-to-library.db>
 //! bookshelf-cli init-db <path-to-new.db>
+//! bookshelf-cli cover <file> [--cache <dir>] [--out <file.jpg>]
+//! bookshelf-cli cat   <file> <href> [--chars N]
+//! bookshelf-cli res   <file> <href> [--out <file>]
 //! ```
 
 use anyhow::{bail, Result};
-use bookshelf_core::{db, hash, parser, scan};
+use bookshelf_core::book::image_ext;
+use bookshelf_core::{book::EpubBook, db, hash, parser, scan, CoverCache};
 use std::path::Path;
 
 fn main() {
@@ -36,6 +40,9 @@ fn run() -> Result<()> {
         "parse" => cmd_parse(&args[1..]),
         "db-check" => cmd_db_check(&args[1..]),
         "init-db" => cmd_init_db(&args[1..]),
+        "cover" => cmd_cover(&args[1..]),
+        "cat" => cmd_cat(&args[1..]),
+        "res" => cmd_res(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -58,6 +65,9 @@ fn print_usage() {
     println!("  bookshelf-cli parse <file>                 解析单本书，输出归一化清单摘要");
     println!("  bookshelf-cli db-check <db>                只读检查现有库（版本/完整性/书籍数）");
     println!("  bookshelf-cli init-db <db>                 按 v5 结构新建空库");
+    println!("  bookshelf-cli cover <file> [--cache D] [--out F]  取封面字节（可落缓存/落指定文件）");
+    println!("  bookshelf-cli cat <file> <href> [--chars N]       取章节正文，输出摘要与前 N 字");
+    println!("  bookshelf-cli res <file> <href> [--out F]         取任意资源字节");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -183,5 +193,153 @@ fn cmd_init_db(args: &[String]) -> Result<()> {
             "schema_version": db::schema_version(&conn)?,
         }))?
     );
+    Ok(())
+}
+
+/// 取封面：只报信息、或落缓存、或落指定文件。
+fn cmd_cover(args: &[String]) -> Result<()> {
+    let file = match args.first() {
+        Some(f) => f.clone(),
+        None => bail!("用法: bookshelf-cli cover <file> [--cache <dir>] [--out <file>]"),
+    };
+    let mut cache_dir: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cache" => {
+                i += 1;
+                cache_dir = args.get(i).cloned();
+            }
+            "--out" => {
+                i += 1;
+                out = args.get(i).cloned();
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let path = Path::new(&file);
+    let mut book = EpubBook::open(path)?;
+    let cover_href = book.cover_href().map(|s| s.to_string());
+
+    let Some(res) = book.read_cover()? else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "path": file,
+                "cover_href": cover_href,
+                "has_cover": false,
+            }))?
+        );
+        return Ok(());
+    };
+
+    let ext = image_ext(&res.media_type, &res.href);
+    let mut report = serde_json::json!({
+        "path": file,
+        "cover_href": res.href,
+        "media_type": res.media_type,
+        "ext": ext,
+        "bytes": res.bytes.len(),
+        "has_cover": true,
+    });
+
+    if let Some(dir) = cache_dir {
+        let key = hash::quick_hash(path)?;
+        let (cache_path, hit) = CoverCache::new(&dir).store(&key, &ext, &res.bytes)?;
+        report["cache"] = serde_json::json!({
+            "dir": dir,
+            "file": cache_path.display().to_string(),
+            "hit": hit,
+        });
+    }
+    if let Some(target) = out {
+        std::fs::write(&target, &res.bytes)?;
+        report["written"] = serde_json::json!(target);
+    }
+
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// 取一章正文：报长度与前若干字，不整本输出。
+fn cmd_cat(args: &[String]) -> Result<()> {
+    let (file, href) = match (args.first(), args.get(1)) {
+        (Some(f), Some(h)) => (f.clone(), h.clone()),
+        _ => bail!("用法: bookshelf-cli cat <file> <href> [--chars N]"),
+    };
+    let mut chars = 400usize;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--chars" => {
+                i += 1;
+                chars = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(400);
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let mut book = EpubBook::open(Path::new(&file))?;
+    let source = book.read_chapter(&href)?;
+    let preview: String = source
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(chars)
+        .collect();
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "request": href,
+            "href": source.href,
+            "fragment": source.fragment,
+            "media_type": source.media_type,
+            "chars": source.text.chars().count(),
+            "bytes": source.text.len(),
+            "preview": preview,
+        }))?
+    );
+    Ok(())
+}
+
+/// 取任意资源字节（图片 / 字体 / CSS）。
+fn cmd_res(args: &[String]) -> Result<()> {
+    let (file, href) = match (args.first(), args.get(1)) {
+        (Some(f), Some(h)) => (f.clone(), h.clone()),
+        _ => bail!("用法: bookshelf-cli res <file> <href> [--out <file>]"),
+    };
+    let mut out: Option<String> = None;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                out = args.get(i).cloned();
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let mut book = EpubBook::open(Path::new(&file))?;
+    let res = book.read_resource(&href)?;
+    let mut report = serde_json::json!({
+        "request": href,
+        "href": res.href,
+        "media_type": res.media_type,
+        "bytes": res.bytes.len(),
+    });
+    if let Some(target) = out {
+        std::fs::write(&target, &res.bytes)?;
+        report["written"] = serde_json::json!(target);
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

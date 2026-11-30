@@ -161,29 +161,7 @@ impl EbookParser for EpubParser {
         }
 
         // 5. 封面
-        let cover_id = data.cover_id.clone();
-        manifest.cover_href = cover_id
-            .as_ref()
-            .and_then(|id| data.items.iter().find(|i| &i.id == id))
-            .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
-            .or_else(|| {
-                // EPUB3 标准：properties 里带 cover-image
-                data.items
-                    .iter()
-                    .find(|i| i.properties.contains("cover-image"))
-                    .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
-            })
-            .or_else(|| {
-                // 大量 EPUB2 既没有 meta cover 也没有 properties，
-                // 只会把封面图命名为 cover / cover-image / cover_img。
-                data.items
-                    .iter()
-                    .find(|i| {
-                        i.media_type.starts_with("image/")
-                            && i.id.to_ascii_lowercase().contains("cover")
-                    })
-                    .map(|i| resolve_href_real(&names, &opf_dir, &i.href))
-            });
+        manifest.cover_href = pick_cover(&mut zip, &data, &names, &opf_dir);
 
         // 6. 章节标题兜底：目录没覆盖到的章节，读它自己文档里的 h1/h2/title
         fill_titles_from_docs(&mut zip, &mut manifest);
@@ -216,6 +194,114 @@ impl EbookParser for EpubParser {
                 .push("OPF 缺少 dc:title，已回落到文件名".into());
         }
         Ok(manifest)
+    }
+}
+
+/// 封面的四级兜底：
+/// 1. `meta name=cover` 指向的条目；
+/// 2. `properties=cover-image`；
+/// 3. id 里带 cover 的图片项（大量 EPUB2 只用命名表达）；
+/// 4. 封面页 XHTML 里 `<img src>` / SVG `<image xlink:href>` 指向的图。
+///
+/// 第 4 级很重要：很多 EPUB2 的图没有 cover 语义，只有一个 cover.xhtml 包一张图，
+/// 前三级全落空，不顺着封面页读一层就会误判成"这本书没封面"。
+pub(crate) fn pick_cover<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    data: &OpfData,
+    names: &std::collections::HashMap<String, String>,
+    opf_dir: &Path,
+) -> Option<String> {
+    let direct = data
+        .cover_id
+        .as_ref()
+        .and_then(|id| data.items.iter().find(|i| &i.id == id))
+        .map(|i| resolve_href_real(names, opf_dir, &i.href))
+        .or_else(|| {
+            data.items
+                .iter()
+                .find(|i| i.properties.split_whitespace().any(|p| p == "cover-image"))
+                .map(|i| resolve_href_real(names, opf_dir, &i.href))
+        })
+        .or_else(|| {
+            data.items
+                .iter()
+                .find(|i| {
+                    i.media_type.starts_with("image/")
+                        && i.id.to_ascii_lowercase().contains("cover")
+                })
+                .map(|i| resolve_href_real(names, opf_dir, &i.href))
+        });
+
+    if direct.is_some() {
+        return direct;
+    }
+
+    // 第 4 级：顺着"封面页"（id 或 href 带 cover 的 XHTML）取里面第一张图
+    let page = data.items.iter().find(|i| {
+        (i.media_type.contains("xhtml") || i.media_type.contains("html"))
+            && (i.id.to_ascii_lowercase().contains("cover")
+                || i.href.to_ascii_lowercase().contains("cover"))
+    })?;
+    let page_href = resolve_href_real(names, opf_dir, &page.href);
+    let html = read_entry(zip, &page_href).ok().flatten()?;
+    let img_src = extract_first_image_src(&html)?;
+    let page_dir = PathBuf::from(&page_href)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    Some(resolve_href_real(names, &page_dir, &img_src))
+}
+
+/// 从 HTML/SVG 里取第一个图片地址：`<img src>` 优先，其次 SVG `<image ... href/xlink:href>`。
+fn extract_first_image_src(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+
+    // <img ... src="...">
+    if let Some(pos) = lower.find("<img") {
+        let tail = &html[pos..];
+        let tail_lower = &lower[pos..];
+        if let Some(end) = tail_lower.find('>') {
+            if let Some(src) = attr_value(&tail[..end], "src") {
+                return Some(src);
+            }
+        }
+    }
+    // SVG <image ... xlink:href="..."> / href="..."
+    if let Some(pos) = lower.find("<image") {
+        let tail = &html[pos..];
+        let tail_lower = &lower[pos..];
+        if let Some(end) = tail_lower.find('>') {
+            let tag = &tail[..end];
+            if let Some(v) = attr_value(tag, "xlink:href") {
+                return Some(v);
+            }
+            if let Some(v) = attr_value(tag, "href") {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// 取标签内的属性值，支持单双引号。
+fn attr_value(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let idx = lower.find(name)?;
+    let after = &tag[idx + name.len()..];
+    let after = after.trim_start();
+    let after = after.strip_prefix('=')?.trim_start();
+    let mut chars = after.chars();
+    let quote = chars.next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let rest = &after[1..];
+    let end = rest.find(quote)?;
+    let value = rest[..end].trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
     }
 }
 
@@ -317,7 +403,11 @@ fn strip_tags(raw: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Option<String>> {    let resolved = match find_entry_name(zip, name) {
+pub(crate) fn read_entry<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+) -> Result<Option<String>> {
+    let resolved = match find_entry_name(zip, name) {
         Some(n) => n,
         None => return Ok(None),
     };
@@ -342,7 +432,7 @@ fn find_entry_name<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> 
 }
 
 /// 包内文件名索引：小写 → 真实名字。
-fn build_name_index<R: Read + Seek>(
+pub(crate) fn build_name_index<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
 ) -> std::collections::HashMap<String, String> {
     zip.file_names()
@@ -351,7 +441,7 @@ fn build_name_index<R: Read + Seek>(
 }
 
 /// 解析 href 并**校正成压缩包内真实大小写**；找不到就保留声明路径。
-fn resolve_href_real(
+pub(crate) fn resolve_href_real(
     names: &std::collections::HashMap<String, String>,
     dir: &Path,
     href: &str,
@@ -367,7 +457,7 @@ fn resolve_href_real(
     decoded
 }
 
-fn find_rootfile(container_xml: &str) -> Option<String> {
+pub(crate) fn find_rootfile(container_xml: &str) -> Option<String> {
     let mut reader = Reader::from_str(container_xml);
     reader.config_mut().trim_text(true);
     loop {
@@ -390,7 +480,7 @@ fn find_rootfile(container_xml: &str) -> Option<String> {
 }
 
 #[derive(Debug, Default)]
-struct OpfItem {
+pub(crate) struct OpfItem {
     id: String,
     href: String,
     media_type: String,
@@ -398,7 +488,7 @@ struct OpfItem {
 }
 
 #[derive(Debug, Default)]
-struct OpfData {
+pub(crate) struct OpfData {
     metadata: Metadata,
     items: Vec<OpfItem>,
     spine: Vec<String>,
@@ -409,7 +499,7 @@ struct OpfData {
     spine_toc: Option<String>,
 }
 
-fn parse_opf(xml: &str) -> Result<OpfData> {
+pub(crate) fn parse_opf(xml: &str) -> Result<OpfData> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut data = OpfData::default();
@@ -593,7 +683,7 @@ fn normalize_path(path: &str) -> String {
 }
 
 /// 拆出 `#fragment`：`Text/ch2.xhtml#s1` → (`Text/ch2.xhtml`, Some("s1"))
-fn split_fragment(href: &str) -> (&str, Option<String>) {
+pub(crate) fn split_fragment(href: &str) -> (&str, Option<String>) {
     match href.split_once('#') {
         Some((path, frag)) if !frag.is_empty() => (path, Some(frag.to_string())),
         Some((path, _)) => (path, None),

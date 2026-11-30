@@ -17,6 +17,8 @@ rust/
 │   │       ├── scan.rs         # 目录扫描 + 增量比对
 │   │       ├── db.rs           # SQLite（只读旧库 / 新库 v5 建表）
 │   │       ├── naming.rs       # 命名与归档路径规则
+│   │       ├── book.rs         # 按需读取：章节正文 / 资源 / 封面（只读，保留 ZIP 句柄）
+│   │       ├── cover.rs        # 封面落盘缓存（原子写，键为 quick_hash）
 │   │       └── parser/         # EbookParser trait + epub / epub_toc / text / fallback
 │   └── bookshelf-cli/          # 命令行验证器
 └── README.md
@@ -32,9 +34,12 @@ rust/
 | 命名规则 | 部分实现 | 非法字符/清理/模板渲染/路径上限；NFKC、国别、冲突后缀留待后续 |
 | EPUB 解析 | 已实现 | OPF 元数据、书脊、资源、封面；包内路径大小写不敏感校正 |
 | EPUB 目录 | 已实现（R1-01） | NAV + NCX 双后端、层级、锚点、章节标题回填、标题兜底 |
+| 封面取字节 + 缓存 | 已实现（R1-02） | 四级兜底（含顺封面页取图）、原子落盘、quick_hash 为键 |
+| 按章取正文 / 资源 | 已实现（R1-03） | `EpubBook` 一次打开、按章返回原样 XHTML、任意资源取字节 |
+| 资源协议 / 路径重写 | 未开始 | R1-04，章节内 `../Images/x.jpg` 仍为包内相对路径 |
 | TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
 | PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
-| CFI 生成/解析 | 未开始 | R1-02 |
+| CFI 生成/解析 | 未开始 | R1-05 |
 | Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
 
 ## 常用命令
