@@ -68,14 +68,25 @@ pub struct BookRow {
     pub read_state: String,
     pub favorite: bool,
     pub file_path: String,
+    /// 封面与协议地址用的稳定键
+    pub quick_hash: String,
+    pub file_size: Option<i64>,
 }
 
 pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
+    list_books_in_root(conn, None, limit)
+}
+
+/// 按目录前缀读书架；`root` 为空读全库。
+pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> Result<Vec<BookRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, author_raw, format, read_state, favorite, file_path
-         FROM books ORDER BY COALESCE(updated_at, added_at) DESC LIMIT ?1",
+        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size
+         FROM books
+         WHERE (?1 = '' OR file_path LIKE ?1 || '%')
+         ORDER BY COALESCE(updated_at, added_at) DESC LIMIT ?2",
     )?;
-    let rows = stmt.query_map([limit], |row| {
+    let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
+    let rows = stmt.query_map(rusqlite::params![prefix, limit], |row| {
         Ok(BookRow {
             id: row.get(0)?,
             title: row.get(1)?,
@@ -84,6 +95,8 @@ pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
             read_state: row.get(4)?,
             favorite: row.get::<_, i64>(5)? != 0,
             file_path: row.get(6)?,
+            quick_hash: row.get(7)?,
+            file_size: row.get(8)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -455,6 +468,40 @@ mod tests {
             assert!(tables.contains(&expect.to_string()), "缺表 {expect}");
         }
         assert_eq!(book_count(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn list_books_filters_by_root_and_orders() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mk = |path: &str, title: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: "h".to_string(),
+            file_size: 1,
+            format: "epub".to_string(),
+            title: Some(title.to_string()),
+            meta_source: Some("embedded".to_string()),
+            ..Default::default()
+        };
+        upsert_books(
+            &mut conn,
+            &[
+                mk(r"D:\lib\a.epub", "A"),
+                mk(r"D:\lib\sub\b.epub", "B"),
+                mk(r"D:\other\c.epub", "C"),
+            ],
+        )
+        .unwrap();
+
+        let all = list_books(&conn, -1).unwrap();
+        assert_eq!(all.len(), 3);
+
+        let lib = list_books_in_root(&conn, Some(r"D:\lib\"), -1).unwrap();
+        assert_eq!(lib.len(), 2, "只取该目录下的");
+        assert!(lib.iter().all(|b| b.file_path.starts_with(r"D:\lib")));
+
+        let limited = list_books(&conn, 1).unwrap();
+        assert_eq!(limited.len(), 1);
     }
 
     #[test]

@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use bookshelf_core::db;
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,14 @@ fn save_positions(map: &HashMap<String, Position>) {
 }
 
 #[derive(Serialize)]
+struct LibraryView {
+    /// 数据来源：`db` 表示从 library.db 读的，`scan` 表示现场扫描的
+    source: String,
+    total: usize,
+    books: Vec<BookCard>,
+}
+
+#[derive(Serialize)]
 struct BookCard {
     key: String,
     title: String,
@@ -106,9 +115,82 @@ struct ChapterItem {
 
 // ---------------------------------------------------------------- commands
 
-/// 扫目录，登记前 `limit` 本。前端拿到的只是卡片数据，图靠协议取。
+/// 书库数据库位置：跟着应用数据目录走，不碰别的程序的库。
+fn library_db() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("BookShelf").join("library.db")
+}
+
+/// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
 #[tauri::command]
-fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
+fn open_library(root: String) -> Result<LibraryView, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(LibraryView {
+            source: "none".into(),
+            total: 0,
+            books: Vec::new(),
+        });
+    }
+    let conn = match db::open_readonly(&db_path) {
+        Ok(c) => c,
+        Err(e) => return Err(format!("库打不开: {e}")),
+    };
+    // 只读打开，库里没有 books 表也不算错（可能是别的库）
+    let rows: Vec<db::BookRow> = db::list_books_in_root(&conn, Some(&root), 4000).unwrap_or_default();
+    if rows.is_empty() {
+        return Ok(LibraryView {
+            source: "none".into(),
+            total: 0,
+            books: Vec::new(),
+        });
+    }
+    let total = rows.len();
+    let mut cards = Vec::with_capacity(total);
+    let mut map = books().lock().unwrap();
+    for row in rows {
+        let path = PathBuf::from(&row.file_path);
+        let key = row.quick_hash.clone();
+        map.insert(
+            key.clone(),
+            Entry {
+                path: path.clone(),
+            },
+        );
+        cards.push(BookCard {
+            key,
+            title: row
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| {
+                    path.file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "(无标题)".to_string())
+                }),
+            author: row.author_raw.unwrap_or_default(),
+            // 库里不记有没有封面，一律先当真，前端图片 404 时退化成占位块
+            cover: true,
+        });
+    }
+    Ok(LibraryView {
+        source: "db".into(),
+        total,
+        books: cards,
+    })
+}
+
+/// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
+#[tauri::command]
+async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_books_blocking(root, limit))
+        .await
+        .map_err(|e| format!("扫描线程失败: {e}"))?
+}
+
+/// 真正的扫描实现，同步、会长时间占 CPU/IO。
+fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
     let root = PathBuf::from(root);
     if !root.exists() {
         return Err(format!("目录不存在: {}", root.display()));
@@ -256,7 +338,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R2-02 位置记忆",
+        "stage": "R3-01 从库读书架",
         "base": base_url(),
         "root": root.inner().clone(),
         "books": books().lock().unwrap().len(),
@@ -525,6 +607,7 @@ fn main() {
         .manage(root.clone())
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
         .invoke_handler(tauri::generate_handler![
+            open_library,
             scan_books,
             open_book,
             save_position,
