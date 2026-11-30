@@ -154,6 +154,25 @@
   .status { padding: 5px 20px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: #fbf9f5; }
 
   #boot { padding: 80px 0; text-align: center; color: var(--muted); font-size: 13px; }
+
+  /* ---------- 筛选与排序条 ---------- */
+  .filters {
+    display: flex; align-items: center; gap: 8px; padding: 7px 26px;
+    border-bottom: 1px solid var(--line); background: #f8f5ee; font-size: 12px;
+  }
+  .filters label { color: #6a6152; }
+  .filters select {
+    border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink);
+    font: inherit; font-size: 12px; padding: 3px 6px; min-width: 88px;
+  }
+  .filters select:hover { border-color: #cbbfa9; }
+  .filters .chip {
+    border: 1px solid transparent; background: #fff; color: var(--ink); border-radius: 6px;
+    padding: 3px 9px; font-size: 12px; cursor: pointer;
+  }
+  .filters .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .filters .sp { flex: 1; }
+  .filters .cnt { color: var(--muted); font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -173,6 +192,34 @@
   <div class="grow"></div>
   <div class="stat" id="stat">—</div>
 </header>
+
+<div class="filters" id="filters">
+  <label>格式</label>
+  <select id="fFmt"><option value="">全部</option></select>
+  <label>状态</label>
+  <select id="fState">
+    <option value="">全部</option>
+    <option value="unread">未读</option>
+    <option value="reading">在读</option>
+    <option value="finished">已读完</option>
+  </select>
+  <label>封面</label>
+  <select id="fCover">
+    <option value="">全部</option>
+    <option value="yes">有封面</option>
+    <option value="no">无封面</option>
+  </select>
+  <label>排序</label>
+  <select id="fSort">
+    <option value="recent">最近更新</option>
+    <option value="title">书名 A→Z</option>
+    <option value="author">作者 A→Z</option>
+    <option value="size">文件大小（大→小）</option>
+  </select>
+  <button class="chip" id="fReset">清空筛选</button>
+  <div class="sp"></div>
+  <div class="cnt" id="fCount"></div>
+</div>
 
 <div class="shell">
 <aside class="nav" id="nav">
@@ -273,21 +320,103 @@ function matchQuery(b, q) {
     .every((w) => hay.includes(w));
 }
 
-/// 重新按当前搜索词筛一遍 baseBooks 并渲染，顶栏状态跟着更新
+/// 重新按当前的分类 + 搜索词 + 筛选条件筛一遍，排好序再渲染
 function refresh() {
   const q = $("q").value.trim();
   const t0 = performance.now();
-  books = q ? baseBooks.filter((b) => matchQuery(b, q)) : baseBooks;
+
+  let list = baseBooks;
+  if (q) list = list.filter((b) => matchQuery(b, q));
+  if (filterState.fmt) list = list.filter((b) => (b.fmt || "epub").toLowerCase() === filterState.fmt);
+  if (filterState.state) list = list.filter((b) => (b.state || "unread") === filterState.state);
+  if (filterState.cover === "yes") list = list.filter((b) => !!b.cover_meta);
+  if (filterState.cover === "no") list = list.filter((b) => !b.cover_meta);
+  books = sortBooks(list);
+
   const ms = Math.round(performance.now() - t0);
   $("searchBox").classList.toggle("has", !!q);
 
   const parts = [];
   if (activeFilter) parts.push(`${FILTER_LABEL[activeFilter.kind] || ""}：${activeFilter.value}`);
   if (q) parts.push(`搜索「${q}」`);
+  if (filterState.fmt) parts.push(filterState.fmt.toUpperCase());
+  if (filterState.state) parts.push(stateText(filterState.state));
+  if (filterState.cover) parts.push(filterState.cover === "yes" ? "有封面" : "无封面");
+  if (filterState.sort !== "recent") parts.push(`按${SORT_LABEL[filterState.sort]}`);
   parts.push(`${books.length} 本`);
-  parts.push(q && baseBooks.length !== books.length ? `筛 ${ms} ms` : `${libInfo.kind} ${libInfo.ms} ms`);
+  parts.push(`筛 ${ms} ms`);
   $("stat").textContent = parts.join(" · ");
+  $("fCount").textContent = `显示 ${books.length} / ${baseBooks.length} 本`;
   render(books);
+}
+
+// ---------- 筛选与排序 ----------
+const SORT_LABEL = { recent: "最近更新", title: "书名", author: "作者", size: "大小" };
+let filterState = { fmt: "", state: "", cover: "", sort: "recent" };
+
+// 中文按拼音、英文按字母，数值型字段单独处理
+const collator = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
+
+function sortBooks(list) {
+  const arr = list.slice();
+  switch (filterState.sort) {
+    case "title":
+      return arr.sort((a, b) => collator.compare(a.title || "", b.title || ""));
+    case "author":
+      return arr.sort(
+        (a, b) => collator.compare(a.author || "", b.author || "") || collator.compare(a.title || "", b.title || "")
+      );
+    case "size":
+      return arr.sort((a, b) => (b.size || 0) - (a.size || 0));
+    default:
+      return arr.sort((a, b) => (b.updated || 0) - (a.updated || 0) || collator.compare(a.title || "", b.title || ""));
+  }
+}
+
+// 格式下拉按当前库里真实出现过的格式生成
+function fillFormats() {
+  const set = new Set(baseBooks.map((b) => (b.fmt || "epub").toLowerCase()));
+  const sel = $("fFmt");
+  const cur = filterState.fmt;
+  sel.innerHTML = '<option value="">全部</option>';
+  for (const f of [...set].sort()) {
+    const o = document.createElement("option");
+    o.value = f;
+    o.textContent = f.toUpperCase();
+    sel.appendChild(o);
+  }
+  sel.value = set.has(cur) ? cur : "";
+  if (!set.has(cur)) filterState.fmt = "";
+}
+
+function saveFilters() {
+  localStorage.setItem("bookshelf.filters", JSON.stringify(filterState));
+}
+
+function bindFilters() {
+  const map = { fFmt: "fmt", fState: "state", fCover: "cover", fSort: "sort" };
+  for (const [id, key] of Object.entries(map)) {
+    const el = $(id);
+    el.value = filterState[key];
+    el.onchange = () => {
+      filterState[key] = el.value;
+      saveFilters();
+      refresh();
+    };
+  }
+  $("fReset").onclick = () => {
+    filterState = { fmt: "", state: "", cover: "", sort: "recent" };
+    saveFilters();
+    for (const id of Object.keys(map)) $(id).value = filterState[map[id]];
+    refresh();
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("bookshelf.filters") || "{}");
+    filterState = { ...filterState, ...saved };
+    for (const [id, key] of Object.entries(map)) $(id).value = filterState[key] || (key === "sort" ? "recent" : "");
+  } catch (e) {
+    console.warn("筛选状态读不出来", e);
+  }
 }
 
 // 主路径：先读库，库里没有这个目录的书再现场扫描
@@ -304,6 +433,7 @@ async function loadLibrary() {
       baseBooks = view.books;
       libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
       if (boot) boot.remove();
+      fillFormats();
       refresh();
       loadFacets(root);
       return;
@@ -335,6 +465,7 @@ async function scan() {
   }
   libInfo = { kind: "扫描", ms: Math.round(performance.now() - t0) };
   if (boot) boot.remove();
+  fillFormats();
   refresh();
 }
 
@@ -594,6 +725,7 @@ async function applyFilter(kind, value) {
   }
   const boot = $("boot");
   if (boot) boot.remove();
+  fillFormats();
   refresh();
 }
 
@@ -644,6 +776,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 }
 
 (async () => {
+  bindFilters();
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
@@ -656,6 +789,11 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     // --search 预填搜索词
     if (info && info.search) {
       $("q").value = info.search;
+    }
+    // --sort 指定排序
+    if (info && info.sort) {
+      filterState.sort = info.sort;
+      $("fSort").value = info.sort;
     }
   } catch (e) {
     console.warn("app_info 失败", e);

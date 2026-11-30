@@ -92,6 +92,10 @@ struct BookCard {
     state: String,
     /// 盘上绝对路径，列表视图用
     path: String,
+    /// 最近更新时间（秒），排序用
+    updated: i64,
+    /// 库里是否记了封面（详情/筛选用）
+    cover_meta: bool,
 }
 
 #[derive(Serialize)]
@@ -197,6 +201,8 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
             size: row.file_size.unwrap_or(0),
             state: row.read_state.clone(),
             path: row.file_path.clone(),
+            updated: row.updated,
+            cover_meta: row.cover_path.is_some(),
         });
     }
     cards
@@ -329,6 +335,13 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
             size,
             state: "unread".to_string(),
             path: path.display().to_string(),
+            updated: std::fs::metadata(path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            cover_meta: cover,
         });
     }
     Ok(out)
@@ -424,9 +437,12 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
         "stage": "R3-05 搜索",
         "base": base_url(),
         "root": root.inner().clone(),
-        // 启动时可用 --search 预填搜索框（也方便自动化截图核对）
+        // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
         "search": std::env::args()
             .find_map(|a| a.strip_prefix("--search=").map(|s| s.to_string()))
+            .unwrap_or_default(),
+        "sort": std::env::args()
+            .find_map(|a| a.strip_prefix("--sort=").map(|s| s.to_string()))
             .unwrap_or_default(),
         "books": books().lock().unwrap().len(),
         "thumbs": thumbs().lock().unwrap().len(),

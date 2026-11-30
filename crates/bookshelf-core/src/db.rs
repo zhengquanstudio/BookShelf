@@ -71,6 +71,27 @@ pub struct BookRow {
     /// 封面与协议地址用的稳定键
     pub quick_hash: String,
     pub file_size: Option<i64>,
+    /// COALESCE(updated_at, added_at, 0)，排序用
+    pub updated: i64,
+    /// 库里记的封面路径；为空表示没有封面记录
+    pub cover_path: Option<String>,
+}
+
+/// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
+fn ts_seconds(s: &str) -> i64 {
+    let s = s.trim();
+    if s.is_empty() {
+        return 0;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return dt.timestamp();
+    }
+    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
+            return ndt.and_utc().timestamp();
+        }
+    }
+    0
 }
 
 pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
@@ -80,7 +101,8 @@ pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
 /// 按目录前缀读书架；`root` 为空读全库。
 pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> Result<Vec<BookRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size
+        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size,
+                COALESCE(updated_at, added_at, ''), cover_path
          FROM books
          WHERE (?1 = '' OR file_path LIKE ?1 || '%')
          ORDER BY COALESCE(updated_at, added_at) DESC LIMIT ?2",
@@ -97,6 +119,8 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
             file_path: row.get(6)?,
             quick_hash: row.get(7)?,
             file_size: row.get(8)?,
+            updated: ts_seconds(&row.get::<_, String>(9)?),
+            cover_path: row.get(10)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -180,7 +204,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         format!(" LIMIT {limit}")
     };
     let sql = format!(
-        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size
+        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size,
+                COALESCE(updated_at, added_at, ''), cover_path
          FROM books
          WHERE {where_sql}
          ORDER BY COALESCE(updated_at, added_at) DESC{limit_sql}"
@@ -198,6 +223,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             file_path: row.get(6)?,
             quick_hash: row.get(7)?,
             file_size: row.get(8)?,
+            updated: ts_seconds(&row.get::<_, String>(9)?),
+            cover_path: row.get(10)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
