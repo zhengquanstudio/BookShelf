@@ -1,4 +1,4 @@
-# 书格 Rust 核心（R0 → R2-02）
+# 书格 Rust 核心（R0 → R2-03）
 
 > 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
 > 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析见 `docs/书格-Rust迁移-R1-01-目录解析.md`，
@@ -17,7 +17,7 @@ rust/
 │   │       ├── model.rs        # BookManifest / Metadata / Chapter / ResourceEntry
 │   │       ├── hash.rs         # quick_hash / full_md5（与 Python 逐字节一致）
 │   │       ├── scan.rs         # 目录扫描 + 增量比对
-│   │       ├── db.rs           # SQLite（只读旧库 / 新库 v5 建表）
+│   │       ├── db.rs           # SQLite（只读旧库 / v5 建表 / books 表 upsert）
 │   │       ├── naming.rs       # 命名与归档路径规则
 │   │       ├── book.rs         # 按需读取：章节正文 / 资源 / 封面（只读，保留 ZIP 句柄）
 │   │       ├── cover.rs        # 封面落盘缓存（原子写，键为 quick_hash）
@@ -35,7 +35,7 @@ rust/
 |---|---|---|
 | `quick_hash` / `full_md5` | 已实现 | 公式与 `app/core/hashing.py` 完全一致，有测试锁死 |
 | 目录扫描 | 已实现 | 递归、隐藏过滤、体积过滤、扩展名过滤、增量比对 |
-| SQLite | 已实现 | 只读打开旧库；新库按 v5 DDL 建表 |
+| SQLite | 已实现（R2-03 增写入） | 只读打开旧库；新库按 v5 DDL 建表；`upsert_books` 幂等写 books 表 |
 | 命名规则 | 部分实现 | 非法字符/清理/模板渲染/路径上限；NFKC、国别、冲突后缀留待后续 |
 | EPUB 解析 | 已实现 | OPF 元数据、书脊、资源、封面；包内路径大小写不敏感校正 |
 | EPUB 目录 | 已实现（R1-01） | NAV + NCX 双后端、层级、锚点、章节标题回填、标题兜底 |
@@ -47,7 +47,7 @@ rust/
 | CFI 生成/解析 | 已实现（R1-05） | parent,start,end 三段式；23 条老库真实 CFI 往返一致，与 foliate-js 双向一致 |
 | 封面缩略图 | 已实现（R1-06） | 256×384 JPEG 等比裁切；24 ms/本；按尺寸命名、命中即跳过 |
 | 静态预览 | 已实现（R2-00） | `preview` 一条命令导出书库页 + 阅读页，零依赖 |
-| Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
+| Tauri 壳 / Web 前端 | 已实现（R2-01/02） | 书库网格 + 阅读页 + 位置记忆 |
 
 ## 常用命令
 

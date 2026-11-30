@@ -54,6 +54,7 @@ fn run() -> Result<()> {
         "thumb" => cmd_thumb(&args[1..]),
         "thumbs" => cmd_thumbs(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
+        "import" => cmd_import(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -888,6 +889,123 @@ fn html_escape(s: &str) -> String {    s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// 扫描目录并把结果写进 `books` 表（书架落库）。
+///
+/// 规则见 `db::upsert_books`：新书全量插，老书只更新指纹/大小/时间，
+/// 已有元数据（尤其手工改过的书名作者）一律保留。
+fn cmd_import(args: &[String]) -> Result<()> {
+    let root = match args.first() {
+        Some(r) => r.clone(),
+        None => bail!(
+            "用法: bookshelf-cli import <dir> --db <library.db> [--limit N] [--dry-run] [--min-size-kb N]"
+        ),
+    };
+    let mut db_path: Option<String> = None;
+    let mut limit = 0usize;
+    let mut dry_run = false;
+    let mut opts = scan::ScanOptions::default();
+    opts.min_size_kb = 0;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--db" => {
+                i += 1;
+                db_path = args.get(i).cloned();
+            }
+            "--limit" => {
+                i += 1;
+                limit = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+            "--dry-run" => dry_run = true,
+            "--min-size-kb" => {
+                i += 1;
+                opts.min_size_kb = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+    let db_path = match db_path {
+        Some(p) => p,
+        None => bail!("必须用 --db 指定目标数据库（迁移期不要直接写 %APPDATA% 的正式库）"),
+    };
+
+    let summary = scan::scan_dir(Path::new(&root), &opts)?;
+    let mut inputs = Vec::new();
+    for entry in summary.entries.iter() {
+        if entry.skip_reason.is_some() {
+            continue;
+        }
+        if limit > 0 && inputs.len() >= limit {
+            break;
+        }
+        let path = Path::new(&entry.path);
+        let meta = parser::default_registry()
+            .parse(path)
+            .map(|m| m.metadata)
+            .unwrap_or_default();
+        inputs.push(db::BookInput {
+            file_path: entry.path.clone(),
+            quick_hash: entry.quick_hash.clone(),
+            full_hash: None,
+            file_size: entry.size as i64,
+            file_mtime: Some(entry.mtime),
+            format: entry.format.clone(),
+            title: meta.title.clone(),
+            subtitle: meta.subtitle.clone(),
+            author_raw: meta.author_raw.clone(),
+            isbn: meta.isbn.clone(),
+            publisher: meta.publisher.clone(),
+            publish_date: meta.publish_date.clone(),
+            language: meta.language.clone(),
+            description: meta.description.clone(),
+            cover_path: None,
+            page_count: meta.page_count,
+            meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".to_string())),
+            confidence: meta.confidence,
+        });
+    }
+
+    if dry_run {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "dry_run": true,
+                "db": db_path,
+                "candidates": inputs.len(),
+                "sample": inputs.iter().take(3).map(|b| serde_json::json!({
+                    "title": b.title, "author": b.author_raw, "format": b.format
+                })).collect::<Vec<_>>(),
+            }))?
+        );
+        return Ok(());
+    }
+
+    let mut conn = db::open_readwrite(Path::new(&db_path))?;
+    let version_before = db::schema_version(&conn)?;
+    if version_before == 0 {
+        db::init_schema(&conn)?;
+    }
+    let stats = db::upsert_books(&mut conn, &inputs)?;
+    let report = db::inspect(Path::new(&db_path))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "db": db_path,
+            "schema_version_before": version_before,
+            "candidates": inputs.len(),
+            "inserted": stats.inserted,
+            "updated": stats.updated,
+            "failed": stats.failed,
+            "books_in_db": report.books,
+            "integrity": report.integrity,
+            "schema_version": report.schema_version,
+        }))?
+    );
+    Ok(())
 }
 
 fn parse_size(v: &str) -> Result<(u32, u32)> {

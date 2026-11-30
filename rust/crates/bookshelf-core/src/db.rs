@@ -89,6 +89,146 @@ pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
+// ---------------------------------------------------------------- 写入（书架落库）
+
+/// 一本书要写进 `books` 表的全部字段。`file_path` 是唯一键，其余都可缺。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BookInput {
+    pub file_path: String,
+    pub quick_hash: String,
+    pub full_hash: Option<String>,
+    pub file_size: i64,
+    pub file_mtime: Option<f64>,
+    pub format: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author_raw: Option<String>,
+    pub isbn: Option<String>,
+    pub publisher: Option<String>,
+    pub publish_date: Option<String>,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub cover_path: Option<String>,
+    pub page_count: Option<i64>,
+    pub meta_source: Option<String>,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpsertStats {
+    pub inserted: usize,
+    pub updated: usize,
+    pub failed: usize,
+}
+
+/// 写入规则：**新书全量插，老书只补不改。**
+/// 已经存在的行只更新指纹 / 大小 / 时间 / 格式，元数据一律 `COALESCE(旧值, 新值)`——
+/// 用户在老客户端里手工改过的书名、作者、封面，绝不能被一次重扫覆盖掉。
+pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<UpsertStats> {
+    let now = chrono::Local::now().to_rfc3339();
+    let tx = conn.transaction()?;
+    let mut stats = UpsertStats::default();
+
+    for b in books {
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM books WHERE file_path = ?1",
+                [&b.file_path],
+                |r| r.get(0),
+            )
+            .ok();
+
+        let res = match exists {
+            Some(_) => tx.execute(
+                "UPDATE books SET
+                    quick_hash  = ?2,
+                    full_hash   = COALESCE(full_hash, ?3),
+                    file_size   = ?4,
+                    file_mtime  = ?5,
+                    format      = ?6,
+                    title       = COALESCE(title, ?7),
+                    subtitle    = COALESCE(subtitle, ?8),
+                    author_raw  = COALESCE(author_raw, ?9),
+                    isbn        = COALESCE(isbn, ?10),
+                    publisher   = COALESCE(publisher, ?11),
+                    publish_date= COALESCE(publish_date, ?12),
+                    language    = COALESCE(language, ?13),
+                    description = COALESCE(description, ?14),
+                    cover_path  = COALESCE(cover_path, ?15),
+                    page_count  = COALESCE(page_count, ?16),
+                    meta_source = COALESCE(meta_source, ?17),
+                    confidence  = MAX(COALESCE(confidence, 0), ?18),
+                    updated_at  = ?19
+                 WHERE file_path = ?1",
+                rusqlite::params![
+                    b.file_path,
+                    b.quick_hash,
+                    b.full_hash,
+                    b.file_size,
+                    b.file_mtime,
+                    b.format,
+                    b.title,
+                    b.subtitle,
+                    b.author_raw,
+                    b.isbn,
+                    b.publisher,
+                    b.publish_date,
+                    b.language,
+                    b.description,
+                    b.cover_path,
+                    b.page_count,
+                    b.meta_source,
+                    b.confidence,
+                    now,
+                ],
+            ),
+            None => tx.execute(
+                "INSERT INTO books (
+                    file_path, quick_hash, full_hash, file_size, file_mtime, format,
+                    title, subtitle, author_raw, isbn, publisher, publish_date, language,
+                    description, cover_path, page_count, meta_source, confidence,
+                    status, favorite, read_state, added_at, updated_at
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5, ?6,
+                    ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                    ?14, ?15, ?16, ?17, ?18,
+                    'pending', 0, 'unread', ?19, ?19
+                 )",
+                rusqlite::params![
+                    b.file_path,
+                    b.quick_hash,
+                    b.full_hash,
+                    b.file_size,
+                    b.file_mtime,
+                    b.format,
+                    b.title,
+                    b.subtitle,
+                    b.author_raw,
+                    b.isbn,
+                    b.publisher,
+                    b.publish_date,
+                    b.language,
+                    b.description,
+                    b.cover_path,
+                    b.page_count,
+                    b.meta_source,
+                    b.confidence,
+                    now,
+                ],
+            ),
+        };
+
+        match res {
+            Ok(_) if exists.is_some() => stats.updated += 1,
+            Ok(_) => stats.inserted += 1,
+            Err(_) => stats.failed += 1,
+        }
+    }
+
+    tx.commit()?;
+    Ok(stats)
+}
+
 /// 数据库概况，给 `db-check` 与后续 doctor 页面用。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbReport {
@@ -315,5 +455,61 @@ mod tests {
             assert!(tables.contains(&expect.to_string()), "缺表 {expect}");
         }
         assert_eq!(book_count(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn upsert_insert_then_update_keeps_manual_metadata() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        let first = BookInput {
+            file_path: r"D:\books\a.epub".to_string(),
+            quick_hash: "h1".to_string(),
+            file_size: 100,
+            file_mtime: Some(1.0),
+            format: "epub".to_string(),
+            title: Some("解析出的书名".to_string()),
+            author_raw: Some("解析作者".to_string()),
+            meta_source: Some("embedded".to_string()),
+            confidence: 0.4,
+            ..Default::default()
+        };
+        let st = upsert_books(&mut conn, &[first.clone()]).unwrap();
+        assert_eq!(st.inserted, 1);
+        assert_eq!(st.updated, 0);
+
+        // 模拟用户在老客户端手工改了书名
+        conn.execute(
+            "UPDATE books SET title = '我改过的书名', meta_source = 'manual' WHERE file_path = ?1",
+            [&first.file_path],
+        )
+        .unwrap();
+
+        // 重扫：指纹变了，元数据也"变了"
+        let second = BookInput {
+            quick_hash: "h2".to_string(),
+            file_size: 200,
+            file_mtime: Some(2.0),
+            title: Some("新解析书名".to_string()),
+            author_raw: Some("新解析作者".to_string()),
+            meta_source: Some("embedded".to_string()),
+            ..first
+        };
+        let st = upsert_books(&mut conn, &[second]).unwrap();
+        assert_eq!(st.updated, 1);
+
+        let (title, author, hash, size, source): (String, String, String, i64, String) = conn
+            .query_row(
+                "SELECT title, author_raw, quick_hash, file_size, meta_source FROM books",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "我改过的书名", "手工书名不能被重扫覆盖");
+        assert_eq!(author, "解析作者", "已有作者也不覆盖");
+        assert_eq!(hash, "h2", "指纹必须更新");
+        assert_eq!(size, 200, "大小必须更新");
+        assert_eq!(source, "manual", "元数据来源保持 manual");
+        assert_eq!(book_count(&conn).unwrap(), 1, "同一 file_path 不该插两条");
     }
 }
