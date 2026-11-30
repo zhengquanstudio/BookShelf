@@ -13,6 +13,8 @@
 //! bookshelf-cli cover <file> [--cache <dir>] [--out <file.jpg>]
 //! bookshelf-cli cat   <file> <href> [--chars N]
 //! bookshelf-cli res   <file> <href> [--out <file>]
+//! bookshelf-cli render <file> <href> [--prefix P] [--out <file>]
+//! bookshelf-cli renderall <file> [--limit N]
 //! ```
 
 use anyhow::{bail, Result};
@@ -43,6 +45,8 @@ fn run() -> Result<()> {
         "cover" => cmd_cover(&args[1..]),
         "cat" => cmd_cat(&args[1..]),
         "res" => cmd_res(&args[1..]),
+        "render" => cmd_render(&args[1..]),
+        "renderall" => cmd_renderall(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -68,6 +72,8 @@ fn print_usage() {
     println!("  bookshelf-cli cover <file> [--cache D] [--out F]  取封面字节（可落缓存/落指定文件）");
     println!("  bookshelf-cli cat <file> <href> [--chars N]       取章节正文，输出摘要与前 N 字");
     println!("  bookshelf-cli res <file> <href> [--out F]         取任意资源字节");
+    println!("  bookshelf-cli render <file> <href> [--prefix P] [--out F]  取已改写引用的章节正文");
+    println!("  bookshelf-cli renderall <file> [--limit N]          渲染全书章节并计时");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -129,8 +135,9 @@ fn cmd_scan(args: &[String]) -> Result<()> {
 fn cmd_parse(args: &[String]) -> Result<()> {
     let file = match args.first() {
         Some(f) => Path::new(f),
-        None => bail!("用法: bookshelf-cli parse <file>"),
+        None => bail!("用法: bookshelf-cli parse <file> [--all]"),
     };
+    let show_all = args.iter().any(|a| a == "--all");
     let registry = parser::default_registry();
     let manifest = registry.parse(file)?;
 
@@ -153,6 +160,11 @@ fn cmd_parse(args: &[String]) -> Result<()> {
         "first_chapters": manifest.chapters.iter().take(3).collect::<Vec<_>>(),
         "first_toc": manifest.toc.iter().take(5).collect::<Vec<_>>(),
     });
+    let mut summary = summary;
+    if show_all {
+        summary["chapters_list"] = serde_json::json!(manifest.chapters);
+        summary["resources_list"] = serde_json::json!(manifest.resources);
+    }
     println!("{}", serde_json::to_string_pretty(&summary)?);
     Ok(())
 }
@@ -338,6 +350,133 @@ fn cmd_res(args: &[String]) -> Result<()> {
     });
     if let Some(target) = out {
         std::fs::write(&target, &res.bytes)?;
+        report["written"] = serde_json::json!(target);
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// 一次性渲染全书章节，测真实阅读时的「进程内」开销。
+fn cmd_renderall(args: &[String]) -> Result<()> {
+    let file = match args.first() {
+        Some(f) => Path::new(f),
+        None => bail!("用法: bookshelf-cli renderall <file> [--limit N] [--prefix P]"),
+    };
+    let mut limit = usize::MAX;
+    let mut prefix = bookshelf_core::DEFAULT_RES_PREFIX.to_string();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--limit" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    limit = v.parse().unwrap_or(usize::MAX);
+                }
+            }
+            "--prefix" => {
+                i += 1;
+                if let Some(p) = args.get(i) {
+                    prefix = p.clone();
+                }
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let manifest = parser::default_registry().parse(file)?;
+    let mut book = EpubBook::open(file)?;
+    let started = std::time::Instant::now();
+    let mut done = 0;
+    let mut refs = 0;
+    let mut missing = 0;
+    let mut bytes = 0;
+    let mut fails = 0;
+    for ch in manifest.chapters.iter().take(limit) {
+        match book.read_chapter_for_render(&ch.href, &prefix) {
+            Ok(r) => {
+                done += 1;
+                refs += r.refs.len();
+                missing += r.missing.len();
+                bytes += r.html.len();
+            }
+            Err(_) => fails += 1,
+        }
+    }
+    let elapsed = started.elapsed();
+    let per = if done > 0 {
+        elapsed.as_secs_f64() * 1000.0 / done as f64
+    } else {
+        0.0
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "file": manifest.path,
+            "chapters_total": manifest.chapters.len(),
+            "rendered": done,
+            "failed": fails,
+            "refs": refs,
+            "missing_refs": missing,
+            "html_bytes": bytes,
+            "elapsed_ms": elapsed.as_millis(),
+            "ms_per_chapter": (per * 100.0).round() / 100.0,
+        }))?
+    );
+    Ok(())
+}
+
+/// 取已改写引用的章节正文：验证相对路径是否真的变成了协议 URL。
+fn cmd_render(args: &[String]) -> Result<()> {
+    let (file, href) = match (args.first(), args.get(1)) {
+        (Some(f), Some(h)) => (f.clone(), h.clone()),
+        _ => bail!("用法: bookshelf-cli render <file> <href> [--prefix P] [--out <file>]"),
+    };
+    let mut prefix = bookshelf_core::DEFAULT_RES_PREFIX.to_string();
+    let mut out: Option<String> = None;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--prefix" => {
+                i += 1;
+                if let Some(p) = args.get(i) {
+                    prefix = p.clone();
+                }
+            }
+            "--out" => {
+                i += 1;
+                out = args.get(i).cloned();
+            }
+            other => bail!("未知选项: {other}"),
+        }
+        i += 1;
+    }
+
+    let mut book = EpubBook::open(Path::new(&file))?;
+    let ch = book.read_chapter_for_render(&href, &prefix)?;
+    let missing = ch.missing.clone();
+    let preview: String = ch
+        .html
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(600)
+        .collect();
+
+    let mut report = serde_json::json!({
+        "request": href,
+        "href": ch.href,
+        "fragment": ch.fragment,
+        "prefix": prefix,
+        "bytes": ch.html.len(),
+        "refs": ch.refs.len(),
+        "missing_refs": missing,
+        "refs_sample": ch.refs.iter().take(8).collect::<Vec<_>>(),
+        "preview": preview,
+    });
+    if let Some(target) = out {
+        std::fs::write(&target, ch.html.as_bytes())?;
         report["written"] = serde_json::json!(target);
     }
     println!("{}", serde_json::to_string_pretty(&report)?);

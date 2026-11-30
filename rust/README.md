@@ -1,7 +1,8 @@
-# 书格 Rust 核心（R0 + R1-01）
+# 书格 Rust 核心（R0 + R1-01 + R1-02/03 + R1-04）
 
 > 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
-> 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析进展见 `docs/书格-Rust迁移-R1-01-目录解析.md`：
+> 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析见 `docs/书格-Rust迁移-R1-01-目录解析.md`，
+> 封面与正文见 `docs/书格-Rust迁移-R1-02-封面与正文.md`，资源协议见 `docs/书格-Rust迁移-R1-04-资源协议.md`：
 > 老客户端继续可用，Rust 核心逐个模块接管，达到功能对等后再下线老代码。
 
 ## 目录
@@ -19,6 +20,7 @@ rust/
 │   │       ├── naming.rs       # 命名与归档路径规则
 │   │       ├── book.rs         # 按需读取：章节正文 / 资源 / 封面（只读，保留 ZIP 句柄）
 │   │       ├── cover.rs        # 封面落盘缓存（原子写，键为 quick_hash）
+│   │       ├── rewrite.rs      # 章节内相对引用 → bookshelf://res/ 协议 URL
 │   │       └── parser/         # EbookParser trait + epub / epub_toc / text / fallback
 │   └── bookshelf-cli/          # 命令行验证器
 └── README.md
@@ -36,10 +38,10 @@ rust/
 | EPUB 目录 | 已实现（R1-01） | NAV + NCX 双后端、层级、锚点、章节标题回填、标题兜底 |
 | 封面取字节 + 缓存 | 已实现（R1-02） | 四级兜底（含顺封面页取图）、原子落盘、quick_hash 为键 |
 | 按章取正文 / 资源 | 已实现（R1-03） | `EpubBook` 一次打开、按章返回原样 XHTML、任意资源取字节 |
-| 资源协议 / 路径重写 | 未开始 | R1-04，章节内 `../Images/x.jpg` 仍为包内相对路径 |
+| 资源协议 / 路径重写 | 已实现（R1-04） | `../Images/x.jpg` 改写为 `bookshelf://res/OPS/Images/x.jpg`；缺失引用可上报 |
 | TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
 | PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
-| CFI 生成/解析 | 未开始 | R1-05 |
+| CFI 生成/解析 | 未开始 | R1-05，需与 foliate-js 互认 |
 | Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
 
 ## 常用命令
@@ -58,6 +60,12 @@ cargo test --workspace
 
 # 解析单本书
 .\target\debug\bookshelf-cli.exe parse "D:\书库\活着.epub"
+
+# 渲染一章（引用已改成协议 URL）并看引用清单
+.\target\release\bookshelf-cli.exe render "D:\书库\活着.epub" "OPS/chapter1.xhtml"
+
+# 全书章节渲染 + 计时
+.\target\release\bookshelf-cli.exe renderall "D:\书库\活着.epub"
 
 # 只读检查现有库（不会写）
 .\target\debug\bookshelf-cli.exe db-check "$env:APPDATA\BookShelf\library.db"

@@ -10,8 +10,8 @@
 //! 3. 路径全部走包内索引校正（真实库里大小写写错的书不少）。
 
 use crate::parser::epub::{
-    build_name_index, find_rootfile, parse_opf, pick_cover, read_entry, resolve_href_real,
-    split_fragment,
+    build_name_index, find_rootfile, parse_opf, percent_decode, pick_cover, read_entry,
+    resolve_href, resolve_href_real, split_fragment,
 };
 use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
@@ -36,6 +36,18 @@ pub struct ChapterSource {
     pub fragment: Option<String>,
     pub media_type: String,
     pub text: String,
+}
+
+/// 已把相对引用改写成协议 URL 的章节，可直接塞进 WebView。
+#[derive(Debug, Clone)]
+pub struct RewrittenChapter {
+    pub href: String,
+    pub fragment: Option<String>,
+    pub html: String,
+    /// 本章引用到的包内路径（去重），用于预加载或自检
+    pub refs: Vec<String>,
+    /// 包里其实不存在的引用（坏书常见：改了图名没改正文）
+    pub missing: Vec<String>,
 }
 
 pub struct EpubBook {
@@ -99,10 +111,16 @@ impl EpubBook {
     /// 按包内路径取任意资源（图片 / 字体 / CSS / 章节）。
     pub fn read_resource(&mut self, href: &str) -> Result<ResourceBytes> {
         let (path, _) = split_fragment(href);
-        let real = self
-            .names
-            .get(&path.to_ascii_lowercase())
-            .cloned()
+        // 调用方可能给的是「包内绝对路径」「百分号编码后的 URL 路径」或「相对 OPF 目录的路径」，
+        // 四种写法都归一后再查真实名（大小写也要校正）。
+        let mut real: Option<String> = None;
+        for cand in self.resource_candidates(path) {
+            if let Some(hit) = self.names.get(&cand.to_ascii_lowercase()) {
+                real = Some(hit.clone());
+                break;
+            }
+        }
+        let real = real
             .or_else(|| {
                 let abs = resolve_href_real(&self.names, &self.opf_dir, path);
                 self.names.get(&abs.to_ascii_lowercase()).cloned()
@@ -122,6 +140,35 @@ impl EpubBook {
         })
     }
 
+    /// 包里是否真有这个资源（不做解压，只查索引）。
+    pub fn has_resource(&self, href: &str) -> bool {
+        let (path, _) = split_fragment(href);
+        self.resource_candidates(path)
+            .iter()
+            .any(|c| self.names.contains_key(&c.to_ascii_lowercase()))
+    }
+
+    /// 资源路径的候选写法：原样、百分号解码后、按 OPF 目录归一。
+    fn resource_candidates(&self, href: &str) -> Vec<String> {
+        let decoded = percent_decode(href);
+        let root_norm = resolve_href(Path::new(""), href);
+        let root_norm_decoded = resolve_href(Path::new(""), &decoded);
+        let mut seen = Vec::new();
+        for c in [
+            href.to_string(),
+            decoded,
+            root_norm,
+            root_norm_decoded,
+            resolve_href(&self.opf_dir, href),
+            resolve_href(&self.opf_dir, &percent_decode(href)),
+        ] {
+            if !seen.contains(&c) {
+                seen.push(c);
+            }
+        }
+        seen
+    }
+
     /// 取一章正文。`href` 可带 `#anchor`，锚点单独返回，路径用于取文件。
     pub fn read_chapter(&mut self, href: &str) -> Result<ChapterSource> {
         let (path, fragment) = split_fragment(href);
@@ -132,6 +179,30 @@ impl EpubBook {
             fragment,
             media_type: res.media_type,
             text,
+        })
+    }
+
+    /// 取一章**可直接渲染**的正文：把 `../Images/x.jpg` 这类相对引用改写成
+    /// `bookshelf://res/OPS/Images/x.jpg`。WebView 注册同名协议后即可按 URL 取字节。
+    pub fn read_chapter_for_render(
+        &mut self,
+        href: &str,
+        prefix: &str,
+    ) -> Result<RewrittenChapter> {
+        let source = self.read_chapter(href)?;
+        let rewritten = crate::rewrite::rewrite_refs(&source.text, &source.href, prefix);
+        let missing = rewritten
+            .refs
+            .iter()
+            .filter(|r| !self.has_resource(r))
+            .cloned()
+            .collect();
+        Ok(RewrittenChapter {
+            href: source.href,
+            fragment: source.fragment,
+            html: rewritten.html,
+            refs: rewritten.refs,
+            missing,
         })
     }
 }
@@ -252,9 +323,10 @@ mod tests {
         put_text(
             &mut zip,
             "OPS/Text/ch1.xhtml",
-            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>正文内容 MARKER</p></body></html>"#,
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>正文内容 MARKER</p><p><img src="../Images/封面 1.jpg"/></p></body></html>"#,
         );
         put_raw(&mut zip, "OPS/Images/pic1.jpg", b"\xFF\xD8\xFF\xE0JPEGDATA");
+        put_raw(&mut zip, "OPS/Images/封面 1.jpg", b"\xFF\xD8\xFF\xE0CNJPEG");
         zip.finish().unwrap();
     }
 
@@ -292,6 +364,29 @@ mod tests {
         let res = book.read_cover().unwrap().unwrap();
         assert_eq!(res.media_type, "image/jpeg");
         assert_eq!(res.bytes.len(), 12);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn renders_chapter_with_protocol_urls() {
+        let path = temp_epub("render");
+        let mut book = EpubBook::open(&path).unwrap();
+        let ch = book
+            .read_chapter_for_render("OPS/Text/ch1.xhtml", crate::DEFAULT_RES_PREFIX)
+            .unwrap();
+        assert_eq!(ch.href, "OPS/Text/ch1.xhtml");
+        assert_eq!(ch.refs, vec!["OPS/Images/封面 1.jpg".to_string()]);
+        assert!(ch.missing.is_empty());
+        assert!(!book.has_resource("OPS/Images/nope.png"));
+        assert!(
+            ch.html
+                .contains("bookshelf://res/OPS/Images/%E5%B0%81%E9%9D%A2%201.jpg"),
+            "{}",
+            ch.html
+        );
+        // 协议 URL 里的百分号编码要能被反查回真实文件
+        let res = book.read_resource("OPS/Images/%E5%B0%81%E9%9D%A2%201.jpg").unwrap();
+        assert_eq!(res.bytes.len(), 10);
         let _ = std::fs::remove_file(&path);
     }
 

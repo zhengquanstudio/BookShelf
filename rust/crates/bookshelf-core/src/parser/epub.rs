@@ -657,7 +657,7 @@ fn normalize_isbn(value: &str) -> String {
         .to_ascii_uppercase()
 }
 
-fn resolve_href(opf_dir: &Path, href: &str) -> String {
+pub(crate) fn resolve_href(opf_dir: &Path, href: &str) -> String {
     let decoded = href.replace("%20", " ");
     let joined = if opf_dir.as_os_str().is_empty() {
         decoded
@@ -754,7 +754,7 @@ fn candidate_paths(opf_dir: &Path, href: &str) -> Vec<String> {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;

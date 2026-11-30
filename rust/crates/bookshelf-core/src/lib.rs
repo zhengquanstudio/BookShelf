@@ -19,12 +19,14 @@ pub mod hash;
 pub mod model;
 pub mod naming;
 pub mod parser;
+pub mod rewrite;
 pub mod scan;
 
-pub use book::{ChapterSource, EpubBook, ResourceBytes};
+pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
 pub use cover::CoverCache;
 pub use model::{BookFormat, BookManifest, Chapter, Metadata, ResourceEntry};
 pub use parser::{default_registry, EbookParser, ParserRegistry};
+pub use rewrite::DEFAULT_RES_PREFIX;
 
 /// 与 Python 版 `app/config.py` 保持一致的受支持扩展名。
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["epub", "pdf", "mobi", "azw3"];
