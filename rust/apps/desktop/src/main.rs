@@ -19,7 +19,7 @@ use std::sync::{Mutex, OnceLock};
 
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::http::Response;
 
 /// 一本已登记的书的运行期信息。协议回调只能拿到 key，
@@ -39,6 +39,36 @@ fn thumbs() -> &'static Mutex<HashMap<String, Vec<u8>>> {
     T.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 阅读位置表：key → 上次读到的章节与滚动比例。
+/// 先用一个 JSON 文件顶着，等接上 `library.db` 的 `reading_state` 再迁过去。
+fn positions() -> &'static Mutex<HashMap<String, Position>> {
+    static P: OnceLock<Mutex<HashMap<String, Position>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(load_positions()))
+}
+
+fn positions_file() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("BookShelf").join("rust-positions.json")
+}
+
+fn load_positions() -> HashMap<String, Position> {
+    std::fs::read_to_string(positions_file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_positions(map: &HashMap<String, Position>) {
+    if let Some(dir) = positions_file().parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(map) {
+        let _ = std::fs::write(positions_file(), json);
+    }
+}
+
 #[derive(Serialize)]
 struct BookCard {
     key: String,
@@ -51,7 +81,17 @@ struct BookCard {
 struct BookView {
     /// 建议的起始章节下标：跳过封面 / 版权这类没正文的页
     start: usize,
+    /// 上次读到的位置（有就恢复）
+    position: Option<Position>,
     chapters: Vec<ChapterItem>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Position {
+    href: String,
+    /// 0.0–1.0 的滚动比例
+    ratio: f64,
+    updated: i64,
 }
 
 #[derive(Serialize)]
@@ -159,7 +199,36 @@ fn open_book(key: String) -> Result<BookView, String> {
     }
     // 起始页 = 第一个不像壳页的章节；全书都是壳页才退回第一篇。
     let start = chapters.iter().position(|c| !c.shell).unwrap_or(0);
-    Ok(BookView { start, chapters })
+    let position = positions().lock().unwrap().get(&key).cloned();
+    Ok(BookView {
+        start,
+        position,
+        chapters,
+    })
+}
+
+/// 记录阅读位置。前端在滚动时防抖调用，浏览器关闭前还会再补一次。
+#[tauri::command]
+fn save_position(key: String, href: String, ratio: f64) -> Result<(), String> {
+    let ratio = ratio.clamp(0.0, 1.0);
+    let now = chrono::Local::now().timestamp();
+    let mut map = positions().lock().unwrap();
+    map.insert(
+        key,
+        Position {
+            href,
+            ratio,
+            updated: now,
+        },
+    );
+    drop(map);
+    save_positions(&positions().lock().unwrap());
+    Ok(())
+}
+
+#[tauri::command]
+fn get_position(key: String) -> Option<Position> {
+    positions().lock().unwrap().get(&key).cloned()
 }
 
 /// 只靠标题和文件名认「壳页」，判不准就当成正文，宁可少跳也不越过正文。
@@ -182,13 +251,14 @@ fn is_shell_page(title: &str, href: &str) -> bool {
         || h.contains("contents")
 }
 
-/// 调试用：确认协议栈和文件系统是通的。
+/// 调试用：确认协议栈和文件系统是通的，顺便把启动目录和协议 base 交给前端。
 #[tauri::command]
-fn app_info() -> serde_json::Value {
+fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R2-01 Tauri 壳",
+        "stage": "R2-02 位置记忆",
         "base": base_url(),
+        "root": root.inner().clone(),
         "books": books().lock().unwrap().len(),
         "thumbs": thumbs().lock().unwrap().len(),
     })
@@ -356,7 +426,11 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                     if !r.missing.is_empty() {
                         eprintln!("[chapter] {} 缺 {} 个引用", rest, r.missing.len());
                     }
-                    reply(200, "text/html; charset=utf-8", r.html.into_bytes())
+                    reply(
+                        200,
+                        "text/html; charset=utf-8",
+                        with_bridge(&r.html).into_bytes(),
+                    )
                 }
                 Err(e) => reply(
                     404,
@@ -366,6 +440,68 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
             }
         }
         _ => not_found(kind),
+    }
+}
+
+/// 章节页和主界面不同源，父窗口读不到 iframe 的滚动位置，
+/// 所以在章节里塞一段很小的桥：滚动时按比例 postMessage，父窗口要恢复时再回一条 seek。
+fn with_bridge(html: &str) -> String {
+    const BRIDGE: &str = r##"<script>(function(){
+  // XHTML 书里滚动元素有时是 body、有时是 documentElement，用 scrollingElement 兜住
+  function sc(){return document.scrollingElement||document.documentElement||document.body;}
+  function maxScroll(){var e=sc();var m=e.scrollHeight-e.clientHeight;return m>0?m:0;}
+  function offset(){var e=sc();return e.scrollTop||document.body.scrollTop||0;}
+  var last=-1,timer=null;
+  function report(){
+    var m=maxScroll();if(m<=0)return;
+    var r=offset()/m;
+    if(Math.abs(r-last)>0.02){last=r;parent.postMessage({t:'bspos',r:r},'*');}
+  }
+  addEventListener('scroll',function(){clearTimeout(timer);timer=setTimeout(report,260);},{passive:true});
+  addEventListener('message',function(e){
+    var d=e.data||{};
+    if(d.t==='bpseek'){
+      var m=maxScroll();if(m<=0)return;
+      var y=m*(d.r||0);
+      sc().scrollTop=y;document.body.scrollTop=y;
+      last=d.r;
+      setTimeout(report,120);
+    }
+  });
+  setTimeout(function(){parent.postMessage({t:'bready'},'*');},60);
+})();</script>"##;
+    match html.rfind("</body>") {
+        Some(idx) => format!("{}{}{}", &html[..idx], BRIDGE, &html[idx..]),
+        None => format!("{html}{BRIDGE}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_is_injected_before_body_end() {
+        let html = "<html><body><p>x</p></body></html>";
+        let out = with_bridge(html);
+        assert!(out.contains("bspos"), "桥脚本没注入");
+        assert!(out.ends_with("</body></html>"), "应该插在 </body> 之前");
+    }
+
+    #[test]
+    fn bridge_falls_back_to_append() {
+        let out = with_bridge("<html><p>no body tag</p></html>");
+        assert!(out.contains("bpseek"));
+    }
+
+    #[test]
+    fn shell_pages_are_recognised() {
+        assert!(is_shell_page("封面", "OEBPS/Text/cover.xhtml"));
+        assert!(is_shell_page("版权", "OEBPS/Text/x.html"));
+        assert!(is_shell_page("总目录", "OEBPS/Text/toc.xhtml"));
+        assert!(is_shell_page("第一卷", "OEBPS/Text/v1.xhtml"));
+        assert!(!is_shell_page("七星鲁王 第一章 血尸", "OEBPS/Text/part0001.xhtml"));
+        assert!(!is_shell_page("序言", "OEBPS/Text/preface.xhtml"));
     }
 }
 
@@ -388,7 +524,13 @@ fn main() {
     tauri::Builder::default()
         .manage(root.clone())
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
-        .invoke_handler(tauri::generate_handler![scan_books, open_book, app_info])
+        .invoke_handler(tauri::generate_handler![
+            scan_books,
+            open_book,
+            save_position,
+            get_position,
+            app_info
+        ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }

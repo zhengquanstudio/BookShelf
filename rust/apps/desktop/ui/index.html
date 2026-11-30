@@ -141,6 +141,26 @@ const DEFAULT_ROOT = "F:\\E-book";
 let books = [];
 // 协议地址由 Rust 侧给出（Windows 是 http://bookshelf.localhost）
 let BASE = "bookshelf://localhost";
+// 当前正在读的书与章节，用来落位置
+let curKey = null;
+let curHref = null;
+let pendingSeek = null;
+
+// 章节页面回传滚动比例（见 Rust 侧 with_bridge）
+window.addEventListener("message", (ev) => {
+  const d = ev.data || {};
+  if (!curKey || !curHref) return;
+  if (d.t === "bspos" && typeof d.r === "number") {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      invoke("save_position", { key: curKey, href: curHref, ratio: d.r }).catch(() => {});
+    }, 700);
+  } else if (d.t === "bready" && pendingSeek !== null) {
+    $("view").contentWindow.postMessage({ t: "bpseek", r: pendingSeek }, "*");
+    pendingSeek = null;
+  }
+});
+let saveTimer = null;
 
 function fmtBytes(b) {
   if (b < 1024) return b + " B";
@@ -210,17 +230,29 @@ async function openBook(b) {
   $("view").src = "about:blank";
 
   let startIndex = 0;
+  let saved = null;
+  curKey = b.key;
+  curHref = null;
+  pendingSeek = null;
 
   let chapters = [];
   try {
     const view = await invoke("open_book", { key: b.key });
     chapters = view.chapters;
     startIndex = view.start || 0;
+    saved = view.position || null;
+    if (saved) {
+      const idx = chapters.findIndex((c) => c.href === saved.href);
+      if (idx >= 0) startIndex = idx;
+      else saved = null;
+    }
   } catch (e) {
     $("status").textContent = "打开失败：" + e;
     return;
   }
-  $("status").textContent = `${chapters.length} 个章节 · 图片走 bookshelf:// 协议`;
+  $("status").textContent = saved
+    ? `${chapters.length} 个章节 · 从上次位置继续（${Math.round(saved.ratio * 100)}%）`
+    : `${chapters.length} 个章节 · 图片走 bookshelf:// 协议`;
 
   const frag = document.createDocumentFragment();
   chapters.forEach((c, i) => {
@@ -228,6 +260,8 @@ async function openBook(b) {
     a.textContent = c.title;
     a.href = "#";
     a.dataset.url = c.url;
+    a.dataset.href = c.href;
+    if (saved && c.href === saved.href) a.dataset.restore = saved.ratio;
     a.onclick = (ev) => {
       ev.preventDefault();
       go(a);
@@ -244,6 +278,8 @@ async function openBook(b) {
 function go(a) {
   for (const el of $("toc").children) el.classList.remove("cur");
   a.classList.add("cur");
+  curHref = a.dataset.href;
+  pendingSeek = a.dataset.restore ? parseFloat(a.dataset.restore) : null;
   $("view").src = a.dataset.url;
   $("view").onload = () => {
     const doc = $("view").contentDocument;
@@ -261,10 +297,16 @@ $("rescan").onclick = scan;
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
+    // 命令行 --root 优先，其次上次输入的目录
+    if (info && info.root) {
+      $("root").value = info.root;
+    } else {
+      $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
+    }
   } catch (e) {
     console.warn("app_info 失败", e);
+    $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
-  $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   await scan();
 })();
 </script>
