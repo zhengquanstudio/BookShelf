@@ -51,8 +51,28 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+  /* ---------- 左栏分类导航 ---------- */
+  .shell { flex: 1; display: flex; min-height: 0; }
+  aside.nav {
+    width: 216px; flex: none; overflow: auto; padding: 14px 10px 40px;
+    border-right: 1px solid var(--line); background: #f1eee6;
+  }
+  aside.nav .side-h { font-size: 11px; letter-spacing: .12em; color: var(--muted); padding: 0 10px 8px; }
+  aside.nav .row {
+    display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px;
+    border: 0; border-radius: 6px; background: transparent; text-align: left; font-size: 12.5px;
+  }
+  aside.nav .row:hover { background: #e7e1d3; }
+  aside.nav .row.on { background: #ded5c2; font-weight: 600; }
+  aside.nav .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  aside.nav .row .c { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  aside.nav .grp { margin-top: 14px; }
+  aside.nav .grp-h { font-size: 11.5px; color: #6a6152; font-weight: 600; padding: 0 10px 4px; letter-spacing: .04em; }
+  aside.nav .grp-b { max-height: 260px; overflow: auto; }
+  aside.nav .grp-b.empty { display: none; }
+
   /* ---------- 书库 ---------- */
-  main { flex: 1; overflow: auto; padding: 20px 26px 60px; }
+  main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -136,10 +156,21 @@
   <div class="stat" id="stat">—</div>
 </header>
 
+<div class="shell">
+<aside class="nav" id="nav">
+  <div class="side-h">书库</div>
+  <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
+  <div class="grp" id="grp-authors"><div class="grp-h">作者</div><div class="grp-b empty" id="list-authors"></div></div>
+  <div class="grp" id="grp-series"><div class="grp-h">系列</div><div class="grp-b empty" id="list-series"></div></div>
+  <div class="grp" id="grp-folders"><div class="grp-h">文件夹</div><div class="grp-b empty" id="list-folders"></div></div>
+  <div class="grp" id="grp-tags"><div class="grp-h">标签</div><div class="grp-b empty" id="list-tags"></div></div>
+</aside>
+
 <main>
   <div id="boot">正在读取书库…</div>
   <div class="grid" id="grid"></div>
 </main>
+</div>
 
 <section class="reader" id="reader">
   <header>
@@ -218,6 +249,7 @@ async function loadLibrary() {
       $("stat").textContent = `${books.length} 本 · 库 ${ms} ms`;
       if (boot) boot.remove();
       render(books);
+      loadFacets(root);
       return;
     }
   } catch (e) {
@@ -430,6 +462,93 @@ function go(a) {
     if (doc) doc.documentElement.style.background = "#fff";
   };
 }
+
+// ---------- 左栏分类导航 ----------
+let facetsData = null;
+// 当前选中的分类：{ kind, value, label }，null 表示全部
+let activeFilter = null;
+
+async function loadFacets(root) {
+  try {
+    facetsData = await invoke("library_facets", { root });
+  } catch (e) {
+    console.warn("分类聚合失败", e);
+    return;
+  }
+  renderSide();
+}
+
+function fillSide(id, items, kind) {
+  const box = $(id);
+  box.innerHTML = "";
+  if (!items || !items.length) {
+    box.classList.add("empty");
+    return;
+  }
+  box.classList.remove("empty");
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.className = "row";
+    b.dataset.kind = kind;
+    b.dataset.value = it.name;
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = it.name;
+    const c = document.createElement("span");
+    c.className = "c";
+    c.textContent = it.count;
+    b.append(nm, c);
+    b.onclick = () => applyFilter(kind, it.name);
+    box.appendChild(b);
+  }
+}
+
+function renderSide() {
+  if (!facetsData) return;
+  $("allCount").textContent = facetsData.total != null ? facetsData.total : "—";
+  fillSide("list-authors", facetsData.authors, "author");
+  fillSide("list-series", facetsData.series, "series");
+  fillSide("list-folders", facetsData.folders, "folder");
+  fillSide("list-tags", facetsData.tags, "tag");
+  markActive();
+}
+
+function markActive() {
+  $("navAll").classList.toggle("on", !activeFilter);
+  for (const b of $("nav").querySelectorAll("button.row[data-kind]")) {
+    const hit =
+      activeFilter &&
+      b.dataset.kind === activeFilter.kind &&
+      b.dataset.value === activeFilter.value;
+    b.classList.toggle("on", !!hit);
+  }
+}
+
+async function applyFilter(kind, value) {
+  activeFilter = { kind, value };
+  markActive();
+  const root = $("root").value.trim() || DEFAULT_ROOT;
+  const label = { author: "作者", series: "系列", folder: "文件夹", tag: "标签" }[kind] || kind;
+  const t0 = performance.now();
+  try {
+    const view = await invoke("library_books", { root, kind, value });
+    books = view.books;
+    const ms = Math.round(performance.now() - t0);
+    $("stat").textContent = `${label}：${value} · ${books.length} 本 · 库 ${ms} ms`;
+  } catch (e) {
+    $("stat").textContent = "筛选失败：" + e;
+    return;
+  }
+  const boot = $("boot");
+  if (boot) boot.remove();
+  render(books);
+}
+
+$("navAll").onclick = () => {
+  activeFilter = null;
+  markActive();
+  loadLibrary();
+};
 
 $("back").onclick = () => {
   $("reader").classList.remove("on");

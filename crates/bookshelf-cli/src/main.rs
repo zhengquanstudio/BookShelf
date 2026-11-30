@@ -53,6 +53,8 @@ fn run() -> Result<()> {
         "cfi" => cmd_cfi(&args[1..]),
         "thumb" => cmd_thumb(&args[1..]),
         "thumbs" => cmd_thumbs(&args[1..]),
+        "facets" => cmd_facets(&args[1..]),
+        "query" => cmd_query(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -85,6 +87,8 @@ fn print_usage() {
     println!("  bookshelf-cli cfi parse|gen|index ...              CFI 解析 / 生成 / 章节对齐");
     println!("  bookshelf-cli thumb <file> [--dir D] [--size 256x384]  单本封面缩略图");
     println!("  bookshelf-cli thumbs <dir> [--out-dir D] [--limit N]    批量缩略图");
+    println!("  bookshelf-cli facets <library.db> [--root DIR]          左栏分类聚合（作者/系列/标签/文件夹）");
+    println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -197,6 +201,55 @@ fn cmd_db_check(args: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- 分类导航（左栏数据）
+
+fn cmd_facets(args: &[String]) -> Result<()> {
+    let path = match args.first() {
+        Some(p) => Path::new(p),
+        None => bail!("用法: bookshelf-cli facets <library.db> [--root DIR]"),
+    };
+    let root = arg_value(args, "--root");
+    let conn = db::open_readonly(path)?;
+    let fs = db::facets(&conn, root.as_deref())?;
+    println!("{}", serde_json::to_string_pretty(&fs)?);
+    Ok(())
+}
+
+fn cmd_query(args: &[String]) -> Result<()> {
+    let path = match args.first() {
+        Some(p) => Path::new(p),
+        None => bail!("用法: bookshelf-cli query <library.db> [--root DIR] [--author 名字] [--folder DIR] [--series 名] [--tag 名] [--limit N]"),
+    };
+    let mut f = db::BookFilter::default();
+    f.root = arg_value(args, "--root");
+    f.author = arg_value(args, "--author");
+    f.folder = arg_value(args, "--folder");
+    f.series = arg_value(args, "--series");
+    f.tag = arg_value(args, "--tag");
+    let limit = arg_value(args, "--limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(-1);
+    let conn = db::open_readonly(path)?;
+    let rows = db::query_books(&conn, &f, limit)?;
+    println!("命中 {} 本", rows.len());
+    for r in rows.iter().take(20) {
+        println!(
+            "  {} | {} | {} | {}",
+            r.title.as_deref().unwrap_or("(无标题)"),
+            r.author_raw.as_deref().unwrap_or(""),
+            r.format,
+            r.file_path
+        );
+    }
+    Ok(())
+}
+
+/// 取 `--key value` 形式的参数值。
+fn arg_value(args: &[String], key: &str) -> Option<String> {
+    let pos = args.iter().position(|a| a == key)?;
+    args.get(pos + 1).cloned()
 }
 
 fn cmd_init_db(args: &[String]) -> Result<()> {

@@ -102,6 +102,199 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
+// ---------------------------------------------------------------- 分类导航（筛选 + 聚合）
+
+/// 书库筛选条件，全部可选，同时满足才算命中。
+#[derive(Debug, Clone, Default)]
+pub struct BookFilter {
+    /// 书库根目录，按路径前缀匹配
+    pub root: Option<String>,
+    /// 作者（精确匹配 `author_raw`）
+    pub author: Option<String>,
+    /// 子目录（绝对路径，按前缀匹配）
+    pub folder: Option<String>,
+    /// 系列名
+    pub series: Option<String>,
+    /// 标签名
+    pub tag: Option<String>,
+}
+
+/// 按筛选条件读书架。`limit < 0` 表示不限。
+pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<BookRow>> {
+    let mut conds: Vec<String> = Vec::new();
+    let mut vals: Vec<String> = Vec::new();
+
+    let push = |conds: &mut Vec<String>, vals: &mut Vec<String>, sql: &str, v: String| {
+        vals.push(v);
+        conds.push(sql.replace("{}", &vals.len().to_string()));
+    };
+
+    if let Some(root) = f.root.as_deref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", root.trim_end_matches(['\\', '/']).to_string());
+    }
+    if let Some(a) = f.author.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(&mut conds, &mut vals, "author_raw = ?{}", a.to_string());
+    }
+    if let Some(fd) = f.folder.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", fd.trim_end_matches(['\\', '/']).to_string());
+    }
+    if let Some(s) = f.series.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(
+            &mut conds,
+            &mut vals,
+            "id IN (SELECT b2.id FROM books b2 JOIN series se ON se.id = b2.series_id WHERE se.name = ?{})",
+            s.to_string(),
+        );
+    }
+    if let Some(t) = f.tag.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(
+            &mut conds,
+            &mut vals,
+            "id IN (SELECT bt.book_id FROM book_tags bt JOIN tags tg ON tg.id = bt.tag_id WHERE tg.name = ?{})",
+            t.to_string(),
+        );
+    }
+
+    let where_sql = if conds.is_empty() {
+        "1=1".to_string()
+    } else {
+        conds.join(" AND ")
+    };
+    let limit_sql = if limit < 0 {
+        String::new()
+    } else {
+        format!(" LIMIT {limit}")
+    };
+    let sql = format!(
+        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size
+         FROM books
+         WHERE {where_sql}
+         ORDER BY COALESCE(updated_at, added_at) DESC{limit_sql}"
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(vals.iter()), |row| {
+        Ok(BookRow {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            author_raw: row.get(2)?,
+            format: row.get(3)?,
+            read_state: row.get(4)?,
+            favorite: row.get::<_, i64>(5)? != 0,
+            file_path: row.get(6)?,
+            quick_hash: row.get(7)?,
+            file_size: row.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// 左栏一项：名字 + 书数。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Facet {
+    pub name: String,
+    pub count: i64,
+}
+
+/// 左栏分类导航用的全部聚合结果。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Facets {
+    pub total: i64,
+    pub authors: Vec<Facet>,
+    pub series: Vec<Facet>,
+    pub tags: Vec<Facet>,
+    /// 根目录下的一级子目录
+    pub folders: Vec<Facet>,
+}
+
+fn prefix_of(root: Option<&str>) -> String {
+    root.map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
+        .unwrap_or_default()
+}
+
+fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(rusqlite::params![prefix], |row| {
+        Ok(Facet {
+            name: row.get(0)?,
+            count: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// 聚合左栏用到的作者 / 系列 / 标签 / 文件夹；`root` 为空则统计全库。
+pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
+    let prefix = prefix_of(root);
+    let mut out = Facets::default();
+
+    out.total = conn
+        .query_row(
+            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%')",
+            rusqlite::params![prefix],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+
+    out.authors = top_list(
+        conn,
+        "SELECT author_raw AS name, COUNT(*) AS c FROM books
+         WHERE (?1 = '' OR file_path LIKE ?1 || '%')
+           AND author_raw IS NOT NULL AND TRIM(author_raw) <> ''
+         GROUP BY author_raw ORDER BY c DESC, name ASC LIMIT 300",
+        &prefix,
+    )?;
+
+    // 系列 / 标签表在旧库里可能没有，查失败就当没有
+    out.series = top_list(
+        conn,
+        "SELECT se.name AS name, COUNT(*) AS c FROM books b JOIN series se ON se.id = b.series_id
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         GROUP BY se.name ORDER BY c DESC, name ASC LIMIT 300",
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    out.tags = top_list(
+        conn,
+        "SELECT tg.name AS name, COUNT(*) AS c FROM book_tags bt
+         JOIN tags tg ON tg.id = bt.tag_id JOIN books b ON b.id = bt.book_id
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         GROUP BY tg.name ORDER BY c DESC, name ASC LIMIT 300",
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    // 文件夹：按根目录后的第一段路径聚类
+    let mut stmt = conn.prepare(
+        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%')",
+    )?;
+    let paths: Vec<String> = stmt
+        .query_map(rusqlite::params![prefix], |row| row.get::<_, String>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for p in paths {
+        let rest = if prefix.is_empty() {
+            p.as_str()
+        } else {
+            p.get(prefix.len()..).unwrap_or("")
+        };
+        let rest = rest.trim_start_matches(['\\', '/']);
+        let seg = rest.split(['\\', '/']).next().unwrap_or("");
+        if seg.is_empty() || !rest.contains(['\\', '/']) {
+            continue; // 直接躺在根目录里的书不算一个文件夹
+        }
+        *counts.entry(seg.to_string()).or_insert(0) += 1;
+    }
+    out.folders = counts
+        .into_iter()
+        .map(|(name, count)| Facet { name, count })
+        .collect();
+
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- 写入（书架落库）
 
 /// 一本书要写进 `books` 表的全部字段。`file_path` 是唯一键，其余都可缺。
@@ -502,6 +695,62 @@ mod tests {
 
         let limited = list_books(&conn, 1).unwrap();
         assert_eq!(limited.len(), 1);
+    }
+
+    #[test]
+    fn query_books_filters_by_author_and_folder_and_facets_counts() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mk = |path: &str, title: &str, author: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: path.to_string(),
+            file_size: 1,
+            format: "epub".to_string(),
+            title: Some(title.to_string()),
+            author_raw: Some(author.to_string()),
+            meta_source: Some("embedded".to_string()),
+            ..Default::default()
+        };
+        upsert_books(
+            &mut conn,
+            &[
+                mk(r"D:\lib\a.epub", "A1", "龙炎"),
+                mk(r"D:\lib\a2.epub", "A2", "龙炎"),
+                mk(r"D:\lib\sub\b.epub", "B", "王小波"),
+                mk(r"D:\other\c.epub", "C", "王小波"),
+            ],
+        )
+        .unwrap();
+
+        // 作者筛选：只命中该作者、且在本目录下
+        let f = BookFilter {
+            root: Some(r"D:\lib".to_string()),
+            author: Some("龙炎".to_string()),
+            ..Default::default()
+        };
+        let got = query_books(&conn, &f, -1).unwrap();
+        assert_eq!(got.len(), 2, "龙炎只有两本");
+        assert!(got.iter().all(|b| b.author_raw.as_deref() == Some("龙炎")));
+
+        // 文件夹筛选：只取 sub 子目录
+        let f = BookFilter {
+            root: Some(r"D:\lib".to_string()),
+            folder: Some(r"D:\lib\sub".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(query_books(&conn, &f, -1).unwrap().len(), 1);
+
+        // 空条件等价于全库
+        assert_eq!(query_books(&conn, &BookFilter::default(), -1).unwrap().len(), 4);
+
+        // 聚合：作者计数与一级子目录
+        let fs = facets(&conn, Some(r"D:\lib")).unwrap();
+        assert_eq!(fs.total, 3);
+        let longyan = fs.authors.iter().find(|a| a.name == "龙炎").unwrap();
+        assert_eq!(longyan.count, 2);
+        let sub = fs.folders.iter().find(|d| d.name == "sub").unwrap();
+        assert_eq!(sub.count, 1, "lib 根下的书不算文件夹");
+        assert!(fs.series.is_empty() && fs.tags.is_empty(), "没数据时为空");
     }
 
     #[test]

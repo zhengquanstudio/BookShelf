@@ -155,8 +155,17 @@ fn open_library(root: String) -> Result<LibraryView, String> {
             books: Vec::new(),
         });
     }
-    let total = rows.len();
-    let mut cards = Vec::with_capacity(total);
+    let cards = cards_from_rows(rows);
+    Ok(LibraryView {
+        source: "db".into(),
+        total: cards.len(),
+        books: cards,
+    })
+}
+
+/// 库里的一行转成前端卡片，同时把 key → 磁盘路径登记进内存表（打开书要用）。
+fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
+    let mut cards = Vec::with_capacity(rows.len());
     let mut map = books().lock().unwrap();
     for row in rows {
         let path = PathBuf::from(&row.file_path);
@@ -190,9 +199,62 @@ fn open_library(root: String) -> Result<LibraryView, String> {
             path: row.file_path.clone(),
         });
     }
+    cards
+}
+
+/// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
+#[tauri::command]
+fn library_facets(root: String) -> Result<db::Facets, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(db::Facets::default());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let root = if root.trim().is_empty() {
+        None
+    } else {
+        Some(root.clone())
+    };
+    db::facets(&conn, root.as_deref()).map_err(|e| format!("聚合失败: {e}"))
+}
+
+/// 按左栏选中的分类筛书；`kind` 取 author / series / tag / folder，`value` 是名字。
+#[tauri::command]
+fn library_books(
+    root: String,
+    kind: Option<String>,
+    value: Option<String>,
+    limit: Option<i64>,
+) -> Result<LibraryView, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(LibraryView {
+            source: "none".into(),
+            total: 0,
+            books: Vec::new(),
+        });
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let mut f = db::BookFilter {
+        root: Some(root.clone()),
+        ..Default::default()
+    };
+    match kind.as_deref() {
+        Some("author") => f.author = value.clone(),
+        Some("series") => f.series = value.clone(),
+        Some("tag") => f.tag = value.clone(),
+        Some("folder") => {
+            // 文件夹用绝对路径前缀：root\子目录
+            let base = root.trim_end_matches(['\\', '/']);
+            f.folder = value.map(|v| format!("{base}\\{v}"));
+        }
+        _ => {}
+    }
+    let rows = db::query_books(&conn, &f, limit.unwrap_or(-1)).map_err(|e| format!("查询失败: {e}"))?;
+    let cards = cards_from_rows(rows);
     Ok(LibraryView {
         source: "db".into(),
-        total,
+        total: cards.len(),
         books: cards,
     })
 }
@@ -629,6 +691,8 @@ fn main() {
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
         .invoke_handler(tauri::generate_handler![
             open_library,
+            library_facets,
+            library_books,
             scan_books,
             open_book,
             save_position,
