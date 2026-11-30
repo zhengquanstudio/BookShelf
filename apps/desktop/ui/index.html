@@ -588,7 +588,7 @@ async function rescan() {
     const r = await invoke("rescan_library", { root });
     libInfo = { kind: "增量扫描", ms: r.ms };
     if (boot) boot.remove();
-    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · ${r.ms} ms`);
+    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · 跳过 ${r.skip_total}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · ${r.ms} ms`);
     await loadLibrary();
   } catch (e) {
     console.warn("rescan_library 失败，退回全量扫描", e);

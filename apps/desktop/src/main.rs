@@ -397,8 +397,26 @@ struct RescanReport {
     removed: usize,
     unchanged: usize,
     hashed: usize,
+    skip_total: usize,
+    skip_detail: String,
     ms: u128,
     total: i64,
+}
+
+/// 扫描日志：一行一次扫描，追加到 `%APPDATA%\BookShelf\scan-log.jsonl`。
+fn scan_log_file() -> PathBuf {
+    appdata_base().join("scan-log.jsonl")
+}
+
+fn append_scan_log(line: serde_json::Value) {
+    use std::io::Write;
+    let path = scan_log_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", line);
+    }
 }
 
 /// 增量重扫书库：库里已有的书只比 `mtime + size`，没变的不读文件；
@@ -464,17 +482,35 @@ fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
     let _ = db::upsert_books(&mut conn, &inputs).map_err(|e| format!("写入失败: {e}"))?;
     let trashed = db::mark_missing(&mut conn, &inc.removed).map_err(|e| e.to_string())?;
     let total = db::book_count(&conn).unwrap_or(0);
+    let elapsed = t0.elapsed().as_millis();
 
-    Ok(RescanReport {
+    let report = RescanReport {
         scanned: inc.scanned,
         added: inc.added.len(),
         changed: inc.changed.len(),
         removed: trashed,
         unchanged: inc.unchanged,
         hashed: inc.hashed,
-        ms: t0.elapsed().as_millis(),
+        skip_total: inc.skip_stats.total(),
+        skip_detail: inc.skip_stats.summary(),
+        ms: elapsed,
         total,
-    })
+    };
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "root": root,
+        "mode": "incremental",
+        "scanned": report.scanned,
+        "added": report.added,
+        "changed": report.changed,
+        "removed": report.removed,
+        "unchanged": report.unchanged,
+        "hashed": report.hashed,
+        "skipped": report.skip_total,
+        "skip_detail": report.skip_detail,
+        "ms": report.ms,
+    }));
+    Ok(report)
 }
 
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
@@ -646,7 +682,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-01 增量扫描",
+        "stage": "R4-02 扫描规则与日志",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）

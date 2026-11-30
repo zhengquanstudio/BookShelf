@@ -17,6 +17,8 @@ pub struct ScanOptions {
     pub ignore_hidden: bool,
     pub min_size_kb: u64,
     pub max_depth: usize,
+    /// 是否跳过下载中/编辑中的临时文件（`~$`、`.crdownload`、`.tmp` 等）
+    pub skip_temp: bool,
     /// 只扫这些扩展名；空表示用 `SUPPORTED_EXTENSIONS`
     pub extensions: Vec<String>,
 }
@@ -28,6 +30,7 @@ impl Default for ScanOptions {
             ignore_hidden: true,
             min_size_kb: 50,
             max_depth: 12,
+            skip_temp: true,
             extensions: Vec::new(),
         }
     }
@@ -46,11 +49,71 @@ pub struct ScanEntry {
     pub skip_reason: Option<String>,
 }
 
+/// 跳过原因的统计：界面/日志用它回答"到底跳过了些什么"。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SkipStats {
+    pub too_small: usize,
+    pub hidden: usize,
+    pub temp: usize,
+    pub unsupported: usize,
+    pub unreadable: usize,
+    pub hash_error: usize,
+}
+
+impl SkipStats {
+    pub fn total(&self) -> usize {
+        self.too_small + self.hidden + self.temp + self.unsupported + self.unreadable + self.hash_error
+    }
+
+    /// 一行可读摘要，例如「过小 2 · 隐藏 3 · 临时 1」。
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.too_small > 0 {
+            parts.push(format!("过小 {}", self.too_small));
+        }
+        if self.hidden > 0 {
+            parts.push(format!("隐藏 {}", self.hidden));
+        }
+        if self.temp > 0 {
+            parts.push(format!("临时 {}", self.temp));
+        }
+        if self.unsupported > 0 {
+            parts.push(format!("非书 {}", self.unsupported));
+        }
+        if self.unreadable > 0 {
+            parts.push(format!("读不到 {}", self.unreadable));
+        }
+        if self.hash_error > 0 {
+            parts.push(format!("指纹失败 {}", self.hash_error));
+        }
+        if parts.is_empty() {
+            "无".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+/// 临时/半成品文件名：下载中的 `.crdownload`、`.part`，编辑中的 `~$` 临时文件等。
+/// 这类文件哪怕扩展名像书也不入库，避免把下载到一半的书扫进书库。
+pub fn is_temp_file(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    lower.starts_with("~$")
+        || lower.starts_with(".~")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".part")
+        || lower.ends_with(".partial")
+        || lower.ends_with(".download")
+        || lower.ends_with(".crdownload")
+        || lower.ends_with(".!ut")
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanSummary {
     pub scanned: usize,
     pub accepted: usize,
     pub skipped: usize,
+    pub skip_stats: SkipStats,
     pub entries: Vec<ScanEntry>,
 }
 
@@ -78,31 +141,43 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             continue;
         }
         let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().to_string();
 
         // 先拿元信息：隐藏属性也用它，避免同一文件 stat 两遍
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(e) => {
+                summary.skip_stats.unreadable += 1;
                 summary.skipped += 1;
                 summary.entries.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
                 continue;
             }
         };
+        if opts.skip_temp && is_temp_file(&file_name) {
+            summary.skip_stats.temp += 1;
+            continue;
+        }
         if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
+            summary.skip_stats.hidden += 1;
             continue;
         }
 
         let ext = match path.extension().and_then(|e| e.to_str()) {
             Some(e) => e.to_ascii_lowercase(),
-            None => continue,
+            None => {
+                summary.skip_stats.unsupported += 1;
+                continue;
+            }
         };
         if !exts.iter().any(|e| *e == ext) {
+            summary.skip_stats.unsupported += 1;
             continue;
         }
 
         summary.scanned += 1;
         let size = meta.len();
         if size < opts.min_size_kb * 1024 {
+            summary.skip_stats.too_small += 1;
             summary.skipped += 1;
             summary.entries.push(skipped_entry(
                 path,
@@ -132,6 +207,7 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
                 });
             }
             Err(e) => {
+                summary.skip_stats.hash_error += 1;
                 summary.skipped += 1;
                 summary.entries.push(skipped_entry(path, &format!("计算指纹失败: {e}")));
             }
@@ -161,6 +237,7 @@ pub struct IncrementalScan {
     pub added: Vec<ScanEntry>,
     pub changed: Vec<ScanEntry>,
     pub removed: Vec<String>,
+    pub skip_stats: SkipStats,
     pub skipped: Vec<ScanEntry>,
 }
 
@@ -196,30 +273,44 @@ pub fn scan_dir_incremental(
             continue;
         }
         let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().to_string();
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(e) => {
+                out.skip_stats.unreadable += 1;
                 out.skipped.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
                 continue;
             }
         };
+        let path_str = path.display().to_string();
+        // 走到了就算还在：跳过原因再多，也不能把一本书判成"消失"
+        seen.insert(path_str.clone());
+
+        if opts.skip_temp && is_temp_file(&file_name) {
+            out.skip_stats.temp += 1;
+            continue;
+        }
         if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
+            out.skip_stats.hidden += 1;
             continue;
         }
         let ext = match path.extension().and_then(|e| e.to_str()) {
             Some(e) => e.to_ascii_lowercase(),
-            None => continue,
+            None => {
+                out.skip_stats.unsupported += 1;
+                continue;
+            }
         };
         if !exts.iter().any(|e| *e == ext) {
+            out.skip_stats.unsupported += 1;
             continue;
         }
 
         out.scanned += 1;
-        let path_str = path.display().to_string();
-        seen.insert(path_str.clone());
 
         let size = meta.len();
         if size < opts.min_size_kb * 1024 {
+            out.skip_stats.too_small += 1;
             out.skipped.push(skipped_entry(
                 path,
                 &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
@@ -263,6 +354,7 @@ pub fn scan_dir_incremental(
                 }
             }
             Err(e) => {
+                out.skip_stats.hash_error += 1;
                 out.skipped.push(skipped_entry(path, &format!("计算指纹失败: {e}")));
             }
         }
@@ -438,6 +530,28 @@ mod tests {
         let third = scan_dir_incremental(&dir, &opts, &known).unwrap();
         assert_eq!(third.changed.len(), 1);
         assert_eq!(third.removed, vec![b.display().to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn counts_skip_reasons_and_ignores_temp_files() {
+        let dir = std::env::temp_dir().join("bookshelf-skipstats-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+        std::fs::write(dir.join("a.epub"), vec![7u8; 4096]).unwrap();
+        std::fs::write(dir.join("~$w.epub"), vec![7u8; 4096]).unwrap();
+        std::fs::write(dir.join("downloading.epub.crdownload"), vec![7u8; 4096]).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"text").unwrap();
+        std::fs::write(dir.join(".hidden").join("b.epub"), vec![7u8; 4096]).unwrap();
+
+        let opts = ScanOptions { min_size_kb: 0, ..Default::default() };
+        let s = scan_dir(&dir, &opts).unwrap();
+        assert_eq!(s.accepted, 1);
+        assert_eq!(s.skip_stats.temp, 2);
+        assert_eq!(s.skip_stats.unsupported, 1);
+        assert_eq!(s.skip_stats.hidden, 1);
+        assert_eq!(s.skip_stats.too_small, 0);
+        assert_eq!(s.skip_stats.total(), 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

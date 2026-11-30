@@ -132,8 +132,8 @@ fn cmd_scan(args: &[String]) -> Result<()> {
                 i += 1;
                 opts.max_depth = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(12);
             }
-            "--ext" => {
-                i += 1;
+            "--keep-temp" => opts.skip_temp = false,
+            "--ext" => {                i += 1;
                 if let Some(list) = args.get(i) {
                     opts.extensions = list
                         .split(',')
@@ -1247,6 +1247,8 @@ fn cmd_rescan(args: &[String]) -> Result<()> {
             "changed": inc.changed.len(),
             "removed": inc.removed.len(),
             "skipped": inc.skipped.len(),
+            "skip_total": inc.skip_stats.total(),
+            "skip_detail": inc.skip_stats.summary(),
             "scan_ms": ms_scan,
             "total_ms": t0.elapsed().as_millis(),
             "apply": apply,
