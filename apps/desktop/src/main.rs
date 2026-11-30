@@ -84,6 +84,14 @@ struct BookCard {
     title: String,
     author: String,
     cover: bool,
+    /// 格式，列表视图用（epub / pdf …）
+    fmt: String,
+    /// 文件大小（字节），库里没记就是 0
+    size: i64,
+    /// 阅读状态：unread / reading / finished
+    state: String,
+    /// 盘上绝对路径，列表视图用
+    path: String,
 }
 
 #[derive(Serialize)]
@@ -172,6 +180,14 @@ fn open_library(root: String) -> Result<LibraryView, String> {
             author: row.author_raw.unwrap_or_default(),
             // 库里不记有没有封面，一律先当真，前端图片 404 时退化成占位块
             cover: true,
+            fmt: if row.format.trim().is_empty() {
+                "epub".to_string()
+            } else {
+                row.format.clone()
+            },
+            size: row.file_size.unwrap_or(0),
+            state: row.read_state.clone(),
+            path: row.file_path.clone(),
         });
     }
     Ok(LibraryView {
@@ -241,11 +257,16 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
                 path: path.to_path_buf(),
             },
         );
+        let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
         out.push(BookCard {
             key,
             title,
             author,
             cover,
+            fmt: "epub".to_string(),
+            size,
+            state: "unread".to_string(),
+            path: path.display().to_string(),
         });
     }
     Ok(out)

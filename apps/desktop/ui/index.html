@@ -79,6 +79,25 @@
 
   .empty { color: var(--muted); text-align: center; padding: 90px 0; font-size: 13px; }
 
+  /* ---------- 视图切换与列表 ---------- */
+  .viewsw { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: #fff; }
+  .viewsw button { border: 0; border-radius: 0; padding: 5px 13px; background: transparent; }
+  .viewsw button.on { background: var(--accent); color: #fff; }
+  .list { background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; overflow-x: auto; }
+  .list table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .list thead th {
+    position: sticky; top: 0; z-index: 2; text-align: left; font-weight: 600; color: #5d564a;
+    background: #f4f0e8; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  }
+  .list tbody tr { border-bottom: 1px solid #f0ece4; cursor: pointer; }
+  .list tbody tr:hover { background: #faf6ee; }
+  .list td { padding: 7px 12px; vertical-align: middle; }
+  .list .cover { width: 36px; height: 54px; border-radius: 3px; overflow: hidden; background: #e9e4d9; }
+  .list .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .list .t { font-weight: 600; max-width: 26vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .muted { color: var(--muted); }
+  .list .path { color: #9a9182; font-size: 11.5px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   /* ---------- 阅读器 ---------- */
   .reader {
     position: fixed; inset: 0; background: var(--paper); display: none; flex-direction: column; z-index: 50;
@@ -109,6 +128,10 @@
   <div class="brand">书格<small>本地书库</small></div>
   <input id="root" type="text" spellcheck="false">
   <button id="rescan" class="primary">扫描</button>
+  <div class="viewsw" id="viewsw">
+    <button data-view="grid" class="on">网格</button>
+    <button data-view="list">列表</button>
+  </div>
   <div class="grow"></div>
   <div class="stat" id="stat">—</div>
 </header>
@@ -145,6 +168,8 @@ let BASE = "bookshelf://localhost";
 let curKey = null;
 let curHref = null;
 let pendingSeek = null;
+// 默认视图：网格；用户切过后记住
+let viewMode = localStorage.getItem("bookshelf.view") || "grid";
 
 // 章节页面回传滚动比例（见 Rust 侧 with_bridge）
 window.addEventListener("message", (ev) => {
@@ -162,10 +187,19 @@ window.addEventListener("message", (ev) => {
 });
 let saveTimer = null;
 
-function fmtBytes(b) {
-  if (b < 1024) return b + " B";
-  if (b < 1024 * 1024) return (b / 1024).toFixed(0) + " KB";
-  return (b / 1048576).toFixed(1) + " MB";
+function sizeText(n) {
+  if (!n) return "—";
+  if (n < 1048576) return (n / 1024).toFixed(0) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+
+function stateText(s) {
+  switch (s) {
+    case "finished": return "已读完";
+    case "reading": return "在读";
+    case "unread": return "未读";
+    default: return s || "未读";
+  }
 }
 
 // 主路径：先读库，库里没有这个目录的书再现场扫描
@@ -218,8 +252,14 @@ async function scan() {
 }
 
 function render(list) {
+  if (viewMode === "list") return renderList(list);
+  return renderGrid(list);
+}
+
+function renderGrid(list) {
   const grid = $("grid");
   grid.innerHTML = "";
+  grid.className = "grid";
   if (!list.length) {
     grid.innerHTML = '<div class="empty">这个目录下没找到 EPUB</div>';
     return;
@@ -258,6 +298,71 @@ function render(list) {
     card.onclick = () => openBook(b);
     grid.appendChild(card);
   }
+}
+
+function renderList(list) {
+  const grid = $("grid");
+  grid.innerHTML = "";
+  grid.className = "";
+  if (!list.length) {
+    grid.innerHTML = '<div class="empty">这个目录下没有书</div>';
+    return;
+  }
+  const box = document.createElement("div");
+  box.className = "list";
+
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  thead.innerHTML = "<tr><th></th><th>书名</th><th>作者</th><th>格式</th><th>大小</th><th>状态</th><th>路径</th></tr>";
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const b of list) {
+    const tr = document.createElement("tr");
+
+    const tdCover = document.createElement("td");
+    tdCover.style.width = "48px";
+    const thumb = document.createElement("div");
+    thumb.className = "cover";
+    if (b.cover) {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.src = `${BASE}/thumb/${b.key}`;
+      img.onerror = () => img.remove();
+      thumb.appendChild(img);
+    }
+    tdCover.appendChild(thumb);
+
+    const tdTitle = document.createElement("td");
+    tdTitle.className = "t";
+    tdTitle.textContent = b.title || "(无标题)";
+
+    const tdAuthor = document.createElement("td");
+    tdAuthor.textContent = b.author || "未知作者";
+
+    const tdFmt = document.createElement("td");
+    tdFmt.className = "muted";
+    tdFmt.textContent = (b.fmt || "epub").toUpperCase();
+
+    const tdSize = document.createElement("td");
+    tdSize.className = "muted";
+    tdSize.textContent = sizeText(b.size);
+
+    const tdState = document.createElement("td");
+    tdState.className = "muted";
+    tdState.textContent = stateText(b.state);
+
+    const tdPath = document.createElement("td");
+    tdPath.className = "path";
+    tdPath.textContent = b.path || "";
+
+    tr.append(tdCover, tdTitle, tdAuthor, tdFmt, tdSize, tdState, tdPath);
+    tr.onclick = () => openBook(b);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  box.appendChild(table);
+  grid.appendChild(box);
 }
 
 async function openBook(b) {
@@ -331,6 +436,16 @@ $("back").onclick = () => {
   $("view").src = "about:blank";
 };
 $("rescan").onclick = scan;
+
+for (const btn of $("viewsw").querySelectorAll("button")) {
+  btn.classList.toggle("on", btn.dataset.view === viewMode);
+  btn.onclick = () => {
+    viewMode = btn.dataset.view;
+    localStorage.setItem("bookshelf.view", viewMode);
+    for (const other of $("viewsw").querySelectorAll("button")) other.classList.toggle("on", other === btn);
+    render(books);
+  };
+}
 
 (async () => {
   try {
