@@ -79,7 +79,16 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
         }
         let path = entry.path();
 
-        if opts.ignore_hidden && is_hidden(path, root) {
+        // 先拿元信息：隐藏属性也用它，避免同一文件 stat 两遍
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                summary.skipped += 1;
+                summary.entries.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                continue;
+            }
+        };
+        if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
             continue;
         }
 
@@ -92,14 +101,6 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
         }
 
         summary.scanned += 1;
-        let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(e) => {
-                summary.skipped += 1;
-                summary.entries.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
-                continue;
-            }
-        };
         let size = meta.len();
         if size < opts.min_size_kb * 1024 {
             summary.skipped += 1;
@@ -140,6 +141,145 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
     Ok(summary)
 }
 
+// ---------------------------------------------------------------- 增量扫描
+
+/// 库里已有的指纹（来自 `books` 表），用于判断文件是否变过。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnownEntry {
+    pub size: u64,
+    pub mtime: f64,
+    pub quick_hash: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IncrementalScan {
+    /// 走到的候选文件数（扩展名命中）
+    pub scanned: usize,
+    /// 实际算了指纹的文件数（新增 + 变更）
+    pub hashed: usize,
+    pub unchanged: usize,
+    pub added: Vec<ScanEntry>,
+    pub changed: Vec<ScanEntry>,
+    pub removed: Vec<String>,
+    pub skipped: Vec<ScanEntry>,
+}
+
+/// 增量扫描：先用 `size + mtime` 比对库里的记录，**没变过的文件不读内容、不算指纹**。
+///
+/// - 路径不在 `known` 里 → 新增，算指纹；
+/// - `size` 或 `mtime` 变了 → 算指纹，指纹不同进 `changed`，指纹相同只当"时间戳被碰过"仍算未变；
+/// - `known` 里在本根目录下但本轮没走到的路径 → `removed`（调用方负责标记回收站，不删文件）。
+pub fn scan_dir_incremental(
+    root: &Path,
+    opts: &ScanOptions,
+    known: &std::collections::HashMap<String, KnownEntry>,
+) -> Result<IncrementalScan> {
+    let exts: Vec<String> = if opts.extensions.is_empty() {
+        crate::SUPPORTED_EXTENSIONS.iter().map(|s| s.to_string()).collect()
+    } else {
+        opts.extensions.iter().map(|s| s.to_ascii_lowercase()).collect()
+    };
+
+    let walker = if opts.recursive {
+        WalkDir::new(root).max_depth(opts.max_depth)
+    } else {
+        WalkDir::new(root).max_depth(1)
+    };
+
+    let mut out = IncrementalScan::default();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let root_prefix = root.display().to_string();
+
+    for item in walker.into_iter() {
+        let Ok(entry) = item else { continue };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                out.skipped.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                continue;
+            }
+        };
+        if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
+            continue;
+        }
+        let ext = match path.extension().and_then(|e| e.to_str()) {
+            Some(e) => e.to_ascii_lowercase(),
+            None => continue,
+        };
+        if !exts.iter().any(|e| *e == ext) {
+            continue;
+        }
+
+        out.scanned += 1;
+        let path_str = path.display().to_string();
+        seen.insert(path_str.clone());
+
+        let size = meta.len();
+        if size < opts.min_size_kb * 1024 {
+            out.skipped.push(skipped_entry(
+                path,
+                &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
+            ));
+            continue;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+
+        // 快速路径：大小与修改时间都对得上，直接认为没变，不碰文件内容
+        if let Some(old) = known.get(&path_str) {
+            if old.size == size && (old.mtime - mtime).abs() < 1.0 {
+                out.unchanged += 1;
+                continue;
+            }
+        }
+
+        match quick_hash(path) {
+            Ok(hash) => {
+                out.hashed += 1;
+                let entry = ScanEntry {
+                    path: path_str.clone(),
+                    file_name: entry.file_name().to_string_lossy().to_string(),
+                    format: BookFormat::from_extension(&ext).as_str().to_string(),
+                    size,
+                    mtime,
+                    quick_hash: hash,
+                    skip_reason: None,
+                };
+                match known.get(&path_str) {
+                    None => out.added.push(entry),
+                    Some(old) if old.quick_hash == entry.quick_hash && old.size == size => {
+                        // 只是 mtime 被碰过，内容没变
+                        out.unchanged += 1;
+                    }
+                    Some(_) => out.changed.push(entry),
+                }
+            }
+            Err(e) => {
+                out.skipped.push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+            }
+        }
+    }
+
+    for path in known.keys() {
+        if !seen.contains(path)
+            && (root_prefix.is_empty() || path.starts_with(&root_prefix))
+        {
+            out.removed.push(path.clone());
+        }
+    }
+    out.removed.sort();
+
+    Ok(out)
+}
+
 fn skipped_entry(path: &Path, reason: &str) -> ScanEntry {
     ScanEntry {
         path: path.display().to_string(),
@@ -160,7 +300,8 @@ fn skipped_entry(path: &Path, reason: &str) -> ScanEntry {
 }
 
 /// 隐藏判定：Unix 以 `.` 开头；Windows 看隐藏属性或名字以 `.` 开头。
-fn is_hidden(path: &Path, root: &Path) -> bool {
+/// `meta` 由调用方提供时直接复用，不再额外 stat 一次（整库扫描能省一半系统调用）。
+fn is_hidden(path: &Path, root: &Path, meta: Option<&std::fs::Metadata>) -> bool {
     let rel = path.strip_prefix(root).unwrap_or(path);
     for part in rel.components() {
         let name = part.as_os_str().to_string_lossy();
@@ -171,13 +312,15 @@ fn is_hidden(path: &Path, root: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if let Ok(meta) = std::fs::metadata(path) {
-            const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-            if meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(m) = meta {
+            if m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
                 return true;
             }
         }
     }
+    #[cfg(not(windows))]
+    let _ = meta;
     false
 }
 
@@ -260,6 +403,41 @@ mod tests {
         assert_eq!(summary.scanned, 1);
         assert_eq!(summary.accepted, 0);
         assert_eq!(summary.skipped, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_skips_unchanged_and_reports_removed() {
+        let dir = std::env::temp_dir().join("bookshelf-incr-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.epub");
+        let b = dir.join("b.epub");
+        std::fs::write(&a, vec![1u8; 1024]).unwrap();
+        std::fs::write(&b, vec![2u8; 1024]).unwrap();
+
+        let opts = ScanOptions { min_size_kb: 0, ..Default::default() };
+        let first = scan_dir(&dir, &opts).unwrap();
+        assert_eq!(first.accepted, 2);
+        let known: std::collections::HashMap<String, KnownEntry> = first
+            .entries
+            .iter()
+            .map(|e| (e.path.clone(), KnownEntry { size: e.size, mtime: e.mtime, quick_hash: e.quick_hash.clone() }))
+            .collect();
+
+        // 一轮什么都不动：一个指纹都不许算
+        let second = scan_dir_incremental(&dir, &opts, &known).unwrap();
+        assert_eq!(second.scanned, 2);
+        assert_eq!(second.unchanged, 2);
+        assert_eq!(second.hashed, 0);
+        assert!(second.added.is_empty() && second.changed.is_empty() && second.removed.is_empty());
+
+        // 改一个文件、删一个文件
+        std::fs::write(&a, vec![9u8; 2048]).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        let third = scan_dir_incremental(&dir, &opts, &known).unwrap();
+        assert_eq!(third.changed.len(), 1);
+        assert_eq!(third.removed, vec![b.display().to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

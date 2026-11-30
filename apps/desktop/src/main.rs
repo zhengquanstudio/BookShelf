@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bookshelf_core::{batch, db};
+use bookshelf_core::{batch, db, scan};
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use serde::{Deserialize, Serialize};
@@ -388,6 +388,95 @@ fn library_books(
     })
 }
 
+/// 增量扫描结果，直接给前端做 toast / 统计。
+#[derive(Debug, Clone, Default, Serialize)]
+struct RescanReport {
+    scanned: usize,
+    added: usize,
+    changed: usize,
+    removed: usize,
+    unchanged: usize,
+    hashed: usize,
+    ms: u128,
+    total: i64,
+}
+
+/// 增量重扫书库：库里已有的书只比 `mtime + size`，没变的不读文件；
+/// 消失的文件标记成回收站，不删行。
+#[tauri::command]
+async fn rescan_library(root: String) -> Result<RescanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || rescan_library_blocking(root))
+        .await
+        .map_err(|e| format!("扫描线程失败: {e}"))?
+}
+
+fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
+    let t0 = std::time::Instant::now();
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("还没有书库，先扫描".into());
+    }
+    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let known_rows = db::known_books(&conn, Some(&root)).map_err(|e| e.to_string())?;
+    let known: HashMap<String, scan::KnownEntry> = known_rows
+        .into_iter()
+        .map(|k| {
+            (
+                k.file_path,
+                scan::KnownEntry {
+                    size: k.file_size as u64,
+                    mtime: k.file_mtime,
+                    quick_hash: k.quick_hash,
+                },
+            )
+        })
+        .collect();
+
+    let opts = scan::ScanOptions { min_size_kb: 0, ..Default::default() };
+    let inc = scan::scan_dir_incremental(Path::new(&root), &opts, &known)
+        .map_err(|e| format!("扫描失败: {e}"))?;
+
+    let mut inputs = Vec::with_capacity(inc.added.len() + inc.changed.len());
+    for entry in inc.added.iter().chain(inc.changed.iter()) {
+        let path = Path::new(&entry.path);
+        let meta = parser::default_registry().parse(path).map(|m| m.metadata).unwrap_or_default();
+        inputs.push(db::BookInput {
+            file_path: entry.path.clone(),
+            quick_hash: entry.quick_hash.clone(),
+            full_hash: None,
+            file_size: entry.size as i64,
+            file_mtime: Some(entry.mtime),
+            format: entry.format.clone(),
+            title: meta.title.clone(),
+            subtitle: meta.subtitle.clone(),
+            author_raw: meta.author_raw.clone(),
+            isbn: meta.isbn.clone(),
+            publisher: meta.publisher.clone(),
+            publish_date: meta.publish_date.clone(),
+            language: meta.language.clone(),
+            description: meta.description.clone(),
+            cover_path: None,
+            page_count: meta.page_count,
+            meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".to_string())),
+            confidence: meta.confidence,
+        });
+    }
+    let _ = db::upsert_books(&mut conn, &inputs).map_err(|e| format!("写入失败: {e}"))?;
+    let trashed = db::mark_missing(&mut conn, &inc.removed).map_err(|e| e.to_string())?;
+    let total = db::book_count(&conn).unwrap_or(0);
+
+    Ok(RescanReport {
+        scanned: inc.scanned,
+        added: inc.added.len(),
+        changed: inc.changed.len(),
+        removed: trashed,
+        unchanged: inc.unchanged,
+        hashed: inc.hashed,
+        ms: t0.elapsed().as_millis(),
+        total,
+    })
+}
+
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
 #[tauri::command]
 async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
@@ -557,7 +646,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R3-08 批量操作",
+        "stage": "R4-01 增量扫描",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -851,6 +940,7 @@ fn main() {
             batch_undo,
             batch_undo_available,
             scan_books,
+            rescan_library,
             open_book,
             save_position,
             get_position,

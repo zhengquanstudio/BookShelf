@@ -573,6 +573,29 @@ async function scan() {
   refresh();
 }
 
+// 增量重扫：库里已有的书只比 mtime + size，没变的不读内容；消失的标记回收站
+async function rescan() {
+  const root = $("root").value.trim() || DEFAULT_ROOT;
+  localStorage.setItem("bookshelf.root", root);
+  let boot = $("boot");
+  if (!boot) {
+    boot = document.createElement("div");
+    boot.id = "boot";
+    $("grid").before(boot);
+  }
+  boot.textContent = "正在增量扫描（没变过的书不会重读）…";
+  try {
+    const r = await invoke("rescan_library", { root });
+    libInfo = { kind: "增量扫描", ms: r.ms };
+    if (boot) boot.remove();
+    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · ${r.ms} ms`);
+    await loadLibrary();
+  } catch (e) {
+    console.warn("rescan_library 失败，退回全量扫描", e);
+    await scan();
+  }
+}
+
 function render(list) {
   currentList = list;
   if (viewMode === "list") {
@@ -1151,7 +1174,7 @@ $("back").onclick = () => {
   $("reader").classList.remove("on");
   $("view").src = "about:blank";
 };
-$("rescan").onclick = scan;
+$("rescan").onclick = rescan;
 
 for (const btn of $("viewsw").querySelectorAll("button")) {
   btn.classList.toggle("on", btn.dataset.view === viewMode);

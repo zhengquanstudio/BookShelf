@@ -466,6 +466,66 @@ pub struct BookInput {
     pub confidence: f64,
 }
 
+// ---------------------------------------------------------------- 增量扫描用的索引
+
+/// 库里已有的一本书的指纹，供增量扫描比对。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnownBook {
+    pub file_path: String,
+    pub file_size: i64,
+    pub file_mtime: f64,
+    pub quick_hash: String,
+}
+
+/// 取某根目录下未在回收站里的所有书指纹。`root` 为空表示全库。
+pub fn known_books(conn: &Connection, root: Option<&str>) -> Result<Vec<KnownBook>> {
+    let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']);
+    let like = if prefix.is_empty() {
+        None
+    } else {
+        Some(format!("{prefix}%"))
+    };
+    let mut stmt = conn.prepare(
+        "SELECT file_path, file_size, COALESCE(file_mtime, 0), quick_hash
+           FROM books
+          WHERE COALESCE(status, '') <> 'trash'
+            AND (?1 IS NULL OR file_path LIKE ?1)",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![like], |r| {
+            Ok(KnownBook {
+                file_path: r.get(0)?,
+                file_size: r.get(1)?,
+                file_mtime: r.get(2)?,
+                quick_hash: r.get(3)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 增量扫描发现"文件已经不在了"：只把状态改成 trash，行保留，方便还原和统计。
+pub fn mark_missing(conn: &mut Connection, paths: &[String]) -> Result<usize> {
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let now = chrono::Local::now().to_rfc3339();
+    let tx = conn.transaction()?;
+    let mut n = 0;
+    for p in paths {
+        n += tx
+            .execute(
+                "UPDATE books
+                    SET status = 'trash', updated_at = ?2
+                  WHERE file_path = ?1 AND COALESCE(status, '') <> 'trash'",
+                rusqlite::params![p, now],
+            )
+            .unwrap_or(0);
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpsertStats {
     pub inserted: usize,

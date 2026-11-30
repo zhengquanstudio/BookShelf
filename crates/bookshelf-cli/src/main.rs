@@ -59,6 +59,7 @@ fn run() -> Result<()> {
         "batch" => cmd_batch(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         "import" => cmd_import(&args[1..]),
+        "rescan" => cmd_rescan(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -92,6 +93,7 @@ fn print_usage() {
     println!("  bookshelf-cli detail <library.db> [--key H]             单本完整元数据（详情面板同源）");
     println!("  bookshelf-cli facets <library.db> [--root DIR]          左栏分类聚合（作者/系列/标签/文件夹）");
     println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
+    println!("  bookshelf-cli rescan <library.db> <dir> [--apply]        增量重扫（未变的书不重读）");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -1147,6 +1149,110 @@ fn cmd_import(args: &[String]) -> Result<()> {
             "books_in_db": report.books,
             "integrity": report.integrity,
             "schema_version": report.schema_version,
+        }))?
+    );
+    Ok(())
+}
+
+/// 增量重扫：库里已有的书只比 mtime + size，没变的不读内容、不算指纹；
+/// 文件消失的标记成回收站（不删行）。`--apply` 才会真正写库。
+fn cmd_rescan(args: &[String]) -> Result<()> {
+    let db_path = match args.first() {
+        Some(p) => p.clone(),
+        None => bail!("用法: bookshelf-cli rescan <library.db> <dir> [--apply]"),
+    };
+    let root = match args.get(1) {
+        Some(r) => r.clone(),
+        None => bail!("用法: bookshelf-cli rescan <library.db> <dir> [--apply]"),
+    };
+    let mut apply = false;
+    for a in args.iter().skip(2) {
+        match a.as_str() {
+            "--apply" => apply = true,
+            other => bail!("未知选项: {other}"),
+        }
+    }
+
+    let t0 = std::time::Instant::now();
+    let mut conn = db::open_readwrite(Path::new(&db_path))?;
+    let known_rows = db::known_books(&conn, Some(&root))?;
+    let known: std::collections::HashMap<String, scan::KnownEntry> = known_rows
+        .into_iter()
+        .map(|k| {
+            (
+                k.file_path,
+                scan::KnownEntry {
+                    size: k.file_size as u64,
+                    mtime: k.file_mtime,
+                    quick_hash: k.quick_hash,
+                },
+            )
+        })
+        .collect();
+    let known_count = known.len();
+
+    let opts = scan::ScanOptions { min_size_kb: 0, ..Default::default() };
+    let inc = scan::scan_dir_incremental(Path::new(&root), &opts, &known)?;
+    let ms_scan = t0.elapsed().as_millis();
+
+    let mut inserted = 0;
+    let mut updated = 0;
+    let mut trashed = 0;
+    if apply {
+        let mut inputs = Vec::with_capacity(inc.added.len() + inc.changed.len());
+        let tp = std::time::Instant::now();
+        for entry in inc.added.iter().chain(inc.changed.iter()) {
+            let meta = parser::default_registry()
+                .parse(Path::new(&entry.path))
+                .map(|m| m.metadata)
+                .unwrap_or_default();
+            inputs.push(db::BookInput {
+                file_path: entry.path.clone(),
+                quick_hash: entry.quick_hash.clone(),
+                full_hash: None,
+                file_size: entry.size as i64,
+                file_mtime: Some(entry.mtime),
+                format: entry.format.clone(),
+                title: meta.title.clone(),
+                subtitle: meta.subtitle.clone(),
+                author_raw: meta.author_raw.clone(),
+                isbn: meta.isbn.clone(),
+                publisher: meta.publisher.clone(),
+                publish_date: meta.publish_date.clone(),
+                language: meta.language.clone(),
+                description: meta.description.clone(),
+                cover_path: None,
+                page_count: meta.page_count,
+                meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".into())),
+                confidence: meta.confidence,
+            });
+        }
+        let stats = db::upsert_books(&mut conn, &inputs)?;
+        inserted = stats.inserted;
+        updated = stats.updated;
+        trashed = db::mark_missing(&mut conn, &inc.removed)?;
+        println!("解析 + 写库用时 {} ms", tp.elapsed().as_millis());
+    }
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "db": db_path,
+            "root": root,
+            "known_in_db": known_count,
+            "scanned": inc.scanned,
+            "hashed": inc.hashed,
+            "unchanged": inc.unchanged,
+            "added": inc.added.len(),
+            "changed": inc.changed.len(),
+            "removed": inc.removed.len(),
+            "skipped": inc.skipped.len(),
+            "scan_ms": ms_scan,
+            "total_ms": t0.elapsed().as_millis(),
+            "apply": apply,
+            "inserted": inserted,
+            "updated": updated,
+            "trashed": trashed,
         }))?
     );
     Ok(())
