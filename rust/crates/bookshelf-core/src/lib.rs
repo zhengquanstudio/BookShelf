@@ -13,6 +13,7 @@
 //! 原则：解析归 Rust，排版归 Web。核心不产出像素、不做分页。
 
 pub mod book;
+pub mod cfi;
 pub mod cover;
 pub mod db;
 pub mod hash;
@@ -23,6 +24,7 @@ pub mod rewrite;
 pub mod scan;
 
 pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
+pub use cfi::Cfi;
 pub use cover::CoverCache;
 pub use model::{BookFormat, BookManifest, Chapter, Metadata, ResourceEntry};
 pub use parser::{default_registry, EbookParser, ParserRegistry};

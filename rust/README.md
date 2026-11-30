@@ -1,8 +1,9 @@
-# 书格 Rust 核心（R0 + R1-01 + R1-02/03 + R1-04）
+# 书格 Rust 核心（R0 + R1-01 + R1-02/03 + R1-04 + R1-05）
 
 > 这是新客户端的技术线起点，**不替代** `E:\BookShelf` 下现有的 Python/PySide6 客户端。
 > 迁移策略见 `docs/书格-Rust迁移-R0骨架.md`，目录解析见 `docs/书格-Rust迁移-R1-01-目录解析.md`，
-> 封面与正文见 `docs/书格-Rust迁移-R1-02-封面与正文.md`，资源协议见 `docs/书格-Rust迁移-R1-04-资源协议.md`：
+> 封面与正文见 `docs/书格-Rust迁移-R1-02-封面与正文.md`，资源协议见 `docs/书格-Rust迁移-R1-04-资源协议.md`，
+> CFI 见 `docs/书格-Rust迁移-R1-05-CFI.md`：
 > 老客户端继续可用，Rust 核心逐个模块接管，达到功能对等后再下线老代码。
 
 ## 目录
@@ -21,6 +22,7 @@ rust/
 │   │       ├── book.rs         # 按需读取：章节正文 / 资源 / 封面（只读，保留 ZIP 句柄）
 │   │       ├── cover.rs        # 封面落盘缓存（原子写，键为 quick_hash）
 │   │       ├── rewrite.rs      # 章节内相对引用 → bookshelf://res/ 协议 URL
+│   │       ├── cfi.rs          # CFI 解析 / 生成（与 foliate-js 双向一致）
 │   │       └── parser/         # EbookParser trait + epub / epub_toc / text / fallback
 │   └── bookshelf-cli/          # 命令行验证器
 └── README.md
@@ -41,7 +43,7 @@ rust/
 | 资源协议 / 路径重写 | 已实现（R1-04） | `../Images/x.jpg` 改写为 `bookshelf://res/OPS/Images/x.jpg`；缺失引用可上报 |
 | TXT / MD 解析 | 已实现 | GB18030/UTF-8 嗅探、章节切分、字符偏移定位 |
 | PDF / MOBI / AZW3 / DOCX | 降级 | 只产文件名级记录 + warning，不假装能读 |
-| CFI 生成/解析 | 未开始 | R1-05，需与 foliate-js 互认 |
+| CFI 生成/解析 | 已实现（R1-05） | parent,start,end 三段式；23 条老库真实 CFI 往返一致，与 foliate-js 双向一致 |
 | Tauri 壳 / Web 前端 | 未开始 | 见文档 R1 之后的阶段 |
 
 ## 常用命令
@@ -66,6 +68,10 @@ cargo test --workspace
 
 # 全书章节渲染 + 计时
 .\target\release\bookshelf-cli.exe renderall "D:\书库\活着.epub"
+
+# CFI 自检（解析 / 生成 / 章节对齐）
+.\target\release\bookshelf-cli.exe cfi parse "epubcfi(/6/30!/4,/12/1:88,/16/1:59)"
+.\target\release\bookshelf-cli.exe cfi index "D:\书库\活着.epub"
 
 # 只读检查现有库（不会写）
 .\target\debug\bookshelf-cli.exe db-check "$env:APPDATA\BookShelf\library.db"

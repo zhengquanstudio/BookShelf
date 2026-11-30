@@ -47,6 +47,7 @@ fn run() -> Result<()> {
         "res" => cmd_res(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "renderall" => cmd_renderall(&args[1..]),
+        "cfi" => cmd_cfi(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -74,6 +75,7 @@ fn print_usage() {
     println!("  bookshelf-cli res <file> <href> [--out F]         取任意资源字节");
     println!("  bookshelf-cli render <file> <href> [--prefix P] [--out F]  取已改写引用的章节正文");
     println!("  bookshelf-cli renderall <file> [--limit N]          渲染全书章节并计时");
+    println!("  bookshelf-cli cfi parse|gen|index ...              CFI 解析 / 生成 / 章节对齐");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -354,6 +356,105 @@ fn cmd_res(args: &[String]) -> Result<()> {
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+/// CFI 自检：解析 / 生成 / 与书的章节表对齐。
+fn cmd_cfi(args: &[String]) -> Result<()> {
+    match args.first().map(|s| s.as_str()) {
+        Some("parse") => {
+            let raw = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("用法: bookshelf-cli cfi parse \"epubcfi(...)\""))?;
+            let cfi = bookshelf_core::cfi::Cfi::parse(raw)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "input": raw,
+                    "roundtrip": cfi.to_string(),
+                    "spine_index": bookshelf_core::cfi::spine_index_of(&cfi),
+                    "char_offset": cfi.char_offset(),
+                    "element_path": cfi.element_path(),
+                    "issues": bookshelf_core::cfi::validate(&cfi),
+                }))?
+            );
+            Ok(())
+        }
+        Some("gen") => {
+            let mut spine: Option<usize> = None;
+            let mut steps: Vec<usize> = Vec::new();
+            let mut offset: Option<usize> = None;
+            let mut idref: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--spine" => {
+                        i += 1;
+                        spine = args.get(i).and_then(|v| v.parse().ok());
+                    }
+                    "--steps" => {
+                        i += 1;
+                        if let Some(v) = args.get(i) {
+                            steps = v
+                                .split(',')
+                                .filter_map(|x| x.trim().parse().ok())
+                                .collect();
+                        }
+                    }
+                    "--offset" => {
+                        i += 1;
+                        offset = args.get(i).and_then(|v| v.parse().ok());
+                    }
+                    "--idref" => {
+                        i += 1;
+                        idref = args.get(i).cloned();
+                    }
+                    other => anyhow::bail!("未知选项: {other}"),
+                }
+                i += 1;
+            }
+            let s = spine.ok_or_else(|| {
+                anyhow::anyhow!("用法: bookshelf-cli cfi gen --spine N [--steps 2,4] [--offset K]")
+            })?;
+            let cfi = if steps.is_empty() {
+                bookshelf_core::cfi::chapter_cfi(s, idref.as_deref())
+            } else if let Some(off) = offset {
+                bookshelf_core::cfi::point_cfi(s, &steps, off)
+            } else {
+                bookshelf_core::cfi::element_cfi(s, &steps)
+            };
+            println!("{}", cfi);
+            Ok(())
+        }
+        Some("index") => {
+            let file = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("用法: bookshelf-cli cfi index <file>"))?;
+            let manifest = parser::default_registry().parse(Path::new(file))?;
+            let rows: Vec<_> = manifest
+                .chapters
+                .iter()
+                .enumerate()
+                .map(|(i, ch)| {
+                    serde_json::json!({
+                        "spine_index": i,
+                        "cfi": bookshelf_core::cfi::chapter_cfi(i, None),
+                        "href": ch.href,
+                        "title": ch.title,
+                    })
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "path": manifest.path,
+                    "chapters": manifest.chapters.len(),
+                    "items": rows,
+                }))?
+            );
+            Ok(())
+        }
+        _ => anyhow::bail!("用法: bookshelf-cli cfi parse|gen|index ..."),
+    }
 }
 
 /// 一次性渲染全书章节，测真实阅读时的「进程内」开销。
