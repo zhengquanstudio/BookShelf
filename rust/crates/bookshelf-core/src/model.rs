@@ -23,7 +23,7 @@ pub enum BookFormat {
 }
 
 impl BookFormat {
-    /// 由扩展名推断；与 Python `config.SUPPORTED_EXTENSIONS` 口径对齐并向下兼容更多格式。
+    /// 由扩展名推断，支持比扫描器更宽的格式。
     pub fn from_extension(ext: &str) -> Self {
         match ext.trim_start_matches('.').to_ascii_lowercase().as_str() {
             "epub" | "kepub" => Self::Epub,

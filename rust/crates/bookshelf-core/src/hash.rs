@@ -1,6 +1,6 @@
-//! 与 Python 版逐字节一致的哈希实现。
+//! 哈希实现（与历史版本逐字节一致）。
 //!
-//! 对齐 `app/core/hashing.py`：
+//! 算法：
 //! ```text
 //! quick_hash = md5( f"{size}|".encode("ascii") ++ first_64KB )
 //! full_md5   = md5( whole file, 1MB chunks )
@@ -68,9 +68,9 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// 与 Python 对齐的期望值（由 `hashlib.md5` 计算，见 R0 验证记录）。
+    /// 参考期望值（MD5 手工推导，见 R0 验证记录）。
     #[test]
-    fn quick_hash_matches_python_formula() {
+    fn quick_hash_matches_reference_formula() {
         let dir = std::env::temp_dir().join("bookshelf-hash-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("sample.bin");
@@ -78,15 +78,15 @@ mod tests {
             let mut f = std::fs::File::create(&file).unwrap();
             f.write_all(b"BookShelf").unwrap();
         }
-        // Python:
+        // 参考写法：
         // size = 9; hashlib.md5(b"9|" + b"BookShelf").hexdigest()
-        let expect = python_reference(9, b"BookShelf");
+        let expect = reference_hash(9, b"BookShelf");
         assert_eq!(quick_hash(&file).unwrap(), expect);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 独立的参考实现，避免"用被测函数验证被测函数"。
-    fn python_reference(size: usize, head: &[u8]) -> String {
+    fn reference_hash(size: usize, head: &[u8]) -> String {
         let mut hasher = Md5::new();
         hasher.update(format!("{size}|").as_bytes());
         hasher.update(head);

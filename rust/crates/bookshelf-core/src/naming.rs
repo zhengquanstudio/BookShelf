@@ -1,8 +1,8 @@
-//! 命名与归档路径规则（R0 子集）。
+//! 命名与归档路径规则。
 //!
-//! 与 Python `app/core/naming.py` 对齐的部分：非法字符替换、控制符/零宽字符清理、
+//! 已实现：非法字符替换、控制符/零宽字符清理、
 //! 空白压缩、长度截断、模板占位符渲染。
-//! **未对齐的部分**（留到后续阶段）：NFKC 归一、噪声括号清理、国别/系列/卷号语义、
+//! 待实现：NFKC 归一、噪声括号清理、国别/系列/卷号语义、
 //! 冲突后缀探测、`max_path_len` 回退策略。
 
 use crate::model::Metadata;
@@ -103,7 +103,7 @@ fn truncate_chars(text: &str, max_len: usize) -> String {
 }
 
 /// 模板渲染：`{作者}` `{书名}` `{卷号}` `{年份}` `{国家}` `{扩展名}`。
-/// 未知值渲染为空串，随后压掉空括号和多余空格（与 Python `_strip_empty_brackets` 同向）。
+/// 未知值渲染为空串，随后压掉空括号和多余空格（空括号会被压掉）。
 pub fn render_template(template: &str, vars: &TemplateVars) -> String {
     let mut out = template.to_string();
     for (key, value) in vars.pairs() {

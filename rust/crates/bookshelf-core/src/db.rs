@@ -1,17 +1,17 @@
 //! SQLite 访问层。
 //!
-//! 两件事必须成立，否则新客户端会毁掉老用户的数据：
-//! 1. **只读打开旧库**：迁移期 Rust 端不允许写 `%APPDATA%\BookShelf\library.db`，
-//!    只有 Python 端是主写方（见文档里的主写方约定）。
-//! 2. **表结构与 Python v5 一致**：字段名、默认值、索引全部对齐
-//!    `app/db/schema.sql` + `app/db/migrate.py` 的 v2–v5 变更。
+//! 两条硬约束：
+//! 1. **默认只读**：未显式指定 `--db` 时绝不写用户库。
+//!    写入必须由用户显式发起。
+//! 2. **表结构 v5**：字段名、默认值、索引全部与 v5 基准一致，
+//!    保证历史数据可读。
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 与 Python `SCHEMA_VERSION = 5` 对齐。
+/// 数据库结构版本 v5。
 pub const SCHEMA_VERSION: i64 = 5;
 
 /// 迁移期默认：只读打开。
