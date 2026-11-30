@@ -168,21 +168,52 @@ function fmtBytes(b) {
   return (b / 1048576).toFixed(1) + " MB";
 }
 
+// 主路径：先读库，库里没有这个目录的书再现场扫描
+async function loadLibrary() {
+  const root = $("root").value.trim() || DEFAULT_ROOT;
+  localStorage.setItem("bookshelf.root", root);
+  const boot = $("boot");
+  if (boot) boot.textContent = "正在读取书库…";
+  $("grid").innerHTML = "";
+  const t0 = performance.now();
+  try {
+    const view = await invoke("open_library", { root });
+    if (view && view.books && view.books.length) {
+      books = view.books;
+      const ms = Math.round(performance.now() - t0);
+      $("stat").textContent = `${books.length} 本 · 库 ${ms} ms`;
+      if (boot) boot.remove();
+      render(books);
+      return;
+    }
+  } catch (e) {
+    console.warn("open_library 失败，退回扫描", e);
+  }
+  await scan();
+}
+
+// 兜底路径：现场扫描（Rust 侧已放阻塞线程池，窗口不会假死）
 async function scan() {
   const root = $("root").value.trim() || DEFAULT_ROOT;
   localStorage.setItem("bookshelf.root", root);
-  $("boot").textContent = "正在扫描…";
+  let boot = $("boot");
+  if (!boot) {
+    boot = document.createElement("div");
+    boot.id = "boot";
+    $("grid").before(boot);
+  }
+  boot.textContent = "正在扫描（可以拖动窗口，不会卡住）…";
   $("grid").innerHTML = "";
   const t0 = performance.now();
   try {
     books = await invoke("scan_books", { root, limit: 400 });
   } catch (e) {
-    $("boot").textContent = "扫描失败：" + e;
+    boot.textContent = "扫描失败：" + e;
     return;
   }
   const ms = Math.round(performance.now() - t0);
-  $("stat").textContent = `${books.length} 本 · ${ms} ms`;
-  $("boot").remove();
+  $("stat").textContent = `${books.length} 本 · 扫描 ${ms} ms`;
+  if (boot) boot.remove();
   render(books);
 }
 
@@ -202,6 +233,14 @@ function render(list) {
       const img = document.createElement("img");
       img.loading = "lazy";
       img.src = `${BASE}/thumb/${b.key}`;
+      // 缺封面 / 文件不在盘上时退化成占位块，不留破图
+      img.onerror = () => {
+        img.remove();
+        const ph = document.createElement("div");
+        ph.className = "ph";
+        ph.textContent = b.title.slice(0, 18);
+        frame.appendChild(ph);
+      };
       frame.appendChild(img);
     } else {
       const ph = document.createElement("div");
@@ -307,7 +346,7 @@ $("rescan").onclick = scan;
     console.warn("app_info 失败", e);
     $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
-  await scan();
+  await loadLibrary();
 })();
 </script>
 </body>
