@@ -117,6 +117,8 @@ pub struct BookFilter {
     pub series: Option<String>,
     /// 标签名
     pub tag: Option<String>,
+    /// 搜索词：书名 / 作者 / 文件路径任一命中即可（大小写不敏感）
+    pub q: Option<String>,
 }
 
 /// 按筛选条件读书架。`limit < 0` 表示不限。
@@ -153,6 +155,18 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             "id IN (SELECT bt.book_id FROM book_tags bt JOIN tags tg ON tg.id = bt.tag_id WHERE tg.name = ?{})",
             t.to_string(),
         );
+    }
+    if let Some(q) = f.q.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let like = format!("%{q}%");
+        let n1 = vals.len() + 1;
+        let n2 = n1 + 1;
+        let n3 = n1 + 2;
+        conds.push(format!(
+            "(COALESCE(title, '') LIKE ?{n1} OR COALESCE(author_raw, '') LIKE ?{n2} OR file_path LIKE ?{n3})"
+        ));
+        vals.push(like.clone());
+        vals.push(like.clone());
+        vals.push(like);
     }
 
     let where_sql = if conds.is_empty() {
@@ -742,6 +756,24 @@ mod tests {
 
         // 空条件等价于全库
         assert_eq!(query_books(&conn, &BookFilter::default(), -1).unwrap().len(), 4);
+
+        // 搜索：书名 / 作者 / 路径任一命中，且能和其它条件叠加
+        let f = BookFilter {
+            q: Some("A1".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(query_books(&conn, &f, -1).unwrap().len(), 1);
+        let f = BookFilter {
+            root: Some(r"D:\lib".to_string()),
+            q: Some("龙炎".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(query_books(&conn, &f, -1).unwrap().len(), 2, "按作者命中");
+        let f = BookFilter {
+            q: Some("a2.epub".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(query_books(&conn, &f, -1).unwrap().len(), 1, "按文件名命中");
 
         // 聚合：作者计数与一级子目录
         let fs = facets(&conn, Some(r"D:\lib")).unwrap();

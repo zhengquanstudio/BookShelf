@@ -421,9 +421,13 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R3-01 从库读书架",
+        "stage": "R3-05 搜索",
         "base": base_url(),
         "root": root.inner().clone(),
+        // 启动时可用 --search 预填搜索框（也方便自动化截图核对）
+        "search": std::env::args()
+            .find_map(|a| a.strip_prefix("--search=").map(|s| s.to_string()))
+            .unwrap_or_default(),
         "books": books().lock().unwrap().len(),
         "thumbs": thumbs().lock().unwrap().len(),
     })

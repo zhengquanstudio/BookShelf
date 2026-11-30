@@ -228,6 +228,7 @@ fn cmd_query(args: &[String]) -> Result<()> {
     f.folder = arg_value(args, "--folder");
     f.series = arg_value(args, "--series");
     f.tag = arg_value(args, "--tag");
+    f.q = arg_value(args, "--q");
     let limit = arg_value(args, "--limit")
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(-1);

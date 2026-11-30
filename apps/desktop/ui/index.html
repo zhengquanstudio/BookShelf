@@ -51,6 +51,19 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+  .search { position: relative; }
+  .search input {
+    width: 240px; padding: 6px 26px 6px 28px; border: 1px solid var(--line); border-radius: 7px;
+    background: #fff; color: var(--ink); font: inherit; font-size: 12.5px;
+  }
+  .search input:focus { outline: none; border-color: #c0ad8e; }
+  .search .ic { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: #a29883; font-size: 12px; }
+  .search .clr {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    border: 0; background: transparent; color: #a29883; font-size: 14px; padding: 2px 6px; display: none;
+  }
+  .search.has .clr { display: block; }
+
   /* ---------- 左栏分类导航 ---------- */
   .shell { flex: 1; display: flex; min-height: 0; }
   aside.nav {
@@ -148,6 +161,11 @@
   <div class="brand">书格<small>本地书库</small></div>
   <input id="root" type="text" spellcheck="false">
   <button id="rescan" class="primary">扫描</button>
+  <div class="search" id="searchBox">
+    <span class="ic">⌕</span>
+    <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
+    <button class="clr" id="qclear" title="清空">✕</button>
+  </div>
   <div class="viewsw" id="viewsw">
     <button data-view="grid" class="on">网格</button>
     <button data-view="list">列表</button>
@@ -192,7 +210,10 @@ const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
 const DEFAULT_ROOT = "F:\\E-book";
 
-let books = [];
+let baseBooks = [];   // 当前分类（或全库）下的书，搜索在这堆里筛
+let books = [];       // 搜索之后真正渲染的书
+// 上次取数的来源与耗时，只用于顶栏提示
+let libInfo = { kind: "库", ms: 0 };
 // 协议地址由 Rust 侧给出（Windows 是 http://bookshelf.localhost）
 let BASE = "bookshelf://localhost";
 // 当前正在读的书与章节，用来落位置
@@ -233,6 +254,42 @@ function stateText(s) {
   }
 }
 
+// ---------- 搜索：内存过滤，输入即筛 ----------
+const FILTER_LABEL = { author: "作者", series: "系列", folder: "文件夹", tag: "标签" };
+
+function fileNameOf(b) {
+  const p = b.path || "";
+  const parts = p.split(/[\\/]/);
+  return parts[parts.length - 1] || "";
+}
+
+// 空格分词，全部命中才算（书名 / 作者 / 文件名任一字段即可）
+function matchQuery(b, q) {
+  const hay = `${b.title || ""}\n${b.author || ""}\n${fileNameOf(b)}`.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
+/// 重新按当前搜索词筛一遍 baseBooks 并渲染，顶栏状态跟着更新
+function refresh() {
+  const q = $("q").value.trim();
+  const t0 = performance.now();
+  books = q ? baseBooks.filter((b) => matchQuery(b, q)) : baseBooks;
+  const ms = Math.round(performance.now() - t0);
+  $("searchBox").classList.toggle("has", !!q);
+
+  const parts = [];
+  if (activeFilter) parts.push(`${FILTER_LABEL[activeFilter.kind] || ""}：${activeFilter.value}`);
+  if (q) parts.push(`搜索「${q}」`);
+  parts.push(`${books.length} 本`);
+  parts.push(q && baseBooks.length !== books.length ? `筛 ${ms} ms` : `${libInfo.kind} ${libInfo.ms} ms`);
+  $("stat").textContent = parts.join(" · ");
+  render(books);
+}
+
 // 主路径：先读库，库里没有这个目录的书再现场扫描
 async function loadLibrary() {
   const root = $("root").value.trim() || DEFAULT_ROOT;
@@ -244,11 +301,10 @@ async function loadLibrary() {
   try {
     const view = await invoke("open_library", { root });
     if (view && view.books && view.books.length) {
-      books = view.books;
-      const ms = Math.round(performance.now() - t0);
-      $("stat").textContent = `${books.length} 本 · 库 ${ms} ms`;
+      baseBooks = view.books;
+      libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
       if (boot) boot.remove();
-      render(books);
+      refresh();
       loadFacets(root);
       return;
     }
@@ -272,15 +328,14 @@ async function scan() {
   $("grid").innerHTML = "";
   const t0 = performance.now();
   try {
-    books = await invoke("scan_books", { root, limit: 400 });
+    baseBooks = await invoke("scan_books", { root, limit: 400 });
   } catch (e) {
     boot.textContent = "扫描失败：" + e;
     return;
   }
-  const ms = Math.round(performance.now() - t0);
-  $("stat").textContent = `${books.length} 本 · 扫描 ${ms} ms`;
+  libInfo = { kind: "扫描", ms: Math.round(performance.now() - t0) };
   if (boot) boot.remove();
-  render(books);
+  refresh();
 }
 
 function render(list) {
@@ -528,20 +583,18 @@ async function applyFilter(kind, value) {
   activeFilter = { kind, value };
   markActive();
   const root = $("root").value.trim() || DEFAULT_ROOT;
-  const label = { author: "作者", series: "系列", folder: "文件夹", tag: "标签" }[kind] || kind;
   const t0 = performance.now();
   try {
     const view = await invoke("library_books", { root, kind, value });
-    books = view.books;
-    const ms = Math.round(performance.now() - t0);
-    $("stat").textContent = `${label}：${value} · ${books.length} 本 · 库 ${ms} ms`;
+    baseBooks = view.books;
+    libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
   } catch (e) {
     $("stat").textContent = "筛选失败：" + e;
     return;
   }
   const boot = $("boot");
   if (boot) boot.remove();
-  render(books);
+  refresh();
 }
 
 $("navAll").onclick = () => {
@@ -549,6 +602,30 @@ $("navAll").onclick = () => {
   markActive();
   loadLibrary();
 };
+
+// ---------- 搜索框事件 ----------
+$("q").addEventListener("input", refresh);
+$("q").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    $("q").value = "";
+    refresh();
+  } else if (ev.key === "Enter") {
+    // 只有一本命中时直接打开，省一次点击
+    if (books.length === 1) openBook(books[0]);
+  }
+});
+$("qclear").onclick = () => {
+  $("q").value = "";
+  $("q").focus();
+  refresh();
+};
+window.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+    ev.preventDefault();
+    $("q").focus();
+    $("q").select();
+  }
+});
 
 $("back").onclick = () => {
   $("reader").classList.remove("on");
@@ -575,6 +652,10 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
       $("root").value = info.root;
     } else {
       $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
+    }
+    // --search 预填搜索词
+    if (info && info.search) {
+      $("q").value = info.search;
     }
   } catch (e) {
     console.warn("app_info 失败", e);
