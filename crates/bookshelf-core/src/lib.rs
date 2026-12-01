@@ -19,6 +19,7 @@ pub mod cover;
 pub mod db;
 pub mod hash;
 pub mod meta_fetch;
+pub mod opf_write;
 pub mod model;
 pub mod naming;
 pub mod parser;

@@ -388,6 +388,110 @@ fn save_cover(key: String, data: String) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
+/// R4-06：把编辑结果写回 EPUB 内部 OPF（可选嵌入新封面），并重建文件指纹。
+#[derive(Serialize)]
+struct OpfWriteResult {
+    key: String,
+    old_key: String,
+    size: i64,
+    backup: String,
+    cover_embedded: bool,
+}
+
+#[tauri::command]
+fn write_epub_metadata(key: String, patch: db::BookPatch) -> Result<OpfWriteResult, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        write_epub_metadata_inner(key, patch)
+    }))
+    .map_err(|e| {
+        let msg = e
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "未知错误".into());
+        format!("写回时内部错误: {msg}")
+    })?
+}
+
+fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWriteResult, String> {
+    let db_path = library_db();
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let detail = db::book_detail(&conn, &key)
+        .map_err(|e| format!("详情读取失败: {e}"))?
+        .ok_or_else(|| "库里没有这本书".to_string())?;
+    if detail.format.to_ascii_lowercase() != "epub" {
+        return Err("只有 EPUB 支持写回内嵌元数据".into());
+    }
+    let path = PathBuf::from(&detail.file_path);
+    if !path.is_file() {
+        return Err("原文件不存在".into());
+    }
+    let cover_bytes = detail
+        .cover_path
+        .as_deref()
+        .and_then(|p| std::fs::read(p).ok());
+    let out = bookshelf_core::opf_write::write_epub_metadata(
+        &path,
+        &patch,
+        cover_bytes.as_deref(),
+    )
+    .map_err(|e| format!("写回失败: {e}"))?;
+
+    let new_key = hash::quick_hash(&path).map_err(|e| format!("重算指纹失败: {e}"))?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("读文件属性失败: {e}"))?;
+    let size = meta.len() as i64;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    db::rekey_book(&conn, &key, &new_key, size, mtime).map_err(|e| format!("更新指纹失败: {e}"))?;
+
+    // 封面缓存文件跟着换名，并把 cover_path 指到新 key
+    if let Some(old_cover) = detail.cover_path.as_deref() {
+        let p = Path::new(old_cover);
+        if p.is_file() {
+            let covers = platform::data_dir().join("covers");
+            let _ = std::fs::create_dir_all(&covers);
+            let new_cover = covers.join(format!("{new_key}.jpg"));
+            if old_cover != new_cover.display().to_string() {
+                let _ = std::fs::rename(p, &new_cover);
+                let _ = db::set_cover_path(&conn, &new_key, &new_cover.display().to_string());
+            }
+        }
+    }
+    {
+        let mut cache = thumbs().lock().unwrap();
+        if let Some(v) = cache.remove(&key) {
+            cache.insert(new_key.clone(), v);
+        }
+    }
+    rekey_position(&key, &new_key);
+
+    Ok(OpfWriteResult {
+        key: new_key,
+        old_key: key,
+        size,
+        backup: out.backup_path,
+        cover_embedded: out.cover_embedded,
+    })
+}
+
+fn rekey_position(old: &str, new: &str) {
+    let p = positions_file();
+    let Ok(text) = std::fs::read_to_string(&p) else { return };
+    let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) else {
+        return;
+    };
+    if let Some(v) = map.remove(old) {
+        map.insert(new.to_string(), v);
+        if let Ok(s) = serde_json::to_string(&map) {
+            let _ = std::fs::write(&p, s);
+        }
+    }
+}
+
 /// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
 #[tauri::command]
 fn library_facets(root: String) -> Result<db::Facets, String> {
@@ -739,7 +843,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-05 元数据编辑",
+        "stage": "R4-06 OPF 写回",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -1054,6 +1158,7 @@ fn main() {
             apply_fetched_metadata,
             save_metadata,
             save_cover,
+            write_epub_metadata,
             batch_state,
             batch_favorite,
             batch_tags,

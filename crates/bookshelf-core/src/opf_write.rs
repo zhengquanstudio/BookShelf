@@ -1,0 +1,626 @@
+//! R4-06：把编辑过的元数据写回 EPUB 内部的 `content.opf`。
+//!
+//! 原则：
+//! 1. 只改必要节点，其余字节原样保留（不能重排 OPF，否则阅读器可能不认）；
+//! 2. 先写临时文件再替换，原文件留 `.bak`；
+//! 3. ZIP 重打包时保留每个条目的压缩方式，`mimetype` 必须第一且不压缩；
+//! 4. 封面：优先替换 OPF 里已有的 cover-image 条目，没有才新增 manifest 项。
+
+use crate::db::BookPatch;
+use anyhow::{anyhow, Context, Result};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WriteOutcome {
+    pub opf_path: String,
+    pub cover_embedded: bool,
+    pub backup_path: String,
+}
+
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn value_of(patch: &Option<String>) -> Option<String> {
+    patch
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+/// 找到 `<name ...>` 或 `<name>` 的起始位置（name 精确匹配，后面必须是空白或 `>`）。
+fn find_open(xml: &str, name: &str) -> Option<usize> {
+    let needle = format!("<{name}");
+    let mut from = 0;
+    while let Some(p) = xml[from..].find(&needle) {
+        let abs = from + p;
+        let after = xml[abs + needle.len()..].chars().next();
+        if matches!(after, Some(c) if c.is_whitespace() || c == '>' || c == '/') {
+            return Some(abs);
+        }
+        from = abs + needle.len();
+    }
+    None
+}
+
+fn element_end(xml: &str, open: usize, name: &str) -> Option<usize> {
+    let close = format!("</{name}>");
+    let start = xml[open..].find('>')? + open + 1;
+    xml[start..].find(&close).map(|p| start + p + close.len())
+}
+
+/// 有就替换文本，没有就插入；`None` 表示删除该元素。
+fn set_element(xml: &mut String, name: &str, value: &Option<String>) {
+    if let Some(open) = find_open(xml, name) {
+        if let Some(end) = element_end(xml, open, name) {
+            match value {
+                Some(v) => {
+                    let close = format!("</{name}>");
+                    let inner_start = xml[open..].find('>').map(|p| open + p + 1).unwrap_or(end);
+                    xml.replace_range(inner_start..end - close.len(), &escape_xml(v));
+                }
+                None => {
+                    let start = open;
+                    xml.replace_range(start..end, "");
+                }
+            }
+            return;
+        }
+    }
+    if let Some(v) = value {
+        if let Some(meta_close) = xml.find("</metadata>") {
+            let frag = format!("<{name}>{}</{name}>", escape_xml(v));
+            xml.insert_str(meta_close, &frag);
+        }
+    }
+}
+
+fn remove_meta(xml: &mut String, name: &str) {
+    loop {
+        let Some(p) = xml.find("<meta") else { return };
+        let mut from = p;
+        let mut found = false;
+        while let Some(q) = xml[from..].find("<meta") {
+            let abs = from + q;
+            let end = match xml[abs..].find('>') {
+                Some(e) => abs + e + 1,
+                None => break,
+            };
+            let tag = &xml[abs..end];
+            if tag.contains(&format!("name=\"{name}\"")) || tag.contains(&format!("name='{name}'")) {
+                xml.replace_range(abs..end, "");
+                found = true;
+                break;
+            }
+            from = end;
+        }
+        if !found {
+            return;
+        }
+    }
+}
+
+fn insert_meta(xml: &mut String, name: &str, content: &str) {
+    if let Some(p) = xml.find("</metadata>") {
+        let frag = format!(
+            "<meta name=\"{}\" content=\"{}\"/>",
+            escape_xml(name),
+            escape_xml(content)
+        );
+        xml.insert_str(p, &frag);
+    }
+}
+
+fn attr(tag: &str, key: &str) -> Option<String> {
+    for q in ['"', '\''] {
+        let needle = format!("{key}={q}");
+        if let Some(p) = tag.find(&needle) {
+            let rest = &tag[p + needle.len()..];
+            if let Some(end) = rest.find(q) {
+                return Some(rest[..end].to_string());
+            }
+        }
+    }
+    None
+}
+
+struct CoverRef {
+    item_id: String,
+    href: String,
+}
+
+/// 找 OPF 里的封面图条目：EPUB3 `properties="cover-image"`，或 EPUB2 `<meta name="cover" content="id">`。
+fn find_cover(xml: &str) -> Option<CoverRef> {
+    let meta_id = (|| {
+        let mut from = 0;
+        while let Some(q) = xml[from..].find("<meta") {
+            let abs = from + q;
+            let end = abs + xml[abs..].find('>')? + 1;
+            let tag = &xml[abs..end];
+            if tag.contains("name=\"cover\"") || tag.contains("name='cover'") {
+                if let Some(id) = attr(tag, "content") {
+                    return Some(id);
+                }
+            }
+            from = end;
+        }
+        None
+    })();
+
+    let mut from = 0;
+    while let Some(q) = xml[from..].find("<item") {
+        let abs = from + q;
+        let end = abs + xml[abs..].find('>')? + 1;
+        let tag = &xml[abs..end];
+        let is_cover = tag.contains("cover-image")
+            || meta_id
+                .as_deref()
+                .map(|id| attr(tag, "id").as_deref() == Some(id))
+                .unwrap_or(false);
+        if is_cover {
+            return Some(CoverRef {
+                item_id: attr(tag, "id").unwrap_or_default(),
+                href: attr(tag, "href").unwrap_or_default(),
+            });
+        }
+        from = end;
+    }
+    None
+}
+
+fn normalize_join(opf_dir: &Path, href: &str) -> String {
+    let p = opf_dir.join(href.replace('/', std::path::MAIN_SEPARATOR_STR));
+    p.to_string_lossy().replace('\\', "/")
+}
+
+fn replace_cover_media_type(xml: &mut String, item_id: &str) {
+    let mut from = 0;
+    while let Some(q) = xml[from..].find("<item") {
+        let abs = from + q;
+        let end = match xml[abs..].find('>') {
+            Some(e) => abs + e + 1,
+            None => return,
+        };
+        let tag = xml[abs..end].to_string();
+        if attr(&tag, "id").as_deref() == Some(item_id) {
+            if tag.contains("media-type=\"image/png\"") || tag.contains("media-type=\"image/gif\"") {
+                let new_tag = tag
+                    .replace("image/png", "image/jpeg")
+                    .replace("image/gif", "image/jpeg");
+                xml.replace_range(abs..end, &new_tag);
+            }
+            return;
+        }
+        from = end;
+    }
+}
+
+fn add_cover_item(xml: &mut String, href: &str) -> Result<()> {
+    let id = "bookshelf-cover-image";
+    if let Some(p) = xml.find("</manifest>") {
+        let frag = format!(
+            "<item id=\"{id}\" href=\"{}\" media-type=\"image/jpeg\" properties=\"cover-image\"/>",
+            escape_xml(href)
+        );
+        xml.insert_str(p, &frag);
+    } else {
+        return Err(anyhow!("OPF 缺少 manifest"));
+    }
+    if !xml.contains("name=\"cover\"") && !xml.contains("name='cover'") {
+        insert_meta(xml, "cover", id);
+    }
+    Ok(())
+}
+
+fn update_modified(xml: &mut String) {
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let Some(open) = find_open(xml, "dcterms:modified") else { return };
+    if let Some(end) = element_end(xml, open, "dcterms:modified") {
+        let close = "</dcterms:modified>";
+        let inner_start = xml[open..].find('>').map(|p| open + p + 1).unwrap_or(end);
+        xml.replace_range(inner_start..end - close.len(), &now);
+    }
+}
+
+/// 把补丁写进 OPF 文本。`cover_href` 是 OPF 相对路径，仅用于新增 manifest 项。
+fn patch_opf(xml: &str, patch: &BookPatch, cover_href: Option<&str>) -> Result<String> {
+    if !xml.contains("<metadata") {
+        return Err(anyhow!("OPF 缺少 metadata"));
+    }
+    let mut out = xml.to_string();
+    set_element(&mut out, "dc:title", &value_of(&patch.title));
+    set_element(&mut out, "dc:creator", &value_of(&patch.author));
+    set_element(&mut out, "dc:publisher", &value_of(&patch.publisher));
+    set_element(&mut out, "dc:date", &value_of(&patch.publish_date));
+    set_element(&mut out, "dc:language", &value_of(&patch.language));
+    set_element(&mut out, "dc:description", &value_of(&patch.description));
+    set_element(&mut out, "dc:identifier", &value_of(&patch.isbn));
+
+    // 系列 / 卷：calibre 元数据兼容性最好
+    remove_meta(&mut out, "calibre:series");
+    remove_meta(&mut out, "calibre:series_index");
+    if let Some(s) = value_of(&patch.series) {
+        insert_meta(&mut out, "calibre:series", &s);
+    }
+    if let Some(v) = value_of(&patch.volume) {
+        remove_meta(&mut out, "belongs-to-collection");
+        remove_meta(&mut out, "group-position");
+        insert_meta(&mut out, "calibre:series_index", &v);
+    }
+    update_modified(&mut out);
+
+    if let Some(href) = cover_href {
+        if find_cover(&out).is_none() {
+            add_cover_item(&mut out, href)?;
+        }
+    }
+    Ok(out)
+}
+
+fn write_zip(
+    src: &Path,
+    dst: &Path,
+    opf_path: &str,
+    new_opf: &[u8],
+    cover_entry: Option<(&str, &[u8])>,
+) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(File::open(src)?)?;
+    let names: Vec<String> = (0..zip.len())
+        .map(|i| zip.by_index(i).map(|f| f.name().to_string()))
+        .collect::<std::result::Result<_, _>>()?;
+    let mut out = zip::ZipWriter::new(File::create(dst)?);
+    let mimetype = names
+        .iter()
+        .find(|n| n.eq_ignore_ascii_case("mimetype"))
+        .cloned();
+
+    // mimetype 必须第一，且不压缩
+    if let Some(mt) = &mimetype {
+        let mut f = zip.by_name(mt)?;
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)?;
+        out.start_file(
+            mt,
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )?;
+        out.write_all(&buf)?;
+    }
+
+    for (i, name) in names.iter().enumerate() {
+        if mimetype.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        let mut f = zip.by_index(i)?;
+        if f.is_dir() {
+            out.add_directory(name, SimpleFileOptions::default())?;
+            continue;
+        }
+        let method = f.compression();
+        let opts = SimpleFileOptions::default().compression_method(method);
+        if name == opf_path {
+            out.start_file(name, opts)?;
+            out.write_all(new_opf)?;
+            continue;
+        }
+        if let Some((cover_name, cover_bytes)) = cover_entry {
+            if name == cover_name {
+                out.start_file(
+                    name,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+                )?;
+                out.write_all(cover_bytes)?;
+                continue;
+            }
+        }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)?;
+        out.start_file(name, opts)?;
+        out.write_all(&buf)?;
+    }
+    // 原本没有封面、这次新增的条目不在 names 里，补写
+    if let Some((cover_name, cover_bytes)) = cover_entry {
+        if !names.iter().any(|n| n == cover_name) {
+            out.start_file(
+                cover_name,
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            )?;
+            out.write_all(cover_bytes)?;
+        }
+    }
+    out.finish()?;
+    Ok(())
+}
+
+/// 写回 EPUB：覆盖元数据，可选嵌入新封面（JPEG 字节）。返回 OPF 路径等信息。
+pub fn write_epub_metadata(path: &Path, patch: &BookPatch, cover: Option<&[u8]>) -> Result<WriteOutcome> {
+    if path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        != Some("epub".to_string())
+    {
+        return Err(anyhow!("只有 EPUB 支持写回内嵌元数据"));
+    }
+    let file = File::open(path).with_context(|| format!("打开失败: {}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(file).context("不是合法 EPUB（ZIP 打不开）")?;
+    let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for i in 0..zip.len() {
+        if let Ok(f) = zip.by_index(i) {
+            names.insert(f.name().to_ascii_lowercase(), f.name().to_string());
+        }
+    }
+    let container = {
+        let mut f = zip
+            .by_name("META-INF/container.xml")
+            .context("缺少 META-INF/container.xml")?;
+        let mut s = String::new();
+        f.read_to_string(&mut s)?;
+        s
+    };
+    let hint = crate::parser::epub::find_rootfile(&container)
+        .ok_or_else(|| anyhow!("container.xml 找不到 rootfile"))?;
+    let opf_path = names
+        .get(&hint.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or(hint);
+    let opf_dir = PathBuf::from(&opf_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut opf = {
+        let mut f = zip
+            .by_name(&opf_path)
+            .with_context(|| format!("找不到 OPF: {opf_path}"))?;
+        let mut s = String::new();
+        f.read_to_string(&mut s)?;
+        s
+    };
+
+    let mut cover_entry: Option<(String, Vec<u8>)> = None;
+    if let Some(bytes) = cover {
+        if let Some(c) = find_cover(&opf) {
+            let entry = normalize_join(&opf_dir, &c.href);
+            let real = names
+                .get(&entry.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or(entry);
+            replace_cover_media_type(&mut opf, &c.item_id);
+            cover_entry = Some((real, bytes.to_vec()));
+        } else {
+            let mut href = "images/bookshelf-cover.jpg".to_string();
+            let mut entry = normalize_join(&opf_dir, &href);
+            while names.contains_key(&entry.to_ascii_lowercase()) {
+                href = format!("images/bookshelf-cover-{}.jpg", chrono::Utc::now().timestamp());
+                entry = normalize_join(&opf_dir, &href);
+            }
+            add_cover_item(&mut opf, &href)?;
+            names.insert(entry.to_ascii_lowercase(), entry.clone());
+            cover_entry = Some((entry, bytes.to_vec()));
+        }
+    }
+
+    let cover_ref = cover_entry.as_ref().map(|(name, _)| {
+        let p = Path::new(name);
+        p.strip_prefix(&opf_dir)
+            .map(|x| x.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| name.replace('\\', "/"))
+    });
+
+    let tmp = path.with_extension(format!("bookshelf-tmp-{}", std::process::id()));
+    {
+        let cover_arg = cover_entry
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let new_opf = patch_opf(&opf, patch, cover_ref.as_deref())?;
+        write_zip(path, &tmp, &opf_path, new_opf.as_bytes(), cover_arg)?;
+    }
+
+    let backup = path.with_extension("epub.bak");
+    let backup_display = backup.display().to_string();
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    fs::rename(path, &backup).with_context(|| "备份原文件失败（可能被占用）")?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::rename(&backup, path);
+        let _ = fs::remove_file(&tmp);
+        return Err(anyhow!("替换原文件失败: {e}"));
+    }
+
+    Ok(WriteOutcome {
+        opf_path,
+        cover_embedded: cover_entry.is_some(),
+        backup_path: backup_display,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::ImageEncoder;
+    use std::io::Write;
+
+    fn build_epub(opf: &str, cover_entry: Option<&str>) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
+            zw.start_file(
+                "mimetype",
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+            zw.write_all(b"application/epub+zip").unwrap();
+            zw.start_file("META-INF/container.xml", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+            zw.start_file("OEBPS/content.opf", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(opf.as_bytes()).unwrap();
+            zw.start_file("OEBPS/ch1.xhtml", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"<html><body>hi</body></html>").unwrap();
+            if let Some(name) = cover_entry {
+                zw.start_file(name, SimpleFileOptions::default()).unwrap();
+                zw.write_all(b"oldpng").unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        out
+    }
+
+    fn fake_jpeg() -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(1200, 1800, image::Rgb([200, 40, 40]));
+        let mut buf = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 85)
+            .write_image(img.as_raw(), 1200, 1800, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        buf
+    }
+
+    const OPF: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>旧书名</dc:title>
+    <dc:creator>旧作者</dc:creator>
+    <dc:publisher>旧社</dc:publisher>
+    <dc:language>zh</dc:language>
+    <dc:identifier id="isbn">OLD-ISBN</dc:identifier>
+    <dcterms:modified xmlns:dcterms="http://purl.org/dc/terms/">2020-01-01T00:00:00Z</dcterms:modified>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#;
+
+    const OPF_WITH_COVER: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>旧书名</dc:title>
+    <meta name="cover" content="cover-img"/>
+  </metadata>
+  <manifest>
+    <item id="cover-img" href="images/cover.png" media-type="image/png"/>
+  </manifest>
+  <spine/>
+</package>"#;
+
+    fn patch() -> BookPatch {
+        BookPatch {
+            title: Some("新书名".into()),
+            author: Some("新作者 & 注".into()),
+            publisher: Some("新出版社".into()),
+            publish_date: Some("2026".into()),
+            language: Some("en".into()),
+            description: Some("简介 <b>".into()),
+            isbn: Some("9780000000000".into()),
+            series: Some("新系列".into()),
+            volume: Some("第2卷".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn deletes_element_when_value_is_none() {
+        let mut xml = OPF.to_string();
+        set_element(&mut xml, "dc:publisher", &None);
+        assert!(!xml.contains("旧社"), "{}", xml);
+        assert!(xml.contains("<dc:title>旧书名</dc:title>"));
+        assert!(xml.contains("</metadata>"));
+    }
+
+    #[test]
+    fn patches_dc_fields_and_keeps_zip_readable() {
+        let dir = std::env::temp_dir().join(format!("bookshelf-opf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.epub");
+        fs::write(&path, build_epub(OPF, None)).unwrap();
+
+        let out = write_epub_metadata(&path, &patch(), None).unwrap();
+        assert!(Path::new(&out.backup_path).is_file());
+
+        let mut z = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            z.by_name("mimetype").unwrap().compression(),
+            zip::CompressionMethod::Stored
+        );
+        assert!(z.by_name("META-INF/container.xml").is_ok());
+        let mut opf = String::new();
+        z.by_name(&out.opf_path)
+            .unwrap()
+            .read_to_string(&mut opf)
+            .unwrap();
+        assert!(opf.contains("<dc:title>新书名</dc:title>"));
+        assert!(opf.contains("新作者 &amp; 注"));
+        assert!(opf.contains("calibre:series"));
+        assert!(opf.contains("2026"));
+
+        // 用现有解析器回读，结果一致
+        use crate::parser::EbookParser;
+        let manifest = crate::parser::epub::EpubParser.parse(&path).unwrap();
+        assert_eq!(manifest.metadata.title.as_deref(), Some("新书名"));
+        assert_eq!(manifest.metadata.author_raw.as_deref(), Some("新作者 & 注"));
+        assert_eq!(manifest.metadata.language.as_deref(), Some("en"));
+        assert_eq!(manifest.metadata.publisher.as_deref(), Some("新出版社"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replaces_existing_cover_entry_with_jpeg() {
+        let dir = std::env::temp_dir().join(format!("bookshelf-opf-cover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("b.epub");
+        fs::write(
+            &path,
+            build_epub(OPF_WITH_COVER, Some("OEBPS/images/cover.png")),
+        )
+        .unwrap();
+        let img = fake_jpeg();
+        let out = write_epub_metadata(&path, &patch(), Some(&img)).unwrap();
+        assert!(out.cover_embedded);
+        let mut z = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut cover = Vec::new();
+        z.by_name("OEBPS/images/cover.png")
+            .unwrap()
+            .read_to_end(&mut cover)
+            .unwrap();
+        assert!(cover.starts_with(&[0xFF, 0xD8]), "封面字节应换成 JPEG");
+        let mut opf = String::new();
+        z.by_name(&out.opf_path)
+            .unwrap()
+            .read_to_string(&mut opf)
+            .unwrap();
+        assert!(opf.contains("media-type=\"image/jpeg\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adds_cover_when_none_exists() {
+        let dir = std::env::temp_dir().join(format!("bookshelf-opf-add-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.epub");
+        fs::write(&path, build_epub(OPF, None)).unwrap();
+        let out = write_epub_metadata(&path, &patch(), Some(&fake_jpeg())).unwrap();
+        assert!(out.cover_embedded);
+        let mut z = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut opf = String::new();
+        z.by_name(&out.opf_path)
+            .unwrap()
+            .read_to_string(&mut opf)
+            .unwrap();
+        assert!(opf.contains("bookshelf-cover-image"));
+        assert!(z.by_name("OEBPS/images/bookshelf-cover.jpg").is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

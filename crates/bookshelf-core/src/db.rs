@@ -799,6 +799,23 @@ pub fn set_cover_path(conn: &Connection, quick_hash: &str, path: &str) -> Result
     Ok(n)
 }
 
+/// 写回 EPUB 后文件指纹变了：把行里的 key/大小/mtime 一起换掉（R4-06）。
+pub fn rekey_book(
+    conn: &Connection,
+    old_key: &str,
+    new_key: &str,
+    file_size: i64,
+    file_mtime: f64,
+) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE books SET quick_hash = ?2, file_size = ?3, file_mtime = ?4,
+            updated_at = datetime('now', 'localtime')
+         WHERE quick_hash = ?1",
+        rusqlite::params![old_key, new_key, file_size, file_mtime],
+    )?;
+    Ok(n)
+}
+
 pub fn inspect(path: &Path) -> Result<DbReport> {
     let exists = path.exists();
     if !exists {
