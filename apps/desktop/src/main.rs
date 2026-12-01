@@ -992,6 +992,71 @@ fn get_position(key: String) -> Option<Position> {
     positions().lock().unwrap().get(&key).cloned()
 }
 
+/// R5-06：加书签。`chapter` 是章标题，`text` 是加的时候看到的那句话。
+#[tauri::command]
+fn add_bookmark(
+    key: String,
+    href: String,
+    ratio: f64,
+    chapter: Option<String>,
+    text: Option<String>,
+    note: Option<String>,
+    color: Option<String>,
+) -> Result<Option<i64>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::bookmarks::add(
+        &conn,
+        &key,
+        &href,
+        ratio,
+        chapter.as_deref().unwrap_or(""),
+        text.as_deref(),
+        note.as_deref(),
+        color.as_deref().unwrap_or("#ffe08a"),
+        "bookmark",
+    )
+    .map_err(|e| format!("写书签失败: {e}"))
+}
+
+/// R5-06：一本书的全部书签。
+#[tauri::command]
+fn list_bookmarks(key: String) -> Result<Vec<bookshelf_core::bookmarks::Bookmark>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::bookmarks::list(&conn, &key).map_err(|e| format!("读书签失败: {e}"))
+}
+
+/// R5-06：删书签（同一本书的重复记录一起删）。
+#[tauri::command]
+fn delete_bookmark(key: String, id: i64) -> Result<usize, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::bookmarks::delete(&conn, &key, id).map_err(|e| format!("删书签失败: {e}"))
+}
+
+/// R5-06：每本书的书签数，书架卡片角标用。
+#[tauri::command]
+fn bookmark_counts() -> Vec<(String, i64)> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Vec::new();
+    }
+    match db::open_readonly(&db_path) {
+        Ok(conn) => bookshelf_core::bookmarks::counts(&conn).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// 只靠标题和文件名认「壳页」，判不准就当成正文，宁可少跳也不越过正文。
 fn is_shell_page(title: &str, href: &str) -> bool {
     let t = title.trim();
@@ -1349,6 +1414,10 @@ fn main() {
             book_body,
             save_position,
             get_position,
+            add_bookmark,
+            list_bookmarks,
+            delete_bookmark,
+            bookmark_counts,
             app_info
         ])
         .run(tauri::generate_context!())

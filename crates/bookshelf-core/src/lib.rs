@@ -14,6 +14,7 @@
 
 pub mod batch;
 pub mod book;
+pub mod bookmarks;
 pub mod cfi;
 pub mod cover;
 pub mod db;

@@ -339,6 +339,34 @@
   .find input { border: 0; outline: 0; width: 150px; font: inherit; font-size: 12px; background: transparent; }
   .find span { color: var(--muted); font-size: 11px; min-width: 34px; text-align: right; }
   .find button { padding: 2px 6px; font-size: 11px; }
+  /* ---------- R5-06 书签 ---------- */
+  .card .bmk {
+    position: absolute; top: 7px; right: 7px; z-index: 2;
+    background: rgba(255,253,246,.94); border: 1px solid #e0d6bf; color: #7a6540;
+    border-radius: 10px; font-size: 10px; line-height: 1.6; padding: 0 6px;
+  }
+  .bm {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 330px; background: #fbf9f4;
+    border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(60,50,30,.08);
+    z-index: 62; display: none; flex-direction: column;
+  }
+  .bm.on { display: flex; }
+  .bm .rh { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .bm .rh b { font-size: 13px; }
+  .bm .rh span { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  .bm .rh button { border: 0; background: transparent; font-size: 15px; color: var(--muted); cursor: pointer; }
+  .bm .bact { padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .bm .bact button { width: 100%; padding: 7px 0; font-size: 12px; background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 7px; cursor: pointer; }
+  .bm .blist { flex: 1; overflow: auto; padding: 8px 12px 20px; }
+  .bm .bgroup { margin: 10px 0 4px; font-size: 11px; color: #918876; display: flex; justify-content: space-between; }
+  .bm .brow { position: relative; padding: 8px 26px 9px 10px; margin-bottom: 4px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+  .bm .brow:hover { background: #f3ede0; border-color: #e7ddc9; }
+  .bm .brow .bx { font-size: 12px; color: #6b614f; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .bm .brow .bn { font-size: 11px; color: #8a6a3a; margin-top: 4px; }
+  .bm .brow .bt { font-size: 10px; color: #a9a294; margin-top: 3px; }
+  .bm .brow .del { position: absolute; right: 4px; top: 6px; border: 0; background: transparent; color: #b39c78; font-size: 12px; cursor: pointer; padding: 2px 4px; }
+  .bm .brow .del:hover { color: #b04a36; }
+  .bm .bempty { color: #a9a294; font-size: 12px; text-align: center; padding: 40px 16px; line-height: 1.9; }
   /* ---------- 阅读设置 ---------- */
   .rset {
     position: fixed; top: 0; right: 0; bottom: 0; width: 310px; background: #fbf9f4;
@@ -557,6 +585,7 @@
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
     <button id="tocBtn" title="显示 / 隐藏目录">≡ 目录</button>
+    <button id="bmBtn" title="书签列表">★ 书签</button>
     <div class="vmodes" id="viewModes">
       <button data-mode="scroll" class="on">连续</button>
       <button data-mode="single">单页</button>
@@ -646,12 +675,22 @@
   </div>
 </aside>
 
+<aside class="bm" id="bmPanel">
+  <div class="rh">
+    <b>书签<span id="bmTotal"></span></b>
+    <button id="bmClose" title="关闭">✕</button>
+  </div>
+  <div class="bact"><button class="primary" id="bmAdd">＋ 在这里加书签</button></div>
+  <div class="blist" id="bmList"></div>
+</aside>
+
 <script>
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
 const DEFAULT_ROOT = "F:\\E-book";
 
 let baseBooks = [];   // 当前分类（或全库）下的书，搜索在这堆里筛
+let bmCounts = new Map(); // R5-06：每本书的书签数，卡片角标用
 let books = [];       // 搜索之后真正渲染的书
 let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 // 上次取数的来源与耗时，只用于顶栏提示
@@ -810,6 +849,7 @@ async function loadLibrary() {
     const view = await invoke("open_library", { root });
     if (view && view.books && view.books.length) {
       baseBooks = view.books;
+      await refreshBmCounts();
       libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
       if (boot) boot.remove();
       fillFormats();
@@ -927,6 +967,14 @@ function renderGrid(list) {
     a.className = "a";
     a.textContent = b.author || "未知作者";
     card.append(frame, t, a);
+    // R5-06：有书签就在封面右上角标个数
+    const bmN = bmCounts.get(b.key);
+    if (bmN) {
+      const badge = document.createElement("span");
+      badge.className = "bmk";
+      badge.textContent = "★ " + bmN;
+      frame.appendChild(badge);
+    }
     // R5-05：读过就在卡片下方带一条进度
     if (b.percent > 0) {
       const prog = document.createElement("div");
@@ -1534,6 +1582,10 @@ async function openBook(b) {
   pendingSeek = null;
   chapters = [];
   tocMap.clear();
+  bmItems = [];
+  $("bmPanel").classList.remove("on");
+  $("bmList").innerHTML = "";
+  $("bmTotal").textContent = "";
   if (obs) obs.disconnect();
 
   let startIndex = 0;
@@ -2014,6 +2066,193 @@ try {
     $("reader").classList.add("toc-off");
 } catch (e) {}
 
+// ---------- R5-06 书签 ----------
+let bmItems = [];
+
+async function refreshBmCounts() {
+  try {
+    const rows = await invoke("bookmark_counts");
+    bmCounts = new Map(rows || []);
+  } catch (e) {
+    bmCounts = new Map();
+  }
+}
+
+// 当前位置：章文件 + 章内比例 + 章标题
+function bmSpot() {
+  const a = currentAnchor();
+  const href = isPaged()
+    ? (chapters[paged.idx] || {}).href
+    : (curSection && curSection.dataset.href) || curHref || "";
+  let idx = chapters.findIndex((c) => c.href === href);
+  if (idx < 0) idx = Math.min(chapters.length - 1, Math.max(0, a.idx));
+  const ch = chapters[idx] || {};
+  return { idx, href, ratio: a.ratio, chapter: ch.title || "" };
+}
+
+// 取视野中间那段话，做成书签摘要
+function excerptAtView() {
+  const root = $("bookHost").shadowRoot;
+  if (!root) return "";
+  const pages = $("pages");
+  const r = pages.getBoundingClientRect();
+  let el = null;
+  try {
+    el = root.elementFromPoint(r.left + r.width * 0.45, r.top + Math.min(120, r.height * 0.2));
+  } catch (e) {}
+  const tags = ["P", "LI", "BLOCKQUOTE", "H1", "H2", "H3", "TD"];
+  while (el && el.nodeType === 1 && !tags.includes(el.tagName)) el = el.parentElement;
+  const t = (el && el.textContent ? el.textContent : "").replace(/\s+/g, " ").trim();
+  return t.slice(0, 80);
+}
+
+function renderBms() {
+  const box = $("bmList");
+  box.innerHTML = "";
+  $("bmTotal").textContent = bmItems.length ? ` ${bmItems.length}` : "";
+  if (!bmItems.length) {
+    const e = document.createElement("div");
+    e.className = "bempty";
+    e.textContent = "这本书还没有书签。\n滚到想记的地方，点上面的「＋ 在这里加书签」。";
+    box.appendChild(e);
+    return;
+  }
+  // 按章聚合：章顺序 → 章内比例
+  const order = (b) => {
+    const i = chapters.findIndex((c) => c.href === b.href);
+    return i < 0 ? 9999 : i;
+  };
+  const groups = new Map();
+  for (const b of bmItems) {
+    const key = b.chapter || "未命名章节";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(b);
+  }
+  const entries = [...groups.entries()].sort((a, b) => {
+    const ia = order(a[1][0]);
+    const ib = order(b[1][0]);
+    if (ia !== ib) return ia - ib;
+    return a[1][0].ratio - b[1][0].ratio;
+  });
+
+  for (const [name, rows] of entries) {
+    const h = document.createElement("div");
+    h.className = "bgroup";
+    const l = document.createElement("span");
+    l.textContent = name;
+    const c = document.createElement("span");
+    c.textContent = rows.length + " 条";
+    h.append(l, c);
+    box.appendChild(h);
+
+    for (const b of rows) {
+      const row = document.createElement("div");
+      row.className = "brow";
+      row.title = "跳到这里";
+      const tx = document.createElement("div");
+      tx.className = "bx";
+      tx.textContent = (b.text && b.text.trim()) || `第 ${Math.round(b.ratio * 100)}% 处`;
+      row.appendChild(tx);
+      if (b.note && b.note.trim()) {
+        const nt = document.createElement("div");
+        nt.className = "bn";
+        nt.textContent = b.note;
+        row.appendChild(nt);
+      }
+      const tm = document.createElement("div");
+      tm.className = "bt";
+      tm.textContent = fmtBmTime(b.created_at);
+      row.appendChild(tm);
+      const del = document.createElement("button");
+      del.className = "del";
+      del.textContent = "✕";
+      del.title = "删除书签";
+      del.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          await invoke("delete_bookmark", { key: curKey, id: b.id });
+          await loadBms();
+          await refreshBmCounts();
+        } catch (e) {
+          toast("删书签失败：" + e);
+        }
+      };
+      row.appendChild(del);
+      row.onclick = () => jumpBm(b);
+      box.appendChild(row);
+    }
+  }
+}
+
+function fmtBmTime(s) {
+  if (!s) return "";
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function loadBms() {
+  try {
+    bmItems = (await invoke("list_bookmarks", { key: curKey })) || [];
+  } catch (e) {
+    bmItems = [];
+    toast("读书签失败：" + e);
+  }
+  renderBms();
+}
+
+function jumpBm(b) {
+  if (!b.href) return;
+  $("bmPanel").classList.remove("on");
+  const idx = chapters.findIndex((c) => c.href === b.href);
+  if (idx < 0) return;
+  if (isPaged()) {
+    buildPagedChapter(idx, b.ratio);
+    return;
+  }
+  const seek = () => scrollToHref(b.href, b.ratio);
+  seek();
+  setTimeout(seek, 320);
+}
+
+async function addBmHere() {
+  if (!curKey || !chapters.length) return;
+  const spot = bmSpot();
+  if (!spot.href) return;
+  const btn = $("bmAdd");
+  btn.disabled = true;
+  btn.textContent = "记…";
+  try {
+    const text = excerptAtView();
+    await invoke("add_bookmark", {
+      key: curKey,
+      href: spot.href,
+      ratio: spot.ratio,
+      chapter: spot.chapter,
+      text,
+      note: "",
+      color: "#ffe08a",
+    });
+    await loadBms();
+    await refreshBmCounts();
+    toast("已加书签");
+  } catch (e) {
+    toast("加书签失败：" + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "＋ 在这里加书签";
+  }
+}
+
+$("bmBtn").onclick = async () => {
+  const panel = $("bmPanel");
+  const on = panel.classList.toggle("on");
+  if (on) await loadBms();
+};
+$("bmClose").onclick = () => $("bmPanel").classList.remove("on");
+$("bmAdd").onclick = addBmHere;
+
 function scrollToHref(href, ratio) {
   const root = $("bookHost").shadowRoot;
   if (!root) return;
@@ -2024,6 +2263,7 @@ function scrollToHref(href, ratio) {
   const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
   pages.scrollTop = Math.max(0, top + Math.min(1, Math.max(0, ratio || 0)) * span);
   curSection = sec;
+  curHref = href;
   markCurrent(href);
   pendingSeek = null;
 }
