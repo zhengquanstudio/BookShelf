@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bookshelf_core::{batch, db, scan};
+use bookshelf_core::{batch, db, platform, scan};
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use serde::{Deserialize, Serialize};
@@ -51,10 +51,7 @@ fn positions() -> &'static Mutex<HashMap<String, Position>> {
 }
 
 fn positions_file() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("BookShelf").join("rust-positions.json")
+    platform::data_dir().join("rust-positions.json")
 }
 
 fn load_positions() -> HashMap<String, Position> {
@@ -130,12 +127,9 @@ struct ChapterItem {
 
 // ---------------------------------------------------------------- commands
 
-/// 书库数据库位置：跟着应用数据目录走，不碰别的程序的库。
+/// 书库数据库位置：跟着平台数据目录走，不碰别的程序的库。
 fn library_db() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("BookShelf").join("library.db")
+    platform::data_dir().join("library.db")
 }
 
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
@@ -214,10 +208,7 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
 // ---------------------------------------------------------------- 批量操作
 
 fn appdata_base() -> PathBuf {
-    std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("BookShelf")
+    platform::data_dir()
 }
 
 fn undo_file() -> PathBuf {
@@ -225,7 +216,7 @@ fn undo_file() -> PathBuf {
 }
 
 fn trash_root() -> PathBuf {
-    appdata_base().join("trash")
+    platform::trash_dir()
 }
 
 /// 一次批量动作的回滚记录：要么是库里的字段快照，要么是回收站的搬运清单。
@@ -682,7 +673,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-02 扫描规则与日志",
+        "stage": "R4-03 元数据抽取补强",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）

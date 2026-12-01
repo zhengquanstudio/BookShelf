@@ -7,6 +7,8 @@
 pub(crate) mod epub;
 mod epub_toc;
 mod fallback;
+mod mobi;
+mod pdf;
 mod text;
 
 use crate::model::{BookFormat, BookManifest};
@@ -68,20 +70,24 @@ impl ParserRegistry {
     }
 }
 
-/// R0 默认注册表：TXT/MD + EPUB 已接；PDF / MOBI / AZW3 走降级记录。
+/// 默认注册表：TXT/MD、EPUB、PDF、MOBI/AZW3 都已接。
+/// 其余格式（FB2 / CBZ / DOCX）走降级记录。
 pub fn default_registry() -> ParserRegistry {
     ParserRegistry::new(vec![
         Box::new(text::TextParser),
         Box::new(epub::EpubParser),
+        Box::new(pdf::PdfParser),
+        Box::new(mobi::MobiParser),
     ])
 }
 
-/// 供 CLI 判断：这个扩展名目前是否"真解析"还是"只记录"。
+/// 供 CLI 判断：这个扩展名目前是"真解析""元数据级"还是"只记录"。
 pub fn parser_support_level(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "epub" | "kepub" => "full",
         "txt" | "md" | "markdown" => "full",
-        "pdf" | "mobi" | "azw3" | "azw" | "kf8" | "kfx" | "fb2" | "cbz" | "docx" | "doc" => "stub",
+        "pdf" | "mobi" | "azw3" | "azw" | "kf8" | "prc" => "meta",
+        "kfx" | "fb2" | "cbz" | "docx" | "doc" => "stub",
         _ => "unsupported",
     }
 }

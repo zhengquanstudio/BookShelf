@@ -157,7 +157,7 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             summary.skip_stats.temp += 1;
             continue;
         }
-        if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
+        if opts.ignore_hidden && crate::platform::is_hidden(path, root, Some(&meta)) {
             summary.skip_stats.hidden += 1;
             continue;
         }
@@ -290,7 +290,7 @@ pub fn scan_dir_incremental(
             out.skip_stats.temp += 1;
             continue;
         }
-        if opts.ignore_hidden && is_hidden(path, root, Some(&meta)) {
+        if opts.ignore_hidden && crate::platform::is_hidden(path, root, Some(&meta)) {
             out.skip_stats.hidden += 1;
             continue;
         }
@@ -389,31 +389,6 @@ fn skipped_entry(path: &Path, reason: &str) -> ScanEntry {
         quick_hash: String::new(),
         skip_reason: Some(reason.to_string()),
     }
-}
-
-/// 隐藏判定：Unix 以 `.` 开头；Windows 看隐藏属性或名字以 `.` 开头。
-/// `meta` 由调用方提供时直接复用，不再额外 stat 一次（整库扫描能省一半系统调用）。
-fn is_hidden(path: &Path, root: &Path, meta: Option<&std::fs::Metadata>) -> bool {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    for part in rel.components() {
-        let name = part.as_os_str().to_string_lossy();
-        if name.starts_with('.') {
-            return true;
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        if let Some(m) = meta {
-            if m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
-                return true;
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = meta;
-    false
 }
 
 /// 合并两轮扫描结果，判断哪些文件需要重扫。
