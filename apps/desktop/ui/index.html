@@ -1209,8 +1209,9 @@ function openMetaEditor(b, d) {
   const isEpub = String(d.format || "").toLowerCase() === "epub";
   H("mWriteOpf").checked = false;
   H("mWriteOpf").disabled = !isEpub;
+  H("mOpfHint").style.display = isEpub ? "none" : "block";
   H("mOpfHint").textContent = isEpub
-    ? "会改原文件，自动备份为 .bak，并重建文件指纹"
+    ? ""
     : "当前格式不支持写回内嵌元数据（PDF/MOBI 只改书库记录）";
   pendingCover = null;
   H("mCoverFile").value = "";
