@@ -478,6 +478,14 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     })
 }
 
+/// R4-07：作者/系列归一。默认只预览，`apply=true` 才落库。
+#[tauri::command]
+fn normalize_library(apply: bool) -> Result<bookshelf_core::normalize::NormalizeReport, String> {
+    let mut conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::normalize::normalize(&mut conn, apply)
+        .map_err(|e| format!("归一失败: {e}"))
+}
+
 fn rekey_position(old: &str, new: &str) {
     let p = positions_file();
     let Ok(text) = std::fs::read_to_string(&p) else { return };
@@ -843,7 +851,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-06 OPF 写回",
+        "stage": "R4-07 作者/系列归一",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -1159,6 +1167,7 @@ fn main() {
             save_metadata,
             save_cover,
             write_epub_metadata,
+            normalize_library,
             batch_state,
             batch_favorite,
             batch_tags,

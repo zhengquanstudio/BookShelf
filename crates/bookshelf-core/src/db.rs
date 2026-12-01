@@ -161,7 +161,13 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", root.trim_end_matches(['\\', '/']).to_string());
     }
     if let Some(a) = f.author.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        push(&mut conds, &mut vals, "author_raw = ?{}", a.to_string());
+        vals.push(a.to_string());
+        let n1 = vals.len();
+        vals.push(a.to_string());
+        let n2 = vals.len();
+        conds.push(format!(
+            "(author_raw = ?{n1} OR author_id IN (SELECT id FROM authors WHERE name_zh = ?{n2}))"
+        ));
     }
     if let Some(fd) = f.folder.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", fd.trim_end_matches(['\\', '/']).to_string());
@@ -385,10 +391,12 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     out.authors = top_list(
         conn,
-        "SELECT author_raw AS name, COUNT(*) AS c FROM books
-         WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'
-           AND author_raw IS NOT NULL AND TRIM(author_raw) <> ''
-         GROUP BY author_raw ORDER BY c DESC, name ASC LIMIT 300",
+        "SELECT COALESCE(a.name_zh, b.author_raw) AS name, COUNT(*) AS c
+         FROM books b LEFT JOIN authors a ON a.id = b.author_id
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
+           AND COALESCE(a.name_zh, b.author_raw) IS NOT NULL
+           AND TRIM(COALESCE(a.name_zh, b.author_raw)) <> ''
+         GROUP BY COALESCE(a.name_zh, b.author_raw) ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )?;
 

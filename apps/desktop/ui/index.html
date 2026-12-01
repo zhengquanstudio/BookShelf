@@ -299,6 +299,7 @@
   <div class="brand">书格<small>本地书库</small></div>
   <input id="root" type="text" spellcheck="false">
   <button id="rescan" class="primary">扫描</button>
+  <button id="normalizeBtn" title="合并同名作者与系列（只改库，不动书文件）">归一</button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -1468,6 +1469,21 @@ $("back").onclick = () => {
   $("view").src = "about:blank";
 };
 $("rescan").onclick = rescan;
+
+$("normalizeBtn").onclick = async () => {
+  if (!confirm("合并同名作者与系列？只改书库记录，不动书文件。")) return;
+  const btn = $("normalizeBtn");
+  btn.disabled = true; btn.textContent = "归一…";
+  try {
+    const r = await invoke("normalize_library", { apply: true });
+    toast(`作者 ${r.authors_before}→${r.authors_after}（合并 ${r.authors_merged}）· 系列 ${r.series_before}→${r.series_after}（合并 ${r.series_merged}，拆卷 ${r.series_split}）`);
+    await loadLibrary();
+  } catch (e) {
+    toast("归一出错：" + e);
+  } finally {
+    btn.disabled = false; btn.textContent = "归一";
+  }
+};
 
 for (const btn of $("viewsw").querySelectorAll("button")) {
   btn.classList.toggle("on", btn.dataset.view === viewMode);
