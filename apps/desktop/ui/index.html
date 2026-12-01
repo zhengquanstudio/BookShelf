@@ -271,6 +271,32 @@
   .toc a.cur { background: #ded5c2; font-weight: 600; }
   .pages { flex: 1; overflow: auto; background: #fff; scroll-behavior: auto; }
   #bookHost { min-height: 100%; }
+  .pages.paged { overflow: hidden;
+    padding: var(--r-pt, 34px) var(--r-px, 30px); box-sizing: border-box; }
+  .pages.paged #bookHost { height: 100%; min-height: 0;
+    width: min(100%, var(--r-pagew, 100%)); margin: 0 auto; overflow: hidden; }
+  .pages.paged::-webkit-scrollbar { height: 6px; }
+  /* 阅读模式切换 */
+  .vmodes { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-right: 6px; }
+  .vmodes button {
+    border: 0; background: #fff; color: #5f584c; font: inherit; font-size: 11.5px;
+    padding: 4px 10px; cursor: pointer; line-height: 1.4; white-space: nowrap;
+  }
+  .vmodes button + button { border-left: 1px solid var(--line); }
+  .vmodes button.on { background: #3f3930; color: #fff; }
+  #reader[data-theme="night"] .vmodes button { background: #2a2a2e; color: #b9b4a8; border-color: #3a3a3e; }
+  #reader[data-theme="night"] .vmodes button.on { background: #6b6355; color: #fff; }
+  #reader[data-theme="black"] .vmodes button { background: #17171a; color: #9c978c; border-color: #2a2a2e; }
+  #reader[data-theme="black"] .vmodes button.on { background: #55504a; color: #fff; }
+  /* 分页页码控件 */
+  .pnav { display: none; align-items: center; gap: 7px; float: right; }
+  .pnav.on { display: inline-flex; }
+  .pnav button {
+    border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 5px;
+    width: 22px; height: 19px; cursor: pointer; font-size: 13px; line-height: 1; padding: 0;
+  }
+  .pnav button:hover { background: rgba(0,0,0,.06); }
+  .pnav span { font-variant-numeric: tabular-nums; }
   .toc a.shell { color: #a9a294; }
   .find { display: none; gap: 4px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; }
   .find.on { display: flex; }
@@ -487,6 +513,11 @@
     <div class="by" id="rauthor"></div>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
+    <div class="vmodes" id="viewModes">
+      <button data-mode="scroll" class="on">连续</button>
+      <button data-mode="single">单页</button>
+      <button data-mode="double">双页</button>
+    </div>
     <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
     <div class="find" id="findBar">
       <input id="findInput" type="text" spellcheck="false" placeholder="全书搜索">
@@ -500,7 +531,9 @@
     <nav class="toc" id="toc"></nav>
     <div class="pages" id="pages"><div id="bookHost"></div></div>
   </div>
-  <div class="status" id="status">正文由 Rust 渲染，图片走 bookshelf:// 协议</div>
+  <div class="status" id="status"><span id="statusText">正文由 Rust 渲染，图片走 bookshelf:// 协议</span>
+    <span class="pnav" id="pnav"><button id="pgPrev" title="上一页">‹</button><span id="pgNo">1 / 1</span><button id="pgNext" title="下一页">›</button></span>
+  </div>
 </section>
 
 <aside class="rset" id="rsetPanel">
@@ -1411,6 +1444,7 @@ async function openBook(b) {
   $("reader").classList.add("on");
   $("toc").innerHTML = "";
   $("pages").scrollTop = 0;
+  $("pages").scrollLeft = 0;
 
   curKey = b.key;
   curHref = null;
@@ -1426,7 +1460,7 @@ async function openBook(b) {
     startIndex = view.start || 0;
     saved = view.position || null;
   } catch (e) {
-    $("status").textContent = "打开失败：" + e;
+    $("statusText").textContent = "打开失败：" + e;
     return;
   }
 
@@ -1434,21 +1468,25 @@ async function openBook(b) {
   try {
     body = await invoke("book_body", { key: b.key });
   } catch (e) {
-    $("status").textContent = "读取正文失败：" + e;
+    $("statusText").textContent = "读取正文失败：" + e;
     return;
   }
   chapters = body.chapters || [];
   if (!chapters.length) {
-    $("status").textContent = "这本书没有可显示的正文";
+    $("statusText").textContent = "这本书没有可显示的正文";
     return;
   }
-  $("status").textContent = saved
+  $("statusText").textContent = saved
     ? `${chapters.length} 章 · 从上次位置继续（${Math.round(saved.ratio * 100)}%）`
-    : `${chapters.length} 章 · 整书拼接 + 虚拟滚动`;
+    : `${chapters.length} 章 · ${isPaged() ? "分页阅读" : "整书拼接 + 虚拟滚动"}`;
 
-  buildFlow(chapters);
+  chapTextCache.clear();
+  pagedFind = null;
+  const savedIdx = saved ? chapters.findIndex((c) => c.href === saved.href) : -1;
+  paged.idx = savedIdx >= 0 ? savedIdx : Math.min(startIndex, chapters.length - 1);
+  paged.page = 0;
 
-  // 目录一次建完，点击滚动定位
+  // 目录一次建完，点击定位
   const frag = document.createDocumentFragment();
   chapters.forEach((c, i) => {
     const a = document.createElement("a");
@@ -1458,15 +1496,21 @@ async function openBook(b) {
     if (c.shell) a.classList.add("shell");
     a.onclick = (ev) => {
       ev.preventDefault();
-      scrollToHref(c.href, 0);
+      if (isPaged()) buildPagedChapter(i, 0);
+      else scrollToHref(c.href, 0);
     };
     tocMap.set(c.href, a);
     frag.appendChild(a);
   });
   $("toc").appendChild(frag);
 
-  const startHref = saved ? saved.href : chapters[Math.min(startIndex, chapters.length - 1)].href;
   const startRatio = saved ? saved.ratio : 0;
+  if (isPaged()) {
+    buildPagedChapter(paged.idx, startRatio);
+    return;
+  }
+  const startHref = saved ? saved.href : chapters[Math.min(startIndex, chapters.length - 1)].href;
+  buildFlow(chapters);
   requestAnimationFrame(() => {
     scrollToHref(startHref, startRatio);
     setTimeout(() => scrollToHref(startHref, startRatio), 350);
@@ -1478,15 +1522,8 @@ const tocMap = new Map();
 let obs = null;
 let curSection = null;
 
-// 用 Shadow DOM 把整书正文拼成一篇：EPUB 样式只在影子树内生效，不污染界面
-function buildFlow(list) {
-  const host = $("bookHost");
-  let root = host.shadowRoot;
-  if (!root) root = host.attachShadow({ mode: "open" });
-  root.innerHTML = "";
-
-  const base = document.createElement("style");
-  base.textContent = `
+// 用 Shadow DOM 渲染正文：EPUB 样式只在影子树内生效，不污染界面
+const FLOW_CSS = `
     :host { display:block; min-height:100%; }
     .flow { max-width: 780px; margin: 0 auto;
       padding: var(--r-pt, 34px) var(--r-px, 30px) 140px;
@@ -1504,10 +1541,36 @@ function buildFlow(list) {
     .broken { color:#b04a36; font-size:13px; }
     .flow .chap:first-child { border-top:0; margin-top:0; }
     .bfind { background:#ffe08a; border-radius:3px; box-shadow:0 0 0 2px #ffe08a; }
-  `;
-  root.appendChild(base);
+`;
 
-  // 汇总各章外部样式（同一 href 只挂一次），作用域限于本影子树
+const PAGE_CSS = `
+    :host { display:block; height:100%; }
+    .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%;
+      padding: 0;
+      column-count: var(--r-cols, 2); column-gap: var(--r-gap, 44px); column-fill: auto;
+      transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
+      color: var(--r-ink, #26221c);
+      font-family: var(--r-ff, "霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif);
+      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9); }
+    .chap.shell { color:#8b8375; }
+    .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; break-after: avoid; }
+    .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
+      text-indent: var(--r-indent, 2em); orphans:2; widows:2; }
+    .chap img, .chap svg { display:block; max-width:100%; max-height:78vh; height:auto;
+      object-fit:contain; margin:.4em auto; break-inside: avoid; }
+    .chap table { max-width:100%; border-collapse: collapse; }
+    .broken { color:#b04a36; font-size:13px; }
+    .bfind { background:#ffe08a; border-radius:3px; box-shadow:0 0 0 2px #ffe08a; }
+`;
+
+function prepareShadow(paged) {
+  const host = $("bookHost");
+  let root = host.shadowRoot;
+  if (!root) root = host.attachShadow({ mode: "open" });
+  root.innerHTML = "";
+  const base = document.createElement("style");
+  base.textContent = paged ? PAGE_CSS : FLOW_CSS;
+  root.appendChild(base);
   const seenCss = new Set();
   const addCss = (href) => {
     if (!href || seenCss.has(href)) return;
@@ -1517,37 +1580,42 @@ function buildFlow(list) {
     link.href = href;
     root.appendChild(link);
   };
+  return { root, addCss, parser: new DOMParser() };
+}
 
+// 把一章 HTML 转成 <section>，同时收集该章的样式表
+function makeSection(c, i, ctx) {
+  const sec = document.createElement("section");
+  sec.className = "chap" + (c.shell ? " shell" : "");
+  sec.dataset.href = c.href;
+  sec.dataset.idx = String(i);
+  sec.id = "ch-" + i;
+  if (i === 0) sec.dataset.first = "1";
+  let doc = null;
+  try {
+    doc = ctx.parser.parseFromString(c.html, "text/html");
+  } catch (e) {}
+  if (doc) {
+    for (const l of doc.querySelectorAll('link[rel~="stylesheet"]')) ctx.addCss(l.getAttribute("href"));
+    for (const s of doc.querySelectorAll("style")) sec.appendChild(document.importNode(s, true));
+    const body = doc.body;
+    if (body) for (const n of Array.from(body.childNodes)) sec.appendChild(document.importNode(n, true));
+  }
+  if (!sec.childNodes.length) {
+    const p = document.createElement("p");
+    p.textContent = "（本章无内容）";
+    sec.appendChild(p);
+  }
+  return sec;
+}
+
+// 连续模式：整书拼成一篇，虚拟滚动
+function buildFlow(list) {
+  const ctx = prepareShadow(false);
   const flow = document.createElement("div");
   flow.className = "flow";
-  const parser = new DOMParser();
-
-  list.forEach((c, i) => {
-    const sec = document.createElement("section");
-    sec.className = "chap" + (c.shell ? " shell" : "");
-    sec.dataset.href = c.href;
-    sec.dataset.idx = String(i);
-    sec.id = "ch-" + i;
-    if (i === 0) sec.dataset.first = "1";
-
-    let doc = null;
-    try {
-      doc = parser.parseFromString(c.html, "text/html");
-    } catch (e) {}
-    if (doc) {
-      for (const l of doc.querySelectorAll('link[rel~="stylesheet"]')) addCss(l.getAttribute("href"));
-      for (const s of doc.querySelectorAll("style")) sec.appendChild(document.importNode(s, true));
-      const body = doc.body;
-      if (body) for (const n of Array.from(body.childNodes)) sec.appendChild(document.importNode(n, true));
-    }
-    if (!sec.childNodes.length) {
-      const p = document.createElement("p");
-      p.textContent = "（本章无内容）";
-      sec.appendChild(p);
-    }
-    flow.appendChild(sec);
-  });
-  root.appendChild(flow);
+  list.forEach((c, i) => flow.appendChild(makeSection(c, i, ctx)));
+  ctx.root.appendChild(flow);
 
   const pages = $("pages");
   obs = new IntersectionObserver(
@@ -1563,6 +1631,204 @@ function buildFlow(list) {
   flow.querySelectorAll(".chap").forEach((s) => obs.observe(s));
   pages.onscroll = onPagesScroll;
 }
+
+// ---------- R5-03 阅读模式：单页 / 双页 ----------
+function isPaged() {
+  return rset.mode === "single" || rset.mode === "double";
+}
+
+let paged = { idx: 0, page: 0, total: 1, step: 0 };
+let changingMode = false;
+const PAGED_GAP = 44;
+
+function pagedRatio() {
+  return paged.total > 1 ? paged.page / (paged.total - 1) : 0;
+}
+
+// 单章渲染进分栏容器，横向滚动即翻页
+function buildPagedChapter(idx, ratio, silent) {
+  if (!chapters.length) return;
+  if (obs) {
+    obs.disconnect();
+    obs = null;
+  }
+  idx = Math.min(chapters.length - 1, Math.max(0, idx));
+  paged.idx = idx;
+  paged.page = 0;
+  const ctx = prepareShadow(true);
+  const flow = document.createElement("div");
+  flow.className = "flow";
+  flow.appendChild(makeSection(chapters[idx], idx, ctx));
+  ctx.root.appendChild(flow);
+  $("pages").classList.add("paged");
+  $("bookHost").style.height = "100%";
+  curSection = ctx.root.querySelector(".chap");
+  curHref = chapters[idx].href;
+  markCurrent(chapters[idx].href);
+
+  const place = (r) => {
+    measurePaged();
+    goPage(Math.round((r || 0) * (paged.total - 1)), true);
+  };
+  requestAnimationFrame(() => {
+    place(ratio);
+    // 图片陆续加载会改变分栏高度与总页数，稍后再校一次
+    setTimeout(() => place(ratio), 320);
+  });
+  if (!silent) {
+    $("statusText").textContent = `第 ${idx + 1}/${chapters.length} 章 · ${chapters[idx].title}`;
+  }
+}
+
+function measurePaged() {
+  const pages = $("pages");
+  const root = $("bookHost").shadowRoot;
+  if (!root) return;
+  const flow = root.querySelector(".flow");
+  if (!flow) return;
+  const cols = rset.mode === "double" ? 2 : 1;
+  const contentW = Math.max(120, flow.clientWidth);
+  const colW = (contentW - (cols - 1) * PAGED_GAP) / cols;
+  const step = cols * (colW + PAGED_GAP);
+  const sw = flow.scrollWidth;
+  const ncols = Math.max(1, Math.round((sw + PAGED_GAP) / (colW + PAGED_GAP)));
+  const total = Math.max(1, Math.ceil(ncols / cols));
+  paged.step = step;
+  paged.total = total;
+  return total;
+}
+
+function goPage(p, instant) {
+  p = Math.min(paged.total - 1, Math.max(0, p));
+  paged.page = p;
+  const root = $("bookHost").shadowRoot;
+  const flow = root && root.querySelector(".flow");
+  if (flow) {
+    if (instant) {
+      flow.style.transition = "none";
+      flow.style.transform = `translateX(${-p * paged.step}px)`;
+      void flow.offsetWidth;
+      flow.style.transition = "";
+    } else {
+      flow.style.transform = `translateX(${-p * paged.step}px)`;
+    }
+  }
+  updatePageUi();
+  savePagedPosition();
+}
+
+function updatePageUi() {
+  if (!isPaged()) return;
+  $("pgNo").textContent = `${paged.page + 1} / ${paged.total}`;
+  $("pnav").classList.add("on");
+  $("rstat").textContent = `${paged.idx + 1}/${chapters.length} · 第 ${paged.page + 1}/${paged.total} 页`;
+}
+
+let pagedSaveTimer = null;
+function savePagedPosition() {
+  if (!curKey || !isPaged()) return;
+  clearTimeout(pagedSaveTimer);
+  pagedSaveTimer = setTimeout(() => {
+    invoke("save_position", { key: curKey, href: curHref, ratio: pagedRatio() }).catch(() => {});
+  }, 700);
+}
+
+function turnPage(dir) {
+  if (!isPaged() || !chapters.length) return;
+  if (dir > 0 && paged.page >= paged.total - 1) {
+    if (paged.idx + 1 < chapters.length) buildPagedChapter(paged.idx + 1, 0);
+    return;
+  }
+  if (dir < 0 && paged.page <= 0) {
+    if (paged.idx > 0) buildPagedChapter(paged.idx - 1, 1);
+    return;
+  }
+  goPage(paged.page + dir, false);
+}
+
+function currentAnchor() {
+  if (isPaged()) {
+    return { idx: paged.idx, ratio: pagedRatio() };
+  }
+  const idx = Math.max(0, chapters.findIndex((c) => c.href === curHref));
+  if (!curSection) return { idx, ratio: 0 };
+  const pages = $("pages");
+  const top = curSection.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
+  const span = Math.max(1, curSection.offsetHeight - pages.clientHeight);
+  return { idx, ratio: Math.min(1, Math.max(0, (pages.scrollTop - top) / span)) };
+}
+
+function setMode(mode) {
+  if (rset.mode === mode) return;
+  const anchor = curKey ? currentAnchor() : null;
+  changingMode = true;
+  rset.mode = mode;
+  applyRset();
+  changingMode = false;
+  if (!curKey || !chapters.length) return;
+  closeFind();
+  $("pages").scrollLeft = 0;
+  $("pages").scrollTop = 0;
+  if (isPaged()) {
+    buildPagedChapter(anchor.idx, anchor.ratio);
+  } else {
+    $("pages").classList.remove("paged");
+    $("bookHost").style.height = "";
+    $("pnav").classList.remove("on");
+    buildFlow(chapters);
+    const href = chapters[anchor.idx].href;
+    const seek = () => scrollToHref(href, anchor.ratio);
+    requestAnimationFrame(() => {
+      seek();
+      setTimeout(seek, 320);
+    });
+  }
+}
+
+$("viewModes").onclick = (ev) => {
+  const b = ev.target.closest("button[data-mode]");
+  if (!b) return;
+  setMode(b.dataset.mode);
+};
+$("pgPrev").onclick = () => turnPage(-1);
+$("pgNext").onclick = () => turnPage(1);
+let lastWheel = 0;
+$("pages").addEventListener(
+  "wheel",
+  (ev) => {
+    if (!isPaged()) return;
+    ev.preventDefault();
+    const now = Date.now();
+    if (now - lastWheel < 550) return;
+    if (Math.abs(ev.deltaY) < 15 && Math.abs(ev.deltaX) < 15) return;
+    lastWheel = now;
+    turnPage(ev.deltaY > 0 || ev.deltaX > 0 ? 1 : -1);
+  },
+  { passive: false }
+);
+window.addEventListener("keydown", (ev) => {
+  if (!$("reader").classList.contains("on") || !isPaged()) return;
+  if (ev.target && ev.target.closest && ev.target.closest("input,textarea")) return;
+  if (ev.key === "ArrowRight" || ev.key === "PageDown") {
+    ev.preventDefault();
+    turnPage(1);
+  } else if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
+    ev.preventDefault();
+    turnPage(-1);
+  } else if (ev.key === "Home") {
+    ev.preventDefault();
+    goPage(0, true);
+  } else if (ev.key === "End") {
+    ev.preventDefault();
+    goPage(paged.total - 1, true);
+  }
+});
+window.addEventListener("resize", () => {
+  if (!isPaged() || !curKey) return;
+  const p = paged.page;
+  measurePaged();
+  goPage(Math.min(p, paged.total - 1), true);
+});
 
 function markCurrent(href) {
   const a = tocMap.get(href);
@@ -1616,6 +1882,7 @@ const RS_DEF = {
   align: "justify",
   theme: "paper",
   indent: true,
+  mode: "scroll",
 };
 const RS_FONT = {
   wenkai: '"霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif',
@@ -1641,8 +1908,25 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-ff", RS_FONT[rset.font] || RS_FONT.wenkai);
   pages.style.setProperty("--r-align", rset.align);
   pages.style.setProperty("--r-indent", rset.indent ? "2em" : "0em");
+  pages.style.setProperty("--r-cols", rset.mode === "double" ? "2" : "1");
+  pages.style.setProperty("--r-pagew", rset.mode === "single" ? "calc(var(--r-fs, 17px) * 42)" : "100%");
   pages.style.setProperty("--r-ink", RS_INK[rset.theme] || RS_INK.paper);
   $("reader").dataset.theme = rset.theme;
+  pages.classList.toggle("paged", isPaged());
+  if (!isPaged()) {
+    const flow = $("bookHost").shadowRoot && $("bookHost").shadowRoot.querySelector(".flow");
+    if (flow) flow.style.transform = "";
+  }
+  if ($("viewModes"))
+    for (const b of $("viewModes").children) b.classList.toggle("on", b.dataset.mode === rset.mode);
+  if (!changingMode && curKey && isPaged() && $("reader").classList.contains("on")) {
+    setTimeout(() => {
+      if (!isPaged()) return;
+      const p = paged.page;
+      measurePaged();
+      goPage(Math.min(p, paged.total - 1), true);
+    }, 60);
+  }
   if (save) {
     try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
   }
@@ -1710,7 +1994,11 @@ $("rsLh").oninput = () => { rset.lh = +$("rsLh").value; applyRset(); };
 $("rsPg").oninput = () => { rset.pg = +$("rsPg").value; applyRset(); };
 $("rsMg").oninput = () => { rset.margin = +$("rsMg").value; applyRset(); };
 $("rsIndent").onchange = () => { rset.indent = $("rsIndent").checked; applyRset(); };
-$("rsetReset").onclick = () => { rset = { ...RS_DEF }; applyRset(); };
+$("rsetReset").onclick = () => {
+  const mode = rset.mode;
+  rset = { ...RS_DEF, mode };
+  applyRset();
+};
 applyRset(false);
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
@@ -1804,6 +2092,12 @@ function runFind() {
     $("findCount").textContent = "";
     return;
   }
+  if (isPaged()) {
+    findQuery = q;
+    pagedFind = null;
+    pagedFindNext(1);
+    return;
+  }
   if (q !== findQuery) {
     findQuery = q;
     findHits = collectHits(q);
@@ -1823,17 +2117,140 @@ function runFind() {
   showHit(start);
 }
 
+// ---------- R5-03 分页模式下的整书搜索 ----------
+const chapTextCache = new Map();
+let pagedFind = null;
+
+function chapterPlain(i) {
+  if (chapTextCache.has(i)) return chapTextCache.get(i);
+  let text = "";
+  try {
+    const doc = new DOMParser().parseFromString(chapters[i].html || "", "text/html");
+    if (doc.body) {
+      const walker = document.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        const p = n.parentElement;
+        if (p && p.closest("title,style,script,head")) continue;
+        text += n.nodeValue || "";
+      }
+    }
+  } catch (e) {}
+  chapTextCache.set(i, text);
+  return text;
+}
+
+function countOcc(t, q) {
+  let c = 0;
+  let i = 0;
+  while ((i = t.indexOf(q, i)) >= 0) {
+    c++;
+    i += q.length;
+  }
+  return c;
+}
+
+async function pagedFindNext(dir) {
+  const q = findQuery;
+  if (!q || !chapters.length) return;
+  if (!pagedFind || pagedFind.q !== q)
+    pagedFind = { q, chap: paged.idx, off: dir > 0 ? 0 : chapterPlain(paged.idx).length };
+  const N = chapters.length;
+  for (let k = 0; k < N; k++) {
+    const ci = pagedFind.chap;
+    const text = chapterPlain(ci);
+    let hit = -1;
+    if (dir > 0) hit = text.indexOf(q, Math.min(pagedFind.off, text.length));
+    else hit = text.lastIndexOf(q, Math.max(0, pagedFind.off - q.length));
+    if (hit >= 0) {
+      if (ci !== paged.idx) {
+        buildPagedChapter(ci, 0);
+        await new Promise((r) => setTimeout(r, 420));
+      }
+      const nth = countOcc(text.slice(0, hit), q) + 1;
+      const total = countOcc(text, q);
+      $("findCount").textContent = `${nth}/${total}`;
+      await highlightPaged(hit, q);
+      let ni = ci;
+      let no = dir > 0 ? hit + q.length : hit;
+      if (dir > 0 && no >= text.length) {
+        ni = (ci + 1) % N;
+        no = 0;
+      } else if (dir < 0 && no <= 0) {
+        ni = (ci + N - 1) % N;
+        no = chapterPlain(ni).length;
+      }
+      pagedFind.chap = ni;
+      pagedFind.off = no;
+      return;
+    }
+    const ni = dir > 0 ? (ci + 1) % N : (ci + N - 1) % N;
+    pagedFind.chap = ni;
+    pagedFind.off = dir > 0 ? 0 : chapterPlain(ni).length;
+  }
+  $("findCount").textContent = "0";
+}
+
+function highlightPaged(off, q) {
+  clearFindMark();
+  const root = $("bookHost").shadowRoot;
+  if (!root) return;
+  const sec = root.querySelector(".chap");
+  if (!sec) return;
+  let node = null;
+  let local = 0;
+  let acc = 0;
+  const walker = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walker.nextNode())) {
+    const p = n.parentElement;
+    if (p && p.closest("title,style,script,head")) continue;
+    const len = (n.nodeValue || "").length;
+    if (off < acc + len) {
+      node = n;
+      local = off - acc;
+      break;
+    }
+    acc += len;
+  }
+  if (!node) return;
+  try {
+    const range = document.createRange();
+    range.setStart(node, local);
+    range.setEnd(node, Math.min(node.nodeValue.length, local + q.length));
+    const mark = document.createElement("span");
+    mark.className = "bfind";
+    range.surroundContents(mark);
+    findMark = mark;
+  } catch (e) {
+    return;
+  }
+  measurePaged();
+  const pages = $("pages");
+  const flow = root.querySelector(".flow");
+  const x = findMark.getBoundingClientRect().left - flow.getBoundingClientRect().left;
+  const page = Math.floor(Math.max(0, x) / paged.step);
+  goPage(page, true);
+}
+
 $("findInput").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {
     ev.preventDefault();
-    if (findQuery && findHits.length) showHit(findAt + (ev.shiftKey ? -1 : 1));
+    if (isPaged()) pagedFindNext(ev.shiftKey ? -1 : 1);
+    else if (findQuery && findHits.length) showHit(findAt + (ev.shiftKey ? -1 : 1));
     else runFind();
   } else if (ev.key === "Escape") {
     closeFind();
   }
 });
-$("findPrev").onclick = () => showHit(findAt - 1);
-$("findNext").onclick = () => showHit(findAt + 1);
+$("findPrev").onclick = () => {
+  if (isPaged()) pagedFindNext(-1);
+  else showHit(findAt - 1);
+};
+$("findNext").onclick = () => {
+  if (isPaged()) pagedFindNext(1);
+  else showHit(findAt + 1);
+};
 $("findClose").onclick = closeFind;
 function closeFind() {
   $("findBar").classList.remove("on");
@@ -1842,6 +2259,7 @@ function closeFind() {
   findHits = [];
   findAt = -1;
   findQuery = "";
+  pagedFind = null;
 }
 window.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && $("reader").classList.contains("on")) {
