@@ -277,6 +277,56 @@
   .find input { border: 0; outline: 0; width: 150px; font: inherit; font-size: 12px; background: transparent; }
   .find span { color: var(--muted); font-size: 11px; min-width: 34px; text-align: right; }
   .find button { padding: 2px 6px; font-size: 11px; }
+  /* ---------- 阅读设置 ---------- */
+  .rset {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 310px; background: #fbf9f4;
+    border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(60,50,30,.08);
+    z-index: 60; display: none; flex-direction: column;
+  }
+  .rset.on { display: flex; }
+  .rset .rh { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .rset .rh b { font-size: 13px; }
+  .rset .rh button { border: 0; background: transparent; font-size: 15px; color: var(--muted); cursor: pointer; }
+  .rset .stabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .rset .stabs button { flex: 1 0 28%; padding: 5px 0; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #5a5347; cursor: pointer; }
+  .rset .stabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .rset .panes { flex: 1; overflow: auto; padding: 14px 16px; }
+  .rset .pane { display: none; }
+  .rset .pane.on { display: block; }
+  .rset .lbl { font-size: 12px; color: #6a6152; margin: 12px 0 7px; display: flex; justify-content: space-between; }
+  .rset .lbl:first-child { margin-top: 0; }
+  .rset .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rset .opts button { flex: 1 0 45%; padding: 7px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; color: #4a4438; }
+  .rset .opts button.on { border-color: var(--accent); background: #efe6d4; font-weight: 600; }
+  .rset input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .rset .tip { font-size: 11px; color: #918876; line-height: 1.6; margin-top: 10px; }
+  .rset .sample { margin-top: 16px; padding: 12px; border: 1px dashed #ddd4c2; border-radius: 8px; color: #3a342b; background: #fff; }
+  .rset .themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .rset .themes button { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 12px; cursor: pointer; color: #4a4438; }
+  .rset .themes button i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid #ccc; display: inline-block; }
+  .rset .themes button.on { border-color: var(--accent); box-shadow: 0 0 0 2px #efe3cc; }
+  .rset .rcheck { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 12px; color: #5a5347; }
+  .rset .rcheck input { width: auto; }
+  .rset .rf { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+
+  /* 主题：只改阅读器，不动书库 */
+  #reader[data-theme="eye"] { background: #dfe8d2; }
+  #reader[data-theme="eye"] .pages { background: #e9f1de; }
+  #reader[data-theme="eye"] .toc { background: #e2ecd6; }
+  #reader[data-theme="eye"] header, #reader[data-theme="eye"] .status { background: #e2ecd6; }
+  #reader[data-theme="night"] { background: #18181a; color: #c8c4ba; }
+  #reader[data-theme="night"] .pages { background: #1c1c1e; }
+  #reader[data-theme="night"] .toc { background: #212124; border-color: #333; }
+  #reader[data-theme="night"] header, #reader[data-theme="night"] .status { background: #212124; border-color: #333; color: #9a958a; }
+  #reader[data-theme="night"] .toc a { color: #b9b4a8; }
+  #reader[data-theme="night"] .toc a.cur { background: #3a3a3e; color: #fff; }
+  #reader[data-theme="black"] { background: #000; color: #aaa; }
+  #reader[data-theme="black"] .pages { background: #000; }
+  #reader[data-theme="black"] .toc { background: #0b0b0c; border-color: #222; }
+  #reader[data-theme="black"] header, #reader[data-theme="black"] .status { background: #0b0b0c; border-color: #222; color: #8a857c; }
+  #reader[data-theme="black"] .toc a { color: #9c978c; }
+  #reader[data-theme="black"] .toc a.cur { background: #26262a; color: #eee; }
+
   .status { padding: 5px 20px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: #fbf9f5; }
 
   #boot { padding: 80px 0; text-align: center; color: var(--muted); font-size: 13px; }
@@ -437,6 +487,7 @@
     <div class="by" id="rauthor"></div>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
+    <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
     <div class="find" id="findBar">
       <input id="findInput" type="text" spellcheck="false" placeholder="全书搜索">
       <span id="findCount"></span>
@@ -451,6 +502,72 @@
   </div>
   <div class="status" id="status">正文由 Rust 渲染，图片走 bookshelf:// 协议</div>
 </section>
+
+<aside class="rset" id="rsetPanel">
+  <div class="rh">
+    <b>阅读设置</b>
+    <button id="rsetClose" title="关闭">✕</button>
+  </div>
+  <div class="stabs" id="rsetTabs">
+    <button data-tab="font" class="on">字体</button>
+    <button data-tab="size">字号</button>
+    <button data-tab="lh">行距</button>
+    <button data-tab="pg">段距</button>
+    <button data-tab="page">页面</button>
+    <button data-tab="theme">主题</button>
+  </div>
+  <div class="panes">
+    <div class="pane on" data-pane="font">
+      <div class="lbl">正文字体</div>
+      <div class="opts" id="rsetFont">
+        <button data-val="wenkai" class="on">霞鹜文楷</button>
+        <button data-val="songti">宋体</button>
+        <button data-val="heiti">黑体</button>
+        <button data-val="system">系统默认</button>
+      </div>
+      <div class="tip">霞鹜文楷未安装时自动回退到思源宋体 / 宋体。</div>
+    </div>
+    <div class="pane" data-pane="size">
+      <div class="lbl">字号 <span id="rsFsV">17 px</span></div>
+      <input type="range" id="rsFs" min="13" max="28" step="1">
+      <div class="sample" id="rsSample">读书是一件安静的事。</div>
+    </div>
+    <div class="pane" data-pane="lh">
+      <div class="lbl">行距 <span id="rsLhV">1.90</span></div>
+      <input type="range" id="rsLh" min="1.3" max="2.4" step="0.05">
+      <div class="tip">行与行之间的倍数；正文越长，行距越大越容易读。</div>
+    </div>
+    <div class="pane" data-pane="pg">
+      <div class="lbl">段距 <span id="rsPgV">0.85 em</span></div>
+      <input type="range" id="rsPg" min="0.2" max="2" step="0.05">
+      <div class="tip">段落之间的空白，按字号倍数计算。</div>
+    </div>
+    <div class="pane" data-pane="page">
+      <div class="lbl">页边距 <span id="rsMgV">30 px</span></div>
+      <input type="range" id="rsMg" min="10" max="90" step="2">
+      <div class="lbl">对齐</div>
+      <div class="opts" id="rsetAlign">
+        <button data-val="justify" class="on">两端</button>
+        <button data-val="left">左对齐</button>
+        <button data-val="center">居中</button>
+      </div>
+    </div>
+    <div class="pane" data-pane="theme">
+      <div class="lbl">主题</div>
+      <div class="themes" id="rsetTheme">
+        <button data-val="paper" class="on"><i style="background:#fbf8f1"></i>纸白</button>
+        <button data-val="eye"><i style="background:#e9f1de"></i>护眼</button>
+        <button data-val="night"><i style="background:#1c1c1e"></i>夜间</button>
+        <button data-val="black"><i style="background:#000"></i>纯黑</button>
+      </div>
+      <label class="rcheck"><input type="checkbox" id="rsIndent" checked> 首行缩进两字</label>
+    </div>
+  </div>
+  <div class="rf">
+    <button id="rsetReset">恢复默认</button>
+    <button id="rsetClose2" class="primary">完成</button>
+  </div>
+</aside>
 
 <script>
 const invoke = window.__TAURI__.core.invoke;
@@ -1371,14 +1488,17 @@ function buildFlow(list) {
   const base = document.createElement("style");
   base.textContent = `
     :host { display:block; min-height:100%; }
-    .flow { max-width: 780px; margin: 0 auto; padding: 34px 30px 140px; color:#26221c;
-      font-family: "霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif;
-      font-size: 17px; line-height: 1.9; }
+    .flow { max-width: 780px; margin: 0 auto;
+      padding: var(--r-pt, 34px) var(--r-px, 30px) 140px;
+      color: var(--r-ink, #26221c);
+      font-family: var(--r-ff, "霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif);
+      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9); }
     .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; }
     .chap + .chap { margin-top: 2.4em; padding-top: 1.4em; border-top: 1px solid #eee8dc; }
     .chap.shell { color:#8b8375; }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; }
-    .chap p { margin: 0 0 .85em; text-align: justify; }
+    .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
+      text-indent: var(--r-indent, 2em); }
     .chap img, .chap svg { max-width: 100%; height: auto; }
     .chap table { max-width:100%; border-collapse: collapse; }
     .broken { color:#b04a36; font-size:13px; }
@@ -1484,6 +1604,114 @@ function onPagesScroll() {
     invoke("save_position", { key: curKey, href: curHref, ratio }).catch(() => {});
   }, 700);
 }
+
+// ---------- R5-02 阅读设置 ----------
+const RS_KEY = "bookshelf.reader.settings";
+const RS_DEF = {
+  font: "wenkai",
+  fs: 17,
+  lh: 1.9,
+  pg: 0.85,
+  margin: 30,
+  align: "justify",
+  theme: "paper",
+  indent: true,
+};
+const RS_FONT = {
+  wenkai: '"霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif',
+  songti: '"Songti SC","SimSun","Noto Serif SC",serif',
+  heiti: '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
+  system: 'system-ui,"Segoe UI","Microsoft YaHei",sans-serif',
+};
+const RS_INK = { paper: "#26221c", eye: "#24301e", night: "#c8c4ba", black: "#aaaaaa" };
+
+let rset = { ...RS_DEF };
+try {
+  Object.assign(rset, JSON.parse(localStorage.getItem(RS_KEY) || "{}"));
+} catch (e) {}
+
+function applyRset(save = true) {
+  const pages = $("pages");
+  if (!pages) return;
+  pages.style.setProperty("--r-fs", rset.fs + "px");
+  pages.style.setProperty("--r-lh", String(rset.lh));
+  pages.style.setProperty("--r-pg", rset.pg + "em");
+  pages.style.setProperty("--r-px", rset.margin + "px");
+  pages.style.setProperty("--r-pt", Math.round(rset.margin * 0.85) + "px");
+  pages.style.setProperty("--r-ff", RS_FONT[rset.font] || RS_FONT.wenkai);
+  pages.style.setProperty("--r-align", rset.align);
+  pages.style.setProperty("--r-indent", rset.indent ? "2em" : "0em");
+  pages.style.setProperty("--r-ink", RS_INK[rset.theme] || RS_INK.paper);
+  $("reader").dataset.theme = rset.theme;
+  if (save) {
+    try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
+  }
+  syncRsetUi();
+}
+
+function syncRsetUi() {
+  const font = $("rsetFont");
+  if (!font) return;
+  for (const b of font.children) b.classList.toggle("on", b.dataset.val === rset.font);
+  $("rsFs").value = rset.fs;
+  $("rsFsV").textContent = rset.fs + " px";
+  $("rsLh").value = rset.lh;
+  $("rsLhV").textContent = Number(rset.lh).toFixed(2);
+  $("rsPg").value = rset.pg;
+  $("rsPgV").textContent = Number(rset.pg).toFixed(2) + " em";
+  $("rsMg").value = rset.margin;
+  $("rsMgV").textContent = rset.margin + " px";
+  for (const b of $("rsetAlign").children) b.classList.toggle("on", b.dataset.val === rset.align);
+  for (const b of $("rsetTheme").children) b.classList.toggle("on", b.dataset.val === rset.theme);
+  $("rsIndent").checked = !!rset.indent;
+  const sample = $("rsSample");
+  if (sample) {
+    sample.style.fontSize = rset.fs + "px";
+    sample.style.lineHeight = rset.lh;
+    sample.style.fontFamily = RS_FONT[rset.font] || RS_FONT.wenkai;
+    sample.style.textAlign = rset.align;
+    sample.style.textIndent = rset.indent ? "2em" : "0";
+    sample.style.color = RS_INK[rset.theme] || RS_INK.paper;
+    const themes = { paper: "#fff", eye: "#f4f8ee", night: "#242427", black: "#0a0a0a" };
+    sample.style.background = themes[rset.theme] || "#fff";
+  }
+}
+
+$("rsetBtn").onclick = () => $("rsetPanel").classList.toggle("on");
+$("rsetClose").onclick = () => $("rsetPanel").classList.remove("on");
+$("rsetClose2").onclick = () => $("rsetPanel").classList.remove("on");
+$("rsetTabs").onclick = (ev) => {
+  const b = ev.target.closest("button[data-tab]");
+  if (!b) return;
+  for (const x of $("rsetTabs").children) x.classList.toggle("on", x === b);
+  for (const p of $("rsetPanel").querySelectorAll(".pane"))
+    p.classList.toggle("on", p.dataset.pane === b.dataset.tab);
+};
+$("rsetFont").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.font = b.dataset.val;
+  applyRset();
+};
+$("rsetAlign").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.align = b.dataset.val;
+  applyRset();
+};
+$("rsetTheme").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.theme = b.dataset.val;
+  applyRset();
+};
+$("rsFs").oninput = () => { rset.fs = +$("rsFs").value; applyRset(); };
+$("rsLh").oninput = () => { rset.lh = +$("rsLh").value; applyRset(); };
+$("rsPg").oninput = () => { rset.pg = +$("rsPg").value; applyRset(); };
+$("rsMg").oninput = () => { rset.margin = +$("rsMg").value; applyRset(); };
+$("rsIndent").onchange = () => { rset.indent = $("rsIndent").checked; applyRset(); };
+$("rsetReset").onclick = () => { rset = { ...RS_DEF }; applyRset(); };
+applyRset(false);
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
 let findHits = [];
