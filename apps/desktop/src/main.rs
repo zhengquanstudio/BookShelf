@@ -126,6 +126,23 @@ struct ChapterItem {
     shell: bool,
 }
 
+/// R5-01：整书正文，一次性交给前端拼成单篇文档。
+#[derive(Serialize)]
+struct FullChapter {
+    href: String,
+    title: String,
+    html: String,
+    /// 是否壳页（封面/版权/目录），前端可折叠显示
+    shell: bool,
+}
+
+#[derive(Serialize)]
+struct FullBook {
+    chapters: Vec<FullChapter>,
+    /// 因超长被截断的章节数（正常书为 0）
+    truncated: usize,
+}
+
 // ---------------------------------------------------------------- commands
 
 /// 书库数据库位置：跟着平台数据目录走，不碰别的程序的库。
@@ -809,6 +826,66 @@ fn open_book(key: String) -> Result<BookView, String> {
     })
 }
 
+/// R5-01：一次取回整书正文（已改写资源引用），前端拼单篇文档 + content-visibility 虚拟滚动。
+#[tauri::command]
+fn book_body(key: String) -> Result<FullBook, String> {
+    let entry = books()
+        .lock()
+        .unwrap()
+        .get(&key)
+        .cloned()
+        .ok_or_else(|| format!("未登记的书: {key}"))?;
+    let ext = entry
+        .path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "epub" {
+        return Err(format!("阅读器暂只支持 EPUB，当前是 {ext}"));
+    }
+    let manifest = parser::default_registry()
+        .parse(&entry.path)
+        .map_err(|e| format!("解析失败: {e:#}"))?;
+    let mut book =
+        EpubBook::open(&entry.path).map_err(|e| format!("打开 EPUB 失败: {e:#}"))?;
+    let prefix = format!("{}/res/{}/", base_url(), key);
+
+    let max_chapters = 1500usize;
+    let mut chapters = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut truncated = 0usize;
+    for (i, ch) in manifest.chapters.iter().enumerate() {
+        if !seen.insert(ch.href.clone()) {
+            continue;
+        }
+        if chapters.len() >= max_chapters {
+            truncated += 1;
+            continue;
+        }
+        let title = ch.title.clone().unwrap_or_else(|| format!("第 {} 节", i + 1));
+        match book.read_chapter_for_render(&ch.href, &prefix) {
+            Ok(r) => chapters.push(FullChapter {
+                href: r.href,
+                title: title.clone(),
+                html: r.html,
+                shell: is_shell_page(&title, &ch.href),
+            }),
+            Err(e) => chapters.push(FullChapter {
+                // 坏章节不阻断整本，插入占位说明
+                href: ch.href.clone(),
+                title: title.clone(),
+                html: format!(
+                    "<p class=\"broken\">本章读取失败：{}</p>",
+                    e.to_string().replace('<', "&lt;")
+                ),
+                shell: false,
+            }),
+        }
+    }
+    Ok(FullBook { chapters, truncated })
+}
+
 /// 记录阅读位置。前端在滚动时防抖调用，浏览器关闭前还会再补一次。
 #[tauri::command]
 fn save_position(key: String, href: String, ratio: f64) -> Result<(), String> {
@@ -1185,6 +1262,7 @@ fn main() {
             scan_books,
             rescan_library,
             open_book,
+            book_body,
             save_position,
             get_position,
             app_info
