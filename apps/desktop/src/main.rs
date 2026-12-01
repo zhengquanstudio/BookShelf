@@ -22,7 +22,8 @@ use std::sync::{Mutex, OnceLock};
 
 use bookshelf_core::{batch, db, platform, scan};
 use bookshelf_core::parser;
-use bookshelf_core::{book::EpubBook, hash, make_thumb, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
+use bookshelf_core::{book::EpubBook, hash, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
 
@@ -359,11 +360,32 @@ async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_c
         .map_err(|e| format!("检索线程失败: {e}"))
 }
 
-/// R4-04：把用户选中的候选写回库。
+/// R4-05：把用户选中的候选写回库。
 #[tauri::command]
 fn apply_fetched_metadata(key: String, candidate: bookshelf_core::meta_fetch::Candidate) -> Result<usize, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
     db::apply_metadata(&conn, &key, &candidate).map_err(|e| format!("写回失败: {e}"))
+}
+
+/// R4-05：元数据编辑对话框保存（整行覆盖，空值即清空）。
+#[tauri::command]
+fn save_metadata(key: String, patch: db::BookPatch) -> Result<usize, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    db::update_book_metadata(&conn, &key, &patch).map_err(|e| format!("保存失败: {e}"))
+}
+
+/// R4-05：替换封面。前端传 `data:` URL 或纯 base64，落盘为 JPEG 并写回 cover_path。
+#[tauri::command]
+fn save_cover(key: String, data: String) -> Result<String, String> {
+    let raw = data.split(',').last().unwrap_or(&data);
+    let bytes = B64.decode(raw.trim()).map_err(|e| format!("图片数据解码失败: {e}"))?;
+    let dir = platform::data_dir();
+    let path = save_cover_image(&dir, &key, &bytes).map_err(|e| format!("封面保存失败: {e}"))?;
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    db::set_cover_path(&conn, &key, &path.display().to_string())
+        .map_err(|e| format!("写回封面路径失败: {e}"))?;
+    thumbs().lock().unwrap().remove(&key);
+    Ok(path.display().to_string())
 }
 
 /// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
@@ -717,7 +739,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-04 在线元数据抓取",
+        "stage": "R4-05 元数据编辑",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -838,6 +860,13 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
     if let Some(v) = thumbs().lock().unwrap().get(key) {
         return Some(v.clone());
     }
+    // 手动替换过的封面优先，没有再回书里取
+    if let Some(bytes) = stored_cover(key) {
+        if let Ok(jpeg) = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H) {
+            thumbs().lock().unwrap().insert(key.to_string(), jpeg.clone());
+            return Some(jpeg);
+        }
+    }
     let entry = entry_of(key)?;
     let mut book = EpubBook::open(&entry.path).ok()?;
     let cover = book.read_cover().ok().flatten()?;
@@ -847,6 +876,23 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
         .unwrap()
         .insert(key.to_string(), jpeg.clone());
     Some(jpeg)
+}
+
+fn stored_cover(key: &str) -> Option<Vec<u8>> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return None;
+    }
+    let conn = db::open_readonly(&db_path).ok()?;
+    let path: Option<String> = conn
+        .query_row(
+            "SELECT cover_path FROM books WHERE quick_hash = ?1 LIMIT 1",
+            [key],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let path = path?;
+    std::fs::read(std::path::Path::new(&path)).ok()
 }
 
 // ---------------------------------------------------------------- 协议分发
@@ -1006,6 +1052,8 @@ fn main() {
             book_detail,
             fetch_metadata,
             apply_fetched_metadata,
+            save_metadata,
+            save_cover,
             batch_state,
             batch_favorite,
             batch_tags,

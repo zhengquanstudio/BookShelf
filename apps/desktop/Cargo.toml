@@ -18,6 +18,7 @@ anyhow = { workspace = true }
 walkdir = { workspace = true }
 chrono = { workspace = true }
 rusqlite = { workspace = true }
+base64 = { workspace = true }
 
 [[bin]]
 name = "bookshelf-desktop"

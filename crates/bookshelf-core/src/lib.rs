@@ -33,7 +33,7 @@ pub use cover::CoverCache;
 pub use model::{BookFormat, BookManifest, Chapter, Metadata, ResourceEntry};
 pub use parser::{default_registry, EbookParser, ParserRegistry};
 pub use rewrite::DEFAULT_RES_PREFIX;
-pub use thumb::{make_thumb, ThumbCache, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
+pub use thumb::{make_thumb, save_cover_image, ThumbCache, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 
 /// 受支持的扩展名。
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["epub", "pdf", "mobi", "azw3"];

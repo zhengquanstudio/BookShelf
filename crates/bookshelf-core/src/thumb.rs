@@ -14,6 +14,7 @@
 use crate::book::{image_ext, EpubBook};
 use anyhow::{anyhow, Context, Result};
 use image::imageops::FilterType;
+use image::ImageEncoder;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -81,6 +82,35 @@ impl ThumbCache {
         store_atomic(&target, jpeg)?;
         Ok(target)
     }
+}
+
+/// R4-05：把用户挑选的图片存成这本书的封面。
+///
+/// 不直接存原图：统一转 JPEG，最长边压到 1400，既保证详情页清晰，
+/// 也不会因为用户选了 10 MB 大图把数据目录撑爆。
+pub fn save_cover_image(dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| anyhow!("封面解码失败（可能是坏图或 CMYK JPEG）: {e}"))?;
+    let img = if img.width() > 1400 {
+        img.resize(1400, u32::MAX, FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers).with_context(|| format!("建封面目录失败: {}", covers.display()))?;
+    let target = covers.join(format!("{key}.jpg"));
+    let rgb = img.to_rgb8();
+    let mut buf = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 88)
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| anyhow!("封面编码失败: {e}"))?;
+    store_atomic(&target, &buf)?;
+    Ok(target)
 }
 
 /// 把任意封面字节缩成 `w × h` 的 JPEG。
@@ -186,6 +216,20 @@ mod tests {
         let thumb = make_thumb(&src, 256, 384).unwrap();
         let back = image::load_from_memory(&thumb).unwrap();
         assert_eq!((back.width(), back.height()), (256, 384));
+    }
+
+    #[test]
+    fn save_cover_image_writes_jpeg_and_downscales() {
+        let dir = std::env::temp_dir().join(format!("bookshelf-cover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let src = solid_png(1600, 2400);
+        let path = save_cover_image(&dir, "key1", &src).unwrap();
+        assert!(path.is_file());
+        assert!(path.to_string_lossy().ends_with("key1.jpg"));
+        let back = image::load_from_memory(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(back.width(), 1400, "最长边应压到 1400");
+        assert_eq!(back.height(), 2100);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

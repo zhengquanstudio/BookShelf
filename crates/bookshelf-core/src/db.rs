@@ -308,7 +308,7 @@ pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDet
     let mut stmt = conn.prepare(
         "SELECT b.id, b.quick_hash, b.file_path, b.format, b.file_size,
                 b.title, b.subtitle, b.author_raw, b.isbn, b.publisher, b.publish_date, b.language,
-                se.name, COALESCE(b.volume, b.volume_raw), b.description, b.page_count, b.cover_path,
+                se.name, COALESCE(b.volume_raw, CAST(b.volume AS TEXT)), b.description, b.page_count, b.cover_path,
                 b.meta_source, b.confidence, b.status, b.drm_protected, b.favorite, b.read_state,
                 b.added_at, b.updated_at
          FROM books b
@@ -683,6 +683,119 @@ pub fn apply_metadata(
         cand.description,
         cand.score,
     ])?;
+    Ok(n)
+}
+
+/// 元数据编辑对话框提交的内容（R4-05）。空字符串按“清空”处理。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookPatch {
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author: Option<String>,
+    pub isbn: Option<String>,
+    pub publisher: Option<String>,
+    pub publish_date: Option<String>,
+    pub language: Option<String>,
+    pub series: Option<String>,
+    pub volume: Option<String>,
+    pub description: Option<String>,
+}
+
+fn clean(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn volume_number(raw: &str) -> Option<i64> {
+    let bytes = raw.trim().as_bytes();
+    let start = bytes.iter().position(|b| b.is_ascii_digit())?;
+    let digits: String = bytes[start..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .map(|b| *b as char)
+        .collect();
+    digits.parse::<i64>().ok()
+}
+
+/// 手动编辑后整行覆盖元数据（R4-05）。与 `apply_metadata` 不同：
+/// 这里以表单为准，空值就是清空，并标记 `meta_source='manual'`。
+pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPatch) -> Result<usize> {
+    let title = clean(patch.title.clone());
+    let subtitle = clean(patch.subtitle.clone());
+    let author = clean(patch.author.clone());
+    let isbn = clean(patch.isbn.clone());
+    let publisher = clean(patch.publisher.clone());
+    let publish_date = clean(patch.publish_date.clone());
+    let language = clean(patch.language.clone());
+    let description = clean(patch.description.clone());
+    let volume_raw = clean(patch.volume.clone());
+
+    let series_id: Option<i64> = match clean(patch.series.clone()) {
+        None => None,
+        Some(name) => {
+            if let Some(id) = conn
+                .query_row("SELECT id FROM series WHERE name = ?1 LIMIT 1", [&name], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()?
+            {
+                Some(id)
+            } else {
+                conn.execute(
+                    "INSERT INTO series (name, created_at, updated_at)
+                     VALUES (?1, datetime('now', 'localtime'), datetime('now', 'localtime'))",
+                    [&name],
+                )?;
+                Some(conn.last_insert_rowid())
+            }
+        }
+    };
+    let volume = volume_raw.as_deref().and_then(volume_number);
+
+    let mut stmt = conn.prepare(
+        "UPDATE books SET
+            title = ?2,
+            subtitle = ?3,
+            author_raw = ?4,
+            isbn = ?5,
+            publisher = ?6,
+            publish_date = ?7,
+            language = ?8,
+            description = ?9,
+            series_id = ?10,
+            volume = ?11,
+            volume_raw = ?12,
+            meta_source = 'manual',
+            confidence = 100,
+            updated_at = datetime('now', 'localtime')
+         WHERE quick_hash = ?1",
+    )?;
+    let n = stmt.execute(rusqlite::params![
+        quick_hash,
+        title,
+        subtitle,
+        author,
+        isbn,
+        publisher,
+        publish_date,
+        language,
+        description,
+        series_id,
+        volume,
+        volume_raw,
+    ])?;
+    Ok(n)
+}
+
+/// 封面替换后只改封面路径（R4-05）。
+pub fn set_cover_path(conn: &Connection, quick_hash: &str, path: &str) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE books SET cover_path = ?2,
+            meta_source = 'manual',
+            updated_at = datetime('now', 'localtime')
+         WHERE quick_hash = ?1",
+        rusqlite::params![quick_hash, path],
+    )?;
     Ok(n)
 }
 
@@ -1065,5 +1178,59 @@ mod tests {
         assert_eq!(size, 200, "大小必须更新");
         assert_eq!(source, "manual", "元数据来源保持 manual");
         assert_eq!(book_count(&conn).unwrap(), 1, "同一 file_path 不该插两条");
+    }
+
+    #[test]
+    fn update_book_metadata_sets_fields_series_and_clears_empty() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D:\books\b.epub".into(),
+                quick_hash: "hk".into(),
+                file_size: 10,
+                format: "epub".into(),
+                title: Some("旧书名".into()),
+                author_raw: Some("旧作者".into()),
+                publisher: Some("旧出版社".into()),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+
+        let patch = BookPatch {
+            title: Some("  新书名  ".into()),
+            subtitle: Some("副标题".into()),
+            author: Some("新作者".into()),
+            publisher: Some("".into()),
+            series: Some("某系列".into()),
+            volume: Some("第3卷".into()),
+            ..Default::default()
+        };
+        assert_eq!(update_book_metadata(&conn, "hk", &patch).unwrap(), 1);
+
+        let d = book_detail(&conn, "hk").unwrap().unwrap();
+        assert_eq!(d.title.as_deref(), Some("新书名"));
+        assert_eq!(d.author.as_deref(), Some("新作者"));
+        assert_eq!(d.publisher, None, "空字符串应清空字段");
+        assert_eq!(d.series.as_deref(), Some("某系列"));
+        assert_eq!(d.volume.as_deref(), Some("第3卷"));
+        assert_eq!(d.meta_source.as_deref(), Some("manual"));
+        assert_eq!(d.confidence, Some(100.0));
+
+        let (num, sid): (Option<i64>, Option<i64>) = conn
+            .query_row("SELECT volume, series_id FROM books WHERE quick_hash='hk'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(num, Some(3), "卷号要从文本里抽数字");
+        assert!(sid.is_some());
+
+        assert!(set_cover_path(&conn, "hk", r"D:\covers\hk.jpg").unwrap() >= 1);
+        assert_eq!(
+            book_detail(&conn, "hk").unwrap().unwrap().cover_path.as_deref(),
+            Some(r"D:\covers\hk.jpg")
+        );
     }
 }

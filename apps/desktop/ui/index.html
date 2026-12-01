@@ -220,6 +220,33 @@
   .db .ferr { font-size: 11.5px; color: #a4483a; }
   .df { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; background: #fbf9f5; }
 
+  /* ---------- 元数据编辑弹窗（R4-05） ---------- */
+  .modal { position: fixed; inset: 0; background: rgba(38,32,24,.38); display: none; align-items: center; justify-content: center; z-index: 60; }
+  .modal.on { display: flex; }
+  .modalbox {
+    width: min(720px, 92vw); max-height: 88vh; display: flex; flex-direction: column;
+    background: #fffdf8; border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.18);
+  }
+  .mh { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .mh b { font-size: 14px; }
+  .mb { padding: 14px 18px; overflow: auto; }
+  .formgrid { display: grid; grid-template-columns: 88px 1fr; gap: 8px 12px; align-items: start; }
+  .formgrid label { font-size: 12.5px; color: #7a7262; padding-top: 7px; }
+  .formgrid input, .formgrid textarea {
+    width: 100%; box-sizing: border-box; padding: 6px 9px; font-size: 12.5px; color: #3c372f;
+    border: 1px solid #ded5c4; border-radius: 7px; background: #fff; font-family: inherit;
+  }
+  .formgrid textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
+  .coveredit { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 12px; }
+  .coveredit img { width: 90px; height: 128px; object-fit: cover; border-radius: 8px; background: #efeade; border: 1px solid #e3dccd; }
+  .coveredit .ci { font-size: 12px; color: #7a7262; display: flex; flex-direction: column; gap: 6px; }
+  .coveredit label.btn {
+    display: inline-block; width: auto; padding: 5px 12px; border: 1px solid #ded5c4;
+    border-radius: 7px; background: #fff; color: #5a5347; font-size: 12px; cursor: pointer;
+  }
+  .coveredit label.btn:hover { background: #f6f1e6; }
+  .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+
   /* ---------- 阅读器 ---------- */
   .reader {
     position: fixed; inset: 0; background: var(--paper); display: none; flex-direction: column; z-index: 50;
@@ -350,9 +377,44 @@
   <div class="db" id="dBody"></div>
   <div class="df">
     <button class="primary" id="dRead">开始阅读</button>
+    <button id="dEdit">编辑元数据</button>
     <button id="dPath">复制路径</button>
   </div>
 </aside>
+
+<div class="modal" id="metaModal">
+  <div class="modalbox">
+    <div class="mh"><b>编辑元数据</b><button class="x" id="mClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="coveredit">
+        <img id="mCover" alt="封面" />
+        <div class="ci">
+          <div>封面（可选 JPG/PNG/WebP，自动压成 1400px）</div>
+          <label class="btn" style="display:inline-block;cursor:pointer">
+            选择图片<input id="mCoverFile" type="file" accept="image/*" style="display:none" />
+          </label>
+          <span id="mCoverHint"></span>
+        </div>
+      </div>
+      <div class="formgrid">
+        <label for="fTitle">书名</label><input id="fTitle" />
+        <label for="fSubtitle">副标题</label><input id="fSubtitle" />
+        <label for="fAuthor">作者</label><input id="fAuthor" />
+        <label for="fIsbn">ISBN</label><input id="fIsbn" />
+        <label for="fPublisher">出版社</label><input id="fPublisher" />
+        <label for="fDate">出版日期</label><input id="fDate" />
+        <label for="fLang">语言</label><input id="fLang" />
+        <label for="fSeries">系列</label><input id="fSeries" />
+        <label for="fVolume">卷</label><input id="fVolume" />
+        <label for="fDesc">简介</label><textarea id="fDesc"></textarea>
+      </div>
+    </div>
+    <div class="mf">
+      <button id="mCancel">取消</button>
+      <button class="primary" id="mSave">保存</button>
+    </div>
+  </div>
+</div>
 
 <section class="reader" id="reader">
   <header>
@@ -376,6 +438,7 @@ const DEFAULT_ROOT = "F:\\E-book";
 
 let baseBooks = [];   // 当前分类（或全库）下的书，搜索在这堆里筛
 let books = [];       // 搜索之后真正渲染的书
+let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 // 上次取数的来源与耗时，只用于顶栏提示
 let libInfo = { kind: "库", ms: 0 };
 // 协议地址由 Rust 侧给出（Windows 是 http://bookshelf.localhost）
@@ -641,7 +704,7 @@ function renderGrid(list) {
     if (b.cover) {
       const img = document.createElement("img");
       img.loading = "lazy";
-      img.src = `${BASE}/thumb/${b.key}`;
+      img.src = `${BASE}/thumb/${b.key}?v=${coverV}`;
       // 缺封面 / 文件不在盘上时退化成占位块，不留破图
       img.onerror = () => {
         img.remove();
@@ -710,7 +773,7 @@ function renderList(list) {
     if (b.cover) {
       const img = document.createElement("img");
       img.loading = "lazy";
-      img.src = `${BASE}/thumb/${b.key}`;
+      img.src = `${BASE}/thumb/${b.key}?v=${coverV}`;
       img.onerror = () => img.remove();
       thumb.appendChild(img);
     }
@@ -880,6 +943,7 @@ $("bUndo").onclick = async () => {
 
 // ---------- 详情面板 ----------
 let detailBook = null;   // 当前详情面板对应的书
+let detailData = null;   // 最近一次读到的完整详情（编辑弹窗的初值）
 
 function rowOf(dl, k, v) {
   if (v === undefined || v === null || String(v).trim() === "") return;
@@ -909,6 +973,7 @@ async function showDetail(b) {
   }
   // 面板已经换成别的书时丢弃这次结果
   if (detailBook !== b) return;
+  detailData = d;
 
   const box = $("dBody");
   box.innerHTML = "";
@@ -916,7 +981,7 @@ async function showDetail(b) {
   const big = document.createElement("div");
   big.className = "big";
   const img = document.createElement("img");
-  img.src = `${BASE}/thumb/${b.key}`;
+  img.src = `${BASE}/thumb/${b.key}?v=${coverV}`;
   img.onerror = () => {
     img.remove();
     const ph = document.createElement("div");
@@ -1096,6 +1161,7 @@ async function showDetail(b) {
     closeDetail();
     openBook(target);
   };
+  $("dEdit").onclick = () => openMetaEditor(detailBook || b, d || {});
   $("dPath").onclick = () => {
     const p = (d && d.file_path) || b.path || "";
     navigator.clipboard.writeText(p).then(
@@ -1109,12 +1175,99 @@ async function showDetail(b) {
 $("dClose").onclick = closeDetail;
 window.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  if ($("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
+  if ($("metaModal").classList.contains("on")) {
+    closeMetaEditor();
+  } else if ($("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
     closeDetail();
   } else if (selMode) {
     setSelMode(false);
   }
 });
+
+// ---------- 元数据编辑弹窗（R4-05） ----------
+let pendingCover = null;
+
+function openMetaEditor(b, d) {
+  const H = (id) => $(id);
+  H("fTitle").value = d.title || "";
+  H("fSubtitle").value = d.subtitle || "";
+  H("fAuthor").value = d.author || "";
+  H("fIsbn").value = d.isbn || "";
+  H("fPublisher").value = d.publisher || "";
+  H("fDate").value = d.publish_date || "";
+  H("fLang").value = d.language || "";
+  H("fSeries").value = d.series || "";
+  H("fVolume").value = d.volume || "";
+  H("fDesc").value = d.description || "";
+  H("mCover").src = `${BASE}/thumb/${b.key}?v=${coverV}`;
+  H("mCoverHint").textContent = "当前封面";
+  pendingCover = null;
+  H("mCoverFile").value = "";
+  H("metaModal").classList.add("on");
+  H("fTitle").focus();
+}
+
+function closeMetaEditor() {
+  $("metaModal").classList.remove("on");
+  pendingCover = null;
+}
+
+$("mClose").onclick = closeMetaEditor;
+$("mCancel").onclick = closeMetaEditor;
+$("metaModal").onclick = (ev) => {
+  if (ev.target === $("metaModal")) closeMetaEditor();
+};
+
+$("mCoverFile").onchange = () => {
+  const f = $("mCoverFile").files && $("mCoverFile").files[0];
+  if (!f) return;
+  if (f.size > 20 * 1024 * 1024) {
+    toast("图片不能超过 20 MB");
+    return;
+  }
+  const fr = new FileReader();
+  fr.onload = () => {
+    pendingCover = String(fr.result || "");
+    $("mCover").src = pendingCover;
+    $("mCoverHint").textContent = `待保存：${f.name}`;
+  };
+  fr.onerror = () => toast("读图片失败");
+  fr.readAsDataURL(f);
+};
+
+$("mSave").onclick = async () => {
+  const b = detailBook;
+  if (!b) return;
+  const patch = {
+    title: $("fTitle").value,
+    subtitle: $("fSubtitle").value,
+    author: $("fAuthor").value,
+    isbn: $("fIsbn").value,
+    publisher: $("fPublisher").value,
+    publish_date: $("fDate").value,
+    language: $("fLang").value,
+    series: $("fSeries").value,
+    volume: $("fVolume").value,
+    description: $("fDesc").value,
+  };
+  $("mSave").disabled = true;
+  try {
+    await invoke("save_metadata", { key: b.key, patch });
+    if (pendingCover) {
+      await invoke("save_cover", { key: b.key, data: pendingCover });
+      coverV += 1;
+    }
+    closeMetaEditor();
+    toast("元数据已保存");
+    const target = b;
+    await loadLibrary();
+    showDetail(target);
+  } catch (e) {
+    toast("保存失败：" + e);
+  } finally {
+    $("mSave").disabled = false;
+  }
+};
 
 async function openBook(b) {
   $("rtitle").textContent = b.title || "(无标题)";
