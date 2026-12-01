@@ -205,6 +205,19 @@
   .db .tag {
     font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: #efe7d6; color: #6a5334;
   }
+  .db .fetchbox { display: flex; flex-direction: column; gap: 8px; }
+  .db .srcrow { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: #5a5347; }
+  .db .srcrow label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .db .fetchbox .btn { align-self: flex-start; }
+  .db .fetchlist { display: flex; flex-direction: column; gap: 8px; }
+  .db .fetchrow {
+    display: flex; gap: 8px; align-items: flex-start; justify-content: space-between;
+    background: #faf7f0; border: 1px solid #efe9dc; border-radius: 8px; padding: 8px 10px;
+  }
+  .db .fetchrow .fi { min-width: 0; }
+  .db .fetchrow .ft { font-size: 12.5px; font-weight: 600; color: #3c372f; word-break: break-all; }
+  .db .fetchrow .fs { font-size: 11.5px; color: #7a7262; margin-top: 3px; word-break: break-all; }
+  .db .ferr { font-size: 11.5px; color: #a4483a; }
   .df { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; background: #fbf9f5; }
 
   /* ---------- 阅读器 ---------- */
@@ -960,6 +973,115 @@ async function showDetail(b) {
   desc.className = "desc";
   desc.textContent = (d && d.description) || "库里没有记简介（R4 抓取元数据时补）";
   box.appendChild(desc);
+
+  // R4-04 在线补全：勾选数据源 → 检索 → 候选列表 → 应用写回
+  const hf = document.createElement("div");
+  hf.className = "sec-h";
+  hf.textContent = "在线补全元数据";
+  box.appendChild(hf);
+
+  const fetchBox = document.createElement("div");
+  fetchBox.className = "fetchbox";
+
+  const srcRow = document.createElement("div");
+  srcRow.className = "srcrow";
+  const SOURCES = [
+    ["douban", "豆瓣读书"],
+    ["crossref", "Crossref"],
+    ["google-books", "Google Books"],
+    ["openlibrary", "OpenLibrary"],
+  ];
+  const checked = {};
+  for (const [id, name] of SOURCES) {
+    const lab = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = id;
+    cb.checked = id === "douban" || id === "crossref";
+    checked[id] = cb;
+    lab.append(cb, document.createTextNode(" " + name));
+    srcRow.appendChild(lab);
+  }
+  fetchBox.appendChild(srcRow);
+
+  const goBtn = document.createElement("button");
+  goBtn.className = "btn";
+  goBtn.textContent = "检索元数据";
+  fetchBox.appendChild(goBtn);
+
+  const status = document.createElement("div");
+  status.className = "sub";
+  fetchBox.appendChild(status);
+
+  const results = document.createElement("div");
+  results.className = "fetchlist";
+  fetchBox.appendChild(results);
+  box.appendChild(fetchBox);
+
+  goBtn.onclick = async () => {
+    const sources = Object.keys(checked).filter((id) => checked[id].checked);
+    if (!sources.length) {
+      toast("至少选一个数据源");
+      return;
+    }
+    goBtn.disabled = true;
+    status.textContent = "检索中…（每个源最多 15 秒）";
+    results.innerHTML = "";
+    try {
+      const r = await invoke("fetch_metadata", { key: b.key, sources });
+      const cands = (r && r.candidates) || [];
+      const errs = (r && r.errors) || [];
+      status.textContent = cands.length
+        ? `找到 ${cands.length} 条候选` + (errs.length ? `，${errs.length} 个源失败` : "")
+        : "没有匹配结果" + (errs.length ? "，来源报错见下" : "");
+      for (const c of cands) {
+        const row = document.createElement("div");
+        row.className = "fetchrow";
+        const info = document.createElement("div");
+        info.className = "fi";
+        const t = document.createElement("div");
+        t.className = "ft";
+        t.textContent = `${c.title || "(无标题)"}${c.score ? ` · ${Math.round(c.score)} 分` : ""}`;
+        const m = document.createElement("div");
+        m.className = "fs";
+        m.textContent = [
+          c.source_label || c.source,
+          c.author,
+          c.publisher,
+          c.publish_date,
+          c.isbn,
+        ].filter(Boolean).join(" · ");
+        info.append(t, m);
+        const use = document.createElement("button");
+        use.className = "btn";
+        use.textContent = "应用";
+        use.onclick = async () => {
+          use.disabled = true;
+          try {
+            const n = await invoke("apply_fetched_metadata", { key: b.key, candidate: c });
+            toast(n ? "已写回元数据" : "没有更新（库中无此书）");
+            showDetail(b);
+          } catch (e) {
+            use.disabled = false;
+            toast("写回失败：" + e);
+          }
+        };
+        row.append(info, use);
+        results.appendChild(row);
+      }
+      for (const e of errs) {
+        const er = document.createElement("div");
+        er.className = "ferr";
+        er.textContent = `${e.source_label || e.source}：${e.message}`;
+        results.appendChild(er);
+      }
+    } catch (e) {
+      status.textContent = "检索失败：" + e;
+    } finally {
+      goBtn.disabled = false;
+    }
+  };
+
 
   const hp = document.createElement("div");
   hp.className = "sec-h";

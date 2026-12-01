@@ -652,6 +652,40 @@ pub struct DbReport {
     pub expected_version: i64,
 }
 
+/// 把一条在线候选写回库（R4-04）。只覆盖候选里有的字段，空值保留原样。
+pub fn apply_metadata(
+    conn: &Connection,
+    quick_hash: &str,
+    cand: &crate::meta_fetch::Candidate,
+) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "UPDATE books SET
+            title = COALESCE(?2, title),
+            author_raw = COALESCE(?3, author_raw),
+            publisher = COALESCE(?4, publisher),
+            publish_date = COALESCE(?5, publish_date),
+            isbn = COALESCE(?6, isbn),
+            language = COALESCE(?7, language),
+            description = COALESCE(?8, description),
+            meta_source = 'network',
+            confidence = ?9,
+            updated_at = datetime('now', 'localtime')
+         WHERE quick_hash = ?1",
+    )?;
+    let n = stmt.execute(rusqlite::params![
+        quick_hash,
+        cand.title,
+        cand.author,
+        cand.publisher,
+        cand.publish_date,
+        cand.isbn,
+        cand.language,
+        cand.description,
+        cand.score,
+    ])?;
+    Ok(n)
+}
+
 pub fn inspect(path: &Path) -> Result<DbReport> {
     let exists = path.exists();
     if !exists {

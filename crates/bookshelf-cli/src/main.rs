@@ -60,6 +60,7 @@ fn run() -> Result<()> {
         "preview" => cmd_preview(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "rescan" => cmd_rescan(&args[1..]),
+        "fetch" => cmd_fetch(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -94,6 +95,7 @@ fn print_usage() {
     println!("  bookshelf-cli facets <library.db> [--root DIR]          左栏分类聚合（作者/系列/标签/文件夹）");
     println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
     println!("  bookshelf-cli rescan <library.db> <dir> [--apply]        增量重扫（未变的书不重读）");
+    println!("  bookshelf-cli fetch <title> [--author A] [--isbn X] [--sources douban,crossref] [--apply DB --key H]  在线元数据检索");
 }
 
 fn cmd_hash(args: &[String]) -> Result<()> {
@@ -1494,6 +1496,58 @@ fn cmd_render(args: &[String]) -> Result<()> {
     if let Some(target) = out {
         std::fs::write(&target, ch.html.as_bytes())?;
         report["written"] = serde_json::json!(target);
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn cmd_fetch(args: &[String]) -> Result<()> {
+    use bookshelf_core::meta_fetch::{fetch_all, FetchQuery, SourceId};
+
+    let mut title = String::new();
+    let mut author = None;
+    let mut isbn = None;
+    let mut sources: Vec<SourceId> = SourceId::all().to_vec();
+    let mut apply_db: Option<String> = None;
+    let mut key: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--author" => {
+                i += 1;
+                author = args.get(i).cloned();
+            }
+            "--isbn" => {
+                i += 1;
+                isbn = args.get(i).cloned();
+            }
+            "--sources" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    sources = v.split(',').filter_map(SourceId::parse).collect();
+                }
+            }
+            "--apply" => {
+                i += 1;
+                apply_db = args.get(i).cloned();
+            }
+            "--key" => {
+                i += 1;
+                key = args.get(i).cloned();
+            }
+            other if !other.starts_with("--") => title = other.to_string(),
+            other => bail!("未知参数: {other}"),
+        }
+        i += 1;
+    }
+
+    let q = FetchQuery { title, author, isbn };
+    let report = fetch_all(&q, &sources);
+    if let (Some(db), Some(k), Some(best)) = (apply_db, key, report.candidates.first()) {
+        let conn = db::open_readwrite(std::path::Path::new(&db))?;
+        let n = db::apply_metadata(&conn, &k, best)?;
+        eprintln!("已写回 {n} 行（{k}）");
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())

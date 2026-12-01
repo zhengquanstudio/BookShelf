@@ -18,6 +18,7 @@ pub mod cfi;
 pub mod cover;
 pub mod db;
 pub mod hash;
+pub mod meta_fetch;
 pub mod model;
 pub mod naming;
 pub mod parser;

@@ -322,6 +322,50 @@ fn book_detail(key: String) -> Result<Option<db::BookDetail>, String> {
     db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e}"))
 }
 
+/// R4-04：按 key 在线检索元数据。网络请求放 spawn_blocking，别卡 UI 线程。
+#[tauri::command]
+async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_core::meta_fetch::FetchReport, String> {
+    use bookshelf_core::meta_fetch::{self, FetchQuery, SourceId};
+
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("库不存在".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let detail = db::book_detail(&conn, &key)
+        .map_err(|e| format!("详情查询失败: {e}"))?
+        .ok_or_else(|| "库里没有这本书".to_string())?;
+
+    let fallback_title = Path::new(&detail.file_path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let query = FetchQuery {
+        title: detail.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or(fallback_title),
+        author: detail.author.clone().filter(|s| !s.trim().is_empty()),
+        isbn: detail.isbn.clone().filter(|s| !s.trim().is_empty()),
+    };
+    let ids: Vec<SourceId> = if sources.is_empty() {
+        SourceId::all().to_vec()
+    } else {
+        sources.iter().filter_map(|s| SourceId::parse(s)).collect()
+    };
+    if query.is_empty() {
+        return Err("标题和 ISBN 都为空，无法检索".into());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || meta_fetch::fetch_all(&query, &ids))
+        .await
+        .map_err(|e| format!("检索线程失败: {e}"))
+}
+
+/// R4-04：把用户选中的候选写回库。
+#[tauri::command]
+fn apply_fetched_metadata(key: String, candidate: bookshelf_core::meta_fetch::Candidate) -> Result<usize, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    db::apply_metadata(&conn, &key, &candidate).map_err(|e| format!("写回失败: {e}"))
+}
+
 /// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
 #[tauri::command]
 fn library_facets(root: String) -> Result<db::Facets, String> {
@@ -673,7 +717,7 @@ fn is_shell_page(title: &str, href: &str) -> bool {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R4-03 元数据抽取补强",
+        "stage": "R4-04 在线元数据抓取",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -960,6 +1004,8 @@ fn main() {
             library_facets,
             library_books,
             book_detail,
+            fetch_metadata,
+            apply_fetched_metadata,
             batch_state,
             batch_favorite,
             batch_tags,
