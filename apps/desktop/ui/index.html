@@ -300,6 +300,7 @@
   <input id="root" type="text" spellcheck="false">
   <button id="rescan" class="primary">扫描</button>
   <button id="normalizeBtn" title="合并同名作者与系列（只改库，不动书文件）">归一</button>
+  <button id="cleanBtn" title="ISBN 校验归一 + 用文件名补空字段（只改库，不动书文件）">清洗</button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -1482,6 +1483,20 @@ $("normalizeBtn").onclick = async () => {
     toast("归一出错：" + e);
   } finally {
     btn.disabled = false; btn.textContent = "归一";
+  }
+};
+
+$("cleanBtn").onclick = async () => {
+  const btn = $("cleanBtn");
+  btn.disabled = true; btn.textContent = "清洗…";
+  try {
+    const r = await invoke("clean_library", { apply: true });
+    toast(`ISBN 检查 ${r.isbn_checked}·修正 ${r.isbn_fixed}·非法 ${r.isbn_invalid}｜补书名 ${r.title_filled}·作者 ${r.author_filled}·卷号 ${r.volume_filled}`);
+    await loadLibrary();
+  } catch (e) {
+    toast("清洗出错：" + e);
+  } finally {
+    btn.disabled = false; btn.textContent = "清洗";
   }
 };
 

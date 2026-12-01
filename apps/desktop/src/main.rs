@@ -478,6 +478,13 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     })
 }
 
+/// R4-08：ISBN 归一 + 文件名补空字段。默认只预览，`apply=true` 才落库。
+#[tauri::command]
+fn clean_library(apply: bool) -> Result<bookshelf_core::cleanup::CleanReport, String> {
+    let mut conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::cleanup::clean_library(&mut conn, apply).map_err(|e| format!("清洗失败: {e}"))
+}
+
 /// R4-07：作者/系列归一。默认只预览，`apply=true` 才落库。
 #[tauri::command]
 fn normalize_library(apply: bool) -> Result<bookshelf_core::normalize::NormalizeReport, String> {
@@ -1168,6 +1175,7 @@ fn main() {
             save_cover,
             write_epub_metadata,
             normalize_library,
+            clean_library,
             batch_state,
             batch_favorite,
             batch_tags,

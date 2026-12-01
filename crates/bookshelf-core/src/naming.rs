@@ -262,6 +262,225 @@ pub fn exists(path: &str) -> bool {
     Path::new(path).exists()
 }
 
+/// 文件名推断出来的元数据（R4-08）。字段为空表示没认出来。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InferredMeta {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub series: Option<String>,
+    pub volume: Option<i64>,
+}
+
+fn strip_ext(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(i) if i > 0 => {
+            let ext = &name[i + 1..];
+            if ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                &name[..i]
+            } else {
+                name
+            }
+        }
+        _ => name,
+    }
+}
+
+fn looks_like_noise(inner: &str) -> bool {
+    let low = inner.to_lowercase();
+    const NOISE: &[&str] = &[
+        "z-library", "zlibrary", "epub", "mobi", "azw3", "pdf", "txt", "扫描", "精校",
+        "全本", "下载", "电子书", "图书", "高清", "完整版", "珍藏版", "ocr", "未删节",
+        "插图版", "双语版", "英文版", "中文版", "合集", "套装",
+    ];
+    NOISE.iter().any(|n| low.contains(n))
+        || inner.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || "-_".contains(c))
+}
+
+/// 末尾括号里的噪声标签（`(Z-Library)`、`【epub】`），逐层剥离。
+fn strip_trailing_noise(mut s: String) -> String {
+    loop {
+        let t = s.trim_end();
+        let Some(close) = t.chars().last() else { break };
+        let open = match close {
+            ')' => '(',
+            ']' => '[',
+            '】' => '【',
+            '）' => '（',
+            _ => break,
+        };
+        let Some(pos) = t.rfind(open) else { break };
+        let inner = t[pos + open.len_utf8()..t.len() - close.len_utf8()].trim();
+        if !looks_like_noise(inner) {
+            break;
+        }
+        s = t[..pos].trim_end().to_string();
+    }
+    s
+}
+
+fn tidy_name(s: &str) -> Option<String> {
+    let cleaned = s
+        .replace('_', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let t = cleaned.trim_matches(|c: char| c.is_whitespace() || "-—·,，。;；:：".contains(c));
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// 末尾卷号：`第2卷` / `第 3 册` / `(第4部)`，返回（去掉卷号的文本, 卷号）。
+fn take_volume(s: &str) -> (String, Option<i64>) {
+    let t = s.trim_end_matches([')', '）']).trim_end();
+    let chars: Vec<char> = t.chars().collect();
+    for i in (0..chars.len()).rev() {
+        if chars[i] != '第' {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let ds = j;
+        while j < chars.len() && chars[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j == ds {
+            continue;
+        }
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        if j < chars.len() && "卷册部集".contains(chars[j]) && j + 1 == chars.len() {
+            let num: String = chars[ds..j].iter().filter(|c| c.is_ascii_digit()).collect();
+            if let Ok(v) = num.parse::<i64>() {
+                let head: String = chars[..i].iter().collect();
+                return (head.trim().to_string(), Some(v));
+            }
+        }
+    }
+    (t.to_string(), None)
+}
+
+fn plausible_author(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() || t.chars().count() > 24 {
+        return None;
+    }
+    if t.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if t.chars().any(|c| "：:，,。；;".contains(c)) {
+        return None;
+    }
+    if ["第", "卷", "合集", "套装", "全集", "系列"].iter().any(|k| t.contains(k)) {
+        return None;
+    }
+    tidy_name(t)
+}
+
+fn is_country_tag(s: &str) -> bool {
+    let t = s.trim();
+    matches!(
+        t,
+        "美" | "英" | "法" | "德" | "日" | "俄" | "苏" | "意" | "加" | "澳" | "韩" | "印" | "中" | "台" | "港"
+    ) || t.ends_with('国')
+}
+
+/// 从文件名推断书名/作者/系列/卷号。只做保守识别，认不出的字段留空。
+pub fn infer_from_filename(file_name: &str) -> InferredMeta {
+    let base = strip_ext(file_name.rsplit(['\\', '/']).next().unwrap_or(file_name));
+    let mut stem = strip_trailing_noise(base.replace('_', " ").to_string());
+    let mut out = InferredMeta::default();
+
+    // 结尾括号作者：`活着 (余华)` / `活着（余华）`
+    let mut author: Option<String> = None;
+    let t = stem.trim_end();
+    if let Some(stripped) = t.strip_suffix(')').or_else(|| t.strip_suffix('）')) {
+        if let Some(pos) = stripped.rfind(['(', '（']) {
+            let after = stripped[pos..]
+                .char_indices()
+                .nth(1)
+                .map(|(i, _)| pos + i)
+                .unwrap_or(stripped.len());
+            let inner = stripped[after..].trim();
+            let title = stripped[..pos].trim();
+            if let Some(a) = plausible_author(inner) {
+                if !title.is_empty() {
+                    author = Some(a);
+                    stem = title.to_string();
+                }
+            }
+        }
+    }
+
+    // 开头 `[作者] 书名` / `【作者】书名`
+    if author.is_none() {
+        let t = stem.trim_start();
+        let open = t.chars().next();
+        if matches!(open, Some('[') | Some('【')) {
+            let close = if open == Some('[') { ']' } else { '】' };
+            if let Some(pos) = t.find(close) {
+                let open_len = t.chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                let inner = &t[open_len..pos];
+                let rest = t[pos + close.len_utf8()..].trim();
+                if let Some(a) = plausible_author(inner).filter(|_| !is_country_tag(inner)) {
+                    if !rest.is_empty() {
+                        author = Some(a);
+                        stem = rest.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    // `作者 - 书名`（左侧短、无标点、无数字）
+    if author.is_none() {
+        for sep in [" - ", " – ", " — ", "-"] {
+            if let Some(pos) = stem.find(sep) {
+                let left = stem[..pos].trim();
+                let right = stem[pos + sep.len()..].trim();
+                if !right.is_empty() {
+                    if let Some(a) = plausible_author(left) {
+                        author = Some(a);
+                        stem = right.to_string();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // 卷号放在作者之后识别，`三体 第2卷 (刘慈欣)` 才能先剥作者
+    let (head, vol) = take_volume(&stem);
+    out.volume = vol;
+    stem = head;
+
+    // 书名开头的序号：`01 活着`
+    let t = stem.trim();
+    let stripped_num = {
+        let chars: Vec<char> = t.chars().collect();
+        let mut i = 0;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 && i < chars.len() && chars[i].is_whitespace() {
+            let byte = t.char_indices().nth(i).map(|(b, _)| b).unwrap_or(t.len());
+            t[byte..].trim()
+        } else {
+            t
+        }
+    };
+
+    out.title = tidy_name(stripped_num);
+    out.author = author;
+    out.series = None;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +515,37 @@ mod tests {
         let rules = NamingRules::default();
         let plan = plan_target(&Metadata::default(), "epub", &rules);
         assert_eq!(plan.status, "blocked");
+    }
+
+    #[test]
+    fn infers_author_title_and_volume() {
+        let m = infer_from_filename("余华 - 活着 (2012).epub");
+        assert_eq!(m.author.as_deref(), Some("余华"));
+        assert_eq!(m.title.as_deref(), Some("活着"));
+
+        let m = infer_from_filename("活着（余华）.epub");
+        assert_eq!(m.title.as_deref(), Some("活着"));
+        assert_eq!(m.author.as_deref(), Some("余华"));
+
+        let m = infer_from_filename("三体 第2卷 (刘慈欣).epub");
+        assert_eq!(m.author.as_deref(), Some("刘慈欣"));
+        assert_eq!(m.title.as_deref(), Some("三体"));
+        assert_eq!(m.volume, Some(2));
+
+        let m = infer_from_filename("[美] 欧·亨利 - 麦琪的礼物.epub");
+        assert_eq!(m.author.as_deref(), Some("[美] 欧·亨利"));
+        assert_eq!(m.title.as_deref(), Some("麦琪的礼物"));
+
+        let m = infer_from_filename("01 红楼梦.epub");
+        assert_eq!(m.title.as_deref(), Some("红楼梦"));
+        assert_eq!(m.author, None);
+    }
+
+    #[test]
+    fn strips_noise_tags_and_keeps_real_title() {
+        let m = infer_from_filename("地缘政治三部曲 (Z-Library).epub");
+        assert_eq!(m.title.as_deref(), Some("地缘政治三部曲"));
+        let m = infer_from_filename("《活着》【epub】.epub");
+        assert!(m.title.is_some());
     }
 }

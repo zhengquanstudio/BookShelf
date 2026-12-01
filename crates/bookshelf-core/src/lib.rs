@@ -19,6 +19,8 @@ pub mod cover;
 pub mod db;
 pub mod hash;
 pub mod meta_fetch;
+pub mod cleanup;
+pub mod isbn;
 pub mod normalize;
 pub mod opf_write;
 pub mod model;

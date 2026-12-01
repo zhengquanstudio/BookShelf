@@ -61,6 +61,7 @@ fn run() -> Result<()> {
         "import" => cmd_import(&args[1..]),
         "rescan" => cmd_rescan(&args[1..]),
         "normalize" => cmd_normalize(&args[1..]),
+        "clean" => cmd_clean(&args[1..]),
         "fetch" => cmd_fetch(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
@@ -97,6 +98,7 @@ fn print_usage() {
     println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
     println!("  bookshelf-cli rescan <library.db> <dir> [--apply]        增量重扫（未变的书不重读）");
     println!("  bookshelf-cli normalize <library.db> [--apply]           作者/系列归一（默认只出报告）");
+    println!("  bookshelf-cli clean <library.db> [--apply]               ISBN 归一 + 文件名补字段（默认只出报告）");
     println!("  bookshelf-cli fetch <title> [--author A] [--isbn X] [--sources douban,crossref] [--apply DB --key H]  在线元数据检索");
 }
 
@@ -1170,6 +1172,20 @@ fn cmd_normalize(args: &[String]) -> Result<()> {
     let t0 = std::time::Instant::now();
     let rep = bookshelf_core::normalize::normalize(&mut conn, apply)?;
     println!("归一用时 {} ms", t0.elapsed().as_millis());
+    println!("{}", serde_json::to_string_pretty(&rep)?);
+    Ok(())
+}
+
+fn cmd_clean(args: &[String]) -> Result<()> {
+    let db_path = match args.first() {
+        Some(p) => p.clone(),
+        None => bail!("用法: bookshelf-cli clean <library.db> [--apply]"),
+    };
+    let apply = args.iter().any(|a| a == "--apply");
+    let mut conn = db::open_readwrite(Path::new(&db_path))?;
+    let t0 = std::time::Instant::now();
+    let rep = bookshelf_core::cleanup::clean_library(&mut conn, apply)?;
+    println!("清洗用时 {} ms", t0.elapsed().as_millis());
     println!("{}", serde_json::to_string_pretty(&rep)?);
     Ok(())
 }
