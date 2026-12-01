@@ -134,6 +134,8 @@ struct FullChapter {
     html: String,
     /// 是否壳页（封面/版权/目录），前端可折叠显示
     shell: bool,
+    /// 目录层级，1 为顶层（来自 EPUB 目录，缺省按 1 处理）
+    level: u8,
 }
 
 #[derive(Serialize)]
@@ -851,6 +853,20 @@ fn book_body(key: String) -> Result<FullBook, String> {
         EpubBook::open(&entry.path).map_err(|e| format!("打开 EPUB 失败: {e:#}"))?;
     let prefix = format!("{}/res/{}/", base_url(), key);
 
+    // R5-04：目录层级按 href 对回书脊，没有目录条目的按第 1 层
+    let toc_level: std::collections::HashMap<String, u8> = manifest
+        .toc
+        .iter()
+        .map(|t| (t.href.split('#').next().unwrap_or("").to_string(), t.level))
+        .collect();
+    let level_of = |href: &str| -> u8 {
+        toc_level
+            .get(href)
+            .or_else(|| toc_level.get(href.split('#').next().unwrap_or("")))
+            .copied()
+            .unwrap_or(1)
+    };
+
     let max_chapters = 1500usize;
     let mut chapters = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -870,6 +886,7 @@ fn book_body(key: String) -> Result<FullBook, String> {
                 title: title.clone(),
                 html: r.html,
                 shell: is_shell_page(&title, &ch.href),
+                level: level_of(&ch.href),
             }),
             Err(e) => chapters.push(FullChapter {
                 // 坏章节不阻断整本，插入占位说明
@@ -880,6 +897,7 @@ fn book_body(key: String) -> Result<FullBook, String> {
                     e.to_string().replace('<', "&lt;")
                 ),
                 shell: false,
+                level: level_of(&ch.href),
             }),
         }
     }

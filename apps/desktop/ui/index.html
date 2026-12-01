@@ -269,6 +269,28 @@
   }
   .toc a:hover { background: #e6e0d2; }
   .toc a.cur { background: #ded5c2; font-weight: 600; }
+  .reader.toc-off .toc { display: none; }
+  /* 目录树：箭头折叠、层级缩进 */
+  .trow { display: flex; align-items: center; border-radius: 6px; }
+  .trow .caret {
+    flex: none; width: 14px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer;
+  }
+  .trow .caret::after {
+    content: ""; display: block; width: 0; height: 0; margin: 0 auto;
+    border-left: 4px solid #93897a; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+    transition: transform .15s;
+  }
+  .trow .caret.open::after { transform: rotate(90deg); }
+  .trow .caret.ph { visibility: hidden; cursor: default; }
+  .trow > a {
+    flex: 1; min-width: 0; padding: 6px 8px 6px 1px; border-radius: 6px; text-decoration: none;
+    color: #3f3930; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .trow > a:hover { background: #e6e0d2; }
+  .trow.cur > a { background: #ded5c2; font-weight: 600; }
+  .trow.shell > a { color: #a9a294; }
+  .tkids { margin-left: 2px; padding-left: 12px; border-left: 1px dashed #d9cfbb; }
+  .tkids.off { display: none; }
   .pages { flex: 1; overflow: auto; background: #fff; scroll-behavior: auto; }
   #bookHost { min-height: 100%; }
   .pages.paged { overflow: hidden;
@@ -513,6 +535,7 @@
     <div class="by" id="rauthor"></div>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
+    <button id="tocBtn" title="显示 / 隐藏目录">≡ 目录</button>
     <div class="vmodes" id="viewModes">
       <button data-mode="scroll" class="on">连续</button>
       <button data-mode="single">单页</button>
@@ -1486,23 +1509,8 @@ async function openBook(b) {
   paged.idx = savedIdx >= 0 ? savedIdx : Math.min(startIndex, chapters.length - 1);
   paged.page = 0;
 
-  // 目录一次建完，点击定位
-  const frag = document.createDocumentFragment();
-  chapters.forEach((c, i) => {
-    const a = document.createElement("a");
-    a.textContent = c.title;
-    a.href = "#";
-    a.dataset.href = c.href;
-    if (c.shell) a.classList.add("shell");
-    a.onclick = (ev) => {
-      ev.preventDefault();
-      if (isPaged()) buildPagedChapter(i, 0);
-      else scrollToHref(c.href, 0);
-    };
-    tocMap.set(c.href, a);
-    frag.appendChild(a);
-  });
-  $("toc").appendChild(frag);
+  // 目录树一次建完，节点可折叠
+  renderToc();
 
   const startRatio = saved ? saved.ratio : 0;
   if (isPaged()) {
@@ -1833,14 +1841,103 @@ window.addEventListener("resize", () => {
 function markCurrent(href) {
   const a = tocMap.get(href);
   if (!a) return;
-  for (const el of $("toc").children) el.classList.remove("cur");
+  for (const el of $("toc").querySelectorAll(".trow.cur")) el.classList.remove("cur");
   a.classList.add("cur");
+  // 展开当前条目所在的分组
+  let p = a.parentElement;
+  while (p && !p.classList.contains("toc")) {
+    if (p.classList.contains("tkids") && p.classList.contains("off")) {
+      p.classList.remove("off");
+      const head = p.previousElementSibling;
+      const caret = head && head.querySelector(".caret");
+      if (caret) caret.classList.add("open");
+    }
+    p = p.parentElement;
+  }
   a.scrollIntoView({ block: "nearest" });
   curHref = href;
   const i = chapters.findIndex((c) => c.href === href);
   const pct = Math.round((i + 1) / chapters.length * 100);
   $("rstat").textContent = `${i + 1}/${chapters.length} · ${pct}%`;
 }
+
+// ---------- R5-04 目录树 ----------
+function buildTocTree(list) {
+  const root = { level: 0, children: [] };
+  const stack = [root];
+  list.forEach((c, i) => {
+    const lv = Math.max(1, Math.min(6, c.level || 1));
+    const node = {
+      i,
+      href: c.href,
+      title: c.title,
+      shell: !!c.shell,
+      level: lv,
+      children: [],
+    };
+    while (stack.length > 1 && stack[stack.length - 1].level >= lv) stack.pop();
+    stack[stack.length - 1].children.push(node);
+    stack.push(node);
+  });
+  return root.children;
+}
+
+function renderToc() {
+  const toc = $("toc");
+  toc.innerHTML = "";
+  tocMap.clear();
+  const tree = buildTocTree(chapters);
+
+  const make = (nodes, depth, parent) => {
+    for (const n of nodes) {
+      const row = document.createElement("div");
+      row.className = "trow" + (n.shell ? " shell" : "");
+      row.dataset.href = n.href;
+      const caret = document.createElement("button");
+      caret.className = "caret" + (n.children.length ? "" : " ph");
+      caret.title = n.children.length ? "折叠 / 展开" : "";
+      const a = document.createElement("a");
+      a.textContent = n.title;
+      a.href = "#";
+      a.title = n.title;
+      a.onclick = (ev) => {
+        ev.preventDefault();
+        if (isPaged()) buildPagedChapter(n.i, 0);
+        else scrollToHref(n.href, 0);
+      };
+      row.appendChild(caret);
+      row.appendChild(a);
+      tocMap.set(n.href, row);
+      parent.appendChild(row);
+
+      if (n.children.length) {
+        const kids = document.createElement("div");
+        // 顶层分组默认展开，第二层起默认收起，书再大也不会一次铺满
+        const open = depth === 0;
+        kids.className = "tkids" + (open ? "" : " off");
+        caret.classList.toggle("open", open);
+        caret.onclick = () => {
+          const hidden = kids.classList.toggle("off");
+          caret.classList.toggle("open", !hidden);
+        };
+        parent.appendChild(kids);
+        make(n.children, depth + 1, kids);
+      }
+    }
+  };
+  make(tree, 0, toc);
+}
+
+$("tocBtn").onclick = () => {
+  const off = $("reader").classList.toggle("toc-off");
+  try {
+    localStorage.setItem("bookshelf.reader.toc", off ? "off" : "on");
+  } catch (e) {}
+};
+try {
+  if (localStorage.getItem("bookshelf.reader.toc") === "off")
+    $("reader").classList.add("toc-off");
+} catch (e) {}
 
 function scrollToHref(href, ratio) {
   const root = $("bookHost").shadowRoot;
