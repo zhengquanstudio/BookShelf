@@ -27,6 +27,7 @@ pub mod model;
 pub mod naming;
 pub mod parser;
 pub mod platform;
+pub mod reading;
 pub mod rewrite;
 pub mod scan;
 pub mod thumb;

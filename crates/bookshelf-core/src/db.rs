@@ -75,10 +75,14 @@ pub struct BookRow {
     pub updated: i64,
     /// 库里记的封面路径；为空表示没有封面记录
     pub cover_path: Option<String>,
+    /// R5-05：整本阅读进度 0–1（reading_state.percent）
+    pub percent: f64,
+    /// R5-05：最近阅读时间（Unix 秒），0 表示没读过
+    pub last_read: i64,
 }
 
 /// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
-fn ts_seconds(s: &str) -> i64 {
+pub(crate) fn ts_seconds(s: &str) -> i64 {
     let s = s.trim();
     if s.is_empty() {
         return 0;
@@ -101,11 +105,13 @@ pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
 /// 按目录前缀读书架；`root` 为空读全库。
 pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> Result<Vec<BookRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size,
-                COALESCE(updated_at, added_at, ''), cover_path
-         FROM books
-         WHERE (?1 = '' OR file_path LIKE ?1 || '%')
-         ORDER BY COALESCE(updated_at, added_at) DESC LIMIT ?2",
+        "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
+                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
+                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, '')
+         FROM books b
+         LEFT JOIN reading_state rs ON rs.book_id = b.id
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         ORDER BY COALESCE(b.updated_at, b.added_at) DESC LIMIT ?2",
     )?;
     let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
     let rows = stmt.query_map(rusqlite::params![prefix, limit], |row| {
@@ -121,6 +127,8 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
             file_size: row.get(8)?,
             updated: ts_seconds(&row.get::<_, String>(9)?),
             cover_path: row.get(10)?,
+            percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
+            last_read: ts_seconds(&row.get::<_, String>(12)?),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -216,11 +224,13 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         format!(" LIMIT {limit}")
     };
     let sql = format!(
-        "SELECT id, title, author_raw, format, read_state, favorite, file_path, quick_hash, file_size,
-                COALESCE(updated_at, added_at, ''), cover_path
-         FROM books
+        "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
+                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
+                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, '')
+         FROM books b
+         LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE {where_sql}
-         ORDER BY COALESCE(updated_at, added_at) DESC{limit_sql}"
+         ORDER BY COALESCE(b.updated_at, b.added_at) DESC{limit_sql}"
     );
 
     let mut stmt = conn.prepare(&sql)?;
@@ -237,6 +247,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             file_size: row.get(8)?,
             updated: ts_seconds(&row.get::<_, String>(9)?),
             cover_path: row.get(10)?,
+            percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
+            last_read: ts_seconds(&row.get::<_, String>(12)?),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)

@@ -45,30 +45,68 @@ fn thumbs() -> &'static Mutex<HashMap<String, Vec<u8>>> {
 }
 
 /// 阅读位置表：key → 上次读到的章节与滚动比例。
-/// 先用一个 JSON 文件顶着，等接上 `library.db` 的 `reading_state` 再迁过去。
+/// R5-05 起以 `library.db` 的 `reading_state` 为准，这里的 map 只是启动时的一次快照 +
+/// 运行期缓存，真正的落盘由 `reading::save` 负责。
 fn positions() -> &'static Mutex<HashMap<String, Position>> {
     static P: OnceLock<Mutex<HashMap<String, Position>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(load_positions()))
 }
 
+/// 老的 `rust-positions.json`（R5-01～R5-04 期间的存储）。第一次读到就整批搬进库，再改名留档。
 fn positions_file() -> PathBuf {
     platform::data_dir().join("rust-positions.json")
 }
 
 fn load_positions() -> HashMap<String, Position> {
-    std::fs::read_to_string(positions_file())
+    let mut map = HashMap::new();
+    let db_path = library_db();
+    if db_path.exists() {
+        if let Ok(conn) = db::open_readonly(&db_path) {
+            if let Ok(rows) = bookshelf_core::reading::all_positions(&conn) {
+                for (key, st) in rows {
+                    if let Some(loc) = st.locator {
+                        if let Ok(p) = serde_json::from_str::<Position>(&loc) {
+                            map.insert(
+                                key,
+                                Position {
+                                    href: p.href,
+                                    ratio: p.ratio,
+                                    updated: st.last_read,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 老文件还有内容 → 迁进库（按旧数据的 updated 记最近阅读时间）
+    let legacy = std::fs::read_to_string(positions_file())
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_positions(map: &HashMap<String, Position>) {
-    if let Some(dir) = positions_file().parent() {
-        let _ = std::fs::create_dir_all(dir);
+        .and_then(|s| serde_json::from_str::<HashMap<String, Position>>(&s).ok())
+        .unwrap_or_default();
+    if !legacy.is_empty() {
+        if let Ok(mut conn) = db::open_readwrite(&db_path) {
+            for (key, p) in &legacy {
+                let loc = serde_json::to_string(p).unwrap_or_default();
+                // 老数据没有章号，进度先记 0，下次进阅读器会补上
+                let _ = bookshelf_core::reading::save(&mut conn, key, &loc, 0.0, 0);
+            }
+        }
+        let _ = std::fs::rename(positions_file(), positions_file().with_extension("json.migrated"));
     }
-    if let Ok(json) = serde_json::to_string_pretty(map) {
-        let _ = std::fs::write(positions_file(), json);
+    // 库里可能留着老版本写的进度（CFI 定位、状态还是 unread）：按百分比把状态对齐一次
+    if let Ok(conn) = db::open_readwrite(&db_path) {
+        let _ = conn.execute_batch(
+            "UPDATE books SET read_state = 'finished'
+               WHERE read_state <> 'finished'
+                 AND id IN (SELECT book_id FROM reading_state WHERE percent >= 0.99);
+             UPDATE books SET read_state = 'reading'
+               WHERE read_state = 'unread'
+                 AND id IN (SELECT book_id FROM reading_state WHERE percent > 0);",
+        );
     }
+    map
 }
 
 #[derive(Serialize)]
@@ -97,6 +135,10 @@ struct BookCard {
     updated: i64,
     /// 库里是否记了封面（详情/筛选用）
     cover_meta: bool,
+    /// R5-05：整本阅读进度 0–1，没读过是 0
+    percent: f64,
+    /// R5-05：最近阅读时间（Unix 秒），0 表示没读过
+    last_read: i64,
 }
 
 #[derive(Serialize)]
@@ -220,6 +262,8 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
             path: row.file_path.clone(),
             updated: row.updated,
             cover_meta: row.cover_path.is_some(),
+            percent: row.percent,
+            last_read: row.last_read,
         });
     }
     cards
@@ -785,6 +829,9 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
             cover_meta: cover,
+            // 现场扫描不查进度，进度以库里的记录为准
+            percent: 0.0,
+            last_read: 0,
         });
     }
     Ok(out)
@@ -905,21 +952,38 @@ fn book_body(key: String) -> Result<FullBook, String> {
 }
 
 /// 记录阅读位置。前端在滚动时防抖调用，浏览器关闭前还会再补一次。
+/// R5-05：位置和进度一起落到 `reading_state`，`index` 是当前章下标（0 起），
+/// `total` 是总章数，用 `(index + ratio) / total` 算整本进度；`seconds` 是本次新增阅读秒数。
 #[tauri::command]
-fn save_position(key: String, href: String, ratio: f64) -> Result<(), String> {
+fn save_position(
+    key: String,
+    href: String,
+    ratio: f64,
+    index: Option<usize>,
+    total: Option<usize>,
+    seconds: Option<i64>,
+) -> Result<(), String> {
     let ratio = ratio.clamp(0.0, 1.0);
     let now = chrono::Local::now().timestamp();
-    let mut map = positions().lock().unwrap();
-    map.insert(
-        key,
-        Position {
-            href,
-            ratio,
-            updated: now,
-        },
-    );
-    drop(map);
-    save_positions(&positions().lock().unwrap());
+    let position = Position {
+        href: href.clone(),
+        ratio,
+        updated: now,
+    };
+    positions().lock().unwrap().insert(key.clone(), position.clone());
+
+    let pct = match (index, total) {
+        (Some(i), Some(t)) if t > 0 => (i as f64 + ratio) / t as f64,
+        _ => 0.0,
+    };
+    let loc = serde_json::to_string(&position).unwrap_or_default();
+    let db_path = library_db();
+    if db_path.exists() {
+        if let Ok(mut conn) = db::open_readwrite(&db_path) {
+            bookshelf_core::reading::save(&mut conn, &key, &loc, pct, seconds.unwrap_or(0))
+                .map_err(|e| format!("写进度失败: {e}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -1256,6 +1320,8 @@ fn default_root() -> String {
 
 fn main() {
     let root = default_root();
+    // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
+    positions();
     tauri::Builder::default()
         .manage(root.clone())
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))

@@ -109,6 +109,20 @@
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .card .a { margin-top: 2px; font-size: 11px; color: var(--muted); }
+  /* R5-05 进度条 */
+  .card .prog { height: 3px; margin-top: 6px; border-radius: 2px; background: #eae3d6; overflow: hidden; }
+  .card .prog i { display: block; height: 100%; background: var(--accent); }
+  .card .pct { margin-top: 3px; font-size: 10px; color: #8b8171; font-variant-numeric: tabular-nums; }
+  .card .pct.done { color: #7c8f5f; }
+  .cont {
+    display: flex; align-items: center; gap: 10px; padding: 7px 26px;
+    border-bottom: 1px solid var(--line); background: #efe7d5; font-size: 12px;
+  }
+  .cont[hidden] { display: none; }
+  .cont .lab { color: #8a7c62; }
+  .cont b { font-weight: 600; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cont .pct2 { color: #7b705c; font-variant-numeric: tabular-nums; }
+  .cont button { margin-left: auto; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 6px; padding: 3px 12px; font-size: 12px; cursor: pointer; }
 
   .empty { color: var(--muted); text-align: center; padding: 90px 0; font-size: 13px; }
 
@@ -446,6 +460,13 @@
   <button class="chip" id="fReset">清空筛选</button>
   <div class="sp"></div>
   <div class="cnt" id="fCount"></div>
+</div>
+
+<div class="cont" id="contBar" hidden>
+  <span class="lab">继续阅读</span>
+  <b id="contTitle"></b>
+  <span class="pct2" id="contPct"></span>
+  <button id="contGo">继续 →</button>
 </div>
 
 <div class="shell">
@@ -793,6 +814,7 @@ async function loadLibrary() {
       if (boot) boot.remove();
       fillFormats();
       refresh();
+      renderContinue();
       loadFacets(root);
       return;
     }
@@ -905,6 +927,19 @@ function renderGrid(list) {
     a.className = "a";
     a.textContent = b.author || "未知作者";
     card.append(frame, t, a);
+    // R5-05：读过就在卡片下方带一条进度
+    if (b.percent > 0) {
+      const prog = document.createElement("div");
+      prog.className = "prog";
+      const done = b.percent >= 0.99 || b.state === "finished";
+      const fill = document.createElement("i");
+      fill.style.width = `${done ? 100 : Math.round(b.percent * 100)}%`;
+      prog.appendChild(fill);
+      const pct = document.createElement("div");
+      pct.className = "pct" + (done ? " done" : "");
+      pct.textContent = done ? "✓ 已读完" : b.percent >= 0.01 ? `已读 ${Math.round(b.percent * 100)}%` : "在读";
+      card.append(prog, pct);
+    }
     // 单击看详情（批量模式下改勾选），双击直接进阅读器
     card.onclick = (ev) => (selMode ? clickSelect(b, i, card, ev) : showDetail(b));
     card.ondblclick = () => {
@@ -914,6 +949,28 @@ function renderGrid(list) {
     grid.appendChild(card);
   }
 }
+
+// R5-05：继续阅读条，挑最近读过且没读完的那本
+function renderContinue() {
+  const bar = $("contBar");
+  const cand = baseBooks
+    .filter((b) => b.percent > 0 && b.percent < 0.99 && b.state !== "finished")
+    .sort((a, b) => (b.last_read || 0) - (a.last_read || 0))[0];
+  if (!cand) {
+    bar.hidden = true;
+    bar.dataset.key = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.dataset.key = cand.key;
+  $("contTitle").textContent = cand.title || "(无标题)";
+  $("contPct").textContent = `已读 ${Math.round(cand.percent * 100)}%`;
+}
+$("contGo").onclick = () => {
+  const key = $("contBar").dataset.key;
+  const b = baseBooks.find((x) => x.key === key);
+  if (b) openBook(b);
+};
 
 function renderList(list) {
   const grid = $("grid");
@@ -974,7 +1031,10 @@ function renderList(list) {
 
     const tdState = document.createElement("td");
     tdState.className = "muted";
-    tdState.textContent = stateText(b.state);
+    const done = b.percent >= 0.99 || b.state === "finished";
+    tdState.textContent = b.percent > 0
+      ? `${stateText(b.state)}${done ? "" : b.percent >= 0.01 ? ` ${Math.round(b.percent * 100)}%` : ""}`
+      : stateText(b.state);
 
     const tdPath = document.createElement("td");
     tdPath.className = "path";
@@ -1733,11 +1793,26 @@ function updatePageUi() {
 }
 
 let pagedSaveTimer = null;
+// 阅读秒数：阅读器开着且页面可见时每秒累加，随下一次保存上报
+let readSeconds = 0;
+setInterval(() => {
+  const on = $("reader").classList.contains("on");
+  if (on && document.visibilityState === "visible") readSeconds++;
+}, 1000);
+
+// R5-05：位置 + 进度一起上报，index/total 用来算整本百分比
+function posArgs(href, ratio) {
+  const idx = Math.max(0, chapters.findIndex((c) => c.href === href));
+  const seconds = readSeconds;
+  readSeconds = 0;
+  return { key: curKey, href, ratio, index: idx, total: chapters.length, seconds };
+}
+
 function savePagedPosition() {
   if (!curKey || !isPaged()) return;
   clearTimeout(pagedSaveTimer);
   pagedSaveTimer = setTimeout(() => {
-    invoke("save_position", { key: curKey, href: curHref, ratio: pagedRatio() }).catch(() => {});
+    invoke("save_position", posArgs(curHref, pagedRatio())).catch(() => {});
   }, 700);
 }
 
@@ -1964,7 +2039,7 @@ function onPagesScroll() {
   curHref = sec.dataset.href;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    invoke("save_position", { key: curKey, href: curHref, ratio }).catch(() => {});
+    invoke("save_position", posArgs(curHref, ratio)).catch(() => {});
   }, 700);
 }
 
@@ -2477,13 +2552,37 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
+// 返回书库前把最后位置与进度结算一次（防抖中的那一次可能还没发出去）
+function flushPosition() {
+  if (!curKey || !chapters.length) return;
+  const a = currentAnchor();
+  const href = isPaged() ? curHref : (chapters[a.idx] && chapters[a.idx].href) || curHref;
+  const pct = Math.min(1, (a.idx + a.ratio) / chapters.length);
+  const args = posArgs(href, a.ratio);
+  args.index = a.idx;
+  invoke("save_position", args).catch(() => {});
+  // 同一 quick_hash 可能有重复记录，一起更新，免得书架两行显示不一致
+  for (const b of baseBooks.filter((x) => x.key === curKey)) {
+    if (pct > b.percent) b.percent = pct;
+    b.last_read = Date.now() / 1000;
+    // 已读完的不会被往前翻降级
+    if (b.state !== "finished") b.state = b.percent >= 0.99 ? "finished" : "reading";
+  }
+  clearTimeout(saveTimer);
+  clearTimeout(pagedSaveTimer);
+}
+
 $("back").onclick = () => {
+  flushPosition();
+  flushPosition();
   $("reader").classList.remove("on");
   if (obs) obs.disconnect();
   const host = $("bookHost");
   if (host.shadowRoot) host.shadowRoot.innerHTML = "";
   $("pages").onscroll = null;
   curSection = null;
+  refresh();
+  renderContinue();
 };
 $("rescan").onclick = rescan;
 
