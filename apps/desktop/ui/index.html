@@ -615,6 +615,7 @@
     <button id="bmBtn" title="书签列表">★ 书签</button>
     <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
     <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ 阅读尺</button>
+    <button id="autoBtn" title="自动翻页">▷ 自动</button>
     <div class="vmodes" id="viewModes">
       <button data-mode="scroll" class="on">连续</button>
       <button data-mode="single">单页</button>
@@ -651,6 +652,7 @@
     <button data-tab="page">页面</button>
     <button data-tab="theme">主题</button>
     <button data-tab="ruler">阅读尺</button>
+    <button data-tab="auto">自动翻页</button>
   </div>
   <div class="panes">
     <div class="pane on" data-pane="font">
@@ -705,6 +707,12 @@
       <div class="lbl">遮罩深浅 <span id="rsRoV">0.28</span></div>
       <input type="range" id="rsRo" min="0" max="0.6" step="0.02">
       <div class="tip">一条横向亮带跟着鼠标走，方便盯住正在读的那一行；上下两侧压暗。快捷键 R 开关。</div>
+    </div>
+    <div class="pane" data-pane="auto">
+      <label class="rcheck"><input type="checkbox" id="rsAuto"> 开启自动翻页</label>
+      <div class="lbl">每页停留 <span id="rsAsV">15 秒</span></div>
+      <input type="range" id="rsAs" min="5" max="90" step="1">
+      <div class="tip">连续模式按屏向下滚动，单页 / 双页模式逐页翻，读到章末自动接下一章；到全书末尾自动停下。顶栏「▷ 自动」随时暂停 / 继续。</div>
     </div>
   </div>
   <div class="rf">
@@ -1681,6 +1689,7 @@ async function openBook(b) {
 
   // 目录树一次建完，节点可折叠
   renderToc();
+  syncAutoState();
 
   const startRatio = saved ? saved.ratio : 0;
   if (isPaged()) {
@@ -2581,6 +2590,8 @@ const RS_DEF = {
   ruler: false,
   rulerH: 56,
   rulerO: 0.28,
+  auto: false,
+  autoSec: 15,
 };
 const RS_FONT = {
   wenkai: '"霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif',
@@ -2594,6 +2605,9 @@ let rset = { ...RS_DEF };
 try {
   Object.assign(rset, JSON.parse(localStorage.getItem(RS_KEY) || "{}"));
 } catch (e) {}
+// R5-09 自动翻页的计时器状态先声明，避免 applyRset() 初始化时踩到暂时性死区
+let autoTimer = null;
+let autoLeft = 0;
 
 function applyRset(save = true) {
   const pages = $("pages");
@@ -2630,6 +2644,7 @@ function applyRset(save = true) {
   }
   syncRsetUi();
   applyRuler();
+  syncAutoState();
 }
 
 function syncRsetUi() {
@@ -2653,6 +2668,11 @@ function syncRsetUi() {
     $("rsRhV").textContent = rset.rulerH + " px";
     $("rsRo").value = rset.rulerO;
     $("rsRoV").textContent = Number(rset.rulerO).toFixed(2);
+  }
+  if ($("rsAuto")) {
+    $("rsAuto").checked = !!rset.auto;
+    $("rsAs").value = Math.min(90, Math.max(5, rset.autoSec));
+    $("rsAsV").textContent = $("rsAs").value + " 秒";
   }
   const sample = $("rsSample");
   if (sample) {
@@ -2703,6 +2723,12 @@ $("rsIndent").onchange = () => { rset.indent = $("rsIndent").checked; applyRset(
 $("rsRuler").onchange = () => { rset.ruler = $("rsRuler").checked; applyRset(); };
 $("rsRh").oninput = () => { rset.rulerH = +$("rsRh").value; applyRset(); };
 $("rsRo").oninput = () => { rset.rulerO = +$("rsRo").value; applyRset(); };
+$("rsAuto").onchange = () => { rset.auto = $("rsAuto").checked; applyRset(); };
+$("rsAs").oninput = () => {
+  rset.autoSec = +$("rsAs").value;
+  autoLeft = rset.autoSec;
+  applyRset();
+};
 $("rsetReset").onclick = () => {
   const mode = rset.mode;
   rset = { ...RS_DEF, mode };
@@ -2760,6 +2786,100 @@ $("pages").addEventListener("scroll", () => {
 window.addEventListener("resize", () => {
   if (rset.ruler) moveRuler(rulerY);
 });
+
+// ---------- R5-09 自动翻页 ----------
+
+function syncAutoBtn() {
+  const b = $("autoBtn");
+  if (!b) return;
+  const running = !!rset.auto && !!autoTimer;
+  b.classList.toggle("on", !!rset.auto);
+  b.textContent = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动");
+}
+
+function stopAuto() {
+  if (autoTimer) {
+    clearTimeout(autoTimer);
+    autoTimer = null;
+  }
+  autoLeft = 0;
+  syncAutoBtn();
+}
+
+function autoAdvance() {
+  if (!curKey) return false;
+  if (isPaged()) {
+    measurePaged();
+    if (paged.page < paged.total - 1) {
+      goPage(paged.page + 1);
+      return true;
+    }
+    if (paged.idx < chapters.length - 1) {
+      buildPagedChapter(paged.idx + 1, 0);
+      return true;
+    }
+    return false;
+  }
+  const pg = $("pages");
+  const max = pg.scrollHeight - pg.clientHeight;
+  const step = Math.max(160, Math.round(pg.clientHeight * 0.82));
+  if (pg.scrollTop >= max - 6) return false;
+  pg.scrollTo({ top: Math.min(max, pg.scrollTop + step), behavior: "smooth" });
+  return true;
+}
+
+function autoTick() {
+  autoTimer = null;
+  if (!rset.auto || !$("reader").classList.contains("on")) return syncAutoBtn();
+  if (autoLeft <= 1) {
+    if (!autoAdvance()) {
+      rset.auto = false;
+      stopAuto();
+      applyRset();
+      toast("已到全书末尾，自动翻页已停止");
+      return;
+    }
+    autoLeft = rset.autoSec;
+  } else {
+    autoLeft--;
+  }
+  if (rset.auto) autoTimer = setTimeout(autoTick, 1000);
+  syncAutoBtn();
+}
+
+function startAuto() {
+  stopAuto();
+  if (!rset.auto || !curKey) return syncAutoBtn();
+  autoLeft = rset.autoSec;
+  autoTimer = setTimeout(autoTick, 1000);
+  syncAutoBtn();
+}
+
+function syncAutoState() {
+  const want = !!rset.auto && $("reader").classList.contains("on") && !!curKey;
+  if (want) {
+    if (!autoTimer) startAuto();
+  } else {
+    stopAuto();
+  }
+}
+
+// 手动滚动 / 翻页 / 按键后把倒计时重置，别刚动完就被自动翻走
+function resetAutoClock() {
+  if (!autoTimer) return;
+  autoLeft = rset.autoSec;
+  syncAutoBtn();
+}
+
+$("autoBtn").onclick = () => {
+  rset.auto = !rset.auto;
+  applyRset();
+};
+
+$("pages").addEventListener("wheel", resetAutoClock, { passive: true });
+$("pages").addEventListener("touchstart", resetAutoClock, { passive: true });
+document.addEventListener("keydown", () => resetAutoClock());
+
 
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
@@ -3166,6 +3286,7 @@ $("back").onclick = () => {
   flushPosition();
   $("reader").classList.remove("on");
   applyRuler();
+  stopAuto();
   if (obs) obs.disconnect();
   const host = $("bookHost");
   if (host.shadowRoot) host.shadowRoot.innerHTML = "";
