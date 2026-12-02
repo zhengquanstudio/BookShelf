@@ -299,6 +299,26 @@
   .nmrow.conflict .badge { color: #a3711f; }
   .nmrow.blocked .badge { color: #b0453a; }
   .nmlist .empty { padding: 18px; text-align: center; color: #8b8375; font-size: 12px; }
+  /* ---------- 回收站（R6-03） ---------- */
+  .trbox { width: min(920px, 95vw); }
+  .trhint { font-size: 11.5px; color: #8b8375; margin-bottom: 10px; line-height: 1.6; }
+  .trbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: #6b6355; }
+  .trlist { border: 1px solid var(--line); border-radius: 8px; max-height: 52vh; overflow: auto; }
+  .trrow {
+    display: grid; grid-template-columns: 26px minmax(0,1.5fr) minmax(0,1.3fr) 118px 92px;
+    gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid #f1ebdf; font-size: 12px;
+  }
+  .trrow:last-child { border-bottom: 0; }
+  .trrow.sel { background: #f6efe1; }
+  .trrow input[type=checkbox] { width: auto; margin: 0; }
+  .trrow .tt { min-width: 0; }
+  .trrow .tt b { display: block; font-size: 12.5px; color: #332e26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trrow .tt span { color: #8b8375; font-size: 11px; }
+  .trrow .op { color: #7a7262; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trrow .dt, .trrow .sz { color: #8b8375; font-variant-numeric: tabular-nums; }
+  .trrow.lost .sz { color: #b0453a; }
+  .trlist .empty { padding: 28px; text-align: center; color: #8b8375; font-size: 12px; }
+  .trbox .mf .grow { flex: 1; }
 
   /* ---------- 阅读器 ---------- */
   .reader {
@@ -528,6 +548,7 @@
   <button id="normalizeBtn" title="合并同名作者与系列（只改库，不动书文件）">归一</button>
   <button id="cleanBtn" title="ISBN 校验归一 + 用文件名补空字段（只改库，不动书文件）">清洗</button>
   <button id="namingBtn" title="按模板生成新文件名（只预览，不改文件）">命名</button>
+  <button id="trashBtn" title="回收站：恢复误删的书或彻底删除">回收站<span id="trashCount"></span></button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -685,6 +706,24 @@
       <button id="nmCancel">关闭</button>
       <button id="nmSave">保存模板</button>
       <button class="primary" id="nmApply">执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="trModal">
+  <div class="modalbox trbox">
+    <div class="mh"><b>回收站</b><button class="x" id="trClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="trhint" id="trHint">删除的书会连同文件一起保存在这里，可以随时恢复。彻底删除不可撤销。</div>
+      <div class="trlist" id="trList"></div>
+    </div>
+    <div class="mf">
+      <button id="trSelectAll">全选</button>
+      <div class="grow"></div>
+      <button id="trRestore">恢复选中</button>
+      <button id="trPurge" class="danger">彻底删除</button>
+      <button id="trEmpty" class="danger">清空回收站</button>
+      <button id="trDone">关闭</button>
     </div>
   </div>
 </div>
@@ -1005,6 +1044,7 @@ async function loadLibrary() {
       refresh();
       renderContinue();
       loadFacets(root);
+      refreshTrashCount();
       return;
     }
   } catch (e) {
@@ -1036,6 +1076,7 @@ async function scan() {
   if (boot) boot.remove();
   fillFormats();
   refresh();
+  refreshTrashCount();
 }
 
 // 增量重扫：库里已有的书只比 mtime + size，没变的不读内容；消失的标记回收站
@@ -1374,6 +1415,162 @@ $("bUndo").onclick = async () => {
   clearSelection();
   await loadLibrary();
   applySelMode();
+};
+
+// ---------- 回收站（R6-03） ----------
+let trashRows = [];
+let trashSel = new Set();
+
+async function refreshTrashCount() {
+  try {
+    const n = await invoke("trash_count");
+    const el = $("trashCount");
+    el.textContent = n > 0 ? " " + n : "";
+    el.dataset.n = String(n || 0);
+  } catch (e) {
+    console.warn("回收站计数失败", e);
+  }
+}
+
+function renderTrash() {
+  const list = $("trList");
+  list.innerHTML = "";
+  if (!trashRows.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "回收站是空的";
+    list.append(empty);
+    return;
+  }
+  const total = trashRows.reduce((s, r) => s + (r.exists ? r.size : 0), 0);
+  const bar = document.createElement("div");
+  bar.className = "trbar";
+  const all = document.createElement("input");
+  all.type = "checkbox";
+  all.checked = trashSel.size === trashRows.length;
+  all.onchange = () => {
+    if (all.checked) trashRows.forEach((r) => trashSel.add(r.key));
+    else trashSel.clear();
+    renderTrash();
+  };
+  const lab = document.createElement("span");
+  lab.textContent = `${trashRows.length} 项`;
+  const sz = document.createElement("span");
+  sz.style.marginLeft = "auto";
+  sz.textContent = `占用 ${sizeText(total)}`;
+  bar.append(all, lab, sz);
+  list.append(bar);
+
+  for (const r of trashRows) {
+    const row = document.createElement("div");
+    row.className = "trrow" + (trashSel.has(r.key) ? " sel" : "") + (r.exists ? "" : " lost");
+    row.dataset.key = r.key;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = trashSel.has(r.key);
+    cb.onclick = (ev) => ev.stopPropagation();
+    cb.onchange = () => {
+      if (cb.checked) trashSel.add(r.key);
+      else trashSel.delete(r.key);
+      renderTrash();
+    };
+    const tt = document.createElement("div");
+    tt.className = "tt";
+    const b = document.createElement("b");
+    b.textContent = r.title || "(无标题)";
+    const sub = document.createElement("span");
+    sub.textContent = r.author || "未知作者";
+    tt.append(b, sub);
+    const op = document.createElement("div");
+    op.className = "op";
+    op.textContent = r.original_path || "—";
+    op.title = r.original_path || "";
+    const dt = document.createElement("div");
+    dt.className = "dt";
+    dt.textContent = (r.deleted_at || "").replace("T", " ").slice(0, 16) || "—";
+    const sz2 = document.createElement("div");
+    sz2.className = "sz";
+    sz2.textContent = r.exists ? sizeText(r.size) : "文件缺失";
+    row.onclick = () => {
+      if (trashSel.has(r.key)) trashSel.delete(r.key);
+      else trashSel.add(r.key);
+      renderTrash();
+    };
+    row.append(cb, tt, op, dt, sz2);
+    list.append(row);
+  }
+}
+
+async function loadTrash() {
+  const list = $("trList");
+  list.innerHTML = '<div class="empty">正在读取回收站…</div>';
+  try {
+    trashRows = await invoke("trash_list");
+  } catch (e) {
+    trashRows = [];
+    list.innerHTML = "";
+    const err = document.createElement("div");
+    err.className = "empty";
+    err.textContent = "读取失败：" + e;
+    list.append(err);
+    return;
+  }
+  for (const k of [...trashSel]) {
+    if (!trashRows.some((r) => r.key === k)) trashSel.delete(k);
+  }
+  renderTrash();
+}
+
+async function openTrash() {
+  $("trModal").classList.add("on");
+  await loadTrash();
+}
+
+async function trashAct(kind, confirmText, doneText) {
+  if (!trashSel.size) {
+    toast("先勾选要处理的条目");
+    return;
+  }
+  if (confirmText && !window.confirm(confirmText)) return;
+  const keys = [...trashSel];
+  let out;
+  try {
+    out = await invoke(kind, { keys });
+  } catch (e) {
+    toast("失败：" + e);
+    return;
+  }
+  toast(`${doneText} ${out.restored || out.purged || 0} 项${out.failed ? "，失败 " + out.failed + " 项" : ""}`);
+  if (out.messages && out.messages.length) console.warn(out.messages.join("\n"));
+  trashSel.clear();
+  await loadTrash();
+  await loadLibrary();
+}
+
+$("trashBtn").onclick = openTrash;
+$("trClose").onclick = () => $("trModal").classList.remove("on");
+$("trDone").onclick = () => $("trModal").classList.remove("on");
+$("trSelectAll").onclick = () => {
+  if (trashSel.size === trashRows.length) trashSel.clear();
+  else trashRows.forEach((r) => trashSel.add(r.key));
+  renderTrash();
+};
+$("trRestore").onclick = () =>
+  trashAct("trash_restore", `把选中的 ${trashSel.size} 项恢复到原位置？原位置有同名文件时会自动改名。`, "已恢复");
+$("trPurge").onclick = () =>
+  trashAct("trash_purge", `彻底删除选中的 ${trashSel.size} 项？文件和书籍记录都会消失，不能撤销。`, "已彻底删除");
+$("trEmpty").onclick = async () => {
+  if (!window.confirm(`清空回收站？${trashRows.length} 项将被彻底删除，不能撤销。`)) return;
+  try {
+    const out = await invoke("trash_empty");
+    toast(`已清空 ${out.purged} 项${out.failed ? "，失败 " + out.failed + " 项" : ""}`);
+  } catch (e) {
+    toast("清空失败：" + e);
+    return;
+  }
+  trashSel.clear();
+  await loadTrash();
+  await loadLibrary();
 };
 
 // ---------- 详情面板 ----------

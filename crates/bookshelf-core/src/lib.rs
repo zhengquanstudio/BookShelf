@@ -32,6 +32,7 @@ pub mod reading;
 pub mod rewrite;
 pub mod scan;
 pub mod thumb;
+pub mod trashbin;
 
 pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
 pub use cfi::Cfi;

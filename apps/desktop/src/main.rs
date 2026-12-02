@@ -359,6 +359,74 @@ fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
     Ok(out)
 }
 
+/// R6-03 回收站列表。
+#[tauri::command]
+fn trash_list() -> Result<Vec<bookshelf_core::trashbin::TrashEntry>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::trashbin::list(&conn, &trash_root()).map_err(|e| format!("读回收站失败: {e}"))
+}
+
+#[tauri::command]
+fn trash_count() -> i64 {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return 0;
+    }
+    let Ok(conn) = db::open_readonly(&db_path) else { return 0 };
+    bookshelf_core::trashbin::count(&conn).unwrap_or(0)
+}
+
+/// R6-03 从回收站恢复：文件搬回原位置，原位置被占自动改名，不覆盖。
+#[tauri::command]
+fn trash_restore(keys: Vec<String>) -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
+    let mut conn = rw_conn()?;
+    let out = bookshelf_core::trashbin::restore(&mut conn, &trash_root(), &keys)
+        .map_err(|e| format!("恢复失败: {e}"))?;
+    if let Ok(mut map) = books().lock() {
+        for k in &keys {
+            map.remove(k);
+        }
+    }
+    Ok(out)
+}
+
+/// R6-03 彻底删除：删文件 + 删书籍记录。
+#[tauri::command]
+fn trash_purge(keys: Vec<String>) -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
+    let mut conn = rw_conn()?;
+    let out = bookshelf_core::trashbin::purge(&mut conn, &trash_root(), &keys)
+        .map_err(|e| format!("彻底删除失败: {e}"))?;
+    if let Ok(mut map) = books().lock() {
+        for k in &keys {
+            map.remove(k);
+        }
+    }
+    Ok(out)
+}
+
+/// R6-03 清空回收站。
+#[tauri::command]
+fn trash_empty() -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
+    let mut conn = rw_conn()?;
+    let keys: Vec<String> = bookshelf_core::trashbin::list(&conn, &trash_root())
+        .map_err(|e| format!("读回收站失败: {e}"))?
+        .into_iter()
+        .map(|e| e.key)
+        .collect();
+    let out = bookshelf_core::trashbin::empty(&mut conn, &trash_root())
+        .map_err(|e| format!("清空回收站失败: {e}"))?;
+    if let Ok(mut map) = books().lock() {
+        for k in keys {
+            map.remove(&k);
+        }
+    }
+    Ok(out)
+}
+
 /// 撤销上一次批量动作（只保留一步）。
 #[tauri::command]
 fn batch_undo() -> Result<batch::BatchOutcome, String> {
@@ -1742,6 +1810,11 @@ fn main() {
             batch_favorite,
             batch_tags,
             batch_trash,
+            trash_list,
+            trash_count,
+            trash_restore,
+            trash_purge,
+            trash_empty,
             batch_undo,
             batch_undo_available,
             scan_books,
