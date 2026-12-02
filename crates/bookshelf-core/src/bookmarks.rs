@@ -62,23 +62,38 @@ fn ids_of(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<i64>> {
     rows.collect()
 }
 
-/// 找这本书同一位置已有的书签 id。
+/// 找这本书同一处已有的标记 id。
+/// 普通书签只要位置相同；摘录还要文字相同，免得同一段附近的两句摘录被合并掉。
 fn find_same_spot(
     conn: &Connection,
     book_id: i64,
     href: &str,
     ratio: f64,
+    kind: &str,
+    text: Option<&str>,
 ) -> rusqlite::Result<Option<i64>> {
-    let mut stmt = conn.prepare("SELECT id, locator_json FROM bookmarks WHERE book_id = ?1")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, locator_json, COALESCE(kind, 'bookmark'), COALESCE(text, '')
+         FROM bookmarks WHERE book_id = ?1",
+    )?;
     let rows = stmt.query_map([book_id], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
     })?;
     for row in rows {
-        let (id, loc) = row?;
+        let (id, loc, k, t) = row?;
         let (h, r) = parse_locator(&loc);
-        if h == href && (r - ratio).abs() < SAME_SPOT {
-            return Ok(Some(id));
+        if h != href || (r - ratio).abs() >= SAME_SPOT {
+            continue;
         }
+        if kind == "excerpt" && (k != "excerpt" || t != text.unwrap_or("")) {
+            continue;
+        }
+        return Ok(Some(id));
     }
     Ok(None)
 }
@@ -106,7 +121,7 @@ pub fn add(
     let mut first: Option<i64> = None;
 
     for id in &ids {
-        let out = match find_same_spot(conn, *id, href, ratio)? {
+        let out = match find_same_spot(conn, *id, href, ratio, kind, text)? {
             Some(bid) => {
                 conn.execute(
                     "UPDATE bookmarks SET chapter = ?1, text = ?2, note = ?3, color = ?4,
@@ -176,10 +191,13 @@ pub fn list(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<Bookmar
     let mut out: Vec<Bookmark> = Vec::new();
     for row in rows {
         let b = row?;
-        if out
-            .iter()
-            .any(|x| x.href == b.href && (x.ratio - b.ratio).abs() < SAME_SPOT)
-        {
+        let same_spot = out.iter().any(|x| {
+            x.href == b.href
+                && (x.ratio - b.ratio).abs() < SAME_SPOT
+                && x.kind == b.kind
+                && (b.kind != "excerpt" || x.text == b.text)
+        });
+        if same_spot {
             continue;
         }
         out.push(b);
@@ -193,24 +211,100 @@ pub fn delete(conn: &Connection, quick_hash: &str, id: i64) -> rusqlite::Result<
     if ids.is_empty() {
         return Ok(0);
     }
-    // 先把目标书签的位置取出来，再按位置删所有副本
-    let loc: Option<String> = conn
-        .query_row("SELECT locator_json FROM bookmarks WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
+    // 先把目标标记的位置与内容取出来，再按同一处删所有副本
+    let target: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT locator_json, COALESCE(kind,'bookmark'), COALESCE(text,'') FROM bookmarks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()?;
-    let Some(loc) = loc else {
+    let Some((loc, kind, text)) = target else {
         return Ok(0);
     };
     let (href, ratio) = parse_locator(&loc);
 
     let mut removed = 0;
     for bid in ids {
-        if let Some(same) = find_same_spot(conn, bid, &href, ratio)? {
+        if let Some(same) = find_same_spot(&conn, bid, &href, ratio, &kind, Some(&text))? {
             removed += conn.execute("DELETE FROM bookmarks WHERE id = ?1", [same])?;
         }
     }
     Ok(removed)
+}
+
+/// 改备注；只改这本书自己的记录。返回是否改到。
+pub fn update_note(
+    conn: &Connection,
+    quick_hash: &str,
+    id: i64,
+    note: &str,
+) -> rusqlite::Result<bool> {
+    let ids = ids_of(conn, quick_hash)?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    // 备注要写到同一本书所有记录上的同一处，不能只改当前那条 id
+    let target: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT locator_json, COALESCE(kind,'bookmark'), COALESCE(text,'') FROM bookmarks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((loc, kind, text)) = target else {
+        return Ok(false);
+    };
+    let (href, ratio) = parse_locator(&loc);
+    let mut changed = 0;
+    for bid in ids {
+        if let Some(same) = find_same_spot(conn, bid, &href, ratio, &kind, Some(&text))? {
+            changed += conn.execute(
+                "UPDATE bookmarks SET note = ?1 WHERE id = ?2",
+                params![note, same],
+            )?;
+        }
+    }
+    Ok(changed > 0)
+}
+
+/// 导出为 Markdown 文本；`title` 是书名。按章顺序排，章内按位置。
+pub fn export_markdown(
+    conn: &Connection,
+    quick_hash: &str,
+    title: &str,
+) -> rusqlite::Result<String> {
+    let mut items = list(conn, quick_hash)?;
+    items.sort_by(|a, b| {
+        a.href
+            .cmp(&b.href)
+            .then((a.ratio - b.ratio).partial_cmp(&0.0f64).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    let mut out = String::new();
+    out.push_str(&format!("# 《{}》笔记与摘录\n\n> 导出于 {}\n\n", title, now));
+    if items.is_empty() {
+        out.push_str("（这本书还没有书签或摘录）\n");
+        return Ok(out);
+    }
+    let mut last_chapter = String::new();
+    for it in &items {
+        if it.chapter != last_chapter {
+            out.push_str(&format!("## {}\n\n", it.chapter));
+            last_chapter = it.chapter.clone();
+        }
+        let tag = if it.kind == "excerpt" { "摘录" } else { "书签" };
+        if let Some(t) = it.text.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            out.push_str(&format!("- **【{}】** {}\n", tag, t));
+        } else {
+            out.push_str(&format!("- **【{}】**（第 {}% 处）\n", tag, (it.ratio * 100.0).round() as i64));
+        }
+        if let Some(n) = it.note.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            out.push_str(&format!("  - 备注：{}\n", n.replace('\n', " ")));
+        }
+        out.push_str(&format!("  - 位置：{} @ {:.0}%\n\n", it.href, it.ratio * 100.0));
+    }
+    Ok(out)
 }
 
 /// 每本书的书签数（同一处只算一条），书架卡片上显示角标用。
@@ -345,5 +439,59 @@ mod tests {
             add(&conn, "zzz", "c1", 0.1, "章", None, None, "#ffe08a", "bookmark").unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn different_excerpts_at_nearby_spots_stay_separate() {
+        let conn = db_with_book();
+        add(&conn, "aaa", "c1.xhtml", 0.30, "第一章", Some("第一句"), None, "#ffe08a", "excerpt")
+            .unwrap();
+        add(&conn, "aaa", "c1.xhtml", 0.3005, "第一章", Some("第二句"), None, "#ffe08a", "excerpt")
+            .unwrap();
+        // 普通书签仍按位置去重
+        add(&conn, "aaa", "c2.xhtml", 0.5, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(&conn, "aaa", "c2.xhtml", 0.5005, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
+        let got = list(&conn, "aaa").unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got.iter().filter(|b| b.kind == "excerpt").count(), 2);
+    }
+
+    #[test]
+    fn update_note_edits_only_this_book() {
+        let conn = db_with_book();
+        let id = add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark")
+            .unwrap()
+            .unwrap();
+        assert!(update_note(&conn, "aaa", id, "想法").unwrap());
+        assert_eq!(list(&conn, "aaa").unwrap()[0].note.as_deref(), Some("想法"));
+        conn.execute(
+            "INSERT INTO books (file_path, quick_hash, format, title) VALUES ('E:/c.epub', 'bbb', 'epub', 'C')",
+            [],
+        )
+        .unwrap();
+        assert!(!update_note(&conn, "bbb", id, "不该改").unwrap());
+        assert_eq!(list(&conn, "aaa").unwrap()[0].note.as_deref(), Some("想法"));
+    }
+
+    #[test]
+    fn export_markdown_groups_chapters_and_includes_notes() {
+        let conn = db_with_book();
+        add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", Some("一句话"), Some("批注"), "#ffe08a", "excerpt")
+            .unwrap();
+        add(&conn, "aaa", "c2.xhtml", 0.6, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
+        let md = export_markdown(&conn, "aaa", "测试书").unwrap();
+        assert!(md.contains("# 《测试书》笔记与摘录"));
+        assert!(md.contains("## 第一章"));
+        assert!(md.contains("## 第二章"));
+        assert!(md.contains("【摘录】"));
+        assert!(md.contains("备注：批注"));
+        assert!(md.contains("【书签】"));
+    }
+
+    #[test]
+    fn export_empty_book_says_so() {
+        let conn = db_with_book();
+        let md = export_markdown(&conn, "aaa", "空书").unwrap();
+        assert!(md.contains("还没有书签或摘录"));
     }
 }

@@ -367,6 +367,28 @@
   .bm .brow .del { position: absolute; right: 4px; top: 6px; border: 0; background: transparent; color: #b39c78; font-size: 12px; cursor: pointer; padding: 2px 4px; }
   .bm .brow .del:hover { color: #b04a36; }
   .bm .bempty { color: #a9a294; font-size: 12px; text-align: center; padding: 40px 16px; line-height: 1.9; }
+  /* ---------- R5-07 笔记与摘录 ---------- */
+  .np .bact { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .np .bact button.primary { width: auto; }
+  .np .bact button#npExport { padding: 7px 10px; font-size: 12px; background: #fff; color: var(--accent); border: 1px solid var(--accent); border-radius: 7px; cursor: pointer; }
+  .np .brow { cursor: default; }
+  .bm .brow .kind { display: inline-block; font-size: 10px; border-radius: 3px; padding: 0 4px; margin-right: 5px; }
+  .bm .kind.excerpt { background: #f2e2b8; color: #7a5c2a; }
+  .bm .kind.bookmark { background: #e7e2d8; color: #6c6455; }
+  .np .brow textarea {
+    width: 100%; margin-top: 6px; border: 1px dashed #ddd4c2; border-radius: 6px; background: #fffdf7;
+    font: inherit; font-size: 11px; color: #4a4438; padding: 5px 7px; resize: vertical; min-height: 30px;
+  }
+  .np .brow textarea:focus { outline: 0; border-style: solid; border-color: var(--accent); }
+  .np .brow .saved { font-size: 10px; color: #7f9a6a; margin-left: 6px; }
+  .np .brow .del { top: 4px; }
+  .np .brow .bx { padding-right: 18px; }
+  #selExcerpt {
+    position: fixed; z-index: 70; display: none; padding: 4px 10px; font-size: 12px;
+    background: #3d3428; color: #fdf8ea; border: 0; border-radius: 14px; cursor: pointer;
+    box-shadow: 0 4px 12px rgba(40,30,10,.28);
+  }
+  #selExcerpt.on { display: block; }
   /* ---------- 阅读设置 ---------- */
   .rset {
     position: fixed; top: 0; right: 0; bottom: 0; width: 310px; background: #fbf9f4;
@@ -586,6 +608,7 @@
     <div class="stat" id="rstat"></div>
     <button id="tocBtn" title="显示 / 隐藏目录">≡ 目录</button>
     <button id="bmBtn" title="书签列表">★ 书签</button>
+    <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
     <div class="vmodes" id="viewModes">
       <button data-mode="scroll" class="on">连续</button>
       <button data-mode="single">单页</button>
@@ -683,6 +706,20 @@
   <div class="bact"><button class="primary" id="bmAdd">＋ 在这里加书签</button></div>
   <div class="blist" id="bmList"></div>
 </aside>
+
+<aside class="bm np" id="npPanel">
+  <div class="rh">
+    <b>笔记与摘录<span id="npTotal"></span></b>
+    <button id="npClose" title="关闭">✕</button>
+  </div>
+  <div class="bact">
+    <button class="primary" id="npGrab">✎ 摘录选中文字</button>
+    <button id="npExport" title="导出为 Markdown">导出 Markdown</button>
+  </div>
+  <div class="blist" id="npList"></div>
+</aside>
+
+<button id="selExcerpt" title="摘录选中的文字">✎ 摘录</button>
 
 <script>
 const invoke = window.__TAURI__.core.invoke;
@@ -1586,6 +1623,10 @@ async function openBook(b) {
   $("bmPanel").classList.remove("on");
   $("bmList").innerHTML = "";
   $("bmTotal").textContent = "";
+  $("npPanel").classList.remove("on");
+  $("npList").innerHTML = "";
+  $("npTotal").textContent = "";
+  hideSelBtn();
   if (obs) obs.disconnect();
 
   let startIndex = 0;
@@ -2151,7 +2192,13 @@ function renderBms() {
       row.title = "跳到这里";
       const tx = document.createElement("div");
       tx.className = "bx";
-      tx.textContent = (b.text && b.text.trim()) || `第 ${Math.round(b.ratio * 100)}% 处`;
+      if (b.kind === "excerpt") {
+        const k = document.createElement("span");
+        k.className = "kind excerpt";
+        k.textContent = "摘录";
+        tx.appendChild(k);
+      }
+      tx.append((b.text && b.text.trim()) || `第 ${Math.round(b.ratio * 100)}% 处`);
       row.appendChild(tx);
       if (b.note && b.note.trim()) {
         const nt = document.createElement("div");
@@ -2248,10 +2295,229 @@ async function addBmHere() {
 $("bmBtn").onclick = async () => {
   const panel = $("bmPanel");
   const on = panel.classList.toggle("on");
-  if (on) await loadBms();
+  if (on) {
+    $("npPanel").classList.remove("on");
+    await loadBms();
+  }
 };
 $("bmClose").onclick = () => $("bmPanel").classList.remove("on");
 $("bmAdd").onclick = addBmHere;
+
+// ---------- R5-07 笔记与摘录 ----------
+let selSpot = null;
+
+function hideSelBtn() {
+  selSpot = null;
+  $("selExcerpt").classList.remove("on");
+}
+
+// 选中文字的位置：所在章 + 章内比例 + 章标题 + 文字
+function selectionSpot() {
+  if (!curKey || !chapters.length) return null;
+  const sel = document.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  const text = sel.toString().replace(/\s+/g, " ").trim();
+  if (text.length < 2) return null;
+  const root = $("bookHost").shadowRoot;
+  const range = sel.getRangeAt(0);
+  let node = range.startContainer;
+  if (node.nodeType !== 1) node = node.parentElement;
+  if (!root || !node || !root.contains(node)) return null;
+  let sec = null;
+  let cur = node;
+  while (cur && cur !== root && !sec) {
+    if (cur.classList && cur.classList.contains("chap")) sec = cur;
+    cur = cur.parentElement;
+  }
+  if (!sec) return null;
+  const href = sec.dataset.href;
+  if (!href) return null;
+  const idx = Math.max(0, chapters.findIndex((c) => c.href === href));
+  const pg = $("pages");
+  let ratio = 0;
+  if (isPaged()) {
+    ratio = pagedRatio();
+  } else {
+    const secTop = sec.getBoundingClientRect().top - pg.getBoundingClientRect().top + pg.scrollTop;
+    const span = Math.max(1, sec.offsetHeight - pg.clientHeight);
+    const rect = range.getBoundingClientRect();
+    ratio = Math.min(1, Math.max(0, (pg.scrollTop + rect.top - pg.getBoundingClientRect().top - secTop) / span));
+  }
+  return { href, idx, ratio, chapter: (chapters[idx] || {}).title || "", text: text.slice(0, 1200) };
+}
+
+function updateSelBtn() {
+  if (!$("reader").classList.contains("on")) return hideSelBtn();
+  const spot = selectionSpot();
+  if (!spot) return hideSelBtn();
+  selSpot = spot;
+  const sel = document.getSelection();
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  const btn = $("selExcerpt");
+  const w = 78;
+  const left = Math.min(Math.max(8, rect.left + rect.width / 2 - w / 2), window.innerWidth - w - 8);
+  const top = rect.top - 36 > 6 ? rect.top - 36 : rect.bottom + 8;
+  btn.style.left = left + "px";
+  btn.style.top = top + "px";
+  btn.classList.add("on");
+}
+
+document.addEventListener("mouseup", () => setTimeout(updateSelBtn, 12));
+document.addEventListener("selectionchange", () => {
+  const sel = document.getSelection();
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) hideSelBtn();
+});
+
+$("selExcerpt").onmousedown = (ev) => ev.preventDefault(); // 别把选区点没了
+$("selExcerpt").onclick = () => {
+  if (!selSpot) return;
+  addExcerpt(selSpot);
+};
+
+function renderNotes() {
+  const box = $("npList");
+  box.innerHTML = "";
+  $("npTotal").textContent = bmItems.length ? ` ${bmItems.length}` : "";
+  if (!bmItems.length) {
+    const e = document.createElement("div");
+    e.className = "bempty";
+    e.textContent = "还没有笔记。\n在正文里选中一段话，点「✎ 摘录」，或先加个书签再写批注。";
+    box.appendChild(e);
+    return;
+  }
+  const order = (b) => {
+    const i = chapters.findIndex((c) => c.href === b.href);
+    return i < 0 ? 9999 : i;
+  };
+  const sorted = [...bmItems].sort((a, b) => (order(a) - order(b)) || (a.ratio - b.ratio));
+  let last = "";
+  for (const b of sorted) {
+    const chapter = b.chapter || "未命名章节";
+    if (chapter !== last) {
+      const h = document.createElement("div");
+      h.className = "bgroup";
+      h.textContent = chapter;
+      box.appendChild(h);
+      last = chapter;
+    }
+    const row = document.createElement("div");
+    row.className = "brow";
+    row.dataset.id = String(b.id);
+    const tx = document.createElement("div");
+    tx.className = "bx";
+    const tag = document.createElement("span");
+    tag.className = "kind " + (b.kind === "excerpt" ? "excerpt" : "bookmark");
+    tag.textContent = b.kind === "excerpt" ? "摘录" : "书签";
+    tx.appendChild(tag);
+    tx.append((b.text && b.text.trim()) || `第 ${Math.round(b.ratio * 100)}% 处`);
+    row.appendChild(tx);
+
+    const ta = document.createElement("textarea");
+    ta.rows = 1;
+    ta.placeholder = "写点批注…";
+    ta.value = b.note || "";
+    const saved = document.createElement("span");
+    saved.className = "saved";
+    ta.onfocus = () => ta.classList.add("editing");
+    ta.onblur = async () => {
+      if (ta.value === (b.note || "")) return;
+      try {
+        await invoke("update_bookmark_note", { key: curKey, id: b.id, note: ta.value });
+        b.note = ta.value;
+        saved.textContent = "已保存";
+        clearTimeout(npSavedTimer);
+        npSavedTimer = setTimeout(() => (saved.textContent = ""), 1600);
+      } catch (e) {
+        toast("备注保存失败：" + e);
+      }
+    };
+    row.appendChild(ta);
+    row.appendChild(saved);
+
+    const del = document.createElement("button");
+    del.className = "del";
+    del.textContent = "✕";
+    del.title = "删除";
+    del.onclick = async () => {
+      try {
+        await invoke("delete_bookmark", { key: curKey, id: b.id });
+        await loadNotes();
+        await refreshBmCounts();
+      } catch (e) {
+        toast("删除失败：" + e);
+      }
+    };
+    row.appendChild(del);
+
+    row.onclick = (ev) => {
+      if (ev.target === ta || ev.target === del) return;
+      jumpBm(b);
+    };
+    box.appendChild(row);
+  }
+}
+
+let npSavedTimer = null;
+
+async function loadNotes() {
+  try {
+    bmItems = (await invoke("list_bookmarks", { key: curKey })) || [];
+  } catch (e) {
+    bmItems = [];
+    toast("读笔记失败：" + e);
+  }
+  renderNotes();
+}
+
+async function addExcerpt(spot) {
+  if (!curKey || !spot) return;
+  try {
+    const newId = await invoke("add_bookmark", {
+      key: curKey,
+      href: spot.href,
+      ratio: spot.ratio,
+      chapter: spot.chapter,
+      text: spot.text,
+      note: "",
+      color: "#ffe08a",
+      kind: "excerpt",
+    });
+    hideSelBtn();
+    document.getSelection().removeAllRanges();
+    await loadNotes();
+    await refreshBmCounts();
+    $("npPanel").classList.add("on");
+    $("bmPanel").classList.remove("on");
+    const ta = $("npList").querySelector(`.brow[data-id="${newId}"] textarea`);
+    if (ta) ta.focus();
+    toast("已摘录");
+  } catch (e) {
+    toast("摘录失败：" + e);
+  }
+}
+
+$("npBtn").onclick = async () => {
+  const panel = $("npPanel");
+  const on = panel.classList.toggle("on");
+  if (on) {
+    $("bmPanel").classList.remove("on");
+    await loadNotes();
+  }
+};
+$("npClose").onclick = () => $("npPanel").classList.remove("on");
+$("npGrab").onclick = () => {
+  if (selSpot) addExcerpt(selSpot);
+  else toast("先在正文里选中一段文字");
+};
+$("npExport").onclick = async () => {
+  if (!curKey) return;
+  try {
+    const path = await invoke("export_notes", { key: curKey });
+    toast("已导出到 " + path);
+  } catch (e) {
+    toast("导出失败：" + e);
+  }
+};
 
 function scrollToHref(href, ratio) {
   const root = $("bookHost").shadowRoot;

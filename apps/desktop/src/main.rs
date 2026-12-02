@@ -1002,6 +1002,7 @@ fn add_bookmark(
     text: Option<String>,
     note: Option<String>,
     color: Option<String>,
+    kind: Option<String>,
 ) -> Result<Option<i64>, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -1017,7 +1018,7 @@ fn add_bookmark(
         text.as_deref(),
         note.as_deref(),
         color.as_deref().unwrap_or("#ffe08a"),
-        "bookmark",
+        kind.as_deref().unwrap_or("bookmark"),
     )
     .map_err(|e| format!("写书签失败: {e}"))
 }
@@ -1055,6 +1056,54 @@ fn bookmark_counts() -> Vec<(String, i64)> {
         Ok(conn) => bookshelf_core::bookmarks::counts(&conn).unwrap_or_default(),
         Err(_) => Vec::new(),
     }
+}
+
+/// R5-07：写 / 改备注。同一本书的重复记录一起改。
+#[tauri::command]
+fn update_bookmark_note(key: String, id: i64, note: String) -> Result<bool, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(false);
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::bookmarks::update_note(&conn, &key, id, &note)
+        .map_err(|e| format!("写备注失败: {e}"))
+}
+
+/// R5-07：把书签与摘录导出成 Markdown，返回文件路径。
+#[tauri::command]
+fn export_notes(key: String) -> Result<String, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let title: String = conn
+        .query_row(
+            "SELECT COALESCE(title, '') FROM books WHERE quick_hash = ?1 LIMIT 1",
+            [&key],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    let title = if title.trim().is_empty() { "未命名".to_string() } else { title };
+    let md = bookshelf_core::bookmarks::export_markdown(&conn, &key, &title)
+        .map_err(|e| format!("导出失败: {e}"))?;
+
+    let dir = platform::data_dir().join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败: {e}"))?;
+    let safe: String = title
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .take(80)
+        .collect();
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let path = dir.join(format!("{}-笔记-{}.md", safe, stamp));
+    std::fs::write(&path, md).map_err(|e| format!("写文件失败: {e}"))?;
+    Ok(path.display().to_string())
 }
 
 /// 只靠标题和文件名认「壳页」，判不准就当成正文，宁可少跳也不越过正文。
@@ -1418,6 +1467,8 @@ fn main() {
             list_bookmarks,
             delete_bookmark,
             bookmark_counts,
+            update_bookmark_note,
+            export_notes,
             app_info
         ])
         .run(tauri::generate_context!())
