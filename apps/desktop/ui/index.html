@@ -30,13 +30,14 @@
   header {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     padding: 14px 26px;
     border-bottom: 1px solid var(--line);
     background: #fbf9f5;
     -webkit-app-region: drag;
   }
   header > * { -webkit-app-region: no-drag; }
+  #root { width: 200px; min-width: 140px; }
   .brand { font-size: 19px; font-weight: 700; letter-spacing: .16em; }
   .brand small { font-weight: 400; font-size: 11px; letter-spacing: .02em; color: var(--muted); margin-left: 8px; }
   .grow { flex: 1; }
@@ -47,6 +48,7 @@
   button {
     padding: 6px 14px; border: 1px solid var(--line); border-radius: 7px;
     background: #fff; color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer;
+    white-space: nowrap;
   }
   button:hover { border-color: #cbbfa9; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -54,7 +56,7 @@
 
   .search { position: relative; }
   .search input {
-    width: 240px; padding: 6px 26px 6px 28px; border: 1px solid var(--line); border-radius: 7px;
+    width: 210px; padding: 6px 26px 6px 28px; border: 1px solid var(--line); border-radius: 7px;
     background: #fff; color: var(--ink); font: inherit; font-size: 12.5px;
   }
   .search input:focus { outline: none; border-color: #c0ad8e; }
@@ -264,6 +266,32 @@
   .opfopt input { width: auto; }
   .modal .mb .sub { margin-top: 4px; }
   .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+  /* ---------- 命名模板（R6-01） ---------- */
+  .nmbox { width: min(880px, 94vw); }
+  .nmtpl {
+    width: 100%; box-sizing: border-box; padding: 9px 11px; font-size: 13px; font-family: inherit;
+    color: #3c372f; border: 1px solid #ded5c4; border-radius: 7px; background: #fff;
+  }
+  .nmvars { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .nmvars button {
+    font-size: 11.5px; padding: 3px 9px; border: 1px solid #ded5c4; border-radius: 12px;
+    background: #faf7f0; color: #5a5347; cursor: pointer; font-family: inherit;
+  }
+  .nmvars button:hover { background: #f1ead9; }
+  .nmhint { margin-top: 6px; font-size: 11.5px; color: #8b8375; }
+  .nmlist { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; max-height: 44vh; overflow: auto; }
+  .nmrow {
+    display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1.2fr) 70px;
+    gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid #f1ebdf; font-size: 12px;
+  }
+  .nmrow:last-child { border-bottom: 0; }
+  .nmrow .old { color: #8b8375; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nmrow .arr { color: #b3a894; text-align: center; }
+  .nmrow .new { font-weight: 600; color: #332e26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nmrow .badge { font-size: 10.5px; text-align: right; color: #6f8a5a; }
+  .nmrow.conflict .badge { color: #a3711f; }
+  .nmrow.blocked .badge { color: #b0453a; }
+  .nmlist .empty { padding: 18px; text-align: center; color: #8b8375; font-size: 12px; }
 
   /* ---------- 阅读器 ---------- */
   .reader {
@@ -492,6 +520,7 @@
   <button id="rescan" class="primary">扫描</button>
   <button id="normalizeBtn" title="合并同名作者与系列（只改库，不动书文件）">归一</button>
   <button id="cleanBtn" title="ISBN 校验归一 + 用文件名补空字段（只改库，不动书文件）">清洗</button>
+  <button id="namingBtn" title="按模板生成新文件名（只预览，不改文件）">命名</button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -617,6 +646,24 @@
     <div class="mf">
       <button id="mCancel">取消</button>
       <button class="primary" id="mSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="nmModal">
+  <div class="modalbox nmbox">
+    <div class="mh"><b>命名模板</b><button class="x" id="nmClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="nmvars" id="nmVars"></div>
+      <input class="nmtpl" id="nmTpl" spellcheck="false" placeholder="{作者} - {书名}{卷号} ({年份}).{扩展名}" />
+      <div class="nmhint" id="nmHint">点上面的变量插入到光标处；只预览新文件名，不改动任何文件。</div>
+      <div class="nmlist" id="nmList"></div>
+    </div>
+    <div class="mf">
+      <button id="nmReset">恢复默认</button>
+      <div class="grow"></div>
+      <button id="nmCancel">关闭</button>
+      <button class="primary" id="nmSave">保存模板</button>
     </div>
   </div>
 </div>
@@ -3412,6 +3459,125 @@ $("cleanBtn").onclick = async () => {
     btn.disabled = false; btn.textContent = "清洗";
   }
 };
+
+// ---------- R6-01 命名模板 ----------
+const NM_DEFAULT = "{作者} - {书名}{卷号} ({年份}).{扩展名}";
+const NM_VARS = ["作者", "书名", "副标题", "系列", "卷号", "年份", "国家", "出版社", "ISBN", "作者全", "扩展名"];
+let nmTpl = localStorage.getItem("bookshelf.naming.template") || NM_DEFAULT;
+let nmTimer = null;
+
+function nmKeys() {
+  if (selection.size) return [...selection].slice(0, 40);
+  return books.slice(0, 24).map((b) => b.key);
+}
+
+function renderNmVars() {
+  const box = $("nmVars");
+  box.innerHTML = "";
+  for (const v of NM_VARS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `{${v}}`;
+    b.onclick = () => {
+      const inp = $("nmTpl");
+      const at = inp.selectionStart ?? inp.value.length;
+      inp.value = inp.value.slice(0, at) + `{${v}}` + inp.value.slice(inp.selectionEnd ?? at);
+      inp.focus();
+      inp.selectionStart = inp.selectionEnd = at + v.length + 2;
+      scheduleNmPreview();
+    };
+    box.appendChild(b);
+  }
+}
+
+function renderNmRows(rows) {
+  const list = $("nmList");
+  list.innerHTML = "";
+  if (!rows || !rows.length) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "当前列表没有可预览的书";
+    list.appendChild(e);
+    return;
+  }
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "nmrow " + (r.status === "conflict" ? "conflict" : r.status === "blocked" ? "blocked" : "");
+    const old = document.createElement("div");
+    old.className = "old";
+    old.textContent = r.original_name || r.original_path;
+    old.title = r.original_path;
+    const arr = document.createElement("div");
+    arr.className = "arr";
+    arr.textContent = "→";
+    const neu = document.createElement("div");
+    neu.className = "new";
+    neu.textContent = r.proposed_name || "（无法生成）";
+    neu.title = r.proposed_path || "";
+    const badge = document.createElement("div");
+    badge.className = "badge";
+    badge.textContent = r.status === "conflict" ? "⚠ 已加序号" : r.status === "blocked" ? "✕ 无法生成" : "✓ 就绪";
+    if (r.message) badge.title = r.message;
+    row.append(old, arr, neu, badge);
+    list.appendChild(row);
+  }
+}
+
+async function renderNmPreview() {
+  const tpl = $("nmTpl").value.trim() || NM_DEFAULT;
+  const keys = nmKeys();
+  const hint = $("nmHint");
+  if (!keys.length) {
+    $("nmList").innerHTML = '<div class="empty">当前列表没有可预览的书</div>';
+    return;
+  }
+  hint.textContent = `按模板预览 ${keys.length} 本；只算名字，不改文件。`;
+  try {
+    const rows = await invoke("naming_preview", { template: tpl, keys, limit: 40 });
+    renderNmRows(rows);
+    const c = rows.filter((r) => r.status === "conflict").length;
+    const b = rows.filter((r) => r.status === "blocked").length;
+    hint.textContent = `预览 ${rows.length} 本：就绪 ${rows.length - c - b}·冲突加序号 ${c}·无法生成 ${b}`;
+  } catch (e) {
+    hint.textContent = "预览失败：" + e;
+    $("nmList").innerHTML = "";
+  }
+}
+
+function scheduleNmPreview() {
+  clearTimeout(nmTimer);
+  nmTimer = setTimeout(renderNmPreview, 350);
+}
+
+function openNaming() {
+  if ($("nmTpl").value !== nmTpl) $("nmTpl").value = nmTpl;
+  $("nmModal").classList.add("on");
+  renderNmPreview();
+}
+
+function closeNaming() {
+  $("nmModal").classList.remove("on");
+}
+
+$("namingBtn").onclick = openNaming;
+$("nmClose").onclick = closeNaming;
+$("nmCancel").onclick = closeNaming;
+$("nmTpl").addEventListener("input", scheduleNmPreview);
+$("nmReset").onclick = () => {
+  $("nmTpl").value = NM_DEFAULT;
+  renderNmPreview();
+};
+$("nmSave").onclick = () => {
+  nmTpl = $("nmTpl").value.trim() || NM_DEFAULT;
+  localStorage.setItem("bookshelf.naming.template", nmTpl);
+  toast("命名模板已保存");
+  closeNaming();
+};
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && $("nmModal").classList.contains("on")) closeNaming();
+});
+renderNmVars();
+$("nmTpl").value = nmTpl;
 
 for (const btn of $("viewsw").querySelectorAll("button")) {
   btn.classList.toggle("on", btn.dataset.view === viewMode);

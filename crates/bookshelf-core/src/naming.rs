@@ -7,6 +7,7 @@
 
 use crate::model::Metadata;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +110,14 @@ pub fn render_template(template: &str, vars: &TemplateVars) -> String {
     for (key, value) in vars.pairs() {
         out = out.replace(&format!("{{{key}}}"), &value);
     }
+    // 1.1.7 的模板语义：未知占位符渲染成空串，不把 {xxx} 原样留在文件名里
+    while let Some(start) = out.find('{') {
+        if let Some(end) = out[start + 1..].find('}') {
+            out.replace_range(start..start + 1 + end + 1, "");
+        } else {
+            break;
+        }
+    }
     // 清掉空括号残留：[] 【】 ()
     for (open, close) in [("[", "]"), ("【", "】"), ("(", ")"), ("（", "）")] {
         let empty = format!("{open}{close}");
@@ -119,12 +128,16 @@ pub fn render_template(template: &str, vars: &TemplateVars) -> String {
         while out.contains(&spaced) {
             out = out.replace(&spaced, "");
         }
+        let inner_space = format!("{open}  {close}");
+        while out.contains(&inner_space) {
+            out = out.replace(&inner_space, "");
+        }
     }
     // 压缩空格，修掉 "书名 - .epub" 这类残留
     while out.contains("  ") {
         out = out.replace("  ", " ");
     }
-    for bad in [" - .", "- .", " .", " - ."] {
+    for bad in [" - .", "- .", " .", " - .", "_ .", "- ."] {
         while out.contains(bad) {
             out = out.replace(bad, ".");
         }
@@ -136,9 +149,14 @@ pub fn render_template(template: &str, vars: &TemplateVars) -> String {
 pub struct TemplateVars {
     pub author: String,
     pub title: String,
+    pub subtitle: String,
+    pub series: String,
     pub volume: String,
     pub year: String,
     pub country: String,
+    pub publisher: String,
+    pub isbn: String,
+    pub all_authors: String,
     pub extension: String,
 }
 
@@ -147,9 +165,15 @@ impl TemplateVars {
         vec![
             ("作者", self.author.clone()),
             ("书名", self.title.clone()),
+            ("副标题", self.subtitle.clone()),
+            ("系列", self.series.clone()),
+            ("丛书", self.series.clone()),
             ("卷号", self.volume.clone()),
             ("年份", self.year.clone()),
             ("国家", self.country.clone()),
+            ("出版社", self.publisher.clone()),
+            ("ISBN", self.isbn.clone()),
+            ("作者全", self.all_authors.clone()),
             ("扩展名", self.extension.clone()),
         ]
     }
@@ -191,6 +215,16 @@ pub fn vars_from_metadata(
     TemplateVars {
         author,
         title,
+        subtitle: clean_segment(
+            meta.subtitle.as_deref().unwrap_or(""),
+            rules.max_title_len,
+            &rules.illegal_char_replacement,
+        ),
+        series: clean_segment(
+            meta.series.as_deref().unwrap_or(""),
+            rules.max_title_len,
+            &rules.illegal_char_replacement,
+        ),
         volume,
         year,
         country: if rules.chinese_author_no_country && is_chinese_country(country_short) {
@@ -198,12 +232,217 @@ pub fn vars_from_metadata(
         } else {
             country_short.to_string()
         },
+        publisher: clean_segment(
+            meta.publisher.as_deref().unwrap_or(""),
+            60,
+            &rules.illegal_char_replacement,
+        ),
+        isbn: meta.isbn.clone().unwrap_or_default(),
+        all_authors: clean_segment(
+            meta.author_raw.as_deref().unwrap_or(""),
+            rules.max_title_len,
+            &rules.illegal_char_replacement,
+        ),
         extension: extension.trim_start_matches('.').to_string(),
     }
 }
 
 fn is_chinese_country(code: &str) -> bool {
     matches!(code, "" | "中" | "中国" | "CN" | "CHN")
+}
+
+/// R6-01：命名模板预览的输入（由前端从详情 / 库行组装）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PreviewItem {
+    pub key: String,
+    pub path: String,
+    pub title: String,
+    pub subtitle: String,
+    pub author: String,
+    pub series: String,
+    pub volume: Option<i64>,
+    pub year: String,
+    pub publisher: String,
+    pub isbn: String,
+    pub extension: String,
+}
+
+/// R6-01：一本书的预览结果；只算名字，不动文件。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewRow {
+    pub key: String,
+    pub original_name: String,
+    pub original_path: String,
+    pub proposed_name: String,
+    pub proposed_path: String,
+    pub status: String,
+    pub message: String,
+}
+
+fn strip_title_volume(title: &str, volume: Option<i64>) -> String {
+    let Some(v) = volume.filter(|n| *n > 0) else {
+        return title.to_string();
+    };
+    let t = title.trim_end();
+    for unit in ["卷", "册", "部", "集"] {
+        let tail = format!("第{v}{unit}");
+        if let Some(head) = t.strip_suffix(&tail) {
+            return head.trim_end_matches(|c: char| c.is_whitespace() || "-—_·:：".contains(c)).to_string();
+        }
+    }
+    let digits = v.to_string();
+    if let Some(head) = t.strip_suffix(&digits) {
+        let h = head.trim_end_matches(|c: char| c.is_whitespace() || "-—_·:：".contains(c));
+        // 只剥“书名+卷号”的尾巴，别把以数字结尾的书名（1984）剥坏
+        if !h.is_empty() && h.chars().last().map(|c| c.is_alphanumeric() || "）)】]".contains(c)).unwrap_or(false) {
+            return h.to_string();
+        }
+    }
+    title.to_string()
+}
+
+fn vars_from_item(item: &PreviewItem, rules: &NamingRules) -> TemplateVars {
+    let author = clean_segment(
+        &item.author,
+        rules.max_title_len,
+        &rules.illegal_char_replacement,
+    );
+    let title = clean_segment(
+        &strip_title_volume(&item.title, item.volume),
+        rules.max_title_len,
+        &rules.illegal_char_replacement,
+    );
+    let volume = match item.volume {
+        Some(n) if n > 0 => match rules.volume_style.as_str() {
+            "VN" | "V N" => format!(" V{n}"),
+            "N" => format!(" {n}"),
+            _ => format!(" 第{n}卷"),
+        },
+        _ => String::new(),
+    };
+    TemplateVars {
+        author: author.clone(),
+        title,
+        subtitle: clean_segment(
+            &item.subtitle,
+            rules.max_title_len,
+            &rules.illegal_char_replacement,
+        ),
+        series: clean_segment(
+            &item.series,
+            rules.max_title_len,
+            &rules.illegal_char_replacement,
+        ),
+        volume,
+        year: item.year.trim().to_string(),
+        country: String::new(),
+        publisher: clean_segment(&item.publisher, 60, &rules.illegal_char_replacement),
+        isbn: item.isbn.trim().to_string(),
+        all_authors: author,
+        extension: item.extension.trim_start_matches('.').to_lowercase(),
+    }
+}
+
+/// 拆分扩展名：`余华 - 活着.epub` → (`余华 - 活着`, `.epub`)，兼容 `.tar.gz` 不处理。
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && i + 1 < name.len() => {
+            let ext = &name[i + 1..];
+            if ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                (&name[..i], &name[i..])
+            } else {
+                (name, "")
+            }
+        }
+        _ => (name, ""),
+    }
+}
+
+/// 文件名冲突时追加 ` (2)`、` (3)`…；`existing` 是完整路径的小写集合。
+pub fn unique_name(name: &str, parent: &Path, existing: &HashSet<String>) -> String {
+    let (stem, ext) = split_ext(name);
+    let mut index = 2usize;
+    let mut candidate = name.to_string();
+    loop {
+        let full = parent.join(&candidate).to_string_lossy().to_lowercase();
+        if !existing.contains(&full) || index >= 1000 {
+            return candidate;
+        }
+        candidate = format!("{stem} ({index}){ext}");
+        index += 1;
+    }
+}
+
+/// R6-01：按模板批量生成预览名。`reserved` 是已存在路径的小写集合（含本批已占用的名字），
+/// 冲突自动加序号；不读盘、不写盘，盘上冲突由调用方放进 `reserved`。
+pub fn preview_names(
+    template: &str,
+    items: &[PreviewItem],
+    rules: &NamingRules,
+    reserved: &HashSet<String>,
+) -> Vec<PreviewRow> {
+    let mut used = reserved.clone();
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let vars = vars_from_item(item, rules);
+        let original_name = Path::new(&item.path)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut rendered = render_template(template, &vars);
+        rendered = clean_segment(&rendered, rules.max_title_len + 80, &rules.illegal_char_replacement);
+        rendered = rendered.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+
+        let mut status = "ready".to_string();
+        let mut message = String::new();
+        if rendered.is_empty() {
+            rows.push(PreviewRow {
+                key: item.key.clone(),
+                original_name: original_name.clone(),
+                original_path: item.path.clone(),
+                proposed_name: String::new(),
+                proposed_path: String::new(),
+                status: "blocked".into(),
+                message: "模板渲染为空，请检查书名 / 作者".into(),
+            });
+            continue;
+        }
+        if vars.title.is_empty() && vars.author.is_empty() {
+            status = "blocked".into();
+            message = "书名与作者都为空，无法生成文件名".into();
+        }
+        // 模板没写 {扩展名} 时补上原扩展名，避免生成无后缀文件名
+        let (stem, ext) = split_ext(&rendered);
+        if ext.is_empty() && !vars.extension.is_empty() {
+            rendered = format!("{stem}.{}", vars.extension);
+        }
+
+        let parent = Path::new(&item.path).parent().unwrap_or(Path::new(""));
+        let mut proposed = parent.join(&rendered).to_string_lossy().to_string();
+        if status == "ready" && used.contains(&proposed.to_lowercase()) {
+            let unique = unique_name(&rendered, parent, &used);
+            proposed = parent.join(&unique).to_string_lossy().to_string();
+            message = "目标已存在，已追加序号".into();
+            status = "conflict".into();
+        }
+        if status != "blocked" {
+            used.insert(proposed.to_lowercase());
+        }
+        rows.push(PreviewRow {
+            key: item.key.clone(),
+            original_name,
+            original_path: item.path.clone(),
+            proposed_name: Path::new(&proposed)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or(rendered),
+            proposed_path: proposed,
+            status,
+            message,
+        });
+    }
+    rows
 }
 
 /// 生成归档目标路径（只算路径，不落盘、不判重）。
@@ -499,15 +738,79 @@ mod tests {
         let vars = TemplateVars {
             author: "余华".into(),
             title: "活着".into(),
-            volume: String::new(),
             year: "2012".into(),
-            country: String::new(),
             extension: "epub".into(),
+            ..Default::default()
         };
         let out = render_template("{作者} [{国家}]", &vars);
         assert_eq!(out, "余华");
         let out2 = render_template("{作者} - {书名}{卷号} ({年份}).{扩展名}", &vars);
         assert_eq!(out2, "余华 - 活着 (2012).epub");
+    }
+
+    #[test]
+    fn renders_full_v17_variables_and_drops_unknown() {
+        let vars = TemplateVars {
+            author: "刘慈欣".into(),
+            title: "三体".into(),
+            subtitle: "地球往事".into(),
+            series: "三体三部曲".into(),
+            volume: " 第2卷".into(),
+            year: "2008".into(),
+            publisher: "重庆出版社".into(),
+            isbn: "9787536692930".into(),
+            all_authors: "刘慈欣".into(),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let out = render_template(
+            "{系列}/{作者} - {书名}{卷号}（{副标题}）({年份})_{出版社}_{ISBN}.{扩展名}",
+            &vars,
+        );
+        assert_eq!(out, "三体三部曲/刘慈欣 - 三体 第2卷（地球往事）(2008)_重庆出版社_9787536692930.epub");
+        assert_eq!(render_template("{作者}{未知}.{扩展名}", &vars), "刘慈欣.epub");
+    }
+
+    #[test]
+    fn preview_adds_conflict_suffix_within_batch_and_on_disk() {
+        let rules = NamingRules::default();
+        let mk = |key: &str, path: &str| PreviewItem {
+            key: key.into(),
+            path: path.into(),
+            title: "活着".into(),
+            author: "余华".into(),
+            year: "2012".into(),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let items = vec![
+            mk("a", r"D:\books\活着.epub"),
+            mk("b", r"D:\books\活着-old.epub"),
+            mk("c", r"D:\books\活着-另一个.epub"),
+        ];
+        // 盘上已有一份「余华 - 活着 (2012).epub」
+        let reserved: HashSet<String> = [r"d:\books\余华 - 活着 (2012).epub".to_string()]
+            .into_iter()
+            .collect();
+        let rows = preview_names("{作者} - {书名} ({年份}).{扩展名}", &items, &rules, &reserved);
+        assert_eq!(rows[0].status, "conflict");
+        assert!(rows[0].proposed_name.contains("(2)"));
+        // 同批第二本同名，再往后排 (3)
+        assert!(rows[1].proposed_name.contains("(3)"));
+        assert_eq!(rows[2].proposed_name, "余华 - 活着 (2012) (4).epub");
+    }
+
+    #[test]
+    fn preview_blocks_empty_title_and_author() {
+        let rules = NamingRules::default();
+        let item = PreviewItem {
+            key: "x".into(),
+            path: r"D:\books\无名.epub".into(),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let rows = preview_names("{作者} - {书名}.{扩展名}", &[item], &rules, &HashSet::new());
+        assert_eq!(rows[0].status, "blocked");
     }
 
     #[test]

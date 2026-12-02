@@ -16,9 +16,11 @@
 // 发布版不要黑框：把入口切到 windows 子系统（debug 版保留控制台方便看日志）
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+
+use bookshelf_core::naming::{preview_names, NamingRules, PreviewItem, PreviewRow};
 
 use bookshelf_core::{batch, db, platform, scan};
 use bookshelf_core::parser;
@@ -1446,6 +1448,81 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> 
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
+/// R6-01 命名模板预览：按 key 取详情，按模板渲染新文件名，遇到盘上/本批重名自动加序号。
+#[tauri::command]
+fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> Result<Vec<PreviewRow>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("库不存在".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let rules = NamingRules::default();
+    let limit = limit.unwrap_or(30).min(200);
+    let mut items = Vec::new();
+    for key in keys.into_iter().take(limit) {
+        let Some(d) = db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e}"))? else {
+            continue;
+        };
+        let ext = if d.format.trim().is_empty() {
+            Path::new(&d.file_path)
+                .extension()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            d.format.to_lowercase()
+        };
+        let volume = d
+            .volume
+            .as_deref()
+            .and_then(|v| {
+                let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
+                digits.parse::<i64>().ok()
+            });
+        let year = d
+            .publish_date
+            .as_deref()
+            .and_then(|s| {
+                s.char_indices()
+                    .find(|(_, c)| c.is_ascii_digit())
+                    .map(|(i, _)| i)
+            })
+            .map(|i| d.publish_date.as_deref().unwrap_or("")[i..].chars().take(4).collect::<String>())
+            .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or_default();
+        items.push(PreviewItem {
+            key: d.quick_hash.clone(),
+            path: d.file_path.clone(),
+            title: d.title.unwrap_or_default(),
+            subtitle: d.subtitle.unwrap_or_default(),
+            author: d.author.unwrap_or_default(),
+            series: d.series.unwrap_or_default(),
+            volume,
+            year,
+            publisher: d.publisher.unwrap_or_default(),
+            isbn: d.isbn.unwrap_or_default(),
+            extension: ext,
+        });
+    }
+
+    // 盘上已有文件也算冲突：同一目录只扫一次
+    let mut dirs: HashSet<PathBuf> = HashSet::new();
+    let mut reserved: HashSet<String> = HashSet::new();
+    for it in &items {
+        if let Some(parent) = Path::new(&it.path).parent() {
+            dirs.insert(parent.to_path_buf());
+        }
+    }
+    for dir in dirs {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                reserved.insert(e.path().to_string_lossy().to_lowercase());
+            }
+        }
+    }
+
+    Ok(preview_names(&template, &items, &rules, &reserved))
+}
+
 fn main() {
     let root = default_root();
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
@@ -1484,6 +1561,7 @@ fn main() {
             update_bookmark_note,
             export_notes,
             app_info,
+            naming_preview,
             set_immersive,
             set_fullscreen
         ])
