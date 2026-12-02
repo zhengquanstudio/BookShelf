@@ -389,6 +389,11 @@
     box-shadow: 0 4px 12px rgba(40,30,10,.28);
   }
   #selExcerpt.on { display: block; }
+  /* ---------- R5-08 阅读尺 ---------- */
+  .ruler { position: fixed; inset: 0; pointer-events: none; z-index: 59; display: none; }
+  .ruler.on { display: block; }
+  .ruler i { position: absolute; background: rgba(38, 30, 18, var(--ro, .28)); }
+  #rulerBtn.on { border-color: var(--accent); color: var(--accent); }
   /* ---------- 阅读设置 ---------- */
   .rset {
     position: fixed; top: 0; right: 0; bottom: 0; width: 310px; background: #fbf9f4;
@@ -400,7 +405,7 @@
   .rset .rh b { font-size: 13px; }
   .rset .rh button { border: 0; background: transparent; font-size: 15px; color: var(--muted); cursor: pointer; }
   .rset .stabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .rset .stabs button { flex: 1 0 28%; padding: 5px 0; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #5a5347; cursor: pointer; }
+  .rset .stabs button { flex: 1 0 21%; padding: 5px 0; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #5a5347; cursor: pointer; }
   .rset .stabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .rset .panes { flex: 1; overflow: auto; padding: 14px 16px; }
   .rset .pane { display: none; }
@@ -609,6 +614,7 @@
     <button id="tocBtn" title="显示 / 隐藏目录">≡ 目录</button>
     <button id="bmBtn" title="书签列表">★ 书签</button>
     <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
+    <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ 阅读尺</button>
     <div class="vmodes" id="viewModes">
       <button data-mode="scroll" class="on">连续</button>
       <button data-mode="single">单页</button>
@@ -644,6 +650,7 @@
     <button data-tab="pg">段距</button>
     <button data-tab="page">页面</button>
     <button data-tab="theme">主题</button>
+    <button data-tab="ruler">阅读尺</button>
   </div>
   <div class="panes">
     <div class="pane on" data-pane="font">
@@ -691,6 +698,14 @@
       </div>
       <label class="rcheck"><input type="checkbox" id="rsIndent" checked> 首行缩进两字</label>
     </div>
+    <div class="pane" data-pane="ruler">
+      <label class="rcheck"><input type="checkbox" id="rsRuler"> 开启阅读尺</label>
+      <div class="lbl">尺高 <span id="rsRhV">56 px</span></div>
+      <input type="range" id="rsRh" min="28" max="140" step="4">
+      <div class="lbl">遮罩深浅 <span id="rsRoV">0.28</span></div>
+      <input type="range" id="rsRo" min="0" max="0.6" step="0.02">
+      <div class="tip">一条横向亮带跟着鼠标走，方便盯住正在读的那一行；上下两侧压暗。快捷键 R 开关。</div>
+    </div>
   </div>
   <div class="rf">
     <button id="rsetReset">恢复默认</button>
@@ -720,6 +735,7 @@
 </aside>
 
 <button id="selExcerpt" title="摘录选中的文字">✎ 摘录</button>
+<div class="ruler" id="ruler"><i></i><i></i></div>
 
 <script>
 const invoke = window.__TAURI__.core.invoke;
@@ -1610,6 +1626,7 @@ async function openBook(b) {
   $("rauthor").textContent = b.author || "";
   $("rstat").textContent = b.key.slice(0, 8);
   $("reader").classList.add("on");
+  applyRuler();
   $("toc").innerHTML = "";
   $("pages").scrollTop = 0;
   $("pages").scrollLeft = 0;
@@ -2561,6 +2578,9 @@ const RS_DEF = {
   theme: "paper",
   indent: true,
   mode: "scroll",
+  ruler: false,
+  rulerH: 56,
+  rulerO: 0.28,
 };
 const RS_FONT = {
   wenkai: '"霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif',
@@ -2609,6 +2629,7 @@ function applyRset(save = true) {
     try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
   }
   syncRsetUi();
+  applyRuler();
 }
 
 function syncRsetUi() {
@@ -2626,6 +2647,13 @@ function syncRsetUi() {
   for (const b of $("rsetAlign").children) b.classList.toggle("on", b.dataset.val === rset.align);
   for (const b of $("rsetTheme").children) b.classList.toggle("on", b.dataset.val === rset.theme);
   $("rsIndent").checked = !!rset.indent;
+  if ($("rsRuler")) {
+    $("rsRuler").checked = !!rset.ruler;
+    $("rsRh").value = rset.rulerH;
+    $("rsRhV").textContent = rset.rulerH + " px";
+    $("rsRo").value = rset.rulerO;
+    $("rsRoV").textContent = Number(rset.rulerO).toFixed(2);
+  }
   const sample = $("rsSample");
   if (sample) {
     sample.style.fontSize = rset.fs + "px";
@@ -2672,12 +2700,67 @@ $("rsLh").oninput = () => { rset.lh = +$("rsLh").value; applyRset(); };
 $("rsPg").oninput = () => { rset.pg = +$("rsPg").value; applyRset(); };
 $("rsMg").oninput = () => { rset.margin = +$("rsMg").value; applyRset(); };
 $("rsIndent").onchange = () => { rset.indent = $("rsIndent").checked; applyRset(); };
+$("rsRuler").onchange = () => { rset.ruler = $("rsRuler").checked; applyRset(); };
+$("rsRh").oninput = () => { rset.rulerH = +$("rsRh").value; applyRset(); };
+$("rsRo").oninput = () => { rset.rulerO = +$("rsRo").value; applyRset(); };
 $("rsetReset").onclick = () => {
   const mode = rset.mode;
   rset = { ...RS_DEF, mode };
   applyRset();
 };
 applyRset(false);
+
+// ---------- R5-08 阅读尺 ----------
+let rulerY = 0;
+
+// 一条亮带跟着鼠标走，两侧压暗；只覆盖正文区，别压住顶栏和目录
+function moveRuler(y) {
+  rulerY = y;
+  const pages = $("pages");
+  if (!pages || !rset.ruler) return;
+  const b = pages.getBoundingClientRect();
+  const bands = $("ruler").children;
+  if (!bands || bands.length < 2) return;
+  const h = Math.min(rset.rulerH, b.height);
+  const top = Math.max(b.top, Math.min(b.bottom, y));
+  const upper = Math.max(0, top - b.top - h / 2);
+  const lower = Math.max(0, top - b.top + h / 2);
+  bands[0].style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top}px;height:${upper}px`;
+  bands[1].style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top + lower}px;height:${Math.max(0, b.height - lower)}px`;
+}
+
+function applyRuler() {
+  const on = !!rset.ruler && $("reader").classList.contains("on");
+  $("ruler").classList.toggle("on", on);
+  $("rulerBtn").classList.toggle("on", !!rset.ruler);
+  $("ruler").style.setProperty("--ro", String(rset.rulerO));
+  if (on) moveRuler(rulerY || window.innerHeight * 0.55);
+}
+
+$("rulerBtn").onclick = () => {
+  rset.ruler = !rset.ruler;
+  applyRset();
+};
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "r" && ev.key !== "R") return;
+  const t = ev.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  if (!$("reader").classList.contains("on")) return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  ev.preventDefault();
+  rset.ruler = !rset.ruler;
+  applyRset();
+});
+
+$("pages").addEventListener("mousemove", (ev) => moveRuler(ev.clientY));
+$("pages").addEventListener("scroll", () => {
+  if (rset.ruler) moveRuler(rulerY);
+});
+window.addEventListener("resize", () => {
+  if (rset.ruler) moveRuler(rulerY);
+});
+
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
 let findHits = [];
@@ -3082,6 +3165,7 @@ $("back").onclick = () => {
   flushPosition();
   flushPosition();
   $("reader").classList.remove("on");
+  applyRuler();
   if (obs) obs.disconnect();
   const host = $("bookHost");
   if (host.shadowRoot) host.shadowRoot.innerHTML = "";
