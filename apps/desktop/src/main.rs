@@ -1432,6 +1432,20 @@ fn default_root() -> String {
         .unwrap_or_else(|_| ".".to_string())
 }
 
+/// R5-12 沉浸阅读：去掉标题栏并切全屏；退出时恢复窗口装饰
+#[tauri::command]
+fn set_immersive(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    window.set_fullscreen(on).map_err(|e| e.to_string())?;
+    window.set_decorations(!on).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// R5-12 单独切全屏（保留标题栏），给快捷键 / 以后菜单用
+#[tauri::command]
+fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    window.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
 fn main() {
     let root = default_root();
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
@@ -1469,7 +1483,9 @@ fn main() {
             bookmark_counts,
             update_bookmark_note,
             export_notes,
-            app_info
+            app_info,
+            set_immersive,
+            set_fullscreen
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");

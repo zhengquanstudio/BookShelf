@@ -446,6 +446,22 @@
   #reader[data-theme="black"] .toc a.cur { background: #26262a; color: #eee; }
 
   .status { padding: 5px 20px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: #fbf9f5; }
+  .immers-btn {
+    float: right; border: 1px solid var(--line); border-radius: 5px; background: transparent;
+    color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; padding: 0 8px; cursor: pointer;
+  }
+  .immers-btn:hover { background: rgba(0,0,0,.05); color: var(--ink); }
+  /* 沉浸模式：隐藏阅读器工具栏、目录、状态栏，只留正文 */
+  .reader.immers header, .reader.immers .toc, .reader.immers .status { display: none; }
+  .reader.immers .pages { background: var(--paper); }
+  .immers-exit {
+    display: none; position: fixed; top: 12px; right: 16px; z-index: 60;
+    border: 1px solid rgba(255,255,255,.18); border-radius: 16px;
+    background: rgba(30,28,25,.55); color: #f4efe4; font: inherit; font-size: 12px;
+    padding: 5px 12px; cursor: pointer; opacity: .45; transition: opacity .2s;
+  }
+  .immers-exit:hover { opacity: 1; }
+  .immers-exit.on { display: block; }
 
   #boot { padding: 80px 0; text-align: center; color: var(--muted); font-size: 13px; }
 
@@ -637,8 +653,11 @@
   </div>
   <div class="status" id="status"><span id="statusText">正文由 Rust 渲染，图片走 bookshelf:// 协议</span>
     <span class="pnav" id="pnav"><button id="pgPrev" title="上一页">‹</button><span id="pgNo">1 / 1</span><button id="pgNext" title="下一页">›</button></span>
+    <button id="immersBtn" class="immers-btn" title="沉浸阅读：隐藏工具栏并全屏（F11，Esc 退出）">⛶ 沉浸</button>
   </div>
 </section>
+
+<button id="immersExit" class="immers-exit" title="退出沉浸（Esc）">退出沉浸 Esc</button>
 
 <aside class="rset" id="rsetPanel">
   <div class="rh">
@@ -2802,6 +2821,58 @@ window.addEventListener("resize", () => {
   if (rset.ruler) moveRuler(rulerY);
 });
 
+// ---------- R5-12 沉浸阅读 / 全屏 / 快捷键 ----------
+
+let immers = false;
+
+function syncImmers() {
+  $("reader").classList.toggle("immers", immers);
+  $("immersBtn").textContent = immers ? "⛶ 沉浸中" : "⛶ 沉浸";
+  $("immersBtn").classList.toggle("on", immers);
+  $("immersExit").classList.toggle("on", immers);
+}
+
+async function setImmersive(on) {
+  on = !!on;
+  if (on === immers) return;
+  immers = on;
+  if (on) {
+    // 沉浸时收起所有侧栏，避免遮挡正文
+    $("rsetPanel").classList.remove("on");
+    $("bmPanel").classList.remove("on");
+    $("npPanel").classList.remove("on");
+    $("findBar").classList.remove("on");
+  }
+  syncImmers();
+  try {
+    await invoke("set_immersive", { on });
+  } catch (e) {
+    console.warn("沉浸窗口设置失败", e);
+  }
+  // 去掉边框 / 进全屏后窗口尺寸变了，分页要重新量一次
+  requestAnimationFrame(() => {
+    if (curKey && isPaged()) {
+      measurePaged();
+      goPage(Math.min(paged.page, paged.total - 1), true);
+    }
+    if (rset.ruler) moveRuler(rulerY);
+  });
+}
+
+$("immersBtn").onclick = () => setImmersive(!immers);
+$("immersExit").onclick = () => setImmersive(false);
+window.addEventListener("keydown", (ev) => {
+  if (!$("reader").classList.contains("on")) return;
+  if (ev.target && ev.target.closest && ev.target.closest("input,textarea,select")) return;
+  if (ev.key === "F11") {
+    ev.preventDefault();
+    setImmersive(!immers);
+  } else if (ev.key === "Escape" && immers) {
+    ev.preventDefault();
+    setImmersive(false);
+  }
+});
+
 // ---------- R5-09 自动翻页 ----------
 
 function syncAutoBtn() {
@@ -3299,6 +3370,7 @@ function flushPosition() {
 $("back").onclick = () => {
   flushPosition();
   flushPosition();
+  if (immers) setImmersive(false);
   $("reader").classList.remove("on");
   applyRuler();
   stopAuto();
