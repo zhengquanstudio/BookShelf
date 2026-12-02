@@ -196,6 +196,162 @@ fn library_db() -> PathBuf {
     platform::data_dir().join("library.db")
 }
 
+// ---------------------------------------------------------------- R6-04 备份
+
+fn backup_dir() -> PathBuf {
+    platform::data_dir().join("backups")
+}
+
+fn backup_config_file() -> PathBuf {
+    platform::data_dir().join("backup-config.json")
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct BackupSettings {
+    enabled: bool,
+    interval_days: u32,
+    keep_last: usize,
+    last_backup_at: i64,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_days: 7,
+            keep_last: 10,
+            last_backup_at: 0,
+        }
+    }
+}
+
+fn load_backup_settings() -> BackupSettings {
+    let path = backup_config_file();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return BackupSettings::default();
+    };
+    let mut s: BackupSettings = serde_json::from_str(&text).unwrap_or_default();
+    s.interval_days = s.interval_days.clamp(1, 365);
+    s.keep_last = s.keep_last.clamp(1, 100);
+    s
+}
+
+fn save_backup_settings(s: &BackupSettings) -> Result<(), String> {
+    let path = backup_config_file();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("备份设置写不进去: {e}"))
+}
+
+fn prune_backups(keep: usize) -> usize {
+    let keep = keep.clamp(1, 100);
+    let Ok(all) = bookshelf_core::backup::list(&backup_dir()) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for meta in all.into_iter().skip(keep) {
+        if bookshelf_core::backup::delete(&backup_dir(), &meta.file).unwrap_or(false) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+#[tauri::command]
+fn backup_config_get() -> BackupSettings {
+    load_backup_settings()
+}
+
+#[tauri::command]
+fn backup_config_set(enabled: bool, interval_days: u32, keep_last: usize) -> Result<BackupSettings, String> {
+    let mut s = load_backup_settings();
+    s.enabled = enabled;
+    s.interval_days = interval_days.clamp(1, 365);
+    s.keep_last = keep_last.clamp(1, 100);
+    save_backup_settings(&s)?;
+    Ok(s)
+}
+
+#[tauri::command]
+fn backup_list() -> Vec<bookshelf_core::backup::BackupMeta> {
+    bookshelf_core::backup::list(&backup_dir()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn backup_create(note: Option<String>, settings_json: Option<String>) -> Result<bookshelf_core::backup::BackupMeta, String> {
+    let meta = bookshelf_core::backup::create(
+        &library_db(),
+        &backup_dir(),
+        note.as_deref().unwrap_or("手动备份").trim(),
+        settings_json.as_deref(),
+    )
+    .map_err(|e| format!("备份失败: {e}"))?;
+    let mut s = load_backup_settings();
+    s.last_backup_at = meta.created_at_ts;
+    let _ = save_backup_settings(&s);
+    let removed = prune_backups(s.keep_last);
+    if removed > 0 {
+        append_scan_log(serde_json::json!({"kind":"backup_prune","removed":removed}));
+    }
+    Ok(meta)
+}
+
+#[tauri::command]
+fn backup_delete(file: String) -> Result<bool, String> {
+    bookshelf_core::backup::delete(&backup_dir(), &file).map_err(|e| format!("删除备份失败: {e}"))
+}
+
+#[derive(Serialize)]
+struct AutoBackupResult {
+    created: bool,
+    reason: String,
+    meta: Option<bookshelf_core::backup::BackupMeta>,
+}
+
+#[tauri::command]
+fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
+    let s = load_backup_settings();
+    if !s.enabled {
+        return AutoBackupResult { created: false, reason: "自动备份已关闭".into(), meta: None };
+    }
+    let db_path = library_db();
+    if !db_path.is_file() {
+        return AutoBackupResult { created: false, reason: "书库还没建好".into(), meta: None };
+    }
+    let empty = db::open_readonly(&db_path)
+        .ok()
+        .and_then(|c| db::book_count(&c).ok())
+        .unwrap_or(0)
+        == 0;
+    if empty {
+        return AutoBackupResult { created: false, reason: "书库为空，先扫描再备份".into(), meta: None };
+    }
+    let now = chrono::Local::now().timestamp();
+    if s.last_backup_at > 0 && now - s.last_backup_at < (s.interval_days as i64) * 86400 {
+        return AutoBackupResult { created: false, reason: "还没到备份时间".into(), meta: None };
+    }
+    match backup_create(Some("定时自动备份".into()), settings_json) {
+        Ok(meta) => AutoBackupResult { created: true, reason: "已创建定时备份".into(), meta: Some(meta) },
+        Err(e) => AutoBackupResult { created: false, reason: e, meta: None },
+    }
+}
+
+#[tauri::command]
+fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
+    let report = bookshelf_core::backup::restore(&library_db(), &backup_dir(), &file)
+        .map_err(|e| format!("恢复失败: {e}"))?;
+    if let Ok(mut map) = books().lock() {
+        map.clear();
+    }
+    if let Ok(mut t) = thumbs().lock() {
+        t.clear();
+    }
+    *positions().lock().unwrap() = load_positions();
+    Ok(report)
+}
+
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
 #[tauri::command]
 fn open_library(root: String) -> Result<LibraryView, String> {
@@ -1815,6 +1971,13 @@ fn main() {
             trash_restore,
             trash_purge,
             trash_empty,
+            backup_config_get,
+            backup_config_set,
+            backup_list,
+            backup_create,
+            backup_delete,
+            backup_auto_check,
+            backup_restore,
             batch_undo,
             batch_undo_available,
             scan_books,

@@ -13,6 +13,7 @@
 //! 原则：解析归 Rust，排版归 Web。核心不产出像素、不做分页。
 
 pub mod batch;
+pub mod backup;
 pub mod book;
 pub mod bookmarks;
 pub mod cfi;

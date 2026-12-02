@@ -319,6 +319,30 @@
   .trrow.lost .sz { color: #b0453a; }
   .trlist .empty { padding: 28px; text-align: center; color: #8b8375; font-size: 12px; }
   .trbox .mf .grow { flex: 1; }
+  /* ---------- 备份与恢复（R6-04） ---------- */
+  .bkbox { width: min(900px, 95vw); }
+  .bkbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #5a5347; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbf7ee; }
+  .bkbar input[type=checkbox] { width: auto; margin: 0; }
+  .bkbar select, .bkbar input[type=number] {
+    font-family: inherit; font-size: 12px; color: #3c372f; border: 1px solid #ded5c4;
+    border-radius: 7px; background: #fff; padding: 5px 7px;
+  }
+  .bkbar input[type=number] { width: 58px; }
+  .bkstat { margin-top: 8px; font-size: 11.5px; color: #8b8375; }
+  .bknew { display: flex; gap: 8px; margin: 10px 0; }
+  .bknew input {
+    flex: 1; min-width: 0; font-family: inherit; font-size: 12.5px; color: #3c372f;
+    border: 1px solid #ded5c4; border-radius: 7px; background: #fff; padding: 7px 9px;
+  }
+  .bklist { border: 1px solid var(--line); border-radius: 8px; max-height: 46vh; overflow: auto; }
+  .bkrow { display: grid; grid-template-columns: minmax(0,1fr) 100px 90px 150px; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #f1ebdf; font-size: 12px; }
+  .bkrow:last-child { border-bottom: 0; }
+  .bkrow .bn b { display: block; font-size: 12px; color: #332e26; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bkrow .bn span { color: #8b8375; font-size: 11px; }
+  .bkrow .bs, .bkrow .bb { color: #8b8375; font-variant-numeric: tabular-nums; }
+  .bkrow .ba { display: flex; gap: 6px; justify-content: flex-end; }
+  .bkrow .ba button { font-size: 11.5px; padding: 4px 9px; }
+  .bklist .empty { padding: 24px; text-align: center; color: #8b8375; font-size: 12px; }
 
   /* ---------- 阅读器 ---------- */
   .reader {
@@ -549,6 +573,7 @@
   <button id="cleanBtn" title="ISBN 校验归一 + 用文件名补空字段（只改库，不动书文件）">清洗</button>
   <button id="namingBtn" title="按模板生成新文件名（只预览，不改文件）">命名</button>
   <button id="trashBtn" title="回收站：恢复误删的书或彻底删除">回收站<span id="trashCount"></span></button>
+  <button id="backupBtn" title="备份书库数据库与界面设置">备份</button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -724,6 +749,35 @@
       <button id="trPurge" class="danger">彻底删除</button>
       <button id="trEmpty" class="danger">清空回收站</button>
       <button id="trDone">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="bkModal">
+  <div class="modalbox bkbox">
+    <div class="mh"><b>备份与恢复</b><button class="x" id="bkClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="bkbar">
+        <label><input id="bkEnabled" type="checkbox" /> 自动备份</label>
+        <select id="bkInterval" title="备份间隔">
+          <option value="1">每天</option>
+          <option value="3">每 3 天</option>
+          <option value="7">每周</option>
+          <option value="30">每 30 天</option>
+        </select>
+        <label>保留最近 <input id="bkKeep" type="number" min="1" max="100" /> 份</label>
+        <button id="bkSaveCfg">保存设置</button>
+      </div>
+      <div class="bkstat" id="bkStat">—</div>
+      <div class="bknew">
+        <input id="bkNote" maxlength="60" placeholder="备份备注（可不填），例如：升级前留底" />
+        <button class="primary" id="bkNow">立即备份</button>
+      </div>
+      <div class="bklist" id="bkList"></div>
+    </div>
+    <div class="mf">
+      <div class="grow"></div>
+      <button id="bkDone">关闭</button>
     </div>
   </div>
 </div>
@@ -1045,6 +1099,7 @@ async function loadLibrary() {
       renderContinue();
       loadFacets(root);
       refreshTrashCount();
+      scheduleAutoBackup();
       return;
     }
   } catch (e) {
@@ -1077,6 +1132,7 @@ async function scan() {
   fillFormats();
   refresh();
   refreshTrashCount();
+  scheduleAutoBackup();
 }
 
 // 增量重扫：库里已有的书只比 mtime + size，没变的不读内容；消失的标记回收站
@@ -1572,6 +1628,182 @@ $("trEmpty").onclick = async () => {
   await loadTrash();
   await loadLibrary();
 };
+
+// ---------- 备份与恢复（R6-04） ----------
+function collectSettings() {
+  const out = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("bookshelf.")) out[k] = localStorage.getItem(k);
+    }
+  } catch (e) {
+    console.warn("设置读不出来", e);
+  }
+  return JSON.stringify(out);
+}
+
+function applySettings(text) {
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch (e) {
+    return false;
+  }
+  if (!obj || typeof obj !== "object") return false;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.startsWith("bookshelf.") && typeof v === "string") localStorage.setItem(k, v);
+  }
+  return true;
+}
+
+function bkTime(ts) {
+  if (!ts) return "还没有备份";
+  return new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false });
+}
+
+async function loadBackups() {
+  const list = $("bkList");
+  list.innerHTML = '<div class="empty">正在读取备份…</div>';
+  let rows = [];
+  try {
+    rows = await invoke("backup_list");
+  } catch (e) {
+    list.innerHTML = "";
+    const err = document.createElement("div");
+    err.className = "empty";
+    err.textContent = "读取备份失败：" + e;
+    list.append(err);
+    return;
+  }
+  list.innerHTML = "";
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "还没有备份，点「立即备份」创建第一份";
+    list.append(empty);
+    return;
+  }
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "bkrow";
+    const bn = document.createElement("div");
+    bn.className = "bn";
+    const b = document.createElement("b");
+    b.textContent = r.note || r.file;
+    const sub = document.createElement("span");
+    sub.textContent = r.file + (r.has_config ? " · 含界面设置" : "");
+    bn.append(b, sub);
+    const bs = document.createElement("div");
+    bs.className = "bs";
+    bs.textContent = (r.created_at || "").slice(5, 16) || "—";
+    const bb = document.createElement("div");
+    bb.className = "bb";
+    bb.textContent = `${r.books} 本 · ${sizeText(r.size)}`;
+    const ba = document.createElement("div");
+    ba.className = "ba";
+    const rb = document.createElement("button");
+    rb.textContent = "恢复";
+    rb.onclick = async () => {
+      if (!window.confirm(`从「${r.file}」恢复？当前书库会被替换；恢复前会自动给当前库留一份备份。`)) return;
+      try {
+        const rep = await invoke("backup_restore", { file: r.file });
+        let note = `已恢复 ${rep.books} 本`;
+        if (rep.config_json) {
+          note += applySettings(rep.config_json) ? "，界面设置已还原" : "，界面设置格式不对已跳过";
+        }
+        toast(note);
+      } catch (e) {
+        toast("恢复失败：" + e);
+        return;
+      }
+      await loadLibrary();
+      await loadBackups();
+    };
+    const db = document.createElement("button");
+    db.textContent = "删除";
+    db.className = "danger";
+    db.onclick = async () => {
+      if (!window.confirm(`删除备份「${r.file}」？`)) return;
+      try {
+        await invoke("backup_delete", { file: r.file });
+        toast("已删除备份");
+      } catch (e) {
+        toast("删除失败：" + e);
+        return;
+      }
+      await loadBackups();
+    };
+    ba.append(rb, db);
+    row.append(bn, bs, bb, ba);
+    list.append(row);
+  }
+}
+
+async function openBackup() {
+  $("bkModal").classList.add("on");
+  try {
+    const cfg = await invoke("backup_config_get");
+    $("bkEnabled").checked = !!cfg.enabled;
+    const iv = [1, 3, 7, 30].includes(cfg.interval_days) ? cfg.interval_days : 7;
+    $("bkInterval").value = String(iv);
+    $("bkKeep").value = String(cfg.keep_last || 10);
+    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+  } catch (e) {
+    $("bkStat").textContent = "读取备份设置失败：" + e;
+  }
+  await loadBackups();
+}
+
+$("backupBtn").onclick = openBackup;
+$("bkClose").onclick = () => $("bkModal").classList.remove("on");
+$("bkDone").onclick = () => $("bkModal").classList.remove("on");
+$("bkSaveCfg").onclick = async () => {
+  try {
+    const cfg = await invoke("backup_config_set", {
+      enabled: $("bkEnabled").checked,
+      intervalDays: parseInt($("bkInterval").value, 10) || 7,
+      keepLast: parseInt($("bkKeep").value, 10) || 10,
+    });
+    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+    toast("备份设置已保存");
+  } catch (e) {
+    toast("保存失败：" + e);
+  }
+};
+$("bkNow").onclick = async () => {
+  const btn = $("bkNow");
+  btn.disabled = true;
+  btn.textContent = "备份中…";
+  try {
+    const note = $("bkNote").value.trim() || "手动备份";
+    await invoke("backup_create", { note, settingsJson: collectSettings() });
+    $("bkNote").value = "";
+    toast("备份完成");
+    const cfg = await invoke("backup_config_get");
+    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+    await loadBackups();
+  } catch (e) {
+    toast("备份失败：" + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "立即备份";
+  }
+};
+
+let bkAutoStarted = false;
+function scheduleAutoBackup() {
+  if (bkAutoStarted) return;
+  bkAutoStarted = true;
+  setTimeout(async () => {
+    try {
+      const r = await invoke("backup_auto_check", { settingsJson: collectSettings() });
+      if (r && r.created) toast("已按计划自动备份书库");
+    } catch (e) {
+      console.warn("自动备份没跑起来", e);
+    }
+  }, 1800);
+}
 
 // ---------- 详情面板 ----------
 let detailBook = null;   // 当前详情面板对应的书
