@@ -420,7 +420,9 @@ pub fn preview_names(
 
         let parent = Path::new(&item.path).parent().unwrap_or(Path::new(""));
         let mut proposed = parent.join(&rendered).to_string_lossy().to_string();
-        if status == "ready" && used.contains(&proposed.to_lowercase()) {
+        if status == "ready" && proposed.to_lowercase() == item.path.to_lowercase() {
+            message = "文件名已符合模板".into();
+        } else if status == "ready" && used.contains(&proposed.to_lowercase()) {
             let unique = unique_name(&rendered, parent, &used);
             proposed = parent.join(&unique).to_string_lossy().to_string();
             message = "目标已存在，已追加序号".into();
@@ -429,6 +431,110 @@ pub fn preview_names(
         if status != "blocked" {
             used.insert(proposed.to_lowercase());
         }
+        rows.push(PreviewRow {
+            key: item.key.clone(),
+            original_name,
+            original_path: item.path.clone(),
+            proposed_name: Path::new(&proposed)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or(rendered),
+            proposed_path: proposed,
+            status,
+            message,
+        });
+    }
+    rows
+}
+
+/// R6-02：按模板计算归档目标。目录布局：
+/// `flat` = 全放归档根；`author` = 作者 / 系列分层；`source` = 保留相对书库根的来源目录。
+/// 只算路径，不读盘、不写盘；`reserved` 由调用方塞入目标目录已有文件。
+pub fn archive_preview_names(
+    template: &str,
+    items: &[PreviewItem],
+    rules: &NamingRules,
+    root: &Path,
+    base: &Path,
+    layout: &str,
+    reserved: &HashSet<String>,
+) -> Vec<PreviewRow> {
+    let mut used = reserved.clone();
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let vars = vars_from_item(item, rules);
+        let original_name = Path::new(&item.path)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut rendered = render_template(template, &vars);
+        rendered = clean_segment(&rendered, rules.max_title_len + 80, &rules.illegal_char_replacement);
+        rendered = rendered.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+
+        if rendered.is_empty() || (vars.title.is_empty() && vars.author.is_empty()) {
+            rows.push(PreviewRow {
+                key: item.key.clone(),
+                original_name,
+                original_path: item.path.clone(),
+                proposed_name: String::new(),
+                proposed_path: String::new(),
+                status: "blocked".into(),
+                message: "书名与作者都为空，无法生成文件名".into(),
+            });
+            continue;
+        }
+        let (stem, ext) = split_ext(&rendered);
+        if ext.is_empty() && !vars.extension.is_empty() {
+            rendered = format!("{stem}.{}", vars.extension);
+        }
+
+        let mut note = String::new();
+        let dir = match layout {
+            "source" => match Path::new(&item.path)
+                .parent()
+                .and_then(|p| p.strip_prefix(base).ok())
+            {
+                Some(rel) if !base.as_os_str().is_empty() => root.join(rel),
+                _ => {
+                    note = "源文件不在书库根内，已放到归档根".into();
+                    root.to_path_buf()
+                }
+            },
+            "author" => {
+                let author = clean_segment(
+                    &vars.author,
+                    rules.max_title_len,
+                    &rules.illegal_char_replacement,
+                );
+                let author = if author.is_empty() { "未分类".to_string() } else { author };
+                let mut dir = root.join(author);
+                let series = clean_segment(
+                    &vars.series,
+                    rules.max_title_len,
+                    &rules.illegal_char_replacement,
+                );
+                if !series.is_empty() {
+                    dir = dir.join(series);
+                }
+                dir
+            }
+            _ => root.to_path_buf(),
+        };
+
+        let mut proposed = dir.join(&rendered).to_string_lossy().to_string();
+        let mut status = "ready".to_string();
+        let mut message = note;
+        if used.contains(&proposed.to_lowercase()) {
+            let unique = unique_name(&rendered, &dir, &used);
+            proposed = dir.join(&unique).to_string_lossy().to_string();
+            if message.is_empty() {
+                message = "目标已存在，已追加序号".into();
+            } else {
+                message.push_str("；目标已存在，已追加序号");
+            }
+            status = "conflict".into();
+        }
+        used.insert(proposed.to_lowercase());
         rows.push(PreviewRow {
             key: item.key.clone(),
             original_name,
@@ -811,6 +917,61 @@ mod tests {
         };
         let rows = preview_names("{作者} - {书名}.{扩展名}", &[item], &rules, &HashSet::new());
         assert_eq!(rows[0].status, "blocked");
+    }
+
+    #[test]
+    fn archive_layouts_are_stable() {
+        let rules = NamingRules::default();
+        let item = PreviewItem {
+            key: "a".into(),
+            path: r"D:\books\科幻\三体\三体 (2008).epub".into(),
+            title: "三体".into(),
+            author: "刘慈欣".into(),
+            series: "三体三部曲".into(),
+            year: "2008".into(),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let root = Path::new(r"F:\归档");
+        let base = Path::new(r"D:\books");
+        let tpl = "{作者} - {书名} ({年份}).{扩展名}";
+        let author = archive_preview_names(tpl, &[item.clone()], &rules, root, base, "author", &HashSet::new());
+        assert_eq!(
+            Path::new(&author[0].proposed_path),
+            root.join("刘慈欣").join("三体三部曲").join("刘慈欣 - 三体 (2008).epub")
+        );
+        let source = archive_preview_names(tpl, &[item.clone()], &rules, root, base, "source", &HashSet::new());
+        assert_eq!(
+            Path::new(&source[0].proposed_path),
+            root.join(r"科幻\三体").join("刘慈欣 - 三体 (2008).epub")
+        );
+        let flat = archive_preview_names(tpl, &[item], &rules, root, base, "flat", &HashSet::new());
+        assert_eq!(
+            Path::new(&flat[0].proposed_path),
+            root.join("刘慈欣 - 三体 (2008).epub")
+        );
+    }
+
+    #[test]
+    fn preview_keeps_name_when_already_matching_template() {
+        let rules = NamingRules::default();
+        let item = PreviewItem {
+            key: "a".into(),
+            path: r"D:\books\余华 - 活着 (2012).epub".into(),
+            title: "活着".into(),
+            author: "余华".into(),
+            year: "2012".into(),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let rows = preview_names(
+            "{作者} - {书名} ({年份}).{扩展名}",
+            &[item],
+            &rules,
+            &HashSet::new(),
+        );
+        assert_eq!(rows[0].status, "ready", "名字本来就跟模板一致时不该加 (2)");
+        assert_eq!(rows[0].proposed_name, "余华 - 活着 (2012).epub");
     }
 
     #[test]

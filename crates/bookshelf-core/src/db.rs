@@ -706,6 +706,16 @@ pub fn apply_metadata(
     Ok(n)
 }
 
+/// R6-02 整理后同步磁盘路径。按旧路径精确匹配，避免误改同内容的副本。
+pub fn update_file_path(conn: &Connection, old_path: &str, new_path: &str) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE books SET file_path = ?2, updated_at = datetime('now', 'localtime')
+         WHERE file_path = ?1",
+        rusqlite::params![old_path, new_path],
+    )?;
+    Ok(n)
+}
+
 /// 元数据编辑对话框提交的内容（R4-05）。空字符串按“清空”处理。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

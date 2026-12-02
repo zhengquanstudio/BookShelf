@@ -279,6 +279,13 @@
   }
   .nmvars button:hover { background: #f1ead9; }
   .nmhint { margin-top: 6px; font-size: 11.5px; color: #8b8375; }
+  .nmactions { display: flex; gap: 8px; margin-top: 9px; align-items: center; flex-wrap: wrap; }
+  .nmactions select, .nmactions input {
+    font-family: inherit; font-size: 12px; color: #3c372f; border: 1px solid #ded5c4;
+    border-radius: 7px; background: #fff; padding: 6px 8px;
+  }
+  .nmactions input { flex: 1; min-width: 220px; }
+  .nmactions select:disabled, .nmactions input:disabled { opacity: .45; }
   .nmlist { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; max-height: 44vh; overflow: auto; }
   .nmrow {
     display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1.2fr) 70px;
@@ -657,13 +664,27 @@
       <div class="nmvars" id="nmVars"></div>
       <input class="nmtpl" id="nmTpl" spellcheck="false" placeholder="{作者} - {书名}{卷号} ({年份}).{扩展名}" />
       <div class="nmhint" id="nmHint">点上面的变量插入到光标处；只预览新文件名，不改动任何文件。</div>
+      <div class="nmactions">
+        <select id="nmAction" title="处理方式">
+          <option value="rename">只重命名（原地）</option>
+          <option value="move">移动到归档目录</option>
+          <option value="copy">复制到归档目录</option>
+        </select>
+        <select id="nmLayout" title="归档目录结构">
+          <option value="author">作者 / 系列分目录</option>
+          <option value="flat">全部放归档根</option>
+          <option value="source">保留原目录结构</option>
+        </select>
+        <input id="nmRoot" spellcheck="false" placeholder="归档根目录，如 F:\E-book\归档" />
+      </div>
       <div class="nmlist" id="nmList"></div>
     </div>
     <div class="mf">
       <button id="nmReset">恢复默认</button>
       <div class="grow"></div>
       <button id="nmCancel">关闭</button>
-      <button class="primary" id="nmSave">保存模板</button>
+      <button id="nmSave">保存模板</button>
+      <button class="primary" id="nmApply">执行</button>
     </div>
   </div>
 </div>
@@ -3465,6 +3486,10 @@ const NM_DEFAULT = "{作者} - {书名}{卷号} ({年份}).{扩展名}";
 const NM_VARS = ["作者", "书名", "副标题", "系列", "卷号", "年份", "国家", "出版社", "ISBN", "作者全", "扩展名"];
 let nmTpl = localStorage.getItem("bookshelf.naming.template") || NM_DEFAULT;
 let nmTimer = null;
+let nmBusy = false;
+$("nmRoot").value = localStorage.getItem("bookshelf.naming.root") || "";
+$("nmLayout").value = localStorage.getItem("bookshelf.naming.layout") || "author";
+$("nmAction").value = localStorage.getItem("bookshelf.naming.action") || "rename";
 
 function nmKeys() {
   if (selection.size) return [...selection].slice(0, 40);
@@ -3523,6 +3548,19 @@ function renderNmRows(rows) {
   }
 }
 
+function nmArchiveMode() {
+  return $("nmAction").value !== "rename";
+}
+
+function syncNmActions() {
+  const arch = nmArchiveMode();
+  $("nmLayout").disabled = !arch;
+  $("nmRoot").disabled = !arch;
+  localStorage.setItem("bookshelf.naming.action", $("nmAction").value);
+  localStorage.setItem("bookshelf.naming.layout", $("nmLayout").value);
+  localStorage.setItem("bookshelf.naming.root", $("nmRoot").value.trim());
+}
+
 async function renderNmPreview() {
   const tpl = $("nmTpl").value.trim() || NM_DEFAULT;
   const keys = nmKeys();
@@ -3531,9 +3569,21 @@ async function renderNmPreview() {
     $("nmList").innerHTML = '<div class="empty">当前列表没有可预览的书</div>';
     return;
   }
-  hint.textContent = `按模板预览 ${keys.length} 本；只算名字，不改文件。`;
+  syncNmActions();
+  const arch = nmArchiveMode();
+  if (arch && !$("nmRoot").value.trim()) {
+    hint.textContent = "先填写归档根目录，再预览目标路径。";
+    $("nmList").innerHTML = "";
+    return;
+  }
+  hint.textContent = arch ? `按模板预览 ${keys.length} 本（归档路径）；不改文件。` : `按模板预览 ${keys.length} 本（原地改名）；不改文件。`;
   try {
-    const rows = await invoke("naming_preview", { template: tpl, keys, limit: 40 });
+    const rows = arch
+      ? await invoke("naming_archive_preview", {
+          template: tpl, keys, root: $("nmRoot").value.trim(), base: $("root").value.trim() || DEFAULT_ROOT,
+          layout: $("nmLayout").value, limit: 40,
+        })
+      : await invoke("naming_preview", { template: tpl, keys, limit: 40 });
     renderNmRows(rows);
     const c = rows.filter((r) => r.status === "conflict").length;
     const b = rows.filter((r) => r.status === "blocked").length;
@@ -3563,6 +3613,9 @@ $("namingBtn").onclick = openNaming;
 $("nmClose").onclick = closeNaming;
 $("nmCancel").onclick = closeNaming;
 $("nmTpl").addEventListener("input", scheduleNmPreview);
+$("nmAction").onchange = () => { syncNmActions(); renderNmPreview(); };
+$("nmLayout").onchange = () => { syncNmActions(); renderNmPreview(); };
+$("nmRoot").addEventListener("input", scheduleNmPreview);
 $("nmReset").onclick = () => {
   $("nmTpl").value = NM_DEFAULT;
   renderNmPreview();
@@ -3572,6 +3625,41 @@ $("nmSave").onclick = () => {
   localStorage.setItem("bookshelf.naming.template", nmTpl);
   toast("命名模板已保存");
   closeNaming();
+};
+$("nmApply").onclick = async () => {
+  if (nmBusy) return;
+  const tpl = $("nmTpl").value.trim() || NM_DEFAULT;
+  const keys = nmKeys();
+  const action = $("nmAction").value;
+  const label = action === "rename" ? "原地重命名" : action === "move" ? "移动到归档目录" : "复制到归档目录";
+  if (!keys.length) return toast("当前没有可处理的书");
+  if (action !== "rename" && !$("nmRoot").value.trim()) return toast("请先填写归档根目录");
+  const warn = action === "rename"
+    ? `将按模板改名 ${keys.length} 本（不改目录）。继续？`
+    : `${action === "move" ? "移动" : "复制"} ${keys.length} 本到：\n${$("nmRoot").value.trim()}\n继续？`;
+  if (!confirm(warn)) return;
+  nmBusy = true;
+  $("nmApply").disabled = true;
+  $("nmHint").textContent = "正在执行…";
+  try {
+    const r = await invoke("naming_apply", {
+      template: tpl, keys, action, root: $("nmRoot").value.trim(),
+      base: $("root").value.trim() || DEFAULT_ROOT, layout: $("nmLayout").value,
+    });
+    localStorage.setItem("bookshelf.naming.root", $("nmRoot").value.trim());
+    let msg = `完成 ${r.done} 本`;
+    if (r.skipped) msg += ` · 跳过 ${r.skipped}`;
+    if (r.failed) msg += ` · 失败 ${r.failed}`;
+    if (r.errors && r.errors.length) msg += `：${r.errors.slice(0, 3).join("；")}`;
+    toast(msg);
+    closeNaming();
+    await loadLibrary();
+  } catch (e) {
+    $("nmHint").textContent = "执行失败：" + e;
+  } finally {
+    nmBusy = false;
+    $("nmApply").disabled = false;
+  }
 };
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && $("nmModal").classList.contains("on")) closeNaming();

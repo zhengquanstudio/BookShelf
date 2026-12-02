@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bookshelf_core::naming::{preview_names, NamingRules, PreviewItem, PreviewRow};
+use bookshelf_core::naming::{archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow};
 
 use bookshelf_core::{batch, db, platform, scan};
 use bookshelf_core::parser;
@@ -839,15 +839,34 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
     Ok(out)
 }
 
+/// 已登记优先；归档移动到书库根以外后，从库里按路径把书重新登记回来。
+fn resolve_entry(key: &str) -> Option<Entry> {
+    if let Some(ent) = books().lock().unwrap().get(key).cloned() {
+        return Some(ent);
+    }
+    let db_path = library_db();
+    let conn = db::open_readonly(&db_path).ok()?;
+    let mut stmt = conn
+        .prepare("SELECT file_path FROM books WHERE quick_hash = ?1")
+        .ok()?;
+    let paths: Vec<String> = stmt
+        .query_map([key], |r| r.get(0))
+        .ok()?
+        .flatten()
+        .collect();
+    let path = paths
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())?;
+    let ent = Entry { path };
+    books().lock().unwrap().insert(key.to_string(), ent.clone());
+    Some(ent)
+}
+
 /// 打开一本书，返回目录。`url` 直接给 iframe 用。
 #[tauri::command]
 fn open_book(key: String) -> Result<BookView, String> {
-    let entry = books()
-        .lock()
-        .unwrap()
-        .get(&key)
-        .cloned()
-        .ok_or_else(|| format!("未登记的书: {key}"))?;
+    let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
     let manifest = parser::default_registry()
         .parse(&entry.path)
         .map_err(|e| format!("解析失败: {e:#}"))?;
@@ -880,12 +899,7 @@ fn open_book(key: String) -> Result<BookView, String> {
 /// R5-01：一次取回整书正文（已改写资源引用），前端拼单篇文档 + content-visibility 虚拟滚动。
 #[tauri::command]
 fn book_body(key: String) -> Result<FullBook, String> {
-    let entry = books()
-        .lock()
-        .unwrap()
-        .get(&key)
-        .cloned()
-        .ok_or_else(|| format!("未登记的书: {key}"))?;
+    let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
     let ext = entry
         .path
         .extension()
@@ -1448,16 +1462,13 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> 
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
-/// R6-01 命名模板预览：按 key 取详情，按模板渲染新文件名，遇到盘上/本批重名自动加序号。
-#[tauri::command]
-fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> Result<Vec<PreviewRow>, String> {
+/// R6-01/R6-02 共用：按 key 从库读预览输入。
+fn naming_items(keys: Vec<String>, limit: usize) -> Result<Vec<PreviewItem>, String> {
     let db_path = library_db();
     if !db_path.exists() {
         return Err("库不存在".into());
     }
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
-    let rules = NamingRules::default();
-    let limit = limit.unwrap_or(30).min(200);
     let mut items = Vec::new();
     for key in keys.into_iter().take(limit) {
         let Some(d) = db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e}"))? else {
@@ -1471,21 +1482,14 @@ fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> 
         } else {
             d.format.to_lowercase()
         };
-        let volume = d
-            .volume
-            .as_deref()
-            .and_then(|v| {
-                let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
-                digits.parse::<i64>().ok()
-            });
+        let volume = d.volume.as_deref().and_then(|v| {
+            let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
+            digits.parse::<i64>().ok()
+        });
         let year = d
             .publish_date
             .as_deref()
-            .and_then(|s| {
-                s.char_indices()
-                    .find(|(_, c)| c.is_ascii_digit())
-                    .map(|(i, _)| i)
-            })
+            .and_then(|s| s.char_indices().find(|(_, c)| c.is_ascii_digit()).map(|(i, _)| i))
             .map(|i| d.publish_date.as_deref().unwrap_or("")[i..].chars().take(4).collect::<String>())
             .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or_default();
@@ -1503,15 +1507,12 @@ fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> 
             extension: ext,
         });
     }
+    Ok(items)
+}
 
-    // 盘上已有文件也算冲突：同一目录只扫一次
-    let mut dirs: HashSet<PathBuf> = HashSet::new();
-    let mut reserved: HashSet<String> = HashSet::new();
-    for it in &items {
-        if let Some(parent) = Path::new(&it.path).parent() {
-            dirs.insert(parent.to_path_buf());
-        }
-    }
+/// 把一批目录下已有文件读成小写全路径集合（同一目录只扫一次）。
+fn disk_names(dirs: impl IntoIterator<Item = PathBuf>) -> HashSet<String> {
+    let mut reserved = HashSet::new();
     for dir in dirs {
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for e in entries.flatten() {
@@ -1519,7 +1520,202 @@ fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> 
             }
         }
     }
+    reserved
+}
 
+/// R6-02 归档预览：按目录布局算目标路径，盘上已有文件参与冲突检测。
+#[tauri::command]
+fn naming_archive_preview(
+    template: String,
+    keys: Vec<String>,
+    root: String,
+    base: String,
+    layout: String,
+    limit: Option<usize>,
+) -> Result<Vec<PreviewRow>, String> {
+    let root = root.trim();
+    if root.is_empty() {
+        return Err("请先填写归档根目录".into());
+    }
+    let rules = NamingRules::default();
+    let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
+    let root = Path::new(root);
+    let base = Path::new(base.trim());
+    let first = archive_preview_names(&template, &items, &rules, root, base, &layout, &HashSet::new());
+    let dirs: HashSet<PathBuf> = first
+        .iter()
+        .filter(|r| !r.proposed_path.is_empty())
+        .filter_map(|r| Path::new(&r.proposed_path).parent().map(|p| p.to_path_buf()))
+        .collect();
+    let reserved = disk_names(dirs);
+    Ok(archive_preview_names(&template, &items, &rules, root, base, &layout, &reserved))
+}
+
+#[derive(Debug, Serialize)]
+struct NamingApplyResult {
+    action: String,
+    done: usize,
+    skipped: usize,
+    failed: usize,
+    errors: Vec<String>,
+    batch: bool,
+}
+
+/// 移动失败常见于跨盘：rename 不行就复制后删源。
+fn move_or_copy(src: &Path, dst: &Path, action: &str) -> std::io::Result<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if action == "copy" {
+        std::fs::copy(src, dst)?;
+        return Ok(());
+    }
+    if !src.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "源文件不存在"));
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::fs::copy(src, dst)?;
+            std::fs::remove_file(src)?;
+            Ok(())
+        }
+    }
+}
+
+/// R6-02 执行整理：rename 原地改、move 归档、copy 归档。
+/// 先动文件再写库；rename 整批失败会回滚已改的文件。
+#[tauri::command]
+fn naming_apply(
+    template: String,
+    keys: Vec<String>,
+    action: String,
+    root: String,
+    base: String,
+    layout: String,
+) -> Result<NamingApplyResult, String> {
+    let action = action.as_str();
+    if !matches!(action, "rename" | "move" | "copy") {
+        return Err("未知操作".into());
+    }
+    let rules = NamingRules::default();
+    let items = naming_items(keys, 200)?;
+    if items.is_empty() {
+        return Err("没有可处理的书籍".into());
+    }
+    let base_path = Path::new(base.trim());
+    let reserved = if action == "rename" {
+        disk_names(
+            items
+                .iter()
+                .filter_map(|it| Path::new(&it.path).parent().map(|p| p.to_path_buf()))
+                .collect::<HashSet<_>>(),
+        )
+    } else {
+        let root = root.trim();
+        if root.is_empty() {
+            return Err("请先填写归档根目录".into());
+        }
+        let root_path = Path::new(root);
+        let first = archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &HashSet::new());
+        let dirs: HashSet<PathBuf> = first
+            .iter()
+            .filter(|r| !r.proposed_path.is_empty())
+            .filter_map(|r| Path::new(&r.proposed_path).parent().map(|p| p.to_path_buf()))
+            .collect();
+        disk_names(dirs)
+    };
+
+    // 原地重命名要排除本批自己的源文件，否则“名字没变”也会被判冲突
+    let rows = if action == "rename" {
+        let mut cleaned = reserved.clone();
+        for it in &items {
+            cleaned.remove(&it.path.to_lowercase());
+        }
+        preview_names(&template, &items, &rules, &cleaned)
+    } else {
+        let root_path = Path::new(root.trim());
+        archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &reserved)
+    };
+
+    let target_db = library_db();
+    if !target_db.exists() {
+        return Err("库不存在".into());
+    }
+    let conn = db::open_readwrite(&target_db).map_err(|e| format!("库打不开: {e}"))?;
+
+    let mut result = NamingApplyResult {
+        action: action.to_string(),
+        done: 0,
+        skipped: 0,
+        failed: 0,
+        errors: Vec::new(),
+        batch: action == "rename",
+    };
+    let mut done_ops: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    for row in &rows {
+        let old = Path::new(&row.original_path);
+        let new = Path::new(&row.proposed_path);
+        if row.status == "blocked" || row.proposed_path.is_empty() {
+            result.failed += 1;
+            result.errors.push(format!("{}：{}", row.original_name, row.message));
+            continue;
+        }
+        if action == "rename" && row.proposed_path.eq_ignore_ascii_case(&row.original_path) {
+            result.skipped += 1;
+            continue;
+        }
+        if let Err(e) = move_or_copy(old, new, action) {
+            result.failed += 1;
+            result.errors.push(format!("{}：{e}", row.original_name));
+            if action == "rename" {
+                // 原地改名按 1.1.7 语义整批回滚
+                for (key, from, to) in done_ops.iter().rev() {
+                    let _ = std::fs::rename(to, from);
+                    if let Ok(mut map) = books().lock() {
+                        if let Some(ent) = map.get_mut(key) {
+                            ent.path = from.clone();
+                        }
+                    }
+                }
+                return Err(format!("重命名失败，已回滚：{e}"));
+            }
+            continue;
+        }
+        done_ops.push((row.key.clone(), old.to_path_buf(), new.to_path_buf()));
+        result.done += 1;
+    }
+
+    for (key, old, new) in &done_ops {
+        // 复制只是导出副本，书库仍指向原文件；只有改名 / 移动才需要同步路径
+        if action == "copy" {
+            continue;
+        }
+        if let Err(e) = db::update_file_path(&conn, &old.to_string_lossy(), &new.to_string_lossy()) {
+            result.failed += 1;
+            result.errors.push(format!("{}：写库失败 {e}", new.display()));
+            continue;
+        }
+        if let Ok(mut map) = books().lock() {
+            if let Some(ent) = map.get_mut(key) {
+                ent.path = new.clone();
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// R6-01 命名模板预览：按 key 取详情，按模板渲染新文件名，遇到盘上/本批重名自动加序号。
+#[tauri::command]
+fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> Result<Vec<PreviewRow>, String> {
+    let rules = NamingRules::default();
+    let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
+    let reserved = disk_names(
+        items
+            .iter()
+            .filter_map(|it| Path::new(&it.path).parent().map(|p| p.to_path_buf()))
+            .collect::<HashSet<_>>(),
+    );
     Ok(preview_names(&template, &items, &rules, &reserved))
 }
 
@@ -1562,6 +1758,8 @@ fn main() {
             export_notes,
             app_info,
             naming_preview,
+            naming_archive_preview,
+            naming_apply,
             set_immersive,
             set_fullscreen
         ])
