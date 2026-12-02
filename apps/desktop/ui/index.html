@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>书格</title>
+<link rel="stylesheet" href="fonts/lxgw-wenkai.css">
 <style>
   :root {
     --paper: #f6f4ef;
@@ -663,7 +664,7 @@
         <button data-val="heiti">黑体</button>
         <button data-val="system">系统默认</button>
       </div>
-      <div class="tip">霞鹜文楷未安装时自动回退到思源宋体 / 宋体。</div>
+      <div class="tip">霞鹜文楷为内置字体（SIL OFL 授权），无需系统安装。</div>
     </div>
     <div class="pane" data-pane="size">
       <div class="lbl">字号 <span id="rsFsV">17 px</span></div>
@@ -1715,15 +1716,22 @@ const FLOW_CSS = `
     .flow { max-width: 780px; margin: 0 auto;
       padding: var(--r-pt, 34px) var(--r-px, 30px) 140px;
       color: var(--r-ink, #26221c);
-      font-family: var(--r-ff, "霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif);
-      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9); }
+      font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
+      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9);
+      font-kerning: normal; text-rendering: optimizeLegibility;
+      line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
+      overflow-wrap: break-word; }
     .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; }
     .chap + .chap { margin-top: 2.4em; padding-top: 1.4em; border-top: 1px solid #eee8dc; }
     .chap.shell { color:#8b8375; }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; }
     .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
       text-indent: var(--r-indent, 2em); }
-    .chap img, .chap svg { max-width: 100%; height: auto; }
+    .chap img, .chap svg { display: block; max-width: 100%; max-height: 72vh; width: auto;
+      height: auto; margin: .9em auto; object-fit: contain; border-radius: 3px; }
+    .chap figure { margin: .9em 0; text-align: center; }
+    .chap figcaption { font-size: .86em; color: #8b8375; margin-top: .35em; text-indent: 0; }
+    .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
     .chap table { max-width:100%; border-collapse: collapse; }
     .broken { color:#b04a36; font-size:13px; }
     .flow .chap:first-child { border-top:0; margin-top:0; }
@@ -1737,14 +1745,21 @@ const PAGE_CSS = `
       column-count: var(--r-cols, 2); column-gap: var(--r-gap, 44px); column-fill: auto;
       transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
       color: var(--r-ink, #26221c);
-      font-family: var(--r-ff, "霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif);
-      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9); }
+      font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
+      font-size: var(--r-fs, 17px); line-height: var(--r-lh, 1.9);
+      font-kerning: normal; text-rendering: optimizeLegibility;
+      line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
+      overflow-wrap: break-word; }
     .chap.shell { color:#8b8375; }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; break-after: avoid; }
     .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
       text-indent: var(--r-indent, 2em); orphans:2; widows:2; }
-    .chap img, .chap svg { display:block; max-width:100%; max-height:78vh; height:auto;
-      object-fit:contain; margin:.4em auto; break-inside: avoid; }
+    .chap img, .chap svg { display:block; max-width:100%; max-height:70vh; width:auto;
+      height:auto; object-fit:contain; margin:.7em auto .5em; border-radius:3px;
+      break-inside: avoid; }
+    .chap figure { margin:.8em 0; text-align:center; }
+    .chap figcaption { font-size:.86em; color:#8b8375; margin-top:.35em; text-indent:0; }
+    .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
     .chap table { max-width:100%; border-collapse: collapse; }
     .broken { color:#b04a36; font-size:13px; }
     .bfind { background:#ffe08a; border-radius:3px; box-shadow:0 0 0 2px #ffe08a; }
@@ -2594,7 +2609,7 @@ const RS_DEF = {
   autoSec: 15,
 };
 const RS_FONT = {
-  wenkai: '"霞鹜文楷","LXGW WenKai","Noto Serif SC","Source Han Serif SC",serif',
+  wenkai: '"LXGW WenKai","霞鹜文楷","LXGW WenKai GB","Noto Serif SC","Source Han Serif SC",serif',
   songti: '"Songti SC","SimSun","Noto Serif SC",serif',
   heiti: '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
   system: 'system-ui,"Segoe UI","Microsoft YaHei",sans-serif',
