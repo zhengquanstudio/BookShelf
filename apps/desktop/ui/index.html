@@ -600,7 +600,39 @@
     background: var(--paper); color: var(--ink); display: none; flex-direction: column; z-index: 50;
   }
   .reader.on { display: flex; }
-  .reader header { padding: 10px 20px; }
+  .reader header {
+    padding: 10px 20px; overflow: hidden; max-height: 92px;
+    transition: max-height .23s ease, padding .23s ease, opacity .18s ease, border-color .23s ease;
+  }
+  .reader header.menu-open { overflow: visible; }
+  .reader.bar-idle header {
+    max-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0;
+    border-bottom-color: transparent; pointer-events: none;
+  }
+  .more { position: relative; display: none; }
+  .more > button { padding: 6px 10px; }
+  .more .mdd {
+    display: none; position: absolute; right: 0; top: calc(100% + 7px); z-index: 70;
+    min-width: 148px; padding: 5px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--card); box-shadow: 0 10px 30px rgba(0,0,0,.16);
+  }
+  .more .mdd.on { display: block; }
+  .more .mdd button {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 6px;
+    background: transparent; color: var(--ink-2); padding: 7px 10px; font-size: 12px;
+  }
+  .more .mdd button:hover { background: var(--hover-2); color: var(--ink); }
+  @media (max-width: 1150px) {
+    #reader #rulerBtn, #reader #autoBtn { display: none; }
+    #reader .more { display: block; }
+    #reader h1 { max-width: 30vw; }
+    #reader .by, #reader #rstat { display: none; }
+  }
+  @media (max-width: 900px) {
+    #reader #bmBtn, #reader #npBtn { display: none; }
+    #reader .vmodes button { padding: 4px 7px; }
+    #reader header { gap: 6px; padding-left: 12px; padding-right: 12px; }
+  }
   .reader h1 { margin: 0; font-size: 15px; font-weight: 600; max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .reader .by { font-size: 11.5px; color: var(--muted); }
   .body { flex: 1; display: flex; min-height: 0; }
@@ -660,6 +692,12 @@
     width: 22px; height: 19px; cursor: pointer; font-size: 13px; line-height: 1; padding: 0;
   }
   .pnav button:hover { background: rgba(0,0,0,.06); }
+  .pnav input {
+    width: 34px; height: 19px; box-sizing: border-box; padding: 0 3px; text-align: center;
+    border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--ink);
+    font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; appearance: textfield;
+  }
+  .pnav input::-webkit-inner-spin-button, .pnav input::-webkit-outer-spin-button { appearance: none; margin: 0; }
   .pnav span { font-variant-numeric: tabular-nums; }
   .toc a.shell { color: var(--muted-2); }
   .find { display: none; gap: 4px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; }
@@ -870,9 +908,14 @@
   #reader .vmodes button { background: var(--card); color: var(--ink-2); border-color: var(--line); }
   #reader .vmodes button.on { background: var(--ink-2); color: var(--paper); }
 
-  .status { padding: 5px 20px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); }
+  .status { font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); }
+  .rprog { height: 3px; background: var(--line-2); position: relative; overflow: hidden; }
+  .rprog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink-3); transition: width .18s ease; }
+  .status .srow { display: flex; align-items: center; gap: 10px; padding: 5px 20px; min-height: 22px; }
+  .chapleft { color: var(--muted); white-space: nowrap; }
+  .pct { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .immers-btn {
-    float: right; border: 1px solid var(--line); border-radius: 5px; background: transparent;
+    border: 1px solid var(--line); border-radius: 5px; background: transparent;
     color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; padding: 0 8px; cursor: pointer;
   }
   .immers-btn:hover { background: rgba(0,0,0,.05); color: var(--ink); }
@@ -1168,6 +1211,16 @@
       <button data-mode="double">双页</button>
     </div>
     <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
+    <div class="more" id="moreWrap">
+      <button id="moreBtn" title="更多阅读工具">⋯ 更多</button>
+      <div class="mdd" id="moreDrop">
+        <button data-for="bmBtn">★ 书签</button>
+        <button data-for="npBtn">✎ 笔记</button>
+        <button data-for="rulerBtn">▤ 阅读尺</button>
+        <button data-for="autoBtn">▷ 自动翻页</button>
+        <button data-for="rsetBtn">Aa 阅读设置</button>
+      </div>
+    </div>
     <div class="find" id="findBar">
       <input id="findInput" type="text" spellcheck="false" placeholder="全书搜索">
       <span id="findCount"></span>
@@ -1180,9 +1233,21 @@
     <nav class="toc" id="toc"></nav>
     <div class="pages" id="pages"><div id="bookHost"></div></div>
   </div>
-  <div class="status" id="status"><span id="statusText">正文由 Rust 渲染，图片走 bookshelf:// 协议</span>
-    <span class="pnav" id="pnav"><button id="pgPrev" title="上一页">‹</button><span id="pgNo">1 / 1</span><button id="pgNext" title="下一页">›</button></span>
-    <button id="immersBtn" class="immers-btn" title="沉浸阅读：隐藏工具栏并全屏（F11，Esc 退出）">⛶ 沉浸</button>
+  <div class="status" id="status">
+    <div class="rprog" id="rProg"><i id="rProgFill"></i></div>
+    <div class="srow">
+      <span id="statusText">正文由 Rust 渲染，图片走 bookshelf:// 协议</span>
+      <span class="grow"></span>
+      <span id="chapLeft" class="chapleft"></span>
+      <span class="pnav" id="pnav">
+        <button id="pgPrev" title="上一页">‹</button>
+        <input id="pgInput" type="number" min="1" value="1" title="输入页码后回车跳转">
+        <span id="pgTotal">/ 1</span>
+        <button id="pgNext" title="下一页">›</button>
+      </span>
+      <span id="pctText" class="pct"></span>
+      <button id="immersBtn" class="immers-btn" title="沉浸阅读：隐藏工具栏并全屏（F11，Esc 退出）">⛶ 沉浸</button>
+    </div>
   </div>
 </section>
 
@@ -2737,6 +2802,8 @@ async function openBook(b) {
   $("rauthor").textContent = b.author || "";
   $("rstat").textContent = b.key.slice(0, 8);
   $("reader").classList.add("on");
+  showReaderBars();
+  armReaderBars();
   applyRuler();
   $("toc").innerHTML = "";
   $("pages").scrollTop = 0;
@@ -2947,8 +3014,10 @@ function buildFlow(list) {
     { root: pages, rootMargin: "-30% 0px -55% 0px", threshold: [0, 0.2, 0.6] }
   );
   flow.querySelectorAll(".chap").forEach((s) => obs.observe(s));
+  curSection = flow.querySelector(".chap");
   pages.onscroll = onPagesScroll;
   applyAnnotHighlights();
+  updateReadingProgress();
 }
 
 // ---------- R5-03 阅读模式：单页 / 双页 ----------
@@ -3039,9 +3108,46 @@ function goPage(p, instant) {
 
 function updatePageUi() {
   if (!isPaged()) return;
-  $("pgNo").textContent = `${paged.page + 1} / ${paged.total}`;
+  $("pgInput").max = String(paged.total);
+  $("pgInput").value = String(paged.page + 1);
+  $("pgTotal").textContent = `/ ${paged.total}`;
   $("pnav").classList.add("on");
   $("rstat").textContent = `${paged.idx + 1}/${chapters.length} · 第 ${paged.page + 1}/${paged.total} 页`;
+  updateReadingProgress();
+}
+
+function scrollRatio() {
+  const pages = $("pages");
+  const sec = curSection;
+  if (!pages || !sec) return 0;
+  const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
+  const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
+  return Math.min(1, Math.max(0, (pages.scrollTop - top) / span));
+}
+
+function updateReadingProgress() {
+  if (!chapters.length) {
+    $("rProgFill").style.width = "0%";
+    $("pctText").textContent = "0%";
+    $("chapLeft").textContent = "";
+    return;
+  }
+  let pct = 0;
+  if (isPaged()) {
+    const done = paged.idx + (paged.page + 1) / Math.max(1, paged.total);
+    pct = done / chapters.length;
+    const left = Math.max(0, paged.total - paged.page - 1);
+    $("chapLeft").textContent = left ? `本章剩 ${left} 页` : "本章最后一页";
+  } else {
+    const idx = Math.max(0, chapters.findIndex((c) => c.href === curHref));
+    const ratio = scrollRatio();
+    pct = (idx + ratio) / chapters.length;
+    $("chapLeft").textContent = `本章剩 ${Math.round((1 - ratio) * 100)}%`;
+    $("pnav").classList.remove("on");
+  }
+  pct = Math.min(1, Math.max(0, pct));
+  $("rProgFill").style.width = (pct * 100).toFixed(2) + "%";
+  $("pctText").textContent = Math.round(pct * 100) + "%";
 }
 
 let pagedSaveTimer = null;
@@ -3127,6 +3233,22 @@ $("viewModes").onclick = (ev) => {
 };
 $("pgPrev").onclick = () => turnPage(-1);
 $("pgNext").onclick = () => turnPage(1);
+$("pgInput").addEventListener("focus", () => $("pgInput").select());
+$("pgInput").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    const n = parseInt($("pgInput").value, 10);
+    if (Number.isFinite(n) && paged.total > 0) goPage(n - 1, true);
+    $("pgInput").blur();
+  } else if (ev.key === "Escape") {
+    $("pgInput").value = String(paged.page + 1);
+    $("pgInput").blur();
+  }
+});
+$("pgInput").addEventListener("change", () => {
+  const n = parseInt($("pgInput").value, 10);
+  if (Number.isFinite(n) && paged.total > 0) goPage(n - 1, true);
+});
 let lastWheel = 0;
 $("pages").addEventListener(
   "wheel",
@@ -3886,6 +4008,7 @@ function onPagesScroll() {
   const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
   const ratio = Math.min(1, Math.max(0, (pages.scrollTop - top) / span));
   curHref = sec.dataset.href;
+  updateReadingProgress();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     invoke("save_position", posArgs(curHref, ratio)).catch(() => {});
@@ -4081,6 +4204,8 @@ function syncRsetUi() {
 function setRsetOpen(open) {
   $("rsetPanel").classList.toggle("on", open);
   $("rsetMask").classList.toggle("on", open);
+  if (open) showReaderBars();
+  else armReaderBars();
 }
 $("rsetBtn").onclick = () => setRsetOpen(!$("rsetPanel").classList.contains("on"));
 $("rsetClose").onclick = () => setRsetOpen(false);
@@ -4222,11 +4347,16 @@ async function setImmersive(on) {
   if (on === immers) return;
   immers = on;
   if (on) {
+    clearTimeout(barTimer);
+    $("reader").classList.remove("bar-idle");
     // 沉浸时收起所有侧栏，避免遮挡正文
     $("rsetPanel").classList.remove("on");
     $("bmPanel").classList.remove("on");
     $("npPanel").classList.remove("on");
     $("findBar").classList.remove("on");
+  } else {
+    showReaderBars();
+    armReaderBars();
   }
   syncImmers();
   try {
@@ -4243,6 +4373,58 @@ async function setImmersive(on) {
     if (rset.ruler) moveRuler(rulerY);
   });
 }
+
+let barTimer = null;
+
+function showReaderBars() {
+  clearTimeout(barTimer);
+  const rd = $("reader");
+  if (rd) rd.classList.remove("bar-idle");
+}
+
+function armReaderBars(ms = 2600) {
+  clearTimeout(barTimer);
+  const rd = $("reader");
+  if (!rd || !rd.classList.contains("on") || rd.classList.contains("immers")) return;
+  barTimer = setTimeout(() => {
+    if (!rd.classList.contains("on") || rd.classList.contains("immers")) return;
+    if ($("rsetPanel").classList.contains("on") || $("findBar").classList.contains("on") || $("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
+    const h = rd.querySelector("header");
+    if (h && h.matches(":hover")) return;
+    rd.classList.add("bar-idle");
+  }, ms);
+}
+
+document.addEventListener("mousemove", (ev) => {
+  const rd = $("reader");
+  if (!rd || !rd.classList.contains("on")) return;
+  if (ev.clientY <= 12) return showReaderBars();
+  const h = rd.querySelector("header");
+  if (h && h.matches(":hover")) return showReaderBars();
+  armReaderBars();
+});
+document.querySelector("#reader header").addEventListener("mouseenter", showReaderBars);
+document.querySelector("#reader header").addEventListener("mouseleave", () => armReaderBars(1800));
+function closeMoreMenu() {
+  $("moreDrop").classList.remove("on");
+  document.querySelector("#reader header").classList.remove("menu-open");
+}
+$("moreBtn").onclick = (ev) => {
+  ev.stopPropagation();
+  const on = $("moreDrop").classList.toggle("on");
+  document.querySelector("#reader header").classList.toggle("menu-open", on);
+  if (on) showReaderBars();
+};
+$("moreDrop").onclick = (ev) => {
+  const b = ev.target.closest("button[data-for]");
+  if (!b) return;
+  closeMoreMenu();
+  const target = $(b.dataset.for);
+  if (target) target.click();
+};
+document.addEventListener("mousedown", (ev) => {
+  if (!ev.target.closest || !ev.target.closest("#moreWrap")) closeMoreMenu();
+});
 
 $("immersBtn").onclick = () => setImmersive(!immers);
 $("immersExit").onclick = () => setImmersive(false);
@@ -4758,7 +4940,9 @@ $("back").onclick = () => {
   flushPosition();
   if (immers) setImmersive(false);
   setRsetOpen(false);
+  clearTimeout(barTimer);
   $("reader").classList.remove("on");
+  $("reader").classList.remove("bar-idle");
   applyRuler();
   stopAuto();
   if (obs) obs.disconnect();
