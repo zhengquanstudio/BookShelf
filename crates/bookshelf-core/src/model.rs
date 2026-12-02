@@ -16,9 +16,14 @@ pub enum BookFormat {
     Azw3,
     Txt,
     Markdown,
+    Html,
+    Opf,
     Fb2,
     Cbz,
     Docx,
+    Doc,
+    Rtf,
+    Odt,
     Unknown,
 }
 
@@ -32,9 +37,14 @@ impl BookFormat {
             "azw3" | "azw" | "kf8" | "kfx" => Self::Azw3,
             "txt" => Self::Txt,
             "md" | "markdown" => Self::Markdown,
+            "html" | "htm" | "xhtml" => Self::Html,
+            "opf" => Self::Opf,
             "fb2" => Self::Fb2,
             "cbz" => Self::Cbz,
-            "docx" | "doc" => Self::Docx,
+            "docx" => Self::Docx,
+            "doc" => Self::Doc,
+            "rtf" => Self::Rtf,
+            "odt" => Self::Odt,
             _ => Self::Unknown,
         }
     }
@@ -47,16 +57,21 @@ impl BookFormat {
             Self::Azw3 => "azw3",
             Self::Txt => "txt",
             Self::Markdown => "md",
+            Self::Html => "html",
+            Self::Opf => "opf",
             Self::Fb2 => "fb2",
             Self::Cbz => "cbz",
             Self::Docx => "docx",
+            Self::Doc => "doc",
+            Self::Rtf => "rtf",
+            Self::Odt => "odt",
             Self::Unknown => "unknown",
         }
     }
 
-    /// 是否需要重排（对照 PDF 的固定版式）。
+    /// 是否需要重排（对照 PDF / CBZ 的固定版式；MOBI/AZW3 暂只入库）。
     pub fn is_reflowable(&self) -> bool {
-        !matches!(self, Self::Pdf | Self::Cbz | Self::Unknown)
+        !matches!(self, Self::Pdf | Self::Cbz | Self::Mobi | Self::Azw3 | Self::Unknown)
     }
 }
 

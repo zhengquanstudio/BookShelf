@@ -1230,6 +1230,7 @@ window.UI_THEMES = UI_THEMES;
 window.UI_ACCENTS = UI_ACCENTS;
 
 let baseBooks = [];   // 当前分类（或全库）下的书，搜索在这堆里筛
+let FORMAT_SPECS = []; // B0-02：格式注册表，由 Rust format_specs 命令下发
 let bmCounts = new Map(); // R5-06：每本书的书签数，卡片角标用
 let books = [];       // 搜索之后真正渲染的书
 let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
@@ -1331,20 +1332,65 @@ function sortBooks(list) {
   }
 }
 
-// 格式下拉按当前库里真实出现过的格式生成
-function fillFormats() {
-  const set = new Set(baseBooks.map((b) => (b.fmt || "epub").toLowerCase()));
-  const sel = $("fFmt");
-  const cur = filterState.fmt;
-  sel.innerHTML = '<option value="">全部</option>';
-  for (const f of [...set].sort()) {
-    const o = document.createElement("option");
-    o.value = f;
-    o.textContent = f.toUpperCase();
-    sel.appendChild(o);
+// B0-02：格式清单从 Rust 注册表取，前端只负责展示与排序
+async function loadFormatSpecs() {
+  try {
+    const list = await invoke("format_specs");
+    if (Array.isArray(list) && list.length) FORMAT_SPECS = list;
+  } catch (e) {
+    console.warn("format_specs 失败", e);
   }
-  sel.value = set.has(cur) ? cur : "";
-  if (!set.has(cur)) filterState.fmt = "";
+}
+
+function formatSpecFor(fmt) {
+  const key = String(fmt || "epub").toLowerCase();
+  return FORMAT_SPECS.find((s) => s.id === key || (s.extensions || []).includes(key)) || null;
+}
+
+function formatLabel(fmt) {
+  const s = formatSpecFor(fmt);
+  return s ? s.label : String(fmt || "epub").toUpperCase();
+}
+
+function formatRank(fmt) {
+  const s = formatSpecFor(fmt);
+  return s ? FORMAT_SPECS.indexOf(s) : 999;
+}
+
+// 格式下拉按注册表生成；未知格式仍保留，避免旧库数据被藏起来
+function fillFormats() {
+  const counts = new Map();
+  for (const b of baseBooks) {
+    const f = (b.fmt || "epub").toLowerCase();
+    counts.set(f, (counts.get(f) || 0) + 1);
+  }
+  const cur = filterState.fmt;
+  const opts = FORMAT_SPECS.map((s) => ({
+    value: s.id,
+    label: s.label,
+    count: counts.get(s.id) || 0,
+    reader: s.reader,
+    scanner: s.scanner,
+    rank: FORMAT_SPECS.indexOf(s),
+  }));
+  for (const [f, n] of counts) {
+    if (!opts.some((o) => o.value === f)) {
+      opts.push({ value: f, label: f.toUpperCase(), count: n, reader: "", scanner: false, rank: 999 });
+    }
+  }
+  opts.sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
+  const sel = $("fFmt");
+  sel.innerHTML = '<option value="">全部格式</option>';
+  for (const o of opts) {
+    const el = document.createElement("option");
+    el.value = o.value;
+    el.textContent = o.count ? `${o.label} (${o.count})` : o.label;
+    const readerName = { reflow: "重排", fixed: "固定版式", metadata_only: "仅元数据" }[o.reader] || "";
+    el.title = [readerName, o.scanner ? "参与扫描" : "暂不扫描"].filter(Boolean).join(" · ");
+    sel.appendChild(el);
+  }
+  sel.value = opts.some((o) => o.value === cur) ? cur : "";
+  if (!opts.some((o) => o.value === cur)) filterState.fmt = "";
 }
 
 function saveFilters() {
@@ -2271,7 +2317,7 @@ async function showDetail(b) {
   rowOf(dl, "ISBN", d && d.isbn);
   rowOf(dl, "语言", d && d.language);
   rowOf(dl, "页数", d && d.page_count);
-  rowOf(dl, "格式", (b.fmt || "epub").toUpperCase());
+  rowOf(dl, "格式", formatLabel(b.fmt));
   rowOf(dl, "大小", sizeText(b.size));
   rowOf(dl, "状态", stateText(b.state));
   if (d && d.favorite) rowOf(dl, "收藏", "已收藏");
@@ -4508,6 +4554,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 
 (async () => {
   bindFilters();
+  await loadFormatSpecs();
   let wantDetail = false;
   let wantSel = 0;
   try {

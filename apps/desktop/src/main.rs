@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 
 use bookshelf_core::naming::{archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow};
 
-use bookshelf_core::{batch, db, platform, scan};
+use bookshelf_core::{batch, db, format as book_format, platform, scan};
 use bookshelf_core::parser;
 use bookshelf_core::{book::EpubBook, hash, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -1398,6 +1398,33 @@ fn is_shell_page(title: &str, href: &str) -> bool {
         || h.contains("contents")
 }
 
+/// 前端格式筛选 / 阅读器分派使用的格式清单。
+#[derive(Serialize)]
+struct FormatSpecDto {
+    id: &'static str,
+    label: &'static str,
+    extensions: Vec<&'static str>,
+    reader: bookshelf_core::ReaderKind,
+    scanner: bool,
+    needs_convert: bool,
+}
+
+/// B0-02：14 种格式注册表。前端不再写死格式列表。
+#[tauri::command]
+fn format_specs() -> Vec<FormatSpecDto> {
+    book_format::all()
+        .iter()
+        .map(|s| FormatSpecDto {
+            id: s.format.as_str(),
+            label: s.label,
+            extensions: s.ext.to_vec(),
+            reader: s.reader,
+            scanner: s.scanner,
+            needs_convert: s.needs_convert,
+        })
+        .collect()
+}
+
 /// 调试用：确认协议栈和文件系统是通的，顺便把启动目录和协议 base 交给前端。
 #[tauri::command]
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
@@ -1986,6 +2013,7 @@ fn main() {
             open_library,
             library_facets,
             library_books,
+            format_specs,
             book_detail,
             fetch_metadata,
             apply_fetched_metadata,
