@@ -352,6 +352,38 @@ fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport,
     Ok(report)
 }
 
+// ---------------------------------------------------------------- R6-05 维护
+
+#[tauri::command]
+fn maintenance_check() -> Result<bookshelf_core::maintenance::DbCheck, String> {
+    bookshelf_core::maintenance::check(&library_db()).map_err(|e| format!("完整性检查失败: {e}"))
+}
+
+#[tauri::command]
+fn maintenance_reindex() -> Result<bookshelf_core::maintenance::ReindexReport, String> {
+    bookshelf_core::maintenance::reindex(&library_db()).map_err(|e| format!("重建索引失败: {e}"))
+}
+
+#[tauri::command]
+fn maintenance_cache_stats() -> Result<bookshelf_core::maintenance::CacheStats, String> {
+    bookshelf_core::maintenance::cache_stats(&platform::data_dir(), &library_db())
+        .map_err(|e| format!("读取缓存失败: {e}"))
+}
+
+#[tauri::command]
+fn maintenance_cache_clean(include_converted: bool) -> Result<bookshelf_core::maintenance::CleanReport, String> {
+    let rep = bookshelf_core::maintenance::cache_clean(
+        &platform::data_dir(),
+        &library_db(),
+        include_converted,
+    )
+    .map_err(|e| format!("清理缓存失败: {e}"))?;
+    if let Ok(mut t) = thumbs().lock() {
+        t.clear();
+    }
+    Ok(rep)
+}
+
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
 #[tauri::command]
 fn open_library(root: String) -> Result<LibraryView, String> {
@@ -1978,6 +2010,10 @@ fn main() {
             backup_delete,
             backup_auto_check,
             backup_restore,
+            maintenance_check,
+            maintenance_reindex,
+            maintenance_cache_stats,
+            maintenance_cache_clean,
             batch_undo,
             batch_undo_available,
             scan_books,

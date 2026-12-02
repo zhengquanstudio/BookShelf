@@ -20,6 +20,7 @@ pub mod cfi;
 pub mod cover;
 pub mod db;
 pub mod hash;
+pub mod maintenance;
 pub mod meta_fetch;
 pub mod cleanup;
 pub mod isbn;

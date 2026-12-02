@@ -343,6 +343,16 @@
   .bkrow .ba { display: flex; gap: 6px; justify-content: flex-end; }
   .bkrow .ba button { font-size: 11.5px; padding: 4px 9px; }
   .bklist .empty { padding: 24px; text-align: center; color: #8b8375; font-size: 12px; }
+  /* ---------- 维护（R6-05） ---------- */
+  .mtbox { width: min(820px, 94vw); }
+  .mtsec { border: 1px solid var(--line); border-radius: 9px; background: #fdfbf6; padding: 12px 14px; margin-bottom: 10px; }
+  .mth { display: flex; align-items: center; gap: 10px; }
+  .mth b { font-size: 13px; color: #332e26; }
+  .mth .grow { flex: 1; }
+  .mtout { margin-top: 9px; font-size: 12px; color: #5a5347; line-height: 1.8; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+  .mtout.ok { color: #2f6b46; }
+  .mtout.bad { color: #b0453a; }
+  .mtout.muted { color: #8b8375; }
 
   /* ---------- 阅读器 ---------- */
   .reader {
@@ -574,6 +584,7 @@
   <button id="namingBtn" title="按模板生成新文件名（只预览，不改文件）">命名</button>
   <button id="trashBtn" title="回收站：恢复误删的书或彻底删除">回收站<span id="trashCount"></span></button>
   <button id="backupBtn" title="备份书库数据库与界面设置">备份</button>
+  <button id="maintBtn" title="书库体检、重建索引与缓存清理">维护</button>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
     <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
@@ -779,6 +790,27 @@
       <div class="grow"></div>
       <button id="bkDone">关闭</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="mtModal">
+  <div class="modalbox mtbox">
+    <div class="mh"><b>维护</b><button class="x" id="mtClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="mtsec">
+        <div class="mth"><b>数据库体检</b><div class="grow"></div><button id="mtCheck">检查</button></div>
+        <div class="mtout muted" id="mtCheckOut">检查数据库完整性、外键、索引与缺失文件。</div>
+      </div>
+      <div class="mtsec">
+        <div class="mth"><b>重建索引</b><div class="grow"></div><button id="mtReindex">重建</button></div>
+        <div class="mtout muted" id="mtReindexOut">补建 quick_hash / 更新时间索引，并 REINDEX + ANALYZE。</div>
+      </div>
+      <div class="mtsec">
+        <div class="mth"><b>缓存清理</b><div class="grow"></div><label style="font-size:12px;color:#5a5347"><input id="mtConv" type="checkbox" /> 同时清空转换缓存</label><button id="mtClean">清理</button></div>
+        <div class="mtout muted" id="mtCacheOut">正在读取缓存…</div>
+      </div>
+    </div>
+    <div class="mf"><div class="grow"></div><button id="mtDone">关闭</button></div>
   </div>
 </div>
 
@@ -1788,6 +1820,108 @@ $("bkNow").onclick = async () => {
   } finally {
     btn.disabled = false;
     btn.textContent = "立即备份";
+  }
+};
+
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+  return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+function mtSet(id, text, cls) {
+  const el = $(id);
+  el.className = "mtout" + (cls ? " " + cls : "");
+  el.textContent = text;
+}
+async function loadCacheStats() {
+  try {
+    const s = await invoke("maintenance_cache_stats");
+    const orphanPct = s.covers.files ? Math.round((s.covers_orphan.files / s.covers.files) * 100) : 0;
+    mtSet("mtCacheOut",
+      `封面缓存：${s.covers.files} 个 / ${fmtSize(s.covers.bytes)}\n` +
+      `其中未被书库引用：${s.covers_orphan.files} 个 / ${fmtSize(s.covers_orphan.bytes)}（${orphanPct}%）\n` +
+      `转换缓存：${s.converted.files} 个 / ${fmtSize(s.converted.bytes)}\n` +
+      `备份临时文件：${s.backup_temp.files} 个 / ${fmtSize(s.backup_temp.bytes)}\n` +
+      `书库引用：${s.referenced} 条 cover_path　quick_hash：${s.hashes} 个`
+    );
+  } catch (e) {
+    mtSet("mtCacheOut", "读取缓存失败：" + e, "bad");
+  }
+}
+async function openMaint() {
+  $("mtModal").classList.add("on");
+  mtSet("mtCheckOut", "检查数据库完整性、外键、索引与缺失文件。", "muted");
+  mtSet("mtReindexOut", "补建 quick_hash / 更新时间索引，并 REINDEX + ANALYZE。", "muted");
+  await loadCacheStats();
+}
+$("maintBtn").onclick = openMaint;
+$("mtClose").onclick = () => $("mtModal").classList.remove("on");
+$("mtDone").onclick = () => $("mtModal").classList.remove("on");
+$("mtCheck").onclick = async () => {
+  const btn = $("mtCheck");
+  btn.disabled = true;
+  mtSet("mtCheckOut", "检查中…", "muted");
+  try {
+    const r = await invoke("maintenance_check");
+    const ok = r.ok && r.integrity === "ok" && r.foreign_key_errors === 0;
+    mtSet("mtCheckOut",
+      `完整性：${r.integrity}　外键错误：${r.foreign_key_errors}\n` +
+      `schema v${r.schema_version}　索引 ${r.indexes} 个\n` +
+      `书 ${r.books} 本（在库 ${r.active} / 回收站 ${r.trashed}）\n` +
+      `文件缺失：${r.missing_files} 本\n` +
+      `数据库 ${fmtSize(r.db_bytes)}　WAL ${fmtSize(r.wal_bytes)}　耗时 ${r.elapsed_ms} ms`,
+      ok && r.missing_files === 0 ? "ok" : ok ? "" : "bad"
+    );
+    if (!ok) toast("数据库检查发现问题");
+  } catch (e) {
+    mtSet("mtCheckOut", "检查失败：" + e, "bad");
+  } finally {
+    btn.disabled = false;
+  }
+};
+$("mtReindex").onclick = async () => {
+  const btn = $("mtReindex");
+  btn.disabled = true;
+  mtSet("mtReindexOut", "重建中…", "muted");
+  try {
+    const r = await invoke("maintenance_reindex");
+    mtSet("mtReindexOut",
+      `索引重建完成（${r.indexes} 个索引）\n` +
+      `quick_hash 索引：${r.added_index ? "本次新建" : "已存在，已重建"}\n` +
+      `数据库 ${fmtSize(r.db_bytes_before)} → ${fmtSize(r.db_bytes_after)}　耗时 ${r.elapsed_ms} ms`,
+      "ok"
+    );
+    toast("索引已重建");
+  } catch (e) {
+    mtSet("mtReindexOut", "重建失败：" + e, "bad");
+  } finally {
+    btn.disabled = false;
+  }
+};
+$("mtClean").onclick = async () => {
+  const btn = $("mtClean");
+  const includeConverted = $("mtConv").checked;
+  btn.disabled = true;
+  mtSet("mtCacheOut", "清理中…", "muted");
+  try {
+    const r = await invoke("maintenance_cache_clean", { includeConverted });
+    const freed = r.freed_cover_bytes + r.freed_converted_bytes + r.freed_temp_bytes;
+    const errLine = r.errors && r.errors.length ? `\n有 ${r.errors.length} 个文件没删掉（可能被占用）` : "";
+    mtSet("mtCacheOut",
+      `已删除封面 ${r.removed_covers} 个（${fmtSize(r.freed_cover_bytes)}），保留 ${r.kept_covers} 个\n` +
+      `转换缓存：${r.removed_converted} 个（${fmtSize(r.freed_converted_bytes)}）\n` +
+      `备份临时文件：${r.removed_temp} 个（${fmtSize(r.freed_temp_bytes)}）\n` +
+      `共释放 ${fmtSize(freed)}` + errLine,
+      "ok"
+    );
+    toast("缓存已清理");
+    setTimeout(loadCacheStats, 600);
+  } catch (e) {
+    mtSet("mtCacheOut", "清理失败：" + e, "bad");
+  } finally {
+    btn.disabled = false;
   }
 };
 
