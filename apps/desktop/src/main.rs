@@ -1571,6 +1571,39 @@ fn export_notes_all(
     Ok(path.display().to_string())
 }
 
+/// R7 B3-04：取一本书的独立阅读设置（没设过返回 null）。
+#[tauri::command]
+fn book_prefs_get(key: String) -> Result<Option<String>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::prefs::get(&conn, &key).map_err(|e| format!("读设置失败: {e}"))
+}
+
+/// R7 B3-04：写一本书的独立阅读设置。
+#[tauri::command]
+fn book_prefs_set(key: String, prefs: String) -> Result<usize, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::prefs::set(&conn, &key, &prefs).map_err(|e| format!("写设置失败: {e}"))
+}
+
+/// R7 B3-04：删掉一本书的独立设置，恢复全局。
+#[tauri::command]
+fn book_prefs_clear(key: String) -> Result<usize, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::prefs::clear(&conn, &key).map_err(|e| format!("清设置失败: {e}"))
+}
+
 /// 只靠标题和文件名认「壳页」，判不准就当成正文，宁可少跳也不越过正文。
 fn is_shell_page(title: &str, href: &str) -> bool {
     let t = title.trim();
@@ -1623,7 +1656,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B3-03 笔记与高亮",
+        "stage": "R7 B3-04 每书设置与首页",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2287,6 +2320,9 @@ fn main() {
             export_notes,
             notes_overview,
             export_notes_all,
+            book_prefs_get,
+            book_prefs_set,
+            book_prefs_clear,
             app_info,
             naming_preview,
             naming_archive_preview,

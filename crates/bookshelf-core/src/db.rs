@@ -39,6 +39,14 @@ pub fn open_readwrite(path: &Path) -> Result<Connection> {
 /// 增量结构迁移：只补列、不动数据。新表由 `init_schema` 的 DDL 负责。
 pub fn migrate(conn: &Connection) -> Result<()> {
     ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
+    // B3-04 新表：老库打开时不会走 init_schema，所以在这里幂等建一次
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS book_prefs (
+           quick_hash TEXT PRIMARY KEY,
+           prefs_json TEXT NOT NULL,
+           updated_at TEXT
+         );",
+    )?;
     Ok(())
 }
 
@@ -1199,6 +1207,12 @@ CREATE TABLE IF NOT EXISTS task_log (
 CREATE TABLE IF NOT EXISTS app_settings (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS book_prefs (
+  quick_hash TEXT PRIMARY KEY,
+  prefs_json TEXT NOT NULL,
   updated_at TEXT
 );
 "#;

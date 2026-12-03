@@ -1377,6 +1377,54 @@
   .mile .pg { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; margin-top: 6px; }
   .mile .pg i { display: block; height: 100%; background: var(--accent); }
 
+  /* ---------- R7 B3-04 首页 4 卡 + 最近书架 ---------- */
+  .hm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+  }
+  .hm-card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-height: 116px;
+  }
+  .hm-card .h { font-size: 12px; color: var(--ink-3); }
+  .hm-card .big { font-size: 22px; font-weight: 600; letter-spacing: .5px; }
+  .hm-card .big small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+  .hm-card .d { font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .hm-card .bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 2px; }
+  .hm-card .bar i { display: block; height: 100%; background: var(--accent); }
+  .hm-card .act {
+    margin-top: auto; align-self: flex-start; padding: 5px 12px; font-size: 12px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--btn-soft); color: var(--accent);
+  }
+  .hm-card.clickable { cursor: pointer; }
+  .hm-card.clickable:hover { border-color: var(--accent-line); }
+  .hm-sec { margin-top: 18px; }
+  .hm-shelf { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+  .hm-bk { width: 104px; flex: 0 0 auto; cursor: pointer; }
+  .hm-bk .cv {
+    width: 104px; height: 148px; border-radius: 5px; overflow: hidden; background: var(--soft);
+    border: 1px solid var(--line); box-shadow: 0 2px 6px rgba(60,45,20,.10);
+  }
+  .hm-bk .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hm-bk .tt { font-size: 12px; color: var(--ink-2); margin-top: 6px; line-height: 1.4; height: 34px; overflow: hidden; }
+  .hm-bk .st { font-size: 11px; color: var(--muted-2); }
+  .hm-empty { font-size: 12.5px; color: var(--muted); padding: 18px 0; }
+
+  /* ---------- R7 B3-04 每书设置条 ---------- */
+  .rset .rscope {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 18px; border-top: 1px solid var(--line); background: var(--soft);
+    font-size: 12px; color: var(--ink-2);
+  }
+  .rset .rscope .scope-hint { flex: 1; font-size: 11px; color: var(--muted); }
+  .rset .rscope .scope-hint.own { color: var(--accent); }
+  .rset .rscope button {
+    padding: 4px 10px; font-size: 11.5px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+  }
+  .rset .rscope button:disabled { opacity: .45; }
+
   /* ---------- R7 B3-03 笔记与高亮 ---------- */
   .notepage .sp-tools { flex-wrap: wrap; }
   .np2-filters { display: flex; gap: 4px; align-items: center; }
@@ -1533,6 +1581,7 @@
 <div class="shell">
 <aside class="nav" id="nav">
   <div class="side-h">书库</div>
+  <button class="row statrow" id="navHome"><span class="nm">首页</span><span class="c" id="homeBadge">—</span></button>
   <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
   <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
   <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
@@ -1551,6 +1600,19 @@
 
 <main>
   <div id="boot">正在读取书库…</div>
+  <section class="statpage homepage" id="homePage" hidden>
+    <div class="sp-head">
+      <div class="sp-t"><b>首页</b><span id="hmSub">—</span></div>
+      <div class="sp-tools">
+        <button class="x" id="hmClose" title="关闭">✕</button>
+      </div>
+    </div>
+    <div class="hm-grid" id="hmCards"></div>
+    <div class="hm-sec">
+      <div class="sph">最近书架 <span class="sph-sub" id="hmRecentSub"></span></div>
+      <div class="hm-shelf" id="hmShelf"></div>
+    </div>
+  </section>
   <div class="grid" id="grid"></div>
   <section class="statpage" id="statPage" hidden>
     <div class="sp-head">
@@ -2139,6 +2201,11 @@
       </div>
       <div class="tip">朗读、翻译、手势自定义属于后续批次，本版先把主题、字体和布局打稳。</div>
     </div>
+  </div>
+  <div class="rscope" id="rscope">
+    <label class="rcheck" style="margin:0"><input type="checkbox" id="rsBookOnly"> 本书单独设置</label>
+    <span class="scope-hint" id="rsScopeHint">跟随全局</span>
+    <button id="rsResetGlobal" title="删掉这本书的独立设置，回到全局">恢复全局</button>
   </div>
   <div class="rf">
     <button id="rsetReset">恢复默认</button>
@@ -4278,6 +4345,8 @@ async function openBook(b) {
 
   curKey = b.key;
   sessStart();
+  // R7 B3-04：这本书有自己的阅读设置就先用它
+  await loadBookPrefs(b.key);
   curHref = null;
   pendingSeek = null;
   chapters = [];
@@ -5844,6 +5913,82 @@ try {
 let autoTimer = null;
 let autoLeft = 0;
 
+// ---------- R7 B3-04 每本书独立设置 ----------
+// globalRset = 全局（localStorage），rset = 当前生效；本开关打开后改设置只写这本书
+let globalRset = { ...rset };
+let rsetScope = "global";
+let prefsSaveTimer = null;
+
+function syncRsetScope() {
+  const cb = $("rsBookOnly");
+  if (!cb) return;
+  cb.checked = rsetScope === "book";
+  cb.disabled = !curKey;
+  const hint = $("rsScopeHint");
+  hint.textContent = rsetScope === "book" ? "只影响这本书，改完即存" : "跟随全局设置";
+  hint.classList.toggle("own", rsetScope === "book");
+  $("rsResetGlobal").disabled = rsetScope !== "book";
+}
+
+/// 存设置：本书模式写库（防抖 400ms），全局模式写 localStorage
+function saveRset() {
+  if (rsetScope === "book" && curKey) {
+    clearTimeout(prefsSaveTimer);
+    prefsSaveTimer = setTimeout(() => {
+      if (!curKey) return;
+      invoke("book_prefs_set", { key: curKey, prefs: JSON.stringify(rset) }).catch(() => {});
+    }, 400);
+    return;
+  }
+  globalRset = { ...rset };
+  try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
+}
+
+/// 打开书时把这本书的设置叠到全局上；没设过就用全局
+async function loadBookPrefs(key) {
+  let saved = null;
+  try { saved = await invoke("book_prefs_get", { key }); } catch (e) {}
+  if (saved) {
+    try {
+      const own = JSON.parse(saved);
+      rset = { ...globalRset, ...(own && typeof own === "object" ? own : {}) };
+      rsetScope = "book";
+    } catch (e) {
+      rset = { ...globalRset };
+      rsetScope = "global";
+    }
+  } else {
+    rset = { ...globalRset };
+    rsetScope = "global";
+  }
+  syncRsetScope();
+  applyRset(false);
+}
+
+/// 打开/关掉「本书单独设置」；关掉时删掉这本书的记录并回到全局
+async function setRsetScope(toBook) {
+  if (toBook) {
+    rsetScope = "book";
+    if (curKey) {
+      try { await invoke("book_prefs_set", { key: curKey, prefs: JSON.stringify(rset) }); } catch (e) {}
+    }
+    syncRsetScope();
+    toast("这本书已改为单独设置");
+  } else {
+    rsetScope = "global";
+    if (curKey) {
+      try { await invoke("book_prefs_clear", { key: curKey }); } catch (e) {}
+    }
+    rset = { ...globalRset };
+    syncRsetScope();
+    applyRset(false);
+    toast("已恢复全局设置");
+  }
+}
+
+$("rsBookOnly").onchange = (ev) => setRsetScope(ev.target.checked);
+$("rsResetGlobal").onclick = () => setRsetScope(false);
+
 function activePaper() {
   if (rset.oled) return BLACK_PAPER;
   return PAPERS.find((p) => p.id === rset.paper) || PAPERS[0];
@@ -5956,9 +6101,7 @@ function applyRset(save = true) {
       goPage(Math.min(p, paged.total - 1), true);
     }, 60);
   }
-  if (save) {
-    try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
-  }
+  if (save) saveRset();
   syncRsetUi();
   applyRuler();
   syncTex();
@@ -6028,6 +6171,7 @@ function syncRsetUi() {
     sample.style.color = paper.fg;
     sample.style.background = paper.bg;
   }
+  syncRsetScope();
 }
 
 function setRsetOpen(open) {
@@ -6790,6 +6934,7 @@ window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && $("selBar").classList.contains("on")) hideSelBtn();
   if (ev.key === "Escape" && statsOpen && !$("reader").classList.contains("on")) closeStats();
   if (ev.key === "Escape" && notesOpen && !$("reader").classList.contains("on")) closeNotes();
+  if (ev.key === "Escape" && homeOpen && !$("reader").classList.contains("on")) closeHome();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && $("reader").classList.contains("on")) {
     ev.preventDefault();
     openSidebar("find");
@@ -6987,6 +7132,7 @@ async function reloadCurrent() {
 $("navAll").onclick = () => {
   closeStats();
   closeNotes();
+  closeHome();
   activeFilter = null;
   bookView = null;
   markActive();
@@ -7000,6 +7146,7 @@ for (const id of ["navFav", "navPending", "navArchived", "navFailed"]) {
     el.onclick = () => {
       closeStats();
       closeNotes();
+      closeHome();
       bookView = el.dataset.view;
       applyFilter("view", el.dataset.view);
     };
@@ -7038,6 +7185,7 @@ function fmtDurLong(sec) {
 async function openStats() {
   statsOpen = true;
   closeNotes();
+  closeHome();
   $("statPage").hidden = false;
   $("grid").style.display = "none";
   $("navStats").classList.add("on");
@@ -7194,6 +7342,181 @@ $("statPage").addEventListener("click", (ev) => {
   loadStats();
 });
 
+// ---------- R7 B3-04 首页 4 卡 + 最近书架 ----------
+let homeOpen = false;
+
+const HM_STATE = { unread: "未读", reading: "在读", finished: "读完" };
+
+async function openHome() {
+  homeOpen = true;
+  closeStats();
+  closeNotes();
+  $("homePage").hidden = false;
+  $("grid").style.display = "none";
+  $("navHome").classList.add("on");
+  await loadHome();
+}
+
+function closeHome() {
+  if (!homeOpen) return;
+  homeOpen = false;
+  $("homePage").hidden = true;
+  $("grid").style.display = "";
+  $("navHome").classList.remove("on");
+}
+
+function hmCard(o) {
+  const c = document.createElement("div");
+  c.className = "hm-card" + (o.onclick ? " clickable" : "");
+  const h = document.createElement("div");
+  h.className = "h";
+  h.textContent = o.head;
+  const big = document.createElement("div");
+  big.className = "big";
+  big.textContent = o.big;
+  if (o.unit) {
+    const sm = document.createElement("small");
+    sm.textContent = o.unit;
+    big.appendChild(sm);
+  }
+  c.append(h, big);
+  if (o.bar != null) {
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const i = document.createElement("i");
+    i.style.width = `${Math.max(0, Math.min(100, Math.round(o.bar * 100)))}%`;
+    bar.appendChild(i);
+    c.appendChild(bar);
+  }
+  const d = document.createElement("div");
+  d.className = "d";
+  d.textContent = o.desc || "";
+  c.appendChild(d);
+  if (o.action) {
+    const b = document.createElement("button");
+    b.className = "act";
+    b.textContent = o.action.label;
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      o.action.fn();
+    };
+    c.appendChild(b);
+  }
+  if (o.onclick) c.onclick = o.onclick;
+  return c;
+}
+
+async function loadHome() {
+  const books = baseBooks.filter((b) => (b.status || "") !== "trash");
+  const finished = books.filter((b) => b.state === "finished").length;
+  const reading = books.filter((b) => b.state === "reading").length;
+  const unread = Math.max(0, books.length - finished - reading);
+  $("hmSub").textContent = `书库 ${books.length} 本 · 读完 ${finished} · 在读 ${reading}`;
+  $("homeBadge").textContent = `${books.length} 本`;
+
+  let weekSec = 0;
+  let streak = 0;
+  let weekDays = 0;
+  try {
+    const o = await invoke("stats_overview", {});
+    weekSec = o.week.reduce((a, d) => a + d.seconds, 0);
+    weekDays = o.week.filter((d) => d.seconds > 0).length;
+    streak = o.streak;
+  } catch (e) {}
+  let notes = { total: 0, excerpt: 0, bookmark: 0 };
+  try {
+    notes = await invoke("notes_overview", {});
+  } catch (e) {}
+
+  // 继续读：最近在读、没读完、没归档
+  const cand = books
+    .filter((b) => b.percent > 0 && b.percent < 0.99 && b.state !== "finished" && (b.status || "") !== "archived")
+    .sort((a, b) => (b.last_read || 0) - (a.last_read || 0))[0];
+
+  const host = $("hmCards");
+  host.innerHTML = "";
+  host.appendChild(
+    hmCard({
+      head: "继续阅读",
+      big: cand ? `${Math.round(cand.percent * 100)}%` : "—",
+      unit: cand ? "" : "",
+      bar: cand ? cand.percent : 0,
+      desc: cand ? `${cand.title || "(无标题)"}${cand.author ? " · " + cand.author : ""}` : "还没有读到一半的书",
+      action: cand ? { label: "继续阅读 →", fn: () => { closeHome(); openBook(cand); } } : null,
+    })
+  );
+  host.appendChild(
+    hmCard({
+      head: "本周阅读",
+      big: weekSec ? fmtDurLong(weekSec) : "0 分钟",
+      desc: weekSec ? `${weekDays} / 7 天有记录 · 连续 ${streak} 天` : `这周还没读 · 连续 ${streak} 天`,
+    })
+  );
+  host.appendChild(
+    hmCard({
+      head: "笔记与高亮",
+      big: `${notes.total || 0}`,
+      unit: "条",
+      desc: notes.total ? `摘录 ${notes.excerpt} · 书签 ${notes.bookmark}` : "读书时选中文字就能摘录",
+      onclick: () => openNotes(),
+    })
+  );
+  host.appendChild(
+    hmCard({
+      head: "书库",
+      big: `${books.length}`,
+      unit: "本",
+      desc: `读完 ${finished} · 在读 ${reading} · 未读 ${unread}`,
+      onclick: () => { closeHome(); $("navAll").click(); },
+    })
+  );
+
+  // 最近书架：按最后阅读时间，没读过的按入库顺序垫后
+  const shelf = $("hmShelf");
+  shelf.innerHTML = "";
+  const recent = books
+    .slice()
+    .sort((a, b) => (b.last_read || 0) - (a.last_read || 0))
+    .slice(0, 12);
+  $("hmRecentSub").textContent = recent.length ? `最近 ${recent.length} 本` : "";
+  if (!recent.length) {
+    const e = document.createElement("div");
+    e.className = "hm-empty";
+    e.textContent = "书库还是空的。点右上角「扫描」把本地电子书加进来。";
+    shelf.appendChild(e);
+    return;
+  }
+  for (const b of recent) {
+    const d = document.createElement("div");
+    d.className = "hm-bk";
+    const cv = document.createElement("div");
+    cv.className = "cv";
+    const img = document.createElement("img");
+    img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`;
+    img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
+    img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+    img.alt = b.title || "";
+    img.loading = "lazy";
+    cv.appendChild(img);
+    const tt = document.createElement("div");
+    tt.className = "tt";
+    tt.textContent = b.title || "(无标题)";
+    const st = document.createElement("div");
+    st.className = "st";
+    const pct = Math.round((b.percent || 0) * 100);
+    st.textContent = b.state === "finished" ? "读完" : pct > 0 ? `${HM_STATE[b.state] || "在读"} ${pct}%` : HM_STATE[b.state] || "未读";
+    d.append(cv, tt, st);
+    d.onclick = () => {
+      closeHome();
+      openBook(b);
+    };
+    shelf.appendChild(d);
+  }
+}
+
+$("navHome").onclick = () => (homeOpen ? closeHome() : openHome());
+$("hmClose").onclick = () => closeHome();
+
 // ---------- R7 B3-03 笔记与高亮一级页 ----------
 let notesOpen = false;
 let np2Kind = "";
@@ -7204,6 +7527,7 @@ let np2Last = null;
 async function openNotes() {
   notesOpen = true;
   closeStats();
+  closeHome();
   $("notePage").hidden = false;
   $("grid").style.display = "none";
   $("navNotes").classList.add("on");
@@ -7448,6 +7772,7 @@ $("back").onclick = () => {
   renderContinue();
   if (statsOpen) loadStats();
   if (notesOpen) loadNotesPage();
+  if (homeOpen) loadHome();
 };
 $("rescan").onclick = rescan;
 
