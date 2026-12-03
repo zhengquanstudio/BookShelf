@@ -629,25 +629,67 @@
     #reader .by, #reader #rstat { display: none; }
   }
   @media (max-width: 900px) {
-    #reader #bmBtn, #reader #npBtn { display: none; }
+    #reader #bmBtn, #reader #npBtn, #reader #findBtn { display: none; }
     #reader .vmodes button { padding: 4px 7px; }
     #reader header { gap: 6px; padding-left: 12px; padding-right: 12px; }
+    #reader .rsb { width: 220px; }
   }
   .reader h1 { margin: 0; font-size: 15px; font-weight: 600; max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .reader .by { font-size: 11.5px; color: var(--muted); }
   .body { flex: 1; display: flex; min-height: 0; }
-  .toc {
-    width: 250px; overflow: auto; padding: 10px 8px 40px; border-right: 1px solid var(--line);
-    background: var(--panel-2);
+  /* ---------- B1-04 统一侧栏：目录 / 书签 / 笔记 / 搜索 ---------- */
+  .rsb {
+    width: 268px; flex: none; display: flex; flex-direction: column; min-height: 0;
+    border-right: 1px solid var(--line); background: var(--panel-2);
   }
+  .reader.sb-off .rsb { display: none; }
+  .rsb-tabs { display: flex; gap: 2px; padding: 7px 7px 0; border-bottom: 1px solid var(--line); flex: none; }
+  .rsb-tabs button {
+    flex: 1; padding: 6px 0 7px; border: 0; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--muted); font-size: 12px; cursor: pointer;
+  }
+  .rsb-tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .rsb-tabs button span { font-size: 10px; color: var(--muted-2); margin-left: 2px; }
+  .rsb-pane { display: none; flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+  .rsb-pane.on { display: flex; flex-direction: column; }
+  .rsb-filt { flex: none; padding: 2px 2px 8px; }
+  .rsb-filt input {
+    width: 100%; box-sizing: border-box; padding: 5px 8px; font: inherit; font-size: 12px;
+    border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink-2); outline: 0;
+  }
+  .rsb-filt input:focus { border-color: var(--accent); }
+  .rsb-sortrow {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 2px 2px 7px; font-size: 11px; color: var(--muted);
+  }
+  .rsb-sortrow select {
+    font: inherit; font-size: 11px; padding: 2px 4px; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--card); color: var(--ink-2); outline: 0;
+  }
+  .rsb .fbar { flex: none; display: flex; gap: 4px; align-items: center; }
+  .rsb .fbar input {
+    flex: 1; min-width: 0; box-sizing: border-box; padding: 5px 8px; font: inherit; font-size: 12px;
+    border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink-2); outline: 0;
+  }
+  .rsb .fbar input:focus { border-color: var(--accent); }
+  .rsb .fbar button { padding: 3px 6px; font-size: 11px; }
+  .rsb .flist { flex: 1; overflow: auto; padding: 2px 0 24px; }
+  .rsb .rrow { padding: 7px 9px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; margin-bottom: 3px; }
+  .rsb .rrow:hover { background: var(--hover-bg-3); border-color: var(--line); }
+  .rsb .rrow.cur { border-color: var(--accent); background: var(--selected); }
+  .rsb .rrow .rt { font-size: 12px; color: var(--ink); display: flex; justify-content: space-between; gap: 6px; }
+  .rsb .rrow .rt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rsb .rrow .rt i { flex: none; font-style: normal; font-size: 10px; color: var(--accent-ink); }
+  .rsb .rrow .rs { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.55; }
+  .rsb .rrow .rs em { font-style: normal; color: var(--accent-ink); background: var(--accent-soft); border-radius: 3px; padding: 0 2px; }
+  .toc { flex: 1; overflow: auto; padding: 2px 0 30px; }
   .toc a {
     display: block; padding: 7px 12px; border-radius: 6px; text-decoration: none;
     color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .toc a:hover { background: var(--hover-2); }
   .toc a.cur { background: var(--selected); font-weight: 600; }
-  .reader.toc-off .toc { display: none; }
-  /* 目录树：箭头折叠、层级缩进 */
+  /* ---------- 目录树：箭头折叠、层级缩进 ---------- */
   .trow { display: flex; align-items: center; border-radius: 6px; }
   .trow .caret {
     flex: none; width: 14px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer;
@@ -711,12 +753,7 @@
     background: rgba(255,253,246,.94); border: 1px solid var(--line-3); color: var(--accent-ink);
     border-radius: 10px; font-size: 10px; line-height: 1.6; padding: 0 6px;
   }
-  .bm {
-    position: fixed; top: 0; right: 0; bottom: 0; width: 330px; background: var(--panel);
-    border-left: 1px solid var(--line); box-shadow: var(--shadow-drawer-sm);
-    z-index: 62; display: none; flex-direction: column;
-  }
-  .bm.on { display: flex; }
+  .bm { min-height: 0; }
   .bm .rh { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .bm .rh b { font-size: 13px; }
   .bm .rh span { font-size: 11px; color: var(--muted); margin-left: 6px; }
@@ -727,12 +764,13 @@
   .bm .bgroup { margin: 10px 0 4px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
   .bm .brow { position: relative; padding: 8px 26px 9px 10px; margin-bottom: 4px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
   .bm .brow:hover { background: var(--hover-bg-3); border-color: var(--line); }
+  .bm .brow.cur { border-color: var(--accent); background: var(--selected); }
   .bm .brow .bx { font-size: 12px; color: var(--ink-2); line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .bm .brow .bn { font-size: 11px; color: var(--accent-ink); margin-top: 4px; }
   .bm .brow .bt { font-size: 10px; color: var(--muted-2); margin-top: 3px; }
   .bm .brow .del { position: absolute; right: 4px; top: 6px; border: 0; background: transparent; color: var(--muted-2); font-size: 12px; cursor: pointer; padding: 2px 4px; }
   .bm .brow .del:hover { color: var(--danger); }
-  .bm .bempty { color: var(--muted-2); font-size: 12px; text-align: center; padding: 40px 16px; line-height: 1.9; }
+  .bm .bempty, .rsb .bempty { color: var(--muted-2); font-size: 12px; text-align: center; padding: 40px 16px; line-height: 1.9; }
   /* ---------- R5-07 笔记与摘录 ---------- */
   .np .bact { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
   .np .bact button.primary { width: auto; }
@@ -742,9 +780,15 @@
   .bm .kind.excerpt { background: var(--tag-bg-2); color: var(--accent-ink); }
   .bm .kind.bookmark { background: var(--tag-bg-3); color: var(--ink-2); }
   .np .brow textarea {
-    width: 100%; margin-top: 6px; border: 1px dashed var(--line-3); border-radius: 6px; background: var(--soft);
-    font: inherit; font-size: 11px; color: var(--ink-2); padding: 5px 7px; resize: vertical; min-height: 30px;
+    width: 100%; margin-top: 2px; border: 1px dashed var(--line-3); border-radius: 6px; background: var(--soft);
+    font: inherit; font-size: 11px; color: var(--ink-2); padding: 4px 7px; resize: vertical; min-height: 26px;
   }
+  .np .nbox { margin-top: 4px; }
+  .np .addnote {
+    border: 1px dashed var(--line-3); background: transparent; color: var(--muted);
+    font: inherit; font-size: 10.5px; padding: 1px 7px; border-radius: 6px; cursor: pointer;
+  }
+  .np .addnote:hover { color: var(--accent); border-color: var(--accent); }
   .np .brow textarea:focus { outline: 0; border-style: solid; border-color: var(--accent); }
   .np .brow .saved { font-size: 10px; color: var(--ok); margin-left: 6px; }
   .np .brow .del { top: 4px; }
@@ -776,6 +820,9 @@
   .np .nfilter button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
   .np .nfilter i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
   .np .brow .cdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 3px; vertical-align: 1px; }
+  .rsb .bact { padding: 2px 2px 7px; border-bottom: 0; }
+  .rsb .nfilter { padding: 0 2px 7px; border-bottom: 0; }
+  .rsb .bact button { font-size: 12px; }
   /* ---------- R5-08 阅读尺 ---------- */
   .ruler { position: fixed; inset: 0; pointer-events: none; z-index: 59; display: none; }
   .ruler.on { display: block; }
@@ -920,7 +967,7 @@
   }
   .immers-btn:hover { background: rgba(0,0,0,.05); color: var(--ink); }
   /* 沉浸模式：隐藏阅读器工具栏、目录、状态栏，只留正文 */
-  .reader.immers header, .reader.immers .toc, .reader.immers .status { display: none; }
+  .reader.immers header, .reader.immers .toc, .reader.immers .rsb, .reader.immers .status { display: none; }
   .reader.immers .pages { background: var(--paper); }
   .immers-exit {
     display: none; position: fixed; top: 12px; right: 16px; z-index: 60;
@@ -1200,9 +1247,10 @@
     <div class="by" id="rauthor"></div>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
-    <button id="tocBtn" title="显示 / 隐藏目录">≡ 目录</button>
+    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ 侧栏</button>
     <button id="bmBtn" title="书签列表">★ 书签</button>
     <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
+    <button id="findBtn" title="全书搜索（Ctrl+F）">🔍 搜索</button>
     <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ 阅读尺</button>
     <button id="autoBtn" title="自动翻页">▷ 自动</button>
     <div class="vmodes" id="viewModes">
@@ -1216,21 +1264,71 @@
       <div class="mdd" id="moreDrop">
         <button data-for="bmBtn">★ 书签</button>
         <button data-for="npBtn">✎ 笔记</button>
+        <button data-for="findBtn">🔍 搜索</button>
         <button data-for="rulerBtn">▤ 阅读尺</button>
         <button data-for="autoBtn">▷ 自动翻页</button>
         <button data-for="rsetBtn">Aa 阅读设置</button>
       </div>
     </div>
-    <div class="find" id="findBar">
-      <input id="findInput" type="text" spellcheck="false" placeholder="全书搜索">
-      <span id="findCount"></span>
-      <button id="findPrev" title="上一个">↑</button>
-      <button id="findNext" title="下一个">↓</button>
-      <button id="findClose" title="关闭">✕</button>
-    </div>
   </header>
   <div class="body">
-    <nav class="toc" id="toc"></nav>
+    <aside class="rsb" id="rsb">
+      <div class="rsb-tabs" id="rsbTabs">
+        <button data-tab="toc" class="on">目录</button>
+        <button data-tab="bm">书签<span id="bmTotal"></span></button>
+        <button data-tab="np">笔记<span id="npTotal"></span></button>
+        <button data-tab="find">搜索</button>
+      </div>
+      <section class="rsb-pane on" data-pane="toc">
+        <div class="rsb-filt"><input id="tocFilter" placeholder="筛选章节标题" spellcheck="false"></div>
+        <nav class="toc" id="toc"></nav>
+      </section>
+      <section class="rsb-pane bm" data-pane="bm">
+        <div class="bact"><button class="primary" id="bmAdd">＋ 在这里加书签</button></div>
+        <div class="rsb-sortrow">
+          <span>排序</span>
+          <select id="bmSort">
+            <option value="chapter">按章节顺序</option>
+            <option value="time">按添加时间</option>
+          </select>
+        </div>
+        <div class="blist" id="bmList"></div>
+      </section>
+      <section class="rsb-pane bm np" data-pane="np">
+        <div class="bact">
+          <button class="primary" id="npGrab">✎ 摘录选中文字</button>
+          <button id="npExport" title="导出为 Markdown">导出</button>
+        </div>
+        <div class="nfilter" id="npFilter">
+          <button data-color="" class="on">全部</button>
+          <button data-color="gold"><i style="background:#f2c86b"></i>琥珀</button>
+          <button data-color="green"><i style="background:#a9d7a0"></i>青草</button>
+          <button data-color="blue"><i style="background:#9cc7ea"></i>天青</button>
+          <button data-color="rose"><i style="background:#efa6b0"></i>樱粉</button>
+        </div>
+        <div class="rsb-sortrow">
+          <span>排序</span>
+          <select id="npSort">
+            <option value="chapter">按章节顺序</option>
+            <option value="time">按添加时间</option>
+          </select>
+        </div>
+        <div class="blist" id="npList"></div>
+      </section>
+      <section class="rsb-pane" data-pane="find">
+        <div class="fbar">
+          <input id="findInput" type="text" spellcheck="false" placeholder="全书搜索，回车定位">
+          <button id="findPrev" title="上一个">↑</button>
+          <button id="findNext" title="下一个">↓</button>
+          <button id="findClose" title="清空">✕</button>
+        </div>
+        <div class="rsb-sortrow">
+          <span id="findMeta">输入关键词后回车</span>
+          <span id="findCount"></span>
+        </div>
+        <div class="flist" id="findList"></div>
+      </section>
+    </aside>
     <div class="pages" id="pages"><div id="bookHost"></div></div>
   </div>
   <div class="status" id="status">
@@ -1363,34 +1461,6 @@
   </div>
 </aside>
 <div class="rset-mask" id="rsetMask"></div>
-
-<aside class="bm" id="bmPanel">
-  <div class="rh">
-    <b>书签<span id="bmTotal"></span></b>
-    <button id="bmClose" title="关闭">✕</button>
-  </div>
-  <div class="bact"><button class="primary" id="bmAdd">＋ 在这里加书签</button></div>
-  <div class="blist" id="bmList"></div>
-</aside>
-
-<aside class="bm np" id="npPanel">
-  <div class="rh">
-    <b>笔记与摘录<span id="npTotal"></span></b>
-    <button id="npClose" title="关闭">✕</button>
-  </div>
-  <div class="bact">
-    <button class="primary" id="npGrab">✎ 摘录选中文字</button>
-    <button id="npExport" title="导出为 Markdown">导出 Markdown</button>
-  </div>
-  <div class="nfilter" id="npFilter">
-    <button data-color="" class="on">全部</button>
-    <button data-color="gold"><i style="background:#f2c86b"></i>琥珀</button>
-    <button data-color="green"><i style="background:#a9d7a0"></i>青草</button>
-    <button data-color="blue"><i style="background:#9cc7ea"></i>天青</button>
-    <button data-color="rose"><i style="background:#efa6b0"></i>樱粉</button>
-  </div>
-  <div class="blist" id="npList"></div>
-</aside>
 
 <div class="selbar" id="selBar">
   <span class="lab">高亮</span>
@@ -2817,12 +2887,11 @@ async function openBook(b) {
   bmItems = [];
   annots = [];
   if (window.CSS && CSS.highlights) { CSS.highlights.delete("hl-gold"); CSS.highlights.delete("hl-green"); CSS.highlights.delete("hl-blue"); CSS.highlights.delete("hl-rose"); }
-  $("bmPanel").classList.remove("on");
   $("bmList").innerHTML = "";
   $("bmTotal").textContent = "";
-  $("npPanel").classList.remove("on");
   $("npList").innerHTML = "";
   $("npTotal").textContent = "";
+  $("findList").innerHTML = "";
   hideSelBtn();
   if (obs) obs.disconnect();
 
@@ -2861,17 +2930,21 @@ async function openBook(b) {
 
   // 目录树一次建完，节点可折叠
   renderToc();
+  $("tocFilter").value = "";
+  paintSidebar();
   syncAutoState();
 
   const startRatio = saved ? saved.ratio : 0;
   if (isPaged()) {
     buildPagedChapter(paged.idx, startRatio);
     loadAnnots();
+    refreshSideLists();
     return;
   }
   const startHref = saved ? saved.href : chapters[Math.min(startIndex, chapters.length - 1)].href;
   buildFlow(chapters);
   loadAnnots();
+  refreshSideLists();
   requestAnimationFrame(() => {
     scrollToHref(startHref, startRatio);
     setTimeout(() => scrollToHref(startHref, startRatio), 350);
@@ -3148,6 +3221,9 @@ function updateReadingProgress() {
   pct = Math.min(1, Math.max(0, pct));
   $("rProgFill").style.width = (pct * 100).toFixed(2) + "%";
   $("pctText").textContent = Math.round(pct * 100) + "%";
+  const pane = document.querySelector("#rsb .rsb-pane.on");
+  if (pane && (pane.dataset.pane === "bm" || pane.dataset.pane === "np")) markSideCurrent();
+  markFindCurrent();
 }
 
 let pagedSaveTimer = null;
@@ -3308,6 +3384,24 @@ function markCurrent(href) {
   const i = chapters.findIndex((c) => c.href === href);
   const pct = Math.round((i + 1) / chapters.length * 100);
   $("rstat").textContent = `${i + 1}/${chapters.length} · ${pct}%`;
+  markFindCurrent();
+}
+
+// 搜索列表里标出当前章节
+function markFindCurrent() {
+  const rows = document.querySelectorAll("#findList .rrow");
+  if (!rows.length) return;
+  const cur = (curSection && curSection.dataset.href) || curHref || "";
+  const ch = isPaged() ? (chapters[paged.idx] || {}) : {};
+  const want = isPaged() ? ch.href || "" : cur;
+  if (!want) return;
+  let n = 0;
+  for (const r of rows) {
+    const idx = r.dataset.idx;
+    const hit = chapters[idx] && chapters[idx].href === want;
+    r.classList.toggle("cur", !!hit);
+    if (hit) n++;
+  }
 }
 
 // ---------- R5-04 目录树 ----------
@@ -3377,16 +3471,123 @@ function renderToc() {
   make(tree, 0, toc);
 }
 
-$("tocBtn").onclick = () => {
-  const off = $("reader").classList.toggle("toc-off");
+// ---------- B1-04 统一侧栏：目录 / 书签 / 笔记 / 搜索 ----------
+const RSB_TABS = ["toc", "bm", "np", "find"];
+let rsbTab = "toc";
+let bmSort = "chapter";
+let npSort = "chapter";
+
+function setSidebar(open) {
+  $("reader").classList.toggle("sb-off", !open);
   try {
-    localStorage.setItem("bookshelf.reader.toc", off ? "off" : "on");
+    localStorage.setItem("bookshelf.reader.sb", open ? "on" : "off");
   } catch (e) {}
+}
+
+function paintSidebar() {
+  for (const b of $("rsbTabs").children) b.classList.toggle("on", b.dataset.tab === rsbTab);
+  for (const p of document.querySelectorAll("#rsb .rsb-pane")) p.classList.toggle("on", p.dataset.pane === rsbTab);
+}
+
+async function openSidebar(tab) {
+  setSidebar(true);
+  if (RSB_TABS.includes(tab)) rsbTab = tab;
+  paintSidebar();
+  try {
+    localStorage.setItem("bookshelf.reader.sbtab", rsbTab);
+  } catch (e) {}
+  if (!curKey) return;
+  if (rsbTab === "bm") {
+    await loadBms();
+    markSideCurrent();
+  } else if (rsbTab === "np") {
+    await loadNotes();
+    markSideCurrent();
+  } else if (rsbTab === "find") {
+    $("findInput").focus();
+    $("findInput").select();
+  }
+}
+
+$("rsbTabs").onclick = (ev) => {
+  const b = ev.target.closest("button[data-tab]");
+  if (b) openSidebar(b.dataset.tab);
+};
+
+$("tocBtn").onclick = () => {
+  const open = $("reader").classList.contains("sb-off");
+  setSidebar(open);
+  if (open) markSideCurrent();
 };
 try {
-  if (localStorage.getItem("bookshelf.reader.toc") === "off")
-    $("reader").classList.add("toc-off");
+  if (localStorage.getItem("bookshelf.reader.sb") === "off") $("reader").classList.add("sb-off");
+  const t = localStorage.getItem("bookshelf.reader.sbtab");
+  if (RSB_TABS.includes(t)) rsbTab = t;
 } catch (e) {}
+paintSidebar();
+
+// 目录筛选
+$("tocFilter").addEventListener("input", () => {
+  const q = $("tocFilter").value.trim().toLowerCase();
+  let shown = 0;
+  for (const row of $("toc").querySelectorAll(".trow")) {
+    const hit = !q || (row.textContent || "").toLowerCase().includes(q);
+    row.style.display = hit ? "" : "none";
+    if (hit) shown++;
+  }
+  for (const kids of $("toc").querySelectorAll(".tkids")) {
+    if (!q) {
+      kids.classList.remove("off");
+      continue;
+    }
+    const any = [...kids.children].some((r) => r.classList.contains("trow") && r.style.display !== "none");
+    kids.classList.toggle("off", !any);
+    const head = kids.previousElementSibling;
+    const caret = head && head.querySelector(".caret");
+    if (caret) caret.classList.toggle("open", any);
+  }
+  $("tocFilter").title = q ? `${shown} 个章节匹配` : "";
+});
+
+// 当前阅读位置：章 + 章内比例，用来在书签/笔记里标“当前项”
+function curSpot() {
+  if (!chapters.length) return { href: "", ratio: 0 };
+  if (isPaged()) {
+    const ch = chapters[paged.idx] || {};
+    return { href: ch.href || "", ratio: paged.total ? (paged.page + 1) / paged.total : 0 };
+  }
+  const href = (curSection && curSection.dataset.href) || curHref || "";
+  let ratio = 0;
+  try {
+    ratio = scrollRatio();
+  } catch (e) {}
+  return { href, ratio };
+}
+
+function refreshSideLists() {
+  if (!curKey) return;
+  if (rsbTab === "bm") loadBms();
+  else if (rsbTab === "np") loadNotes();
+}
+
+function markSideCurrent() {
+  const spot = curSpot();
+  for (const id of ["bmList", "npList"]) {
+    const rows = [...$(id).querySelectorAll(".brow")];
+    let best = null;
+    let bestD = Infinity;
+    for (const r of rows) {
+      r.classList.remove("cur");
+      if (!spot.href || r.dataset.href !== spot.href) continue;
+      const d = Math.abs(parseFloat(r.dataset.ratio || "0") - spot.ratio);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    if (best) best.classList.add("cur");
+  }
+}
 
 // ---------- R5-06 书签 ----------
 let bmItems = [];
@@ -3555,23 +3756,33 @@ function renderBms() {
     box.appendChild(e);
     return;
   }
-  // 按章聚合：章顺序 → 章内比例
+  // 排序：章节顺序（章 → 章内比例）或添加时间（新 → 旧）
   const order = (b) => {
     const i = chapters.findIndex((c) => c.href === b.href);
     return i < 0 ? 9999 : i;
   };
-  const groups = new Map();
-  for (const b of bmItems) {
-    const key = b.chapter || "未命名章节";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(b);
+  const tv = (b) => {
+    const t = new Date(b.created_at || 0).getTime();
+    return isNaN(t) ? 0 : t;
+  };
+  let entries;
+  if (bmSort === "time") {
+    entries = [["最近添加", [...bmItems].sort((a, b) => tv(b) - tv(a))]];
+  } else {
+    const groups = new Map();
+    for (const b of bmItems) {
+      const key = b.chapter || "未命名章节";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(b);
+    }
+    entries = [...groups.entries()].sort((a, b) => {
+      const ia = order(a[1][0]);
+      const ib = order(b[1][0]);
+      if (ia !== ib) return ia - ib;
+      return a[1][0].ratio - b[1][0].ratio;
+    });
+    entries = entries.map(([n, rows]) => [n, rows.sort((a, b) => a.ratio - b.ratio)]);
   }
-  const entries = [...groups.entries()].sort((a, b) => {
-    const ia = order(a[1][0]);
-    const ib = order(b[1][0]);
-    if (ia !== ib) return ia - ib;
-    return a[1][0].ratio - b[1][0].ratio;
-  });
 
   for (const [name, rows] of entries) {
     const h = document.createElement("div");
@@ -3586,6 +3797,8 @@ function renderBms() {
     for (const b of rows) {
       const row = document.createElement("div");
       row.className = "brow";
+      row.dataset.href = b.href || "";
+      row.dataset.ratio = String(b.ratio || 0);
       row.title = "跳到这里";
       const tx = document.createElement("div");
       tx.className = "bx";
@@ -3605,7 +3818,9 @@ function renderBms() {
       }
       const tm = document.createElement("div");
       tm.className = "bt";
-      tm.textContent = fmtBmTime(b.created_at);
+      tm.textContent = bmSort === "time"
+        ? [fmtBmTime(b.created_at), b.chapter].filter(Boolean).join(" · ")
+        : fmtBmTime(b.created_at);
       row.appendChild(tm);
       const del = document.createElement("button");
       del.className = "del";
@@ -3626,6 +3841,7 @@ function renderBms() {
       box.appendChild(row);
     }
   }
+  markSideCurrent();
 }
 
 function fmtBmTime(s) {
@@ -3649,7 +3865,6 @@ async function loadBms() {
 
 function jumpBm(b) {
   if (!b.href) return;
-  $("bmPanel").classList.remove("on");
   const idx = chapters.findIndex((c) => c.href === b.href);
   if (idx < 0) return;
   if (isPaged()) {
@@ -3690,16 +3905,22 @@ async function addBmHere() {
   }
 }
 
-$("bmBtn").onclick = async () => {
-  const panel = $("bmPanel");
-  const on = panel.classList.toggle("on");
-  if (on) {
-    $("npPanel").classList.remove("on");
-    await loadBms();
-  }
-};
-$("bmClose").onclick = () => $("bmPanel").classList.remove("on");
+$("bmBtn").onclick = () => openSidebar("bm");
 $("bmAdd").onclick = addBmHere;
+$("bmSort").onchange = () => {
+  bmSort = $("bmSort").value;
+  try {
+    localStorage.setItem("bookshelf.reader.bmsort", bmSort);
+  } catch (e) {}
+  renderBms();
+};
+try {
+  const v = localStorage.getItem("bookshelf.reader.bmsort");
+  if (v === "time" || v === "chapter") {
+    bmSort = v;
+    $("bmSort").value = v;
+  }
+} catch (e) {}
 
 // ---------- R5-07 笔记与摘录 ----------
 let selSpot = null;
@@ -3822,11 +4043,17 @@ function renderNotes() {
     const i = chapters.findIndex((c) => c.href === b.href);
     return i < 0 ? 9999 : i;
   };
-  const sorted = [...list].sort((a, b) => (order(a) - order(b)) || (a.ratio - b.ratio));
+  const tv = (b) => {
+    const t = new Date(b.created_at || 0).getTime();
+    return isNaN(t) ? 0 : t;
+  };
+  const sorted = [...list].sort((a, b) =>
+    npSort === "time" ? tv(b) - tv(a) : (order(a) - order(b)) || (a.ratio - b.ratio)
+  );
   let last = "";
   for (const b of sorted) {
     const chapter = b.chapter || "未命名章节";
-    if (chapter !== last) {
+    if (chapter !== last && npSort !== "time") {
       const h = document.createElement("div");
       h.className = "bgroup";
       h.textContent = chapter;
@@ -3836,6 +4063,8 @@ function renderNotes() {
     const row = document.createElement("div");
     row.className = "brow";
     row.dataset.id = String(b.id);
+    row.dataset.href = b.href || "";
+    row.dataset.ratio = String(b.ratio || 0);
     const tx = document.createElement("div");
     tx.className = "bx";
     const tag = document.createElement("span");
@@ -3851,27 +4080,47 @@ function renderNotes() {
     tx.append((b.text && b.text.trim()) || `第 ${Math.round(b.ratio * 100)}% 处`);
     row.appendChild(tx);
 
-    const ta = document.createElement("textarea");
-    ta.rows = 1;
-    ta.placeholder = "写点批注…";
-    ta.value = b.note || "";
-    const saved = document.createElement("span");
-    saved.className = "saved";
-    ta.onfocus = () => ta.classList.add("editing");
-    ta.onblur = async () => {
-      if (ta.value === (b.note || "")) return;
-      try {
-        await invoke("update_bookmark_note", { key: curKey, id: b.id, note: ta.value });
-        b.note = ta.value;
-        saved.textContent = "已保存";
-        clearTimeout(npSavedTimer);
-        npSavedTimer = setTimeout(() => (saved.textContent = ""), 1600);
-      } catch (e) {
-        toast("备注保存失败：" + e);
-      }
+    // 批注编辑区：有批注直接展开，没有就显示一个「＋ 批注」入口，避免侧栏太挤
+    const nbox = document.createElement("div");
+    nbox.className = "nbox";
+    const mkEditor = (focus) => {
+      const ta = document.createElement("textarea");
+      ta.rows = 1;
+      ta.placeholder = "写点批注…";
+      ta.value = b.note || "";
+      const saved = document.createElement("span");
+      saved.className = "saved";
+      ta.onfocus = () => ta.classList.add("editing");
+      ta.onblur = async () => {
+        if (ta.value === (b.note || "")) return;
+        try {
+          await invoke("update_bookmark_note", { key: curKey, id: b.id, note: ta.value });
+          b.note = ta.value;
+          saved.textContent = "已保存";
+          clearTimeout(npSavedTimer);
+          npSavedTimer = setTimeout(() => (saved.textContent = ""), 1600);
+        } catch (e) {
+          toast("备注保存失败：" + e);
+        }
+      };
+      nbox.innerHTML = "";
+      nbox.append(ta, saved);
+      if (focus) ta.focus();
+      return ta;
     };
-    row.appendChild(ta);
-    row.appendChild(saved);
+    row.__expandNote = () => mkEditor(true);
+    if (b.note && b.note.trim()) mkEditor(false);
+    else {
+      const add = document.createElement("button");
+      add.className = "addnote";
+      add.textContent = "＋ 批注";
+      add.onclick = (ev) => {
+        ev.stopPropagation();
+        mkEditor(true);
+      };
+      nbox.appendChild(add);
+    }
+    row.appendChild(nbox);
 
     const del = document.createElement("button");
     del.className = "del";
@@ -3889,11 +4138,12 @@ function renderNotes() {
     row.appendChild(del);
 
     row.onclick = (ev) => {
-      if (ev.target === ta || ev.target === del) return;
+      if (nbox.contains(ev.target) || ev.target === del) return;
       jumpBm(b);
     };
     box.appendChild(row);
   }
+  markSideCurrent();
 }
 
 let npSavedTimer = null;
@@ -3929,11 +4179,9 @@ async function addAnnotation(spot, colorKey, openNotes) {
     await loadAnnots();
     await refreshBmCounts();
     if (openNotes) {
-      await loadNotes();
-      $("npPanel").classList.add("on");
-      $("bmPanel").classList.remove("on");
-      const ta = $("npList").querySelector(`.brow[data-id="${newId}"] textarea`);
-      if (ta) ta.focus();
+      await openSidebar("np");
+      const row = $("npList").querySelector(`.brow[data-id="${newId}"]`);
+      if (row && row.__expandNote) row.__expandNote();
       toast(`已摘录（${HLS[key].label}）`);
     } else {
       toast(`已高亮 · ${HLS[key].label}`);
@@ -3961,15 +4209,21 @@ $("npFilter").onclick = (ev) => {
   renderNotes();
 };
 
-$("npBtn").onclick = async () => {
-  const panel = $("npPanel");
-  const on = panel.classList.toggle("on");
-  if (on) {
-    $("bmPanel").classList.remove("on");
-    await loadNotes();
-  }
+$("npBtn").onclick = () => openSidebar("np");
+$("npSort").onchange = () => {
+  npSort = $("npSort").value;
+  try {
+    localStorage.setItem("bookshelf.reader.npsort", npSort);
+  } catch (e) {}
+  renderNotes();
 };
-$("npClose").onclick = () => $("npPanel").classList.remove("on");
+try {
+  const v = localStorage.getItem("bookshelf.reader.npsort");
+  if (v === "time" || v === "chapter") {
+    npSort = v;
+    $("npSort").value = v;
+  }
+} catch (e) {}
 $("npGrab").onclick = () => {
   if (selSpot) addExcerpt(selSpot);
   else toast("先在正文里选中一段文字");
@@ -4349,11 +4603,8 @@ async function setImmersive(on) {
   if (on) {
     clearTimeout(barTimer);
     $("reader").classList.remove("bar-idle");
-    // 沉浸时收起所有侧栏，避免遮挡正文
+    // 沉浸时收起设置面板，正文区全屏
     $("rsetPanel").classList.remove("on");
-    $("bmPanel").classList.remove("on");
-    $("npPanel").classList.remove("on");
-    $("findBar").classList.remove("on");
   } else {
     showReaderBars();
     armReaderBars();
@@ -4388,7 +4639,7 @@ function armReaderBars(ms = 2600) {
   if (!rd || !rd.classList.contains("on") || rd.classList.contains("immers")) return;
   barTimer = setTimeout(() => {
     if (!rd.classList.contains("on") || rd.classList.contains("immers")) return;
-    if ($("rsetPanel").classList.contains("on") || $("findBar").classList.contains("on") || $("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
+    if ($("rsetPanel").classList.contains("on") || $("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
     const h = rd.querySelector("header");
     if (h && h.matches(":hover")) return;
     rd.classList.add("bar-idle");
@@ -4623,20 +4874,20 @@ function runFind() {
   if (!q) {
     findHits = [];
     findAt = -1;
+    findQuery = "";
     $("findCount").textContent = "";
+    renderFindSide();
     return;
   }
+  findQuery = q;
+  renderFindSide();
   if (isPaged()) {
-    findQuery = q;
     pagedFind = null;
     pagedFindNext(1);
     return;
   }
-  if (q !== findQuery) {
-    findQuery = q;
-    findHits = collectHits(q);
-    findAt = -1;
-  }
+  findHits = collectHits(q);
+  findAt = -1;
   if (!findHits.length) {
     $("findCount").textContent = "0";
     return;
@@ -4767,6 +5018,98 @@ function highlightPaged(off, q) {
   goPage(page, true);
 }
 
+// 搜索结果列表：按章聚合，点一条直接跳到那一章的命中处
+function renderFindSide() {
+  const box = $("findList");
+  if (!box) return;
+  box.innerHTML = "";
+  const q = findQuery;
+  if (!q) {
+    $("findMeta").textContent = "输入关键词后回车";
+    return;
+  }
+  const rows = [];
+  let total = 0;
+  for (let i = 0; i < chapters.length; i++) {
+    const t = chapterPlain(i);
+    if (!t) continue;
+    const c = countOcc(t, q);
+    if (!c) continue;
+    total += c;
+    rows.push({ i, c, at: t.indexOf(q), text: t });
+  }
+  $("findMeta").textContent = rows.length ? `${total} 处 · ${rows.length} 章` : "没有找到";
+  if (!rows.length) {
+    const e = document.createElement("div");
+    e.className = "bempty";
+    e.textContent = "全书没有找到这个词。\n换个更短的词试试。";
+    box.appendChild(e);
+    return;
+  }
+  const curHrefNow = isPaged() ? ((chapters[paged.idx] || {}).href || "") : (curHref || "");
+  for (const r of rows) {
+    const chapter = chapters[r.i] || {};
+    const row = document.createElement("div");
+    row.className = "rrow" + (chapter.href === curHrefNow ? " cur" : "");
+    row.dataset.idx = String(r.i);
+    const top = document.createElement("div");
+    top.className = "rt";
+    const b = document.createElement("b");
+    b.textContent = chapter.title || `第 ${r.i + 1} 章`;
+    const c = document.createElement("i");
+    c.textContent = `${r.c} 处`;
+    top.append(b, c);
+    const sn = document.createElement("div");
+    sn.className = "rs";
+    const s = Math.max(0, r.at - 18);
+    sn.append((s > 0 ? "…" : "") + r.text.slice(s, r.at).replace(/\s+/g, " "));
+    const em = document.createElement("em");
+    em.textContent = q;
+    sn.appendChild(em);
+    sn.append(r.text.slice(r.at + q.length, r.at + q.length + 34).replace(/\s+/g, " ") + "…");
+    row.append(top, sn);
+    row.onclick = () => gotoFindChapter(r.i, r.at, r.c);
+    box.appendChild(row);
+  }
+}
+
+async function gotoFindChapter(i, at, c) {
+  const q = findQuery;
+  if (!q || !chapters[i]) return;
+  if (c) $("findCount").textContent = `${c} 处`;
+  if (isPaged()) {
+    if (i !== paged.idx) {
+      buildPagedChapter(i, 0);
+      await new Promise((r) => setTimeout(r, 420));
+    }
+    await highlightPaged(at, q);
+    markFindCurrent();
+    return;
+  }
+  findHits = collectHits(q);
+  const idx = findHits.findIndex((h) => h.sec.dataset.href === chapters[i].href);
+  if (idx >= 0) {
+    showHit(idx);
+    return;
+  }
+  const len = chapterPlain(i).length;
+  scrollToHref(chapters[i].href, len ? Math.min(0.99, at / len) : 0);
+}
+
+let findInputTimer = null;
+$("findInput").addEventListener("input", () => {
+  clearTimeout(findInputTimer);
+  findInputTimer = setTimeout(() => {
+    const q = $("findInput").value.trim();
+    findQuery = q;
+    findHits = [];
+    findAt = -1;
+    pagedFind = null;
+    $("findCount").textContent = "";
+    renderFindSide();
+  }, 220);
+});
+
 $("findInput").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {
     ev.preventDefault();
@@ -4787,23 +5130,24 @@ $("findNext").onclick = () => {
 };
 $("findClose").onclick = closeFind;
 function closeFind() {
-  $("findBar").classList.remove("on");
   clearFindMark();
   $("findCount").textContent = "";
+  $("findMeta").textContent = "输入关键词后回车";
+  $("findList").innerHTML = "";
   findHits = [];
   findAt = -1;
   findQuery = "";
   pagedFind = null;
+  $("findInput").value = "";
 }
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && $("selBar").classList.contains("on")) hideSelBtn();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && $("reader").classList.contains("on")) {
     ev.preventDefault();
-    $("findBar").classList.add("on");
-    $("findInput").focus();
-    $("findInput").select();
+    openSidebar("find");
   }
 });
+$("findBtn").onclick = () => openSidebar("find");
 
 // ---------- 左栏分类导航 ----------
 let facetsData = null;
