@@ -26,6 +26,9 @@ pub struct BookSnapshot {
     pub favorite: bool,
     pub tags: Vec<String>,
     pub file_path: String,
+    /// R7 B2：批量操作前的 status，撤销归档时写回；老记录没有就当空
+    #[serde(default)]
+    pub status: String,
 }
 
 /// 一次回收站搬运记录。
@@ -89,7 +92,7 @@ pub fn snapshot(conn: &Connection, keys: &[String]) -> Result<Vec<BookSnapshot>>
     let mut out = Vec::new();
     for (id, key) in rows {
         let detail = conn.query_row(
-            "SELECT COALESCE(read_state, 'unread'), COALESCE(favorite, 0), file_path
+            "SELECT COALESCE(read_state, 'unread'), COALESCE(favorite, 0), file_path, COALESCE(status, '')
              FROM books WHERE id = ?1",
             rusqlite::params![id],
             |r| {
@@ -97,6 +100,7 @@ pub fn snapshot(conn: &Connection, keys: &[String]) -> Result<Vec<BookSnapshot>>
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)? != 0,
                     r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
                 ))
             },
         )?;
@@ -107,6 +111,7 @@ pub fn snapshot(conn: &Connection, keys: &[String]) -> Result<Vec<BookSnapshot>>
             favorite: detail.1,
             tags: tags_of_id(conn, id)?,
             file_path: detail.2,
+            status: detail.3,
         });
     }
     Ok(out)
@@ -155,6 +160,38 @@ pub fn set_favorite(conn: &mut Connection, keys: &[String], value: bool) -> Resu
     Ok(BatchOutcome {
         affected,
         message: format!("已{} {affected} 本", if value { "收藏" } else { "取消收藏" }),
+    })
+}
+
+/// R7 B2：批量归档 / 取消归档。归档 = status 设成 `archived`，文件不动，书从书架主视图里下来。
+/// 取消归档时按元数据是否齐回落到 ok / pending，尽量不把「待整理」抹掉。
+pub fn set_archived(conn: &mut Connection, keys: &[String], value: bool) -> Result<BatchOutcome> {
+    let ids = rows_of(conn, keys)?;
+    if ids.is_empty() {
+        return Ok(BatchOutcome::default());
+    }
+    let tx = conn.transaction()?;
+    let mut affected = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "UPDATE books SET status = CASE
+                    WHEN ?1 = 1 THEN 'archived'
+                    WHEN TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01 THEN 'pending'
+                    ELSE 'ok'
+                 END,
+                 updated_at = ?2
+             WHERE id = ?3",
+        )?;
+        let now = chrono::Local::now().to_rfc3339();
+        let v = if value { 1 } else { 0 };
+        for (id, _) in &ids {
+            affected += stmt.execute(rusqlite::params![v, now, id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(BatchOutcome {
+        affected,
+        message: format!("已{} {affected} 本", if value { "归档" } else { "取消归档" }),
     })
 }
 
@@ -345,8 +382,11 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
     let tx = conn.transaction()?;
     let mut affected = 0usize;
     {
-        let mut upd = tx
-            .prepare("UPDATE books SET read_state = ?1, favorite = ?2, updated_at = ?3 WHERE id = ?4")?;
+        let mut upd = tx.prepare(
+            "UPDATE books SET read_state = ?1, favorite = ?2, updated_at = ?3,
+                    status = CASE WHEN ?5 = '' THEN status ELSE ?5 END
+              WHERE id = ?4",
+        )?;
         let mut clear = tx.prepare("DELETE FROM book_tags WHERE book_id = ?1")?;
         let mut find_tag = tx.prepare("SELECT id FROM tags WHERE name = ?1 LIMIT 1")?;
         let mut insert_tag = tx.prepare("INSERT INTO tags (name) VALUES (?1)")?;
@@ -364,7 +404,8 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
                 s.read_state,
                 if s.favorite { 1 } else { 0 },
                 now,
-                id
+                id,
+                s.status
             ])?;
 
             clear.execute(rusqlite::params![id])?;

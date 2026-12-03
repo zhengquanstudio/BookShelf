@@ -79,6 +79,12 @@ pub struct BookRow {
     pub percent: f64,
     /// R5-05：最近阅读时间（Unix 秒），0 表示没读过
     pub last_read: i64,
+    /// R7 B2：书籍状态 pending / ok / archived / trash
+    pub status: String,
+    /// R7 B2：元数据置信度 0–1
+    pub confidence: f64,
+    /// R7 B2：元数据来源，空表示没识别出元数据
+    pub meta_source: Option<String>,
 }
 
 /// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
@@ -107,10 +113,12 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
-                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, '')
+                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
+                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+           AND COALESCE(b.status, '') <> 'archived'
          ORDER BY COALESCE(b.updated_at, b.added_at) DESC LIMIT ?2",
     )?;
     let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
@@ -129,6 +137,9 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
             cover_path: row.get(10)?,
             percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
             last_read: ts_seconds(&row.get::<_, String>(12)?),
+            status: row.get(13)?,
+            confidence: row.get::<_, f64>(14).unwrap_or(0.0),
+            meta_source: row.get(15)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -153,6 +164,14 @@ pub struct BookFilter {
     pub q: Option<String>,
     /// 是否把已进回收站的书也算进来（默认 false，回收站里的不出现在书架）
     pub include_trash: bool,
+    /// R7 B2：只看收藏 / 只看未收藏
+    pub favorite: Option<bool>,
+    /// R7 B2：精确状态过滤（pending / ok / archived）
+    pub status: Option<String>,
+    /// R7 B2：只看元数据没识别出来的书
+    pub failed_only: bool,
+    /// R7 B2：是否把已归档的书也算进来（默认 false）
+    pub include_archived: bool,
 }
 
 /// 按筛选条件读书架。`limit < 0` 表示不限。
@@ -212,6 +231,24 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
     if !f.include_trash {
         conds.push("COALESCE(status, '') <> 'trash'".to_string());
     }
+    if let Some(fav) = f.favorite {
+        conds.push(if fav {
+            "COALESCE(favorite, 0) <> 0".to_string()
+        } else {
+            "COALESCE(favorite, 0) = 0".to_string()
+        });
+    }
+    if let Some(st) = f.status.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(&mut conds, &mut vals, "COALESCE(status, '') = ?{}", st.to_string());
+    } else if !f.include_archived {
+        conds.push("COALESCE(status, '') <> 'archived'".to_string());
+    }
+    if f.failed_only {
+        // 没读到任何元数据：既没有来源，置信度也是 0
+        conds.push(
+            "(TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01)".to_string(),
+        );
+    }
 
     let where_sql = if conds.is_empty() {
         "1=1".to_string()
@@ -226,7 +263,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
     let sql = format!(
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
-                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, '')
+                COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
+                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE {where_sql}
@@ -249,6 +287,9 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             cover_path: row.get(10)?,
             percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
             last_read: ts_seconds(&row.get::<_, String>(12)?),
+            status: row.get(13)?,
+            confidence: row.get::<_, f64>(14).unwrap_or(0.0),
+            meta_source: row.get(15)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -271,6 +312,11 @@ pub struct Facets {
     pub tags: Vec<Facet>,
     /// 根目录下的一级子目录
     pub folders: Vec<Facet>,
+    /// R7 B2：左侧导航的四个专用视图计数
+    pub favorite: i64,
+    pub pending: i64,
+    pub archived: i64,
+    pub failed: i64,
 }
 
 fn prefix_of(root: Option<&str>) -> String {
@@ -395,17 +441,37 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     out.total = conn
         .query_row(
-            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'",
+            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') NOT IN ('trash','archived')",
             rusqlite::params![prefix],
             |row| row.get(0),
         )
         .unwrap_or(0);
 
+    // R7 B2：收藏 / 待整理 / 已归档 / 识别失败 四个专用视图的计数
+    let view_count = |extra: &str| -> i64 {
+        conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM books
+                  WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash' {extra}"
+            ),
+            rusqlite::params![prefix],
+            |row| row.get(0),
+        )
+        .unwrap_or(0)
+    };
+    out.favorite = view_count("AND COALESCE(favorite, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
+    out.pending = view_count("AND COALESCE(status, '') = 'pending'");
+    out.archived = view_count("AND COALESCE(status, '') = 'archived'");
+    out.failed = view_count(
+        "AND COALESCE(status, '') <> 'archived'
+         AND TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01",
+    );
+
     out.authors = top_list(
         conn,
         "SELECT COALESCE(a.name_zh, b.author_raw) AS name, COUNT(*) AS c
          FROM books b LEFT JOIN authors a ON a.id = b.author_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
            AND COALESCE(a.name_zh, b.author_raw) IS NOT NULL
            AND TRIM(COALESCE(a.name_zh, b.author_raw)) <> ''
          GROUP BY COALESCE(a.name_zh, b.author_raw) ORDER BY c DESC, name ASC LIMIT 300",
@@ -416,7 +482,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     out.series = top_list(
         conn,
         "SELECT se.name AS name, COUNT(*) AS c FROM books b JOIN series se ON se.id = b.series_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
          GROUP BY se.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -426,7 +492,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         conn,
         "SELECT tg.name AS name, COUNT(*) AS c FROM book_tags bt
          JOIN tags tg ON tg.id = bt.tag_id JOIN books b ON b.id = bt.book_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') <> 'trash'
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
          GROUP BY tg.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -434,7 +500,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     // 文件夹：按根目录后的第一段路径聚类
     let mut stmt = conn.prepare(
-        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash'",
+        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') NOT IN ('trash','archived')",
     )?;
     let paths: Vec<String> = stmt
         .query_map(rusqlite::params![prefix], |row| row.get::<_, String>(0))?
@@ -797,6 +863,8 @@ pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPat
             volume_raw = ?12,
             meta_source = 'manual',
             confidence = 100,
+            -- R7 B2：手工确认过元数据的书不再算「待整理」
+            status = CASE WHEN COALESCE(status, '') IN ('pending', '') THEN 'ok' ELSE status END,
             updated_at = datetime('now', 'localtime')
          WHERE quick_hash = ?1",
     )?;
@@ -1281,3 +1349,4 @@ mod tests {
         );
     }
 }
+

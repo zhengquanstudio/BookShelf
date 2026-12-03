@@ -141,6 +141,12 @@ struct BookCard {
     percent: f64,
     /// R5-05：最近阅读时间（Unix 秒），0 表示没读过
     last_read: i64,
+    /// R7 B2：是否收藏，卡片角标用
+    favorite: bool,
+    /// R7 B2：书籍状态 pending / ok / archived
+    status: String,
+    /// R7 B2：元数据置信度，0 表示没识别出来
+    confidence: f64,
 }
 
 #[derive(Serialize)]
@@ -454,6 +460,9 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
             cover_meta: row.cover_path.is_some(),
             percent: row.percent,
             last_read: row.last_read,
+            favorite: row.favorite,
+            status: row.status,
+            confidence: row.confidence,
         });
     }
     cards
@@ -521,6 +530,16 @@ fn batch_favorite(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome,
     let mut conn = rw_conn()?;
     let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
     let out = batch::set_favorite(&mut conn, &keys, value).map_err(|e| e.to_string())?;
+    save_undo(&UndoAction::Db(snaps))?;
+    Ok(out)
+}
+
+/// R7 B2：批量归档 / 取消归档（只改库里的 status，文件不动）。
+#[tauri::command]
+fn batch_archive(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
+    let out = batch::set_archived(&mut conn, &keys, value).map_err(|e| e.to_string())?;
     save_undo(&UndoAction::Db(snaps))?;
     Ok(out)
 }
@@ -874,6 +893,17 @@ fn library_books(
             let base = root.trim_end_matches(['\\', '/']);
             f.folder = value.map(|v| format!("{base}\\{v}"));
         }
+        // R7 B2：左侧导航的四个专用视图
+        Some("view") => match value.as_deref() {
+            Some("favorite") => f.favorite = Some(true),
+            Some("pending") => f.status = Some("pending".into()),
+            Some("archived") => {
+                f.status = Some("archived".into());
+                f.include_archived = true;
+            }
+            Some("failed") => f.failed_only = true,
+            _ => {}
+        },
         _ => {}
     }
     let rows = db::query_books(&conn, &f, limit.unwrap_or(-1)).map_err(|e| format!("查询失败: {e}"))?;
@@ -1090,6 +1120,9 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
             // 现场扫描不查进度，进度以库里的记录为准
             percent: 0.0,
             last_read: 0,
+            favorite: false,
+            status: "pending".to_string(),
+            confidence: 0.0,
         });
     }
     Ok(out)
@@ -1430,7 +1463,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B1-08 纸张纹理",
+        "stage": "R7 B2-01 工具菜单与书库导航",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2024,6 +2057,7 @@ fn main() {
             clean_library,
             batch_state,
             batch_favorite,
+            batch_archive,
             batch_tags,
             batch_trash,
             trash_list,
