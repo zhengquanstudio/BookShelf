@@ -307,10 +307,36 @@
   aside.nav .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   aside.nav .row .c { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   aside.nav .grp { margin-top: 14px; }
-  aside.nav .grp-h { font-size: 11.5px; color: var(--ink-3); font-weight: 600; padding: 0 10px 4px; letter-spacing: .04em; }
+  aside.nav .grp-h {
+    font-size: 11.5px; color: var(--ink-3); font-weight: 600; padding: 0 10px 4px;
+    letter-spacing: .04em; display: flex; align-items: center; gap: 6px;
+  }
+  aside.nav .grp-h .abcbtn {
+    margin-left: auto; padding: 0 5px; height: 17px; line-height: 15px; font-size: 10.5px;
+    border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--muted); letter-spacing: 0;
+  }
+  aside.nav .grp-h .abcbtn:hover { border-color: var(--line-3); color: var(--ink-2); }
   aside.nav .grp-b { max-height: 260px; overflow: auto; }
   aside.nav .grp-b.empty { display: none; }
 
+  /* R7 B2-04：作者按拼音首字母分组 */
+  .agrp-h {
+    position: sticky; top: 0; z-index: 1; padding: 2px 10px; font-size: 10.5px; font-weight: 700;
+    color: var(--ink-3); background: var(--panel-2); border-bottom: 1px solid var(--line-2); letter-spacing: .06em;
+  }
+  .abcp {
+    position: fixed; z-index: 97; background: var(--card); border: 1px solid var(--line); border-radius: 9px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .18); padding: 8px; display: grid;
+    grid-template-columns: repeat(6, 30px); gap: 4px;
+  }
+  .abcp[hidden] { display: none; }
+  .abcp button {
+    height: 26px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: var(--panel-3);
+    font-size: 12px; color: var(--ink-2);
+  }
+  .abcp button:hover { border-color: var(--accent); color: var(--accent); }
+  .abcp button.off { color: var(--muted-2); background: transparent; cursor: default; opacity: .45; }
+  .abcp button.off:hover { border-color: transparent; color: var(--muted-2); }
   /* ---------- 书库 ---------- */
   main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; }
   .grid {
@@ -1278,6 +1304,7 @@
 </div>
 <div class="fpop" id="fPop" hidden></div>
 <div class="colpop" id="colPop" hidden></div>
+<div class="abcp" id="abcPop" hidden></div>
 
 <div class="cont" id="contBar" hidden>
   <span class="lab">继续阅读</span>
@@ -1294,7 +1321,10 @@
   <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
   <button class="row view" id="navArchived" data-view="archived"><span class="nm">已归档</span><span class="c" id="archivedCount">—</span></button>
   <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
-  <div class="grp" id="grp-authors"><div class="grp-h">作者</div><div class="grp-b empty" id="list-authors"></div></div>
+  <div class="grp" id="grp-authors">
+    <div class="grp-h">作者<button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button></div>
+    <div class="grp-b empty" id="list-authors"></div>
+  </div>
   <div class="grp" id="grp-series"><div class="grp-h">系列</div><div class="grp-b empty" id="list-series"></div></div>
   <div class="grp" id="grp-folders"><div class="grp-h">文件夹</div><div class="grp-b empty" id="list-folders"></div></div>
   <div class="grp" id="grp-tags"><div class="grp-h">标签</div><div class="grp-b empty" id="list-tags"></div></div>
@@ -1924,7 +1954,9 @@ function updateStatus(ms) {
       ? VIEW_LABEL[activeFilter.value] || activeFilter.value
       : `${FILTER_LABEL[activeFilter.kind] || ""}：${activeFilter.value}`
     : "全部";
-  $("sTotal").textContent = `书库 ${baseBooks.length} 本`;
+  // 全库总量看 facets，当前视图里的数量看 books，别把筛选后的数量当总数
+  const totalAll = facetsData && facetsData.total != null ? facetsData.total : baseBooks.length;
+  $("sTotal").textContent = `书库 ${totalAll} 本`;
   $("sShown").textContent = `${viewName} · 显示 ${books.length} 本`;
   $("sElapsed").textContent = ms != null ? `筛 ${ms} ms` : "";
 }
@@ -1950,8 +1982,24 @@ function hasAnyFilter() {
 // 中文按拼音、英文按字母，数值型字段单独处理
 const collator = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
 
+// R7 B2-04：系列视图里按卷号排，卡片上也标出第几卷
+function inSeriesView() {
+  return !!(activeFilter && activeFilter.kind === "series");
+}
+function volText(b) {
+  return inSeriesView() && b.volume > 0 ? `卷 ${Math.round(b.volume)}` : "";
+}
+
 function sortBooks(list) {
   const arr = list.slice();
+  // 系列里按 series_index（卷号）排，没记卷号的排最后
+  if (inSeriesView()) {
+    return arr.sort(
+      (a, b) =>
+        (a.volume > 0 ? a.volume : 1e9) - (b.volume > 0 ? b.volume : 1e9) ||
+        collator.compare(a.title || "", b.title || "")
+    );
+  }
   switch (filterState.sort) {
     case "title":
       return arr.sort((a, b) => collator.compare(a.title || "", b.title || ""));
@@ -2455,7 +2503,8 @@ function renderGrid(list) {
     t.textContent = b.title || "(无标题)";
     const a = document.createElement("div");
     a.className = "a";
-    a.textContent = b.author || "未知作者";
+    const vol = volText(b);
+    a.textContent = vol ? `${vol} · ${b.author || "未知作者"}` : b.author || "未知作者";
     card.append(frame, t, a);
     // R5-06：有书签就在封面右上角标个数
     const bmN = bmCounts.get(b.key);
@@ -2824,6 +2873,10 @@ function renderList(list) {
         else if (c.key === "path") td.className = "path";
         else if (["fmt", "size", "state", "percent", "updated"].includes(c.key)) td.className = "muted";
         td.textContent = colText(c.key, b);
+        if (c.key === "title") {
+          const v = volText(b);
+          if (v) td.textContent = `${v} · ${td.textContent}`;
+        }
         td.title = td.textContent;
       }
       tr.appendChild(td);
@@ -6284,6 +6337,86 @@ async function loadFacets(root) {
   renderSide();
 }
 
+// R7 B2-04：作者按拼音首字母分组，右侧 A–Z 面板直接跳
+const ABC_ALL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").concat(["#"]);
+let authorGroups = {};
+
+function fillAuthors(items) {
+  const box = $("list-authors");
+  box.innerHTML = "";
+  authorGroups = {};
+  if (!items || !items.length) {
+    box.classList.add("empty");
+    renderAbcBar(null);
+    return;
+  }
+  box.classList.remove("empty");
+  let cur = "";
+  for (const it of items) {
+    const L = it.letter || "#";
+    if (L !== cur) {
+      cur = L;
+      const h = document.createElement("div");
+      h.className = "agrp-h";
+      h.textContent = L;
+      box.appendChild(h);
+      authorGroups[L] = h;
+    }
+    const b = document.createElement("button");
+    b.className = "row";
+    b.dataset.kind = "author";
+    b.dataset.value = it.name;
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = it.name;
+    const c = document.createElement("span");
+    c.className = "c";
+    c.textContent = it.count;
+    b.append(nm, c);
+    b.onclick = () => applyFilter("author", it.name);
+    box.appendChild(b);
+  }
+  renderAbcBar(new Set(Object.keys(authorGroups)));
+}
+
+function renderAbcBar(has) {
+  const pop = $("abcPop");
+  pop.innerHTML = "";
+  for (const L of ABC_ALL) {
+    const b = document.createElement("button");
+    b.textContent = L;
+    const on = !has || has.has(L);
+    b.classList.toggle("off", !on);
+    if (on) {
+      b.onclick = () => {
+        jumpAuthor(L);
+        closeAbcPop();
+      };
+    }
+    pop.appendChild(b);
+  }
+}
+
+function jumpAuthor(L) {
+  const h = authorGroups[L];
+  if (!h) return;
+  const box = $("list-authors");
+  const top = h.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  box.scrollTop = Math.max(0, top - 2);
+}
+
+function closeAbcPop() {
+  $("abcPop").hidden = true;
+}
+function openAbcPop(anchor) {
+  renderAbcBar(new Set(Object.keys(authorGroups)));
+  const pop = $("abcPop");
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.round(Math.min(r.left, window.innerWidth - 220))}px`;
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+}
+
 function fillSide(id, items, kind) {
   const box = $(id);
   box.innerHTML = "";
@@ -6316,7 +6449,7 @@ function renderSide() {
   $("pendingCount").textContent = facetsData.pending != null ? facetsData.pending : "—";
   $("archivedCount").textContent = facetsData.archived != null ? facetsData.archived : "—";
   $("failedCount").textContent = facetsData.failed != null ? facetsData.failed : "—";
-  fillSide("list-authors", facetsData.authors, "author");
+  fillAuthors(facetsData.authors);
   fillSide("list-series", facetsData.series, "series");
   fillSide("list-folders", facetsData.folders, "folder");
   fillSide("list-tags", facetsData.tags, "tag");
@@ -6341,6 +6474,7 @@ function markActive() {
 
 async function applyFilter(kind, value) {
   activeFilter = { kind, value };
+  closeAbcPop();
   markActive();
   const root = $("root").value.trim() || DEFAULT_ROOT;
   const t0 = performance.now();
@@ -6692,8 +6826,18 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     if ($("colPop").hidden) return;
     if (!$("colPop").contains(ev.target) && !ev.target.closest(".cbtn")) closeColPop();
   });
+  document.addEventListener("click", (ev) => {
+    if ($("abcPop").hidden) return;
+    if (!$("abcPop").contains(ev.target) && !ev.target.closest("#abcBtn")) closeAbcPop();
+  });
+  $("abcBtn").onclick = (ev) => {
+    ev.stopPropagation();
+    if ($("abcPop").hidden) openAbcPop($("abcBtn"));
+    else closeAbcPop();
+  };
   window.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !$("colPop").hidden) closeColPop();
+    if (ev.key === "Escape" && !$("abcPop").hidden) closeAbcPop();
   });
   window.addEventListener("resize", () => closeColPop());
   await loadFormatSpecs();

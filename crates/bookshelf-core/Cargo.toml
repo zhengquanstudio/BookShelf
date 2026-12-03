@@ -20,3 +20,5 @@ encoding_rs.workspace = true
 chrono.workspace = true
 ureq.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+pinyin.workspace = true
+

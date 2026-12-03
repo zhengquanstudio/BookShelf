@@ -7,6 +7,7 @@
 //!    保证历史数据可读。
 
 use anyhow::{Context, Result};
+use pinyin::ToPinyin;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -85,6 +86,8 @@ pub struct BookRow {
     pub confidence: f64,
     /// R7 B2：元数据来源，空表示没识别出元数据
     pub meta_source: Option<String>,
+    /// R7 B2-04：系列卷号（series_index），没记就是 0
+    pub volume: f64,
 }
 
 /// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
@@ -114,7 +117,8 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
-                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source
+                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
+                COALESCE(b.volume, 0)
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
@@ -140,6 +144,7 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
             status: row.get(13)?,
             confidence: row.get::<_, f64>(14).unwrap_or(0.0),
             meta_source: row.get(15)?,
+            volume: row.get::<_, f64>(16).unwrap_or(0.0),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -264,7 +269,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
-                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source
+                COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
+                COALESCE(b.volume, 0)
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE {where_sql}
@@ -290,6 +296,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             status: row.get(13)?,
             confidence: row.get::<_, f64>(14).unwrap_or(0.0),
             meta_source: row.get(15)?,
+            volume: row.get::<_, f64>(16).unwrap_or(0.0),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -300,6 +307,45 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
 pub struct Facet {
     pub name: String,
     pub count: i64,
+    /// R7 B2-04：作者索引用的首字母 A–Z，汉字取拼音首字母，数字/符号/其它归到 "#"
+    #[serde(default)]
+    pub letter: String,
+}
+
+/// R7 B2-04：名字的索引首字母。汉字走拼音，英文取大写首字母，其余归 "#"。
+pub fn index_letter(name: &str) -> String {
+    let t = name.trim();
+    let Some(first) = t.chars().next() else {
+        return "#".to_string();
+    };
+    if first.is_ascii_alphabetic() {
+        return first.to_ascii_uppercase().to_string();
+    }
+    if first.is_ascii() {
+        return "#".to_string();
+    }
+    // 汉字：取首字拼音的第一个字母
+    if let Some(py) = first.to_pinyin() {
+        if let Some(c) = py.plain().chars().next() {
+            if c.is_ascii_alphabetic() {
+                return c.to_ascii_uppercase().to_string();
+            }
+        }
+    }
+    "#".to_string()
+}
+
+/// 排序键：整串拼音小写，非汉字原样（小写）跟在里面，纯符号也有个交代
+fn sort_key(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.trim().chars() {
+        if let Some(py) = c.to_pinyin() {
+            s.push_str(py.plain());
+        } else {
+            s.push(c.to_ascii_lowercase());
+        }
+    }
+    s.to_lowercase()
 }
 
 /// 左栏分类导航用的全部聚合结果。
@@ -330,6 +376,7 @@ fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
         Ok(Facet {
             name: row.get(0)?,
             count: row.get(1)?,
+            letter: String::new(),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -467,16 +514,36 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
          AND TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01",
     );
 
-    out.authors = top_list(
+    // R7 B2-04：作者带拼音首字母，整体按 A–Z 排（# 放最后），组内按拼音
+    let raw_authors = top_list(
         conn,
         "SELECT COALESCE(a.name_zh, b.author_raw) AS name, COUNT(*) AS c
          FROM books b LEFT JOIN authors a ON a.id = b.author_id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
            AND COALESCE(a.name_zh, b.author_raw) IS NOT NULL
            AND TRIM(COALESCE(a.name_zh, b.author_raw)) <> ''
-         GROUP BY COALESCE(a.name_zh, b.author_raw) ORDER BY c DESC, name ASC LIMIT 300",
+         GROUP BY COALESCE(a.name_zh, b.author_raw) ORDER BY c DESC, name ASC LIMIT 800",
         &prefix,
     )?;
+    let mut keyed: Vec<(String, Facet)> = raw_authors
+        .into_iter()
+        .map(|mut f| {
+            f.letter = index_letter(&f.name);
+            let k = sort_key(&f.name);
+            (k, f)
+        })
+        .collect();
+    keyed.sort_by(|(ka, a), (kb, b)| {
+        let ra = u8::from(a.letter == "#");
+        let rb = u8::from(b.letter == "#");
+        ra.cmp(&rb)
+            .then_with(|| a.letter.cmp(&b.letter))
+            .then_with(|| ka.cmp(kb))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let mut authors: Vec<Facet> = keyed.into_iter().map(|(_, f)| f).collect();
+    authors.truncate(300);
+    out.authors = authors;
 
     // 系列 / 标签表在旧库里可能没有，查失败就当没有
     out.series = top_list(
@@ -521,7 +588,11 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     }
     out.folders = counts
         .into_iter()
-        .map(|(name, count)| Facet { name, count })
+        .map(|(name, count)| Facet {
+            name,
+            count,
+            letter: String::new(),
+        })
         .collect();
 
     Ok(out)
@@ -1342,11 +1413,30 @@ mod tests {
         assert_eq!(num, Some(3), "卷号要从文本里抽数字");
         assert!(sid.is_some());
 
-        assert!(set_cover_path(&conn, "hk", r"D:\covers\hk.jpg").unwrap() >= 1);
+        assert!(
+            set_cover_path(&conn, "hk", r"D:\covers\hk.jpg").unwrap() >= 1
+        );
         assert_eq!(
             book_detail(&conn, "hk").unwrap().unwrap().cover_path.as_deref(),
             Some(r"D:\covers\hk.jpg")
         );
     }
+
+    #[test]
+    fn index_letter_buckets_names_by_pinyin() {
+        assert_eq!(index_letter("阿来"), "A");
+        assert_eq!(index_letter("张爱玲"), "Z");
+        assert_eq!(index_letter("沈从文"), "S");
+        assert_eq!(index_letter("Alice Munro"), "A");
+        assert_eq!(index_letter("bob"), "B");
+        assert_eq!(index_letter("007 编著"), "#");
+        assert_eq!(index_letter("《读者》编辑部"), "#");
+        assert_eq!(index_letter("   "), "#");
+        // 排序键：汉字走拼音，英文原样
+        assert!(sort_key("阿来") < sort_key("巴金"));
+        assert!(sort_key("Alice") < sort_key("Bob"));
+    }
 }
+
+
 
