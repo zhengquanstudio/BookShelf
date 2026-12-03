@@ -31,7 +31,15 @@ pub fn open_readwrite(path: &Path) -> Result<Connection> {
         .with_context(|| format!("打开数据库失败: {}", path.display()))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // 老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，每次可写打开顺手补一次（幂等、开销可忽略）。
+    let _ = migrate(&conn);
     Ok(conn)
+}
+
+/// 增量结构迁移：只补列、不动数据。新表由 `init_schema` 的 DDL 负责。
+pub fn migrate(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
+    Ok(())
 }
 
 pub fn schema_version(conn: &Connection) -> Result<i64> {
@@ -1012,10 +1020,34 @@ pub fn inspect(path: &Path) -> Result<DbReport> {
 /// 迁移期这套建表只在新客户端自己的数据目录生效，不写旧库。
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(DDL)?;
+    // v5 之前建的老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，这里逐列补齐。
+    ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
     )?;
+    Ok(())
+}
+
+/// 幂等补列：`table` 里没有 `col` 才 `ALTER TABLE ADD COLUMN`。
+fn ensure_column(conn: &Connection, table: &str, col: &str, decl: &str) -> Result<()> {
+    let table_exists: bool = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |r| r.get::<_, i64>(0),
+    )? > 0;
+    if !table_exists {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|name| name.eq_ignore_ascii_case(col));
+    drop(stmt);
+    if !exists {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"))?;
+    }
     Ok(())
 }
 
@@ -1136,6 +1168,7 @@ CREATE TABLE IF NOT EXISTS reading_sessions (
   ended_at TEXT,
   seconds INTEGER DEFAULT 0,
   pages INTEGER DEFAULT 0,
+  auto INTEGER NOT NULL DEFAULT 0,
   device TEXT DEFAULT 'desktop'
 );
 CREATE INDEX IF NOT EXISTS ix_rs_day ON reading_sessions(substr(started_at,1,10));
@@ -1203,8 +1236,54 @@ mod tests {
     }
 
     #[test]
-    fn list_books_filters_by_root_and_orders() {
-        let mut conn = Connection::open_in_memory().unwrap();
+    fn migrate_adds_auto_without_touching_other_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE reading_sessions (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL,
+               started_at TEXT NOT NULL, ended_at TEXT, seconds INTEGER DEFAULT 0,
+               pages INTEGER DEFAULT 0, device TEXT DEFAULT 'desktop');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(reading_sessions)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert!(cols.contains(&"auto".to_string()));
+        assert!(cols.contains(&"device".to_string()), "原有列不能动");
+        // 表都不存在时也不能报错（新库在建表前先打开）
+        let empty = Connection::open_in_memory().unwrap();
+        migrate(&empty).unwrap();
+    }
+
+    #[test]
+    fn legacy_db_gains_auto_column_on_reading_sessions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE reading_sessions (
+               id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL, started_at TEXT NOT NULL,
+               ended_at TEXT, seconds INTEGER DEFAULT 0, pages INTEGER DEFAULT 0,
+               device TEXT DEFAULT 'desktop');",
+        )
+        .unwrap();
+        init_schema(&conn).unwrap();
+        let has_auto: bool = conn
+            .prepare("PRAGMA table_info(reading_sessions)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .any(|c| c == "auto");
+        assert!(has_auto, "老库要补上 auto 列");
+        // 再跑一次不能报错（幂等）
+        init_schema(&conn).unwrap();
+    }
+
+    #[test]
+    fn list_books_filters_by_root_and_orders() {        let mut conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         let mk = |path: &str, title: &str| BookInput {
             file_path: path.to_string(),

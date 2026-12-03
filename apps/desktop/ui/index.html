@@ -4071,6 +4071,7 @@ async function openBook(b) {
   $("pages").scrollLeft = 0;
 
   curKey = b.key;
+  sessStart();
   curHref = null;
   pendingSeek = null;
   chapters = [];
@@ -4353,6 +4354,7 @@ function measurePaged() {
 
 function goPage(p, instant) {
   p = Math.min(paged.total - 1, Math.max(0, p));
+  if (p !== paged.page) sessPage();
   paged.page = p;
   const root = $("bookHost").shadowRoot;
   const flow = root && root.querySelector(".flow");
@@ -4420,10 +4422,92 @@ function updateReadingProgress() {
 let pagedSaveTimer = null;
 // 阅读秒数：阅读器开着且页面可见时每秒累加，随下一次保存上报
 let readSeconds = 0;
+
+// ---------- R7 B3-01 阅读场次 ----------
+// 口径：最后人工操作后 5 分钟内继续计时（空闲截断到 5 分钟）；
+// 离开阅读器时最后这一段最多补到「最后操作 + 2 分钟」；每 2 分钟落一次库，崩了最多丢 2 分钟。
+const SESS_IDLE = 300;
+const SESS_GRACE = 120;
+const SESS_FLUSH = 120;
+let sess = null;
+let sessScrollAcc = 0;
+
+function sessNow() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function sessStart() {
+  if (!curKey) return;
+  if (sess && sess.key === curKey) return;
+  if (sess) sessFlush(true);
+  const t = sessNow();
+  sess = { key: curKey, start: t, lastUser: t, secs: 0, pages: 0, auto: false, touched: false };
+  sessScrollAcc = 0;
+}
+
+function sessTouch() {
+  if (!sess) {
+    if ($("reader").classList.contains("on") && curKey) sessStart();
+    return;
+  }
+  sess.lastUser = sessNow();
+  sess.touched = true;
+}
+
+function sessPage() {
+  if (sess) sess.pages += 1;
+}
+
+function sessFlush(leaving) {
+  if (!sess) return;
+  const t = sessNow();
+  const end = leaving ? Math.max(sess.start, Math.min(t, sess.lastUser + SESS_GRACE)) : t;
+  const span = Math.max(0, end - sess.start);
+  const seconds = Math.min(sess.secs, span);
+  if (span > 0 && (seconds > 0 || sess.pages > 0)) {
+    invoke("log_reading_session", {
+      key: sess.key,
+      start: sess.start,
+      end,
+      seconds,
+      pages: sess.pages,
+      auto: !!sess.auto && !sess.touched,
+    }).catch(() => {});
+  }
+  const stillActive = !leaving && t - sess.lastUser <= SESS_IDLE;
+  if (stillActive) {
+    sess.start = end;
+    sess.secs = 0;
+    sess.pages = 0;
+    sess.auto = false;
+    sess.touched = false;
+  } else {
+    sess = null;
+  }
+}
+
 setInterval(() => {
   const on = $("reader").classList.contains("on");
-  if (on && document.visibilityState === "visible") readSeconds++;
+  const visible = document.visibilityState === "visible";
+  if (on && visible) readSeconds++;
+  if (!sess) return;
+  const t = sessNow();
+  const idle = t - sess.lastUser;
+  if (!visible) return sessFlush(true);
+  if (idle > SESS_IDLE) {
+    sessFlush(true);
+    return;
+  }
+  sess.secs++;
+  if (t - sess.start >= SESS_FLUSH) sessFlush(false);
 }, 1000);
+
+document.addEventListener("pointerdown", sessTouch, true);
+document.addEventListener("keydown", sessTouch, true);
+document.addEventListener("wheel", sessTouch, { passive: true, capture: true });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" && sess) sessFlush(true);
+});
 
 // R5-05：位置 + 进度一起上报，index/total 用来算整本百分比
 function posArgs(href, ratio) {
@@ -5448,6 +5532,13 @@ let saveTimer = null;
 function onPagesScroll() {
   if (!curKey || !curSection) return;
   const pages = $("pages");
+  // 滚动模式按「翻过一屏」近似计页
+  sessScrollAcc += Math.abs(pages.scrollTop - (onPagesScroll.lastTop || 0));
+  onPagesScroll.lastTop = pages.scrollTop;
+  if (pages.clientHeight > 0 && sessScrollAcc >= pages.clientHeight * 0.9) {
+    sessScrollAcc = 0;
+    sessPage();
+  }
   const sec = curSection;
   const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
   const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
@@ -6058,10 +6149,12 @@ function autoAdvance() {
     measurePaged();
     if (paged.page < paged.total - 1) {
       goPage(paged.page + 1);
+      sessMarkAuto();
       return true;
     }
     if (paged.idx < chapters.length - 1) {
       buildPagedChapter(paged.idx + 1, 0);
+      sessMarkAuto();
       return true;
     }
     return false;
@@ -6071,7 +6164,12 @@ function autoAdvance() {
   const step = Math.max(160, Math.round(pg.clientHeight * 0.82));
   if (pg.scrollTop >= max - 6) return false;
   pg.scrollTo({ top: Math.min(max, pg.scrollTop + step), behavior: "smooth" });
+  sessMarkAuto();
   return true;
+}
+
+function sessMarkAuto() {
+  if (sess) sess.auto = true;
 }
 
 function autoTick() {
@@ -6741,6 +6839,7 @@ function flushPosition() {
 }
 
 $("back").onclick = () => {
+  sessFlush(true);
   flushPosition();
   flushPosition();
   if (immers) setImmersive(false);

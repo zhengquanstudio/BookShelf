@@ -1355,6 +1355,34 @@ fn get_position(key: String) -> Option<Position> {
     positions().lock().unwrap().get(&key).cloned()
 }
 
+/// R7 B3-01：落一段阅读场次。前端按「活跃秒数」自己计时，这里只管拆分与写库。
+/// `auto` 为 true 表示这段基本是自动翻页（期间没有人工操作），统计时可单独排除。
+#[tauri::command]
+fn log_reading_session(
+    key: String,
+    start: i64,
+    end: i64,
+    seconds: i64,
+    pages: Option<i64>,
+    auto: Option<bool>,
+) -> Result<usize, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::sessions::add(
+        &mut conn,
+        &key,
+        start,
+        end,
+        seconds,
+        pages.unwrap_or(0),
+        auto.unwrap_or(false),
+    )
+    .map_err(|e| format!("写阅读场次失败: {e}"))
+}
+
 /// R5-06：加书签。`chapter` 是章标题，`text` 是加的时候看到的那句话。
 #[tauri::command]
 fn add_bookmark(
@@ -1521,7 +1549,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B2-07 批量元数据识别",
+        "stage": "R7 B3-01 阅读场次计时",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2175,6 +2203,7 @@ fn main() {
             book_body,
             save_position,
             get_position,
+            log_reading_session,
             add_bookmark,
             list_bookmarks,
             delete_bookmark,
@@ -2191,6 +2220,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
 
 
 
