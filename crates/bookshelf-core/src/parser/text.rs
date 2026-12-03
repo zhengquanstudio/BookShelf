@@ -16,22 +16,29 @@ impl EbookParser for TextParser {
     }
 
     fn supports(&self, ext: &str) -> bool {
-        matches!(ext, "txt" | "md" | "markdown")
+        matches!(ext, "txt" | "md" | "markdown" | "html" | "htm" | "xhtml")
     }
 
     fn parse(&self, path: &Path) -> Result<BookManifest> {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("读取文本失败: {}", path.display()))?;
-        let (text, encoding, had_errors) = decode(&bytes);
-        let format = if path
+        // 只读开头 1MB 够判编码、拿 frontmatter / <title>、切前几章；
+        // 100MB 的 TXT 不必在入库时整本读一遍（正文由 textdoc 按需渲染）。
+        const META_BYTES: u64 = 1024 * 1024;
+        use std::io::Read;
+        let mut buf = Vec::new();
+        std::fs::File::open(path)
+            .with_context(|| format!("读取文本失败: {}", path.display()))?
+            .take(META_BYTES)
+            .read_to_end(&mut buf)?;
+        let (text, encoding, had_errors) = decode(&buf);
+        let ext = path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
-            .unwrap_or(false)
-        {
-            BookFormat::Markdown
-        } else {
-            BookFormat::Txt
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let format = match ext.as_str() {
+            "md" | "markdown" => BookFormat::Markdown,
+            "html" | "htm" | "xhtml" => BookFormat::Html,
+            _ => BookFormat::Txt,
         };
 
         let stem = path
@@ -39,15 +46,37 @@ impl EbookParser for TextParser {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        let chapters = split_chapters(&text, format);
+        // Markdown 的 frontmatter、HTML 的 <title> 都比文件名靠谱
+        let (hint_title, hint_author) = match format {
+            BookFormat::Markdown => frontmatter(&text),
+            BookFormat::Html => (html_title(&text), None),
+            _ => (None, None),
+        };
+
+        let chapters = if format == BookFormat::Html {
+            vec![Chapter {
+                id: "ch1".into(),
+                title: hint_title.clone().or_else(|| Some(stem.clone())),
+                href: "html:0".into(),
+                fragment: None,
+                level: 1,
+            }]
+        } else {
+            split_chapters(&text, format)
+        };
 
         let mut manifest = BookManifest {
             format,
             path: path.display().to_string(),
             metadata: Metadata {
-                title: Some(stem),
-                meta_source: Some("embedded".into()),
-                confidence: 55.0,
+                title: hint_title.or_else(|| Some(stem)),
+                author_raw: hint_author,
+                meta_source: Some(if format == BookFormat::Txt {
+                    "filename".into()
+                } else {
+                    "embedded".into()
+                }),
+                confidence: if format == BookFormat::Txt { 45.0 } else { 60.0 },
                 ..Default::default()
             },
             chapters,
@@ -65,6 +94,42 @@ impl EbookParser for TextParser {
         }
         Ok(manifest)
     }
+}
+
+/// Markdown frontmatter 里取 title / author（只认 `key: value`，不引 YAML 依赖）。
+fn frontmatter(text: &str) -> (Option<String>, Option<String>) {
+    let t = text.trim_start_matches('\u{feff}');
+    if !(t.starts_with("---\n") || t.starts_with("---\r\n")) {
+        return (None, None);
+    }
+    let rest = &t[t.find('\n').map(|i| i + 1).unwrap_or(t.len())..];
+    let Some(end) = rest.find("\n---").filter(|i| *i <= 8 * 1024) else {
+        return (None, None);
+    };
+    let (mut title, mut author) = (None, None);
+    for line in rest[..end].lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let v = v.trim().trim_matches(['"', '\'']).to_string();
+        if v.is_empty() {
+            continue;
+        }
+        match k.trim().to_ascii_lowercase().as_str() {
+            "title" | "book" | "name" => title = Some(v),
+            "author" | "authors" | "by" => author = Some(v),
+            _ => {}
+        }
+    }
+    (title, author)
+}
+
+/// HTML 的 `<title>`；没有就 None。
+fn html_title(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let gt = lower[start..].find('>')? + start + 1;
+    let close = lower[gt..].find("</title>")? + gt;
+    let v = text[gt..close].trim();
+    (!v.is_empty()).then(|| v.to_string())
 }
 
 fn decode(bytes: &[u8]) -> (String, &'static str, bool) {
@@ -142,6 +207,23 @@ fn looks_like_chapter(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontmatter_reads_title_and_author() {
+        let (t, a) = frontmatter("---\ntitle: \"夜航\"\nauthor: 某某\n---\n正文\n");
+        assert_eq!(t.as_deref(), Some("夜航"));
+        assert_eq!(a.as_deref(), Some("某某"));
+        assert_eq!(frontmatter("# 没有 frontmatter"), (None, None));
+    }
+
+    #[test]
+    fn html_title_picks_title_tag() {
+        assert_eq!(
+            html_title("<html><head><title>老文章：关于慢</title></head></html>").as_deref(),
+            Some("老文章：关于慢")
+        );
+        assert!(html_title("<p>无标题</p>").is_none());
+    }
 
     #[test]
     fn splits_chinese_chapters() {

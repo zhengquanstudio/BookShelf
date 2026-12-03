@@ -1214,6 +1214,34 @@ fn resolve_entry(key: &str) -> Option<Entry> {
 #[tauri::command]
 fn open_book(key: String) -> Result<BookView, String> {
     let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
+    // R7 B4-01：TXT / MD / HTML 走文本渲染，目录直接取渲染出来的章节，
+    // 和 `book_body` 口径一致，位置恢复才对得上。
+    if is_text_book(&entry.path) {
+        let doc = bookshelf_core::textdoc::render(&entry.path, &res_prefix(&key))
+            .map_err(|e| format!("解析失败: {e:#}"))?;
+        let chapters: Vec<ChapterItem> = doc
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ChapterItem {
+                index: i,
+                href: c.href.clone(),
+                url: format!("{}/chapter/{key}/{}", base_url(), encode_path(&c.href)),
+                shell: false,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title.clone()
+                },
+            })
+            .collect();
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters,
+        });
+    }
     let manifest = parser::default_registry()
         .parse(&entry.path)
         .map_err(|e| format!("解析失败: {e:#}"))?;
@@ -1253,8 +1281,34 @@ fn book_body(key: String) -> Result<FullBook, String> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    // R7 B4-01：文本类格式直接给渲染好的章节 HTML
+    if is_text_book(&entry.path) {
+        let doc = bookshelf_core::textdoc::render(&entry.path, &res_prefix(&key))
+            .map_err(|e| format!("解析失败: {e:#}"))?;
+        let chapters: Vec<FullChapter> = doc
+            .chapters
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| FullChapter {
+                href: c.href,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title
+                },
+                html: c.html,
+                shell: false,
+                level: 1,
+            })
+            .collect();
+        return Ok(FullBook {
+            chapters,
+            // 文本类的 truncated 是布尔（文件太大只读了一截），按 1 章计
+            truncated: usize::from(doc.truncated),
+        });
+    }
     if ext != "epub" {
-        return Err(format!("阅读器暂只支持 EPUB，当前是 {ext}"));
+        return Err(format!("阅读器暂只支持 EPUB / TXT / MD / HTML，当前是 {ext}"));
     }
     let manifest = parser::default_registry()
         .parse(&entry.path)
@@ -1656,7 +1710,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B3-04 每书设置与首页",
+        "stage": "R7 B4-01 文本类格式阅读",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -1693,6 +1747,52 @@ fn base_url() -> &'static str {
 
 fn entry_of(key: &str) -> Option<Entry> {
     books().lock().unwrap().get(key).cloned()
+}
+
+/// 新库兜底：库文件不存在、或存在但没有 `books` 表时补一次完整建表。
+/// 老库（有 books 表）什么都不做，只靠 `open_readwrite` 里的增量 migrate。
+fn ensure_library_schema() {
+    let db_path = library_db();
+    let has_books = db::open_readonly(&db_path)
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='books'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .ok()
+        })
+        .is_some();
+    if has_books {
+        return;
+    }
+    if let Some(dir) = db_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(conn) = db::open_readwrite(&db_path) else { return };
+    let _ = db::init_schema(&conn);
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO schema_version (ver, applied_at) VALUES (?1, ?2)",
+        rusqlite::params![6, chrono::Local::now().to_rfc3339()],
+    );
+}
+
+/// 书内资源协议前缀，EPUB 和文本类共用。
+fn res_prefix(key: &str) -> String {
+    format!("{}/res/{key}/", base_url())
+}
+
+/// R7 B4-01：这三种格式走文本渲染，其余格式仍走各自解析器。
+fn is_text_book(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "txt" | "md" | "markdown" | "html" | "htm" | "xhtml"
+    )
 }
 
 /// 按扩展名猜 MIME。WebView 全靠这个决定是显示还是下载。
@@ -1871,6 +1971,27 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                 Some(e) => e,
                 None => return not_found("book"),
             };
+            // R7 B4-01：TXT / MD / HTML 的图片是书旁边的真实文件，按相对路径取；
+            // 路径必须落在书的父目录里，挡住 ../ 越界。
+            if is_text_book(&entry.path) {
+                let base = match entry.path.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return not_found("parent"),
+                };
+                let target = base.join(&rest);
+                let (canon_base, canon) =
+                    match (base.canonicalize(), target.canonicalize()) {
+                        (Ok(b), Ok(t)) => (b, t),
+                        _ => return not_found(&format!("res {rest}")),
+                    };
+                if !canon.starts_with(&canon_base) || !canon.is_file() {
+                    return not_found(&format!("res {rest}"));
+                }
+                return match std::fs::read(&canon) {
+                    Ok(bytes) => reply(200, mime_of(&rest), bytes),
+                    Err(_) => not_found(&format!("res {rest}")),
+                };
+            }
             let mut book = match EpubBook::open(&entry.path) {
                 Ok(b) => b,
                 Err(_) => return not_found("open"),
@@ -2261,6 +2382,8 @@ fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> 
 
 fn main() {
     let root = default_root();
+    // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
+    ensure_library_schema();
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
     positions();
     tauri::Builder::default()

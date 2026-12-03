@@ -49,7 +49,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Txt,
         ext: &["txt"],
         reader: ReaderKind::Reflow,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "TXT",
     },
@@ -57,7 +57,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Markdown,
         ext: &["md", "markdown"],
         reader: ReaderKind::Reflow,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "MD",
     },
@@ -65,7 +65,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Html,
         ext: &["html", "htm", "xhtml"],
         reader: ReaderKind::Reflow,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "HTML",
     },
@@ -236,7 +236,7 @@ mod tests {
             .filter(|s| s.scanner)
             .map(|s| s.format.as_str())
             .collect();
-        assert_eq!(scanned, ["epub", "pdf", "mobi", "azw3"]);
+        assert_eq!(scanned, ["epub", "txt", "md", "html", "pdf", "mobi", "azw3"]);
         assert!(!spec(BookFormat::Opf).scanner);
     }
 

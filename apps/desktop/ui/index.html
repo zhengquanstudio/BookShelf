@@ -4446,6 +4446,22 @@ const FLOW_CSS = `
     .chap figcaption { font-size: .86em; color: var(--muted); margin-top: .35em; text-indent: 0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
     .chap table { max-width:100%; border-collapse: collapse; }
+    /* R7 B4-01 文本类格式没有自带样式，这里补表格 / 代码 / 引用 / 分隔线的基线 */
+    .chap table { margin: 1.1em 0; font-size: .93em; width: auto; }
+    .chap th, .chap td { border: 1px solid #ddd5c4; padding: .42em .7em; text-align: left; vertical-align: top; }
+    .chap th { background: #f4efe3; font-weight: 600; }
+    .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
+      padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
+    .chap pre code { background: transparent; padding: 0; border-radius: 0; font-size: .88em; }
+    .chap :not(pre) > code { background: #f1ebdd; padding: .12em .38em; border-radius: 4px; font-size: .9em; }
+    .chap pre, .chap code { font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace !important; }
+    .chap blockquote { border-left: 3px solid #d9cfb8; margin: 1.1em 0; padding: .25em 0 .25em 1em;
+      color: #6b6355; background: #faf7ef; border-radius: 0 6px 6px 0; }
+    .chap hr { border: 0; border-top: 1px solid #e6ddcb; margin: 1.8em 0; }
+    .chap ul, .chap ol { margin: .8em 0 .9em; padding-left: 1.6em; }
+    .chap li { margin: .25em 0; }
+    .chap h1 { font-size: 1.45em; }
+    .chap h2 { font-size: 1.24em; }
     .broken { color:var(--danger); font-size:13px; }
     .flow .chap:first-child { border-top:0; margin-top:0; }
     ::highlight(hl-gold) { background: rgba(242,200,107,var(--r-hla,.45)); }
@@ -4479,6 +4495,22 @@ const PAGE_CSS = `
     .chap figcaption { font-size:.86em; color:var(--muted); margin-top:.35em; text-indent:0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
     .chap table { max-width:100%; border-collapse: collapse; }
+    /* R7 B4-01 文本类格式没有自带样式，这里补表格 / 代码 / 引用 / 分隔线的基线 */
+    .chap table { margin: 1.1em 0; font-size: .93em; width: auto; }
+    .chap th, .chap td { border: 1px solid #ddd5c4; padding: .42em .7em; text-align: left; vertical-align: top; }
+    .chap th { background: #f4efe3; font-weight: 600; }
+    .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
+      padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
+    .chap pre code { background: transparent; padding: 0; border-radius: 0; font-size: .88em; }
+    .chap :not(pre) > code { background: #f1ebdd; padding: .12em .38em; border-radius: 4px; font-size: .9em; }
+    .chap pre, .chap code { font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace !important; }
+    .chap blockquote { border-left: 3px solid #d9cfb8; margin: 1.1em 0; padding: .25em 0 .25em 1em;
+      color: #6b6355; background: #faf7ef; border-radius: 0 6px 6px 0; }
+    .chap hr { border: 0; border-top: 1px solid #e6ddcb; margin: 1.8em 0; }
+    .chap ul, .chap ol { margin: .8em 0 .9em; padding-left: 1.6em; }
+    .chap li { margin: .25em 0; }
+    .chap h1 { font-size: 1.45em; }
+    .chap h2 { font-size: 1.24em; }
     .broken { color:var(--danger); font-size:13px; }
     ::highlight(hl-gold) { background: rgba(242,200,107,var(--r-hla,.45)); }
     ::highlight(hl-green) { background: rgba(169,215,160,var(--r-hla,.45)); }

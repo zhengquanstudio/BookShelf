@@ -466,10 +466,10 @@ mod tests {
             ..Default::default()
         };
         let summary = scan_dir(&dir, &opts).unwrap();
-        // 只统计扩展名命中的文件（note.txt 不属于受支持格式，直接不进统计）
-        assert_eq!(summary.scanned, 1);
+        // 只统计扩展名命中的文件（.txt 从 B4-01 起也算受支持格式）
+        assert_eq!(summary.scanned, 2);
         assert_eq!(summary.accepted, 0);
-        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.skipped, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -516,7 +516,7 @@ mod tests {
         std::fs::write(dir.join("a.epub"), vec![7u8; 4096]).unwrap();
         std::fs::write(dir.join("~$w.epub"), vec![7u8; 4096]).unwrap();
         std::fs::write(dir.join("downloading.epub.crdownload"), vec![7u8; 4096]).unwrap();
-        std::fs::write(dir.join("notes.txt"), b"text").unwrap();
+        std::fs::write(dir.join("notes.xyz"), b"text").unwrap();
         std::fs::write(dir.join(".hidden").join("b.epub"), vec![7u8; 4096]).unwrap();
 
         let opts = ScanOptions { min_size_kb: 0, ..Default::default() };

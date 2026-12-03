@@ -26,6 +26,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 ureq = { version = "2", default-features = false, features = ["tls", "gzip", "json"] }
 base64 = "0.22"
 pinyin = "0.10"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 
 [profile.release]
 lto = "thin"
