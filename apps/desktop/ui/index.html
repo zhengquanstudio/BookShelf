@@ -387,6 +387,49 @@
   .card.sel .tick::after, tbody tr.sel .tick::after { content: "✓"; }
   .list .tickcell { width: 30px; }
   tbody .tick { position: static; margin: 0 auto; }
+
+  /* ---------- R7 B2-03 列表列设置 / 网格框选 ---------- */
+  .list table { table-layout: fixed; width: max-content; min-width: 100%; }
+  .list thead th { position: relative; }
+  .list thead th .hn { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .list thead th .grip {
+    position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; z-index: 4;
+  }
+  .list thead th .grip:hover, .list thead th .grip.on { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .list td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px; font-size: 12px; color: var(--muted); }
+  .lbar .sp { flex: 1; }
+  .lbar .cbtn {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-size: 12px;
+  }
+  .lbar .cbtn:hover { border-color: var(--line-3); }
+  .colpop {
+    position: fixed; z-index: 96; background: var(--card); border: 1px solid var(--line); border-radius: 9px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18); min-width: 232px; padding: 6px; font-size: 12.5px;
+  }
+  .colpop .cp-h { color: var(--muted); font-size: 11.5px; padding: 4px 8px 6px; }
+  .colpop .cp-i { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; }
+  .colpop .cp-i:hover { background: var(--hover-bg); }
+  .colpop .cp-i .bx {
+    width: 14px; height: 14px; flex: none; border: 1px solid var(--line-3); border-radius: 3px;
+    display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--accent-fg);
+  }
+  .colpop .cp-i.on .bx { background: var(--accent); border-color: var(--accent); }
+  .colpop .cp-i .nm { flex: 1; }
+  .colpop .cp-i .mv { display: flex; gap: 2px; opacity: 0.45; }
+  .colpop .cp-i:hover .mv { opacity: 1; }
+  .colpop .cp-i .mv button {
+    width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent;
+    color: var(--muted); font-size: 11px; line-height: 1;
+  }
+  .colpop .cp-i .mv button:hover { background: var(--line-2); color: var(--ink); }
+  .colpop .cp-f { display: flex; gap: 6px; padding: 6px 8px 2px; margin-top: 4px; border-top: 1px solid var(--line-2); }
+  .marq {
+    position: fixed; z-index: 88; border: 1px solid var(--accent); border-radius: 3px; pointer-events: none;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  #grid.dragging, #grid.dragging * { user-select: none; }
   .batchbar {
     position: fixed; left: 50%; bottom: 32px; transform: translate(-50%, 130%);
     background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -1234,6 +1277,7 @@
   <div class="cnt" id="fCount"></div>
 </div>
 <div class="fpop" id="fPop" hidden></div>
+<div class="colpop" id="colPop" hidden></div>
 
 <div class="cont" id="contBar" hidden>
   <span class="lab">继续阅读</span>
@@ -2472,6 +2516,221 @@ $("contGo").onclick = () => {
   if (b) openBook(b);
 };
 
+// ---------- R7 B2-03 列表列：显隐 / 宽度 / 列序 ----------
+const LIST_COLS = [
+  { key: "cover", label: "封面", w: 64, min: 44 },
+  { key: "title", label: "书名", w: 280, min: 120 },
+  { key: "author", label: "作者", w: 170, min: 90 },
+  { key: "fmt", label: "格式", w: 76, min: 56 },
+  { key: "size", label: "大小", w: 90, min: 64 },
+  { key: "state", label: "状态", w: 116, min: 76 },
+  { key: "percent", label: "进度", w: 76, min: 60, hidden: true },
+  { key: "updated", label: "修改时间", w: 122, min: 92, hidden: true },
+  { key: "path", label: "路径", w: 240, min: 120 },
+];
+const COL_DEF = new Map(LIST_COLS.map((c) => [c.key, c]));
+let colState = LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden }));
+
+function defaultCols() {
+  return LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden }));
+}
+function loadCols() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("bookshelf.cols") || "[]");
+    if (!Array.isArray(saved) || !saved.length) return;
+    const seen = new Set();
+    const out = [];
+    for (const it of saved) {
+      const def = COL_DEF.get(it && it.key);
+      if (!def || seen.has(def.key)) continue;
+      seen.add(def.key);
+      const w = Math.round(Number(it.w) || def.w);
+      out.push({ key: def.key, w: Math.max(def.min, Math.min(w, 900)), hidden: !!it.hidden });
+    }
+    // 版本升级新加的列补在末尾
+    for (const c of LIST_COLS) if (!seen.has(c.key)) out.push({ key: c.key, w: c.w, hidden: !!c.hidden });
+    colState = out;
+  } catch (e) {
+    console.warn("列设置读不出来，用默认的", e);
+  }
+}
+function saveCols() {
+  localStorage.setItem("bookshelf.cols", JSON.stringify(colState));
+}
+function visibleCols() {
+  const vis = colState.filter((c) => !c.hidden);
+  return vis.length ? vis : colState.slice(0, 1);
+}
+
+// 时间：库里存的是秒，兜一下毫秒
+function timeText(t) {
+  if (!t) return "—";
+  const ms = t > 1e12 ? t : t * 1000;
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return "—";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function colText(key, b) {
+  switch (key) {
+    case "title":
+      return b.title || "(无标题)";
+    case "author":
+      return b.author || "未知作者";
+    case "fmt":
+      return (b.fmt || "epub").toUpperCase();
+    case "size":
+      return sizeText(b.size);
+    case "state": {
+      const done = b.percent >= 0.99 || b.state === "finished";
+      return b.percent > 0
+        ? `${stateText(b.state)}${done ? "" : b.percent >= 0.01 ? ` ${Math.round(b.percent * 100)}%` : ""}`
+        : stateText(b.state);
+    }
+    case "percent": {
+      if (b.percent >= 0.99 || b.state === "finished") return "已读完";
+      if (b.percent > 0) return `${Math.round(b.percent * 100)}%`;
+      return "—";
+    }
+    case "updated":
+      return timeText(b.updated);
+    case "path":
+      return b.path || "";
+    default:
+      return "";
+  }
+}
+
+// ---------- 列设置浮层 ----------
+let colPopFor = null;
+function closeColPop() {
+  $("colPop").hidden = true;
+  colPopFor = null;
+}
+function openColPop(anchor) {
+  renderColPop();
+  const pop = $("colPop");
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.round(Math.min(r.left, window.innerWidth - 260))}px`;
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+}
+function renderColPop() {
+  const pop = $("colPop");
+  pop.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "cp-h";
+  head.textContent = "显示的列（顺序即列序）";
+  pop.appendChild(head);
+  if (colState.filter((c) => !c.hidden).length === 1) {
+    // 只剩一列时提醒一句，不阻止
+    const tip = document.createElement("div");
+    tip.className = "cp-h";
+    tip.textContent = "至少留一列，再取消就不让了";
+    pop.appendChild(tip);
+  }
+  colState.forEach((c, idx) => {
+    const def = COL_DEF.get(c.key);
+    const row = document.createElement("div");
+    row.className = "cp-i" + (c.hidden ? "" : " on");
+    const bx = document.createElement("span");
+    bx.className = "bx";
+    bx.textContent = c.hidden ? "" : "✓";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = def.label;
+    const mv = document.createElement("span");
+    mv.className = "mv";
+    const up = document.createElement("button");
+    up.textContent = "↑";
+    up.title = "往前挪";
+    up.disabled = idx === 0;
+    up.onclick = (ev) => {
+      ev.stopPropagation();
+      moveCol(idx, -1);
+    };
+    const dn = document.createElement("button");
+    dn.textContent = "↓";
+    dn.title = "往后挪";
+    dn.disabled = idx === colState.length - 1;
+    dn.onclick = (ev) => {
+      ev.stopPropagation();
+      moveCol(idx, 1);
+    };
+    mv.append(up, dn);
+    row.append(bx, nm, mv);
+    row.onclick = () => {
+      if (!c.hidden && colState.filter((x) => !x.hidden).length <= 1) {
+        toast("至少留一列");
+        return;
+      }
+      c.hidden = !c.hidden;
+      afterColChange();
+    };
+    pop.appendChild(row);
+  });
+  const foot = document.createElement("div");
+  foot.className = "cp-f";
+  const reset = document.createElement("button");
+  reset.className = "btn";
+  reset.textContent = "恢复默认";
+  reset.onclick = () => {
+    colState = defaultCols();
+    afterColChange();
+  };
+  const done = document.createElement("button");
+  done.className = "btn";
+  done.textContent = "收起";
+  done.onclick = () => closeColPop();
+  foot.append(reset, done);
+  pop.appendChild(foot);
+}
+function moveCol(idx, dir) {
+  const to = idx + dir;
+  if (to < 0 || to >= colState.length) return;
+  const [it] = colState.splice(idx, 1);
+  colState.splice(to, 0, it);
+  afterColChange();
+}
+function afterColChange() {
+  saveCols();
+  renderColPop();
+  if (currentList) renderList(currentList);
+}
+
+// 表头拖拽调宽：只改这一列，松手时落盘
+function bindColGrip(th, col) {
+  const grip = document.createElement("span");
+  grip.className = "grip";
+  grip.title = "拖动调宽";
+  grip.onmousedown = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const x0 = ev.clientX;
+    const w0 = col.w;
+    grip.classList.add("on");
+    const table = th.closest("table");
+    const colEl = table.querySelector(`colgroup col[data-col="${col.key}"]`);
+    const move = (e2) => {
+      const def = COL_DEF.get(col.key);
+      col.w = Math.max(def.min, Math.round(w0 + (e2.clientX - x0)));
+      if (colEl) colEl.style.width = `${col.w}px`;
+    };
+    const up = () => {
+      grip.classList.remove("on");
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      saveCols();
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  th.appendChild(grip);
+}
+
+// 表格宽度由 colgroup 决定（CSS max-content + min-width:100%），列宽变化会自动跟着走
+
 function renderList(list) {
   const grid = $("grid");
   grid.innerHTML = "";
@@ -2484,9 +2743,52 @@ function renderList(list) {
   const box = document.createElement("div");
   box.className = "list";
 
+  const bar = document.createElement("div");
+  bar.className = "lbar";
+  const hint = document.createElement("span");
+  hint.textContent = `${list.length} 本 · 拖表头右边缘可调列宽`;
+  const sp = document.createElement("span");
+  sp.className = "sp";
+  const cbtn = document.createElement("button");
+  cbtn.className = "cbtn";
+  cbtn.textContent = "列 ▾";
+  cbtn.title = "显示哪些列、列的顺序";
+  cbtn.onclick = (ev) => {
+    ev.stopPropagation();
+    if (!$("colPop").hidden) closeColPop();
+    else openColPop(cbtn);
+  };
+  bar.append(hint, sp, cbtn);
+
   const table = document.createElement("table");
+  const cols = visibleCols();
+
+  // 列宽靠 colgroup 定，拖拽只改这一列的宽度
+  const cg = document.createElement("colgroup");
+  const cTick = document.createElement("col");
+  cTick.style.width = "30px";
+  cg.appendChild(cTick);
+  for (const c of cols) {
+    const col = document.createElement("col");
+    col.dataset.col = c.key;
+    col.style.width = `${c.w}px`;
+    cg.appendChild(col);
+  }
+  table.appendChild(cg);
+
   const thead = document.createElement("thead");
-  thead.innerHTML = "<tr><th class=\"tickcell\"></th><th></th><th>书名</th><th>作者</th><th>格式</th><th>大小</th><th>状态</th><th>路径</th></tr>";
+  const hr = document.createElement("tr");
+  hr.appendChild(document.createElement("th")).className = "tickcell";
+  for (const c of cols) {
+    const th = document.createElement("th");
+    const hn = document.createElement("span");
+    hn.className = "hn";
+    hn.textContent = COL_DEF.get(c.key).label;
+    th.appendChild(hn);
+    bindColGrip(th, c);
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
@@ -2501,47 +2803,32 @@ function renderList(list) {
     tick.className = "tick";
     tick.textContent = "";
     tdTick.appendChild(tick);
+    tr.appendChild(tdTick);
 
-    const tdCover = document.createElement("td");
-    tdCover.style.width = "48px";
-    const thumb = document.createElement("div");
-    thumb.className = "cover";
-    if (b.cover) {
-      const img = document.createElement("img");
-      img.loading = "lazy";
-      img.src = `${BASE}/thumb/${b.key}?v=${coverV}`;
-      img.onerror = () => img.remove();
-      thumb.appendChild(img);
+    for (const c of cols) {
+      const td = document.createElement("td");
+      if (c.key === "cover") {
+        td.className = "covercell";
+        const thumb = document.createElement("div");
+        thumb.className = "cover";
+        if (b.cover) {
+          const img = document.createElement("img");
+          img.loading = "lazy";
+          img.src = `${BASE}/thumb/${b.key}?v=${coverV}`;
+          img.onerror = () => img.remove();
+          thumb.appendChild(img);
+        }
+        td.appendChild(thumb);
+      } else {
+        if (c.key === "title") td.className = "t";
+        else if (c.key === "path") td.className = "path";
+        else if (["fmt", "size", "state", "percent", "updated"].includes(c.key)) td.className = "muted";
+        td.textContent = colText(c.key, b);
+        td.title = td.textContent;
+      }
+      tr.appendChild(td);
     }
-    tdCover.appendChild(thumb);
 
-    const tdTitle = document.createElement("td");
-    tdTitle.className = "t";
-    tdTitle.textContent = b.title || "(无标题)";
-
-    const tdAuthor = document.createElement("td");
-    tdAuthor.textContent = b.author || "未知作者";
-
-    const tdFmt = document.createElement("td");
-    tdFmt.className = "muted";
-    tdFmt.textContent = (b.fmt || "epub").toUpperCase();
-
-    const tdSize = document.createElement("td");
-    tdSize.className = "muted";
-    tdSize.textContent = sizeText(b.size);
-
-    const tdState = document.createElement("td");
-    tdState.className = "muted";
-    const done = b.percent >= 0.99 || b.state === "finished";
-    tdState.textContent = b.percent > 0
-      ? `${stateText(b.state)}${done ? "" : b.percent >= 0.01 ? ` ${Math.round(b.percent * 100)}%` : ""}`
-      : stateText(b.state);
-
-    const tdPath = document.createElement("td");
-    tdPath.className = "path";
-    tdPath.textContent = b.path || "";
-
-    tr.append(tdTick, tdCover, tdTitle, tdAuthor, tdFmt, tdSize, tdState, tdPath);
     tr.onclick = (ev) => (selMode ? clickSelect(b, i, tr, ev) : showDetail(b));
     tr.ondblclick = () => {
       if (!selMode) openBook(b);
@@ -2550,7 +2837,7 @@ function renderList(list) {
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
-  box.appendChild(table);
+  box.append(bar, table);
   grid.appendChild(box);
 }
 
@@ -2607,6 +2894,82 @@ function clickSelect(b, i, el, ev) {
 function refreshSelClasses() {
   for (const el of document.querySelectorAll(".card, tbody tr")) {
     el.classList.toggle("sel", selection.has(el.dataset.key));
+  }
+}
+
+// ---------- R7 B2-03 网格 / 列表空白处拖框多选 ----------
+const marquee = { on: false, sx: 0, sy: 0, moved: false, el: null, base: null, additive: false };
+
+function marqStart(ev) {
+  if (ev.button !== 0) return;
+  const t = ev.target;
+  // 落在卡片、行、表头、按钮上的都不算框选
+  if (t.closest(".card, tbody tr, thead, .lbar, .emptybox, .errbox, button, a, input, .tick")) return;
+  marquee.on = true;
+  marquee.sx = ev.clientX;
+  marquee.sy = ev.clientY;
+  marquee.moved = false;
+  marquee.el = null;
+  marquee.base = new Set(selection);
+  marquee.additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+}
+
+function marqMove(ev) {
+  if (!marquee.on) return;
+  const dx = ev.clientX - marquee.sx;
+  const dy = ev.clientY - marquee.sy;
+  if (!marquee.moved) {
+    if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+    marquee.moved = true;
+    if (!selMode) setSelMode(true);
+    if (!marquee.additive) selection.clear();
+    lastIdx = -1;
+    const el = document.createElement("div");
+    el.className = "marq";
+    document.body.appendChild(el);
+    marquee.el = el;
+    $("grid").classList.add("dragging");
+    const sel = window.getSelection && window.getSelection();
+    if (sel) sel.removeAllRanges();
+  }
+  const l = Math.min(marquee.sx, ev.clientX);
+  const tp = Math.min(marquee.sy, ev.clientY);
+  const w = Math.abs(dx);
+  const h = Math.abs(dy);
+  marquee.el.style.left = `${l}px`;
+  marquee.el.style.top = `${tp}px`;
+  marquee.el.style.width = `${w}px`;
+  marquee.el.style.height = `${h}px`;
+  const box = { l, t: tp, r: l + w, b: tp + h };
+  // 每次移动按「起点集合 ∪ 框内」重算，拖出去的条件会自己退掉
+  const next = marquee.additive ? new Set(marquee.base) : new Set();
+  for (const node of document.querySelectorAll("#grid .card, #grid tbody tr")) {
+    const q = node.getBoundingClientRect();
+    const hit = !(q.right < box.l || q.left > box.r || q.bottom < box.t || q.top > box.b);
+    const key = node.dataset.key;
+    if (hit) {
+      next.add(key);
+      node.classList.add("sel");
+    } else if (!next.has(key)) {
+      node.classList.remove("sel");
+    }
+  }
+  selection = next;
+  $("bCount").textContent = `已选 ${selection.size} 本`;
+}
+
+function marqEnd() {
+  if (!marquee.on) return;
+  const moved = marquee.moved;
+  if (marquee.el) marquee.el.remove();
+  $("grid").classList.remove("dragging");
+  marquee.on = false;
+  marquee.moved = false;
+  marquee.el = null;
+  if (moved) {
+    refreshSelClasses();
+    updateBar();
+    toast(selection.size ? `框选 ${selection.size} 本` : "框选没框到书");
   }
 }
 
@@ -6312,6 +6675,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
   btn.onclick = () => {
     viewMode = btn.dataset.view;
     localStorage.setItem("bookshelf.view", viewMode);
+    closeColPop();
     for (const other of $("viewsw").querySelectorAll("button")) other.classList.toggle("on", other === btn);
     render(books);
   };
@@ -6319,6 +6683,19 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 
 (async () => {
   bindFilters();
+  loadCols();
+  // R7 B2-03：空白拖框多选 + 列设置浮层
+  $("grid").addEventListener("mousedown", marqStart);
+  window.addEventListener("mousemove", marqMove);
+  window.addEventListener("mouseup", marqEnd);
+  document.addEventListener("click", (ev) => {
+    if ($("colPop").hidden) return;
+    if (!$("colPop").contains(ev.target) && !ev.target.closest(".cbtn")) closeColPop();
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$("colPop").hidden) closeColPop();
+  });
+  window.addEventListener("resize", () => closeColPop());
   await loadFormatSpecs();
   let wantDetail = false;
   let wantSel = 0;
@@ -6520,6 +6897,9 @@ renderLog();
 </script>
 </body>
 </html>
+
+
+
 
 
 
