@@ -1278,6 +1278,24 @@
   .dgf button { border: 1px solid var(--line-3); background: var(--card); border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
   .dgf button:hover { border-color: var(--danger, #c0504d); color: var(--danger, #c0504d); }
 
+  /* ---------- R7 B2-07 批量元数据识别 ---------- */
+  .modalbox.bmbox { width: min(620px, calc(100vw - 40px)); }
+  .bmbox .mb { padding: 14px 18px 12px; }
+  .bmbox .bmsrc button { flex: 1 0 auto; }
+  .bmprog { margin-top: 16px; }
+  .bmnow { font-size: 12px; color: var(--muted); height: 16px; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bmtrack { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bmtrack i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+  .bmstat { margin-top: 7px; font-size: 12px; color: var(--ink-3); display: flex; justify-content: space-between; gap: 10px; }
+  .bmstat b { font-weight: 600; color: var(--ink); }
+  .bmlog { margin-top: 10px; max-height: 168px; overflow: auto; font-size: 11.5px; color: var(--muted); }
+  .bmlog div { padding: 3px 0; border-bottom: 1px dashed var(--line-2); display: flex; gap: 8px; }
+  .bmlog div:last-child { border-bottom: 0; }
+  .bmlog .ok { color: var(--ok, #3f9d68); }
+  .bmlog .miss { color: var(--muted); }
+  .bmlog .fail { color: var(--danger, #c0504d); }
+  .bmlog span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   /* ---------- R7 B2：骨架屏 / 错误态 ---------- */
   .skel { padding: 2px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px 18px; }
   .skel .sc { display: flex; flex-direction: column; gap: 8px; }
@@ -1412,6 +1430,7 @@
   <button id="bReading">在读</button>
   <button id="bFinished">已读</button>
   <button id="bFav">收藏</button>
+  <button id="bMeta">识别元数据</button>
   <button id="bArchive">归档</button>
   <button id="bTrash" class="danger">移入回收站</button>
   <button id="bUndo">撤销</button>
@@ -1483,6 +1502,42 @@
     <div class="dupbody" id="dupBody"></div>
     <div class="mf">
       <button id="dupDone">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="bmModal">
+  <div class="modalbox bmbox">
+    <div class="mh">
+      <b>识别元数据</b>
+      <span class="mhsub" id="bmSub">—</span>
+      <button class="x" id="bmClose" title="关闭">✕</button>
+    </div>
+    <div class="mb">
+      <div class="uilbl">数据源（可多选）</div>
+      <div class="uiseg bmsrc" id="bmSources">
+        <button data-src="douban" class="on">豆瓣读书</button>
+        <button data-src="google-books" class="on">Google Books</button>
+        <button data-src="crossref">Crossref</button>
+        <button data-src="openlibrary">OpenLibrary</button>
+      </div>
+      <div class="uilbl">匹配阈值</div>
+      <div class="uiseg" id="bmScore">
+        <button data-score="40">松 · 40</button>
+        <button data-score="60" class="on">中 · 60</button>
+        <button data-score="80">严 · 80</button>
+      </div>
+      <div class="uihint">只补空字段：书名、作者、出版社这些已有内容不会被覆盖；低于阈值的候选直接跳过，宁缺勿错。</div>
+      <div class="bmprog">
+        <div class="bmnow" id="bmNow"></div>
+        <div class="bmtrack"><i id="bmBar"></i></div>
+        <div class="bmstat" id="bmStat">待开始</div>
+      </div>
+      <div class="bmlog" id="bmLog"></div>
+    </div>
+    <div class="mf">
+      <button id="bmDone">关闭</button>
+      <button class="primary" id="bmStart">开始识别</button>
     </div>
   </div>
 </div>
@@ -7235,6 +7290,169 @@ $("dupAuto").onclick = async () => {
   $("dupAuto").textContent = "全部按建议处理";
   await trashDup(ids, "全部按建议");
 };
+
+// ---------- 批量元数据识别（B2-07） ----------
+let bmRunning = false;
+let bmCancelFlag = false;
+
+function bmPickedSources() {
+  return [...document.querySelectorAll("#bmSources button.on")].map((b) => b.dataset.src);
+}
+function bmThreshold() {
+  const b = document.querySelector("#bmScore button.on");
+  return b ? Number(b.dataset.score) : 60;
+}
+function bmLogRow(name, text, kind) {
+  const box = $("bmLog");
+  const row = document.createElement("div");
+  const a = document.createElement("span");
+  a.textContent = name;
+  const b = document.createElement("span");
+  b.className = kind;
+  b.textContent = text;
+  row.append(a, b);
+  box.prepend(row);
+  while (box.children.length > 40) box.lastChild.remove();
+}
+function bmProgress(done, total, ok, miss, fail) {
+  $("bmBar").style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
+  $("bmStat").innerHTML =
+    `<span><b>${done}</b> / ${total} · 成功 ${ok} · 未匹配 ${miss} · 失败 ${fail}</span>` +
+    `<span>${Math.round((performance.now() - bmT0) / 1000)} 秒</span>`;
+}
+let bmT0 = 0;
+
+function openBm() {
+  if (!selection.size) {
+    toast("先选中要识别的书");
+    return;
+  }
+  if (!bmPickedSources().length) return;
+  $("bmSub").textContent = `已选 ${selection.size} 本`;
+  $("bmLog").innerHTML = "";
+  $("bmBar").style.width = "0%";
+  $("bmNow").textContent = "";
+  $("bmStat").innerHTML = `<span>待开始</span><span>0 / ${selection.size}</span>`;
+  $("bmStart").textContent = "开始识别";
+  $("bmModal").classList.add("on");
+}
+
+async function runBm() {
+  const keys = [...selection];
+  const sources = bmPickedSources();
+  const th = bmThreshold();
+  if (!sources.length) {
+    toast("至少选一个数据源");
+    return;
+  }
+  bmRunning = true;
+  bmCancelFlag = false;
+  bmT0 = performance.now();
+  $("bmStart").textContent = "取消识别";
+  bmProgress(0, keys.length, 0, 0, 0);
+  let ok = 0;
+  let miss = 0;
+  let fail = 0;
+  let done = 0;
+  const CONC = 3; // 同时抓 3 本，抓取并发、写回串行（避免 SQLite 抢锁）
+  let next = 0;
+  let writeChain = Promise.resolve();
+  const applyRemote = (key, cand) => {
+    const job = writeChain.then(() => invoke("apply_fetched_metadata", { key, candidate: cand }));
+    writeChain = job.catch(() => {});
+    return job;
+  };
+  const worker = async () => {
+    for (;;) {
+      if (bmCancelFlag) return;
+      const i = next;
+      next += 1;
+      if (i >= keys.length) return;
+      const key = keys[i];
+      const card = baseBooks.find((b) => b.key === key);
+      const name = card ? card.title : key;
+      $("bmNow").textContent = `正在识别 ${name}`;
+      let rep;
+      try {
+        rep = await invoke("fetch_metadata", { key, sources });
+      } catch (e) {
+        rep = { error: String(e) };
+      }
+      if (bmCancelFlag && !rep) return;
+      if (rep.error) {
+        fail += 1;
+        bmLogRow(name, "失败：" + rep.error, "fail");
+      } else {
+        const list = rep.candidates || [];
+        const best = list.find((c) => c.score >= th && (c.title || c.isbn));
+        if (best) {
+          try {
+            await applyRemote(key, best);
+            ok += 1;
+            bmLogRow(name, `${best.source_label} · 匹配 ${Math.round(best.score)}`, "ok");
+          } catch (e) {
+            fail += 1;
+            bmLogRow(name, "写回失败：" + e, "fail");
+          }
+        } else {
+          miss += 1;
+          bmLogRow(name, list.length ? `最高 ${Math.round(list[0].score)} 分，低于阈值` : "没搜到候选", "miss");
+        }
+      }
+      done += 1;
+      bmProgress(done, keys.length, ok, miss, fail);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONC, keys.length) }, () => worker()));
+  $("bmNow").textContent = "";
+  bmRunning = false;
+  const cancelled = bmCancelFlag;
+  $("bmStart").textContent = "再识别一轮";
+  const secs = Math.round((performance.now() - bmT0) / 1000);
+  const msg = cancelled
+    ? `已取消：处理 ${done} 本，成功 ${ok} 本`
+    : `识别完成：成功 ${ok} 本，未匹配 ${miss} 本，失败 ${fail} 本，用时 ${secs} 秒`;
+  $("bmSub").textContent = msg;
+  logLine(msg);
+  toast(msg);
+  if (ok) {
+    await loadLibrary();
+    refreshTrashCount();
+  }
+}
+
+$("bMeta").onclick = () => openBm();
+$("bmClose").onclick = () => {
+  if (!bmRunning) $("bmModal").classList.remove("on");
+};
+$("bmDone").onclick = () => {
+  if (!bmRunning) $("bmModal").classList.remove("on");
+};
+$("bmStart").onclick = () => {
+  if (bmRunning) {
+    bmCancelFlag = true;
+    $("bmStart").textContent = "正在取消…";
+    return;
+  }
+  if (!selection.size) {
+    toast("选中项没了，重新选一下");
+    return;
+  }
+  runBm();
+};
+$("bmSources").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b || bmRunning) return;
+  b.classList.toggle("on");
+});
+$("bmScore").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b || bmRunning) return;
+  for (const x of $("bmScore").children) x.classList.toggle("on", x === b);
+});
+$("bmModal").addEventListener("click", (ev) => {
+  if (ev.target === $("bmModal") && !bmRunning) $("bmModal").classList.remove("on");
+});
 
 // ---------- 设置弹层（主题 / 强调色 / 启动视图 / 书库目录） ----------
 const UI_THEME_LABEL = { paper: "纸白", sand: "米黄", gray: "灰调", eye: "护眼", night: "夜读", black: "纯黑" };
