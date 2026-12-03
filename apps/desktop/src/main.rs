@@ -1513,6 +1513,64 @@ fn export_notes(key: String) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
+/// R7 B3-03：跨书聚合的笔记与高亮（只读）。
+#[tauri::command]
+fn notes_overview(
+    kind: Option<String>,
+    only_note: Option<bool>,
+    query: Option<String>,
+) -> Result<bookshelf_core::notes::NotesOverview, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let filter = bookshelf_core::notes::Filter {
+        kind,
+        only_note: only_note.unwrap_or(false),
+        query: query.unwrap_or_default(),
+    };
+    bookshelf_core::notes::overview(&conn, &filter).map_err(|e| format!("读笔记失败: {e}"))
+}
+
+/// R7 B3-03：把当前筛选下的笔记导出成 MD 或 JSON，返回文件路径。
+#[tauri::command]
+fn export_notes_all(
+    format: Option<String>,
+    kind: Option<String>,
+    only_note: Option<bool>,
+    query: Option<String>,
+) -> Result<String, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    let filter = bookshelf_core::notes::Filter {
+        kind,
+        only_note: only_note.unwrap_or(false),
+        query: query.unwrap_or_default(),
+    };
+    let json = format.as_deref() == Some("json");
+    let text = if json {
+        bookshelf_core::notes::export_json(&conn, &filter)
+    } else {
+        bookshelf_core::notes::export_markdown(&conn, &filter)
+    }
+    .map_err(|e| format!("导出失败: {e}"))?;
+
+    let dir = platform::data_dir().join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败: {e}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let path = dir.join(format!(
+        "书格-笔记-{}.{}",
+        stamp,
+        if json { "json" } else { "md" }
+    ));
+    std::fs::write(&path, text).map_err(|e| format!("写文件失败: {e}"))?;
+    Ok(path.display().to_string())
+}
+
 /// 只靠标题和文件名认「壳页」，判不准就当成正文，宁可少跳也不越过正文。
 fn is_shell_page(title: &str, href: &str) -> bool {
     let t = title.trim();
@@ -1565,7 +1623,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B3-02 阅读统计页",
+        "stage": "R7 B3-03 笔记与高亮",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2227,6 +2285,8 @@ fn main() {
             bookmark_counts,
             update_bookmark_note,
             export_notes,
+            notes_overview,
+            export_notes_all,
             app_info,
             naming_preview,
             naming_archive_preview,

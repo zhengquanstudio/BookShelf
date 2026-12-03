@@ -1,0 +1,410 @@
+//! R7 B3-03 笔记与高亮一级页。
+//!
+//! 数据源是 R5-06 建的 `bookmarks` 表（书签 / 摘录共用），这里只做**跨书只读聚合**：
+//! 按 `quick_hash` 归到一本书下，重复文件（同一 quick_hash 多条 books 记录）上的同一处
+//! 标记只留一条，判重口径跟 `bookmarks::list` 一致（同章、比例差 < 0.002）。
+//!
+//! 只读，不写库；导出 MD / JSON 由调用方把字符串落盘。
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+/// 同一处的判定精度，与 `bookmarks.rs` 保持一致。
+const SAME_SPOT: f64 = 0.002;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteItem {
+    pub id: i64,
+    pub href: String,
+    pub ratio: f64,
+    pub chapter: String,
+    pub text: Option<String>,
+    pub note: Option<String>,
+    pub color: String,
+    /// `excerpt` 摘录 / `bookmark` 书签
+    pub kind: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteBook {
+    pub key: String,
+    pub title: String,
+    pub author: String,
+    pub excerpt: i64,
+    pub bookmark: i64,
+    pub with_note: i64,
+    /// 这本书最新一条标记的时间，列表按它倒序（RFC3339）
+    pub last_at: String,
+    pub items: Vec<NoteItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotesOverview {
+    pub total: i64,
+    pub excerpt: i64,
+    pub bookmark: i64,
+    pub with_note: i64,
+    pub books: Vec<NoteBook>,
+}
+
+/// 筛选条件，三个都能单独用。
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    /// `excerpt` / `bookmark` / 其它=不过滤
+    pub kind: Option<String>,
+    /// 只看写了备注的
+    pub only_note: bool,
+    /// 正文 / 备注 / 章名 / 书名 / 作者 里找这段话
+    pub query: String,
+}
+
+impl Filter {
+    fn matches(&self, it: &NoteItem, title: &str, author: &str) -> bool {
+        if let Some(k) = self.kind.as_deref() {
+            if !k.is_empty() && k != it.kind {
+                return false;
+            }
+        }
+        if self.only_note && it.note.as_deref().unwrap_or("").trim().is_empty() {
+            return false;
+        }
+        let q = self.query.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        let hay = [
+            it.text.as_deref().unwrap_or(""),
+            it.note.as_deref().unwrap_or(""),
+            it.chapter.as_str(),
+            title,
+            author,
+        ]
+        .join(" ")
+        .to_lowercase();
+        hay.contains(&q)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Locator {
+    href: String,
+    #[serde(default)]
+    ratio: f64,
+}
+
+fn parse_locator(json: &str) -> (String, f64) {
+    match serde_json::from_str::<Locator>(json) {
+        Ok(l) => (l.href, l.ratio.clamp(0.0, 1.0)),
+        // 老 Python 版的 CFI 定位解析不了，只保留原文，位置退到章首
+        Err(_) => (json.to_string(), 0.0),
+    }
+}
+
+/// 跨书聚合，新的在前。
+pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOverview> {
+    let mut stmt = conn.prepare(
+        "SELECT bm.id, b.quick_hash, bm.locator_json, COALESCE(bm.chapter, ''),
+                bm.text, bm.note, COALESCE(bm.color, '#ffe08a'),
+                COALESCE(bm.kind, 'bookmark'), COALESCE(bm.created_at, ''),
+                COALESCE(b.title, ''), COALESCE(a.name_zh, b.author_raw, '')
+         FROM bookmarks bm
+         JOIN books b ON b.id = bm.book_id
+         LEFT JOIN authors a ON a.id = b.author_id
+         ORDER BY bm.created_at DESC, bm.id DESC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let loc: String = r.get(2)?;
+        let (href, ratio) = parse_locator(&loc);
+        Ok((
+            NoteItem {
+                id: r.get(0)?,
+                href,
+                ratio,
+                chapter: r.get(3)?,
+                text: r.get(4)?,
+                note: r.get(5)?,
+                color: r.get(6)?,
+                kind: r.get(7)?,
+                created_at: r.get(8)?,
+            },
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(9)?,
+            r.get::<_, String>(10)?,
+        ))
+    })?;
+
+    // key → 书（保持首次出现的顺序，也就是最新时间在前）
+    let mut order: Vec<String> = Vec::new();
+    let mut books: std::collections::HashMap<String, NoteBook> = Default::default();
+    for row in rows {
+        let (it, key, title, author) = row?;
+        if !filter.matches(&it, &title, &author) {
+            continue;
+        }
+        let entry = books.entry(key.clone()).or_insert_with(|| {
+            order.push(key.clone());
+            NoteBook {
+                key: key.clone(),
+                title: String::new(),
+                author: String::new(),
+                excerpt: 0,
+                bookmark: 0,
+                with_note: 0,
+                last_at: String::new(),
+                items: Vec::new(),
+            }
+        });
+        // 重复文件的标题可能只有一个填了，取第一个非空的
+        if entry.title.trim().is_empty() && !title.trim().is_empty() {
+            entry.title = title.trim().to_string();
+        }
+        if entry.author.trim().is_empty() && !author.trim().is_empty() {
+            entry.author = author.trim().to_string();
+        }
+        // 同一 quick_hash 的重复记录：同一处只算一条
+        let dup = entry.items.iter().any(|x| {
+            x.href == it.href
+                && (x.ratio - it.ratio).abs() < SAME_SPOT
+                && x.kind == it.kind
+                && (it.kind != "excerpt" || x.text == it.text)
+        });
+        if dup {
+            continue;
+        }
+        if entry.last_at.is_empty() {
+            entry.last_at = it.created_at.clone();
+        }
+        if it.kind == "excerpt" {
+            entry.excerpt += 1;
+        } else {
+            entry.bookmark += 1;
+        }
+        if !it.note.as_deref().unwrap_or("").trim().is_empty() {
+            entry.with_note += 1;
+        }
+        entry.items.push(it);
+    }
+
+    let mut out: Vec<NoteBook> = order
+        .into_iter()
+        .filter_map(|k| books.remove(&k))
+        .map(|mut b| {
+            if b.title.trim().is_empty() {
+                b.title = "未命名".to_string();
+            }
+            b
+        })
+        .collect();
+    out.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+    for b in out.iter_mut() {
+        // 书内按「章节 → 章内比例」排，读起来跟书里顺序一致；时间放在 meta 里
+        b.items.sort_by(|x, y| {
+            x.href
+                .cmp(&y.href)
+                .then(x.ratio.partial_cmp(&y.ratio).unwrap_or(std::cmp::Ordering::Equal))
+        });
+    }
+
+    let total: i64 = out.iter().map(|b| b.excerpt + b.bookmark).sum();
+    let excerpt: i64 = out.iter().map(|b| b.excerpt).sum();
+    let bookmark: i64 = out.iter().map(|b| b.bookmark).sum();
+    let with_note: i64 = out.iter().map(|b| b.with_note).sum();
+    Ok(NotesOverview {
+        total,
+        excerpt,
+        bookmark,
+        with_note,
+        books: out,
+    })
+}
+
+fn kind_tag(kind: &str) -> &'static str {
+    if kind == "excerpt" {
+        "摘录"
+    } else {
+        "书签"
+    }
+}
+
+/// 导出为一份 Markdown：按书 → 按章，章内按时间倒序。
+pub fn export_markdown(conn: &Connection, filter: &Filter) -> rusqlite::Result<String> {
+    let o = overview(conn, filter)?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    let mut out = String::new();
+    out.push_str("# 书格 笔记与高亮\n\n");
+    out.push_str(&format!(
+        "> 共 {} 条 · 摘录 {} · 书签 {} · 带备注 {} · 导出于 {}\n\n",
+        o.total, o.excerpt, o.bookmark, o.with_note, now
+    ));
+    if o.books.is_empty() {
+        out.push_str("（当前筛选下没有笔记）\n");
+        return Ok(out);
+    }
+    for b in &o.books {
+        out.push_str(&format!("## 《{}》", b.title));
+        if !b.author.trim().is_empty() {
+            out.push_str(&format!(" — {}", b.author));
+        }
+        out.push_str(&format!(
+            "\n\n> 摘录 {} · 书签 {} · 带备注 {}\n\n",
+            b.excerpt, b.bookmark, b.with_note
+        ));
+        let mut last_chapter = String::from("\u{0}");
+        for it in &b.items {
+            if it.chapter != last_chapter {
+                out.push_str(&format!("### {}\n\n", if it.chapter.trim().is_empty() { "（未分章）" } else { it.chapter.trim() }));
+                last_chapter = it.chapter.clone();
+            }
+            let text = it.text.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+            match text {
+                Some(t) => out.push_str(&format!("- **【{}】** {}\n", kind_tag(&it.kind), t)),
+                None => out.push_str(&format!(
+                    "- **【{}】**（第 {}% 处）\n",
+                    kind_tag(&it.kind),
+                    (it.ratio * 100.0).round() as i64
+                )),
+            }
+            if let Some(n) = it.note.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                out.push_str(&format!("  - 备注：{}\n", n.replace('\n', " ")));
+            }
+            out.push_str(&format!(
+                "  - 位置：{} @ {:.0}%{}\n\n",
+                it.href,
+                it.ratio * 100.0,
+                if it.created_at.len() >= 10 { format!(" · {}", &it.created_at[..10]) } else { String::new() }
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// 导出为 JSON（结构与 `overview` 一致，方便别的工具吃）。
+pub fn export_json(conn: &Connection, filter: &Filter) -> rusqlite::Result<String> {
+    let o = overview(conn, filter)?;
+    let mut v = serde_json::to_value(&o).unwrap_or(serde_json::Value::Null);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "exported_at".into(),
+            serde_json::Value::String(chrono::Local::now().to_rfc3339()),
+        );
+    }
+    Ok(serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO books (file_path, quick_hash, format, title, author_raw) VALUES ('C:/a.epub','aaa','epub','甲书','作者甲')",
+            [],
+        )
+        .unwrap();
+        // 重复文件：同一个 quick_hash
+        conn.execute(
+            "INSERT INTO books (file_path, quick_hash, format, title) VALUES ('D:/a2.epub','aaa','epub','')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books (file_path, quick_hash, format, title, author_raw) VALUES ('C:/b.epub','bbb','epub','乙书','作者乙')",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn ins(conn: &Connection, book: &str, href: &str, ratio: f64, text: &str, note: &str, kind: &str, at: &str) {
+        let loc = serde_json::json!({"href": href, "ratio": ratio}).to_string();
+        conn.execute(
+            "INSERT INTO bookmarks (book_id, locator_json, chapter, text, note, color, kind, created_at)
+             SELECT id, ?2, '第一章', ?3, ?4, '#ffe08a', ?5, ?6 FROM books WHERE quick_hash = ?1",
+            rusqlite::params![book, loc, text, if note.is_empty() { None } else { Some(note) }, kind, at],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn groups_by_book_and_keeps_duplicate_copies_single() {
+        let conn = db();
+        ins(&conn, "aaa", "c1.xhtml", 0.3, "第一句", "", "excerpt", "2026-12-01T10:00:00+08:00");
+        ins(&conn, "aaa", "c2.xhtml", 0.5, "", "", "bookmark", "2026-12-02T10:00:00+08:00");
+        ins(&conn, "bbb", "c1.xhtml", 0.1, "另一句", "想法", "excerpt", "2026-12-03T10:00:00+08:00");
+        let o = overview(&conn, &Filter::default()).unwrap();
+        assert_eq!(o.books.len(), 2);
+        assert_eq!(o.total, 3);
+        assert_eq!(o.excerpt, 2);
+        assert_eq!(o.bookmark, 1);
+        assert_eq!(o.with_note, 1);
+        // 最新一条在最前面
+        assert_eq!(o.books[0].key, "bbb");
+        // 甲书在两行 books 记录上各写了一份，列表里只算一条
+        let jia = o.books.iter().find(|b| b.key == "aaa").unwrap();
+        assert_eq!(jia.items.len(), 2);
+        assert_eq!(jia.title, "甲书");
+        assert_eq!(jia.author, "作者甲");
+    }
+
+    #[test]
+    fn filters_by_kind_note_and_query() {
+        let conn = db();
+        ins(&conn, "aaa", "c1.xhtml", 0.3, "关于创业的判断", "", "excerpt", "2026-12-01T10:00:00+08:00");
+        ins(&conn, "aaa", "c2.xhtml", 0.5, "一句话", "这里要回看", "bookmark", "2026-12-02T10:00:00+08:00");
+        ins(&conn, "bbb", "c1.xhtml", 0.1, "心理学的边界", "", "excerpt", "2026-12-03T10:00:00+08:00");
+
+        let only_ex = Filter { kind: Some("excerpt".into()), ..Default::default() };
+        let o = overview(&conn, &only_ex).unwrap();
+        assert_eq!(o.total, 2);
+        assert!(o.books.iter().all(|b| b.bookmark == 0));
+
+        let notes = Filter { only_note: true, ..Default::default() };
+        let o = overview(&conn, &notes).unwrap();
+        assert_eq!(o.total, 1);
+        assert_eq!(o.books[0].key, "aaa");
+
+        let q = Filter { query: "心理学".into(), ..Default::default() };
+        let o = overview(&conn, &q).unwrap();
+        assert_eq!(o.total, 1);
+        assert_eq!(o.books[0].key, "bbb");
+
+        // 备注也能被搜到；书名同样能命中
+        let q = Filter { query: "回看".into(), ..Default::default() };
+        assert_eq!(overview(&conn, &q).unwrap().total, 1);
+        let q = Filter { query: "乙书".into(), ..Default::default() };
+        assert_eq!(overview(&conn, &q).unwrap().total, 1);
+    }
+
+    #[test]
+    fn empty_library_is_empty_not_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let o = overview(&conn, &Filter::default()).unwrap();
+        assert_eq!(o.total, 0);
+        assert!(o.books.is_empty());
+        let md = export_markdown(&conn, &Filter::default()).unwrap();
+        assert!(md.contains("当前筛选下没有笔记"));
+        let js = export_json(&conn, &Filter::default()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&js).unwrap();
+        assert_eq!(v["total"], 0);
+        assert!(v["exported_at"].is_string());
+    }
+
+    #[test]
+    fn export_markdown_has_books_chapters_and_notes() {
+        let conn = db();
+        ins(&conn, "aaa", "c1.xhtml", 0.3, "一句话", "批注", "excerpt", "2026-12-01T10:00:00+08:00");
+        ins(&conn, "aaa", "c2.xhtml", 0.6, "", "", "bookmark", "2026-12-02T10:00:00+08:00");
+        let md = export_markdown(&conn, &Filter::default()).unwrap();
+        assert!(md.contains("# 书格 笔记与高亮"));
+        assert!(md.contains("## 《甲书》 — 作者甲"));
+        assert!(md.contains("### 第一章"));
+        assert!(md.contains("【摘录】"));
+        assert!(md.contains("备注：批注"));
+        assert!(md.contains("【书签】"));
+        assert!(md.contains("2026-12-01"));
+    }
+}
