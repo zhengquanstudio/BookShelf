@@ -147,6 +147,8 @@ struct BookCard {
     status: String,
     /// R7 B2：元数据置信度，0 表示没识别出来
     confidence: f64,
+    /// R7 B2-02：标签，筛选 chips 用
+    tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -414,7 +416,7 @@ fn open_library(root: String) -> Result<LibraryView, String> {
             books: Vec::new(),
         });
     }
-    let cards = cards_from_rows(rows);
+    let cards = cards_from_rows(rows, &load_tag_map(&db_path));
     Ok(LibraryView {
         source: "db".into(),
         total: cards.len(),
@@ -422,13 +424,39 @@ fn open_library(root: String) -> Result<LibraryView, String> {
     })
 }
 
+/// 一次把整库的「书 key → 标签」读出来，卡片顺手带上，免得每本查一次。
+fn load_tag_map(db_path: &std::path::Path) -> std::collections::HashMap<String, Vec<String>> {
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let Ok(conn) = db::open_readonly(db_path) else {
+        return map;
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT b.quick_hash, tg.name FROM book_tags bt
+           JOIN tags tg ON tg.id = bt.tag_id
+           JOIN books b ON b.id = bt.book_id
+          ORDER BY tg.name",
+    ) else {
+        return map;
+    };
+    if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+        for (key, name) in rows.flatten() {
+            map.entry(key).or_default().push(name);
+        }
+    }
+    map
+}
+
 /// 库里的一行转成前端卡片，同时把 key → 磁盘路径登记进内存表（打开书要用）。
-fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
+fn cards_from_rows(
+    rows: Vec<db::BookRow>,
+    tag_map: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<BookCard> {
     let mut cards = Vec::with_capacity(rows.len());
     let mut map = books().lock().unwrap();
     for row in rows {
         let path = PathBuf::from(&row.file_path);
         let key = row.quick_hash.clone();
+        let tag_list = tag_map.get(&key).cloned().unwrap_or_default();
         map.insert(
             key.clone(),
             Entry {
@@ -463,6 +491,7 @@ fn cards_from_rows(rows: Vec<db::BookRow>) -> Vec<BookCard> {
             favorite: row.favorite,
             status: row.status,
             confidence: row.confidence,
+            tags: tag_list,
         });
     }
     cards
@@ -907,7 +936,7 @@ fn library_books(
         _ => {}
     }
     let rows = db::query_books(&conn, &f, limit.unwrap_or(-1)).map_err(|e| format!("查询失败: {e}"))?;
-    let cards = cards_from_rows(rows);
+    let cards = cards_from_rows(rows, &load_tag_map(&db_path));
     Ok(LibraryView {
         source: "db".into(),
         total: cards.len(),
@@ -1123,6 +1152,7 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
             favorite: false,
             status: "pending".to_string(),
             confidence: 0.0,
+            tags: Vec::new(),
         });
     }
     Ok(out)
@@ -1463,7 +1493,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B2-01 工具菜单与书库导航",
+        "stage": "R7 B2-02 书库筛选 chips",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2100,5 +2130,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
+
 
 

@@ -1013,6 +1013,59 @@
   .filters .sp { flex: 1; }
   .filters .cnt { color: var(--muted); font-variant-numeric: tabular-nums; }
 
+  /* ---------- R7 B2-02：筛选 chips ---------- */
+  .filters .fgroup {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--card);
+    color: var(--ink-2); font-size: 12px; cursor: pointer; line-height: 18px;
+  }
+  .filters .fgroup:hover { border-color: var(--line-strong); color: var(--ink); }
+  .filters .fgroup i { font-style: normal; font-size: 9px; color: var(--muted); }
+  .filters .fgroup.has { border-color: var(--accent); color: var(--accent); }
+  .filters .fgroup.has i { color: var(--accent); }
+  .fchips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .fchip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px 3px 9px;
+    border: 1px solid var(--accent); border-radius: 14px; background: var(--accent-soft);
+    color: var(--accent-ink); font-size: 12px; line-height: 18px; white-space: nowrap;
+  }
+  .fchip b { font-weight: 600; }
+  .fchip small { color: var(--muted); font-size: 10.5px; }
+  .fchip button {
+    border: 0; background: transparent; color: inherit; padding: 0 1px;
+    font-size: 11px; line-height: 14px; cursor: pointer; border-radius: 50%; opacity: .62;
+  }
+  .fchip button:hover { opacity: 1; background: rgba(0,0,0,.08); }
+  .filters .clrall { color: var(--muted); border-color: var(--line); }
+  .filters .clrall:hover { color: var(--danger); border-color: var(--danger-line); }
+  .fpop {
+    position: fixed; z-index: 48; min-width: 208px; max-height: 340px; overflow: auto;
+    padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 14px 34px rgba(20, 16, 10, .18);
+  }
+  .fpop[hidden] { display: none; }
+  .fpop .fp-h { padding: 4px 8px 6px; font-size: 11px; color: var(--muted); }
+  .fpop .fp-i {
+    display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px;
+    font-size: 12.5px; color: var(--ink); cursor: pointer;
+  }
+  .fpop .fp-i:hover { background: var(--hover); }
+  .fpop .fp-i .bx {
+    width: 14px; height: 14px; flex: none; border: 1px solid var(--line-strong); border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 9px; color: transparent;
+    background: var(--card);
+  }
+  .fpop .fp-i.on .bx { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .fpop .fp-i .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fpop .fp-i .c { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .fpop .fp-f { display: flex; gap: 6px; padding: 6px 4px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
+  .fpop .fp-f button {
+    flex: 1; padding: 5px 0; font-size: 11.5px; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--card); color: var(--ink-2); cursor: pointer;
+  }
+  .fpop .fp-f button:hover { color: var(--accent); border-color: var(--accent); }
+  .fpop .fp-empty { padding: 16px 10px; text-align: center; color: var(--muted-2); font-size: 12px; }
+
   /* ---------- R7 B2：顶栏工具菜单 ---------- */
   .tools { position: relative; display: flex; }
   .tools > button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
@@ -1128,6 +1181,7 @@
     max-width: 420px; margin: 64px auto; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 2;
   }
   .emptybox b { display: block; font-size: 14px; color: var(--ink-2); margin-bottom: 4px; }
+  .emptybox .eacts { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -1163,32 +1217,23 @@
 </header>
 
 <div class="filters" id="filters">
-  <label>格式</label>
-  <select id="fFmt"><option value="">全部</option></select>
-  <label>状态</label>
-  <select id="fState">
-    <option value="">全部</option>
-    <option value="unread">未读</option>
-    <option value="reading">在读</option>
-    <option value="finished">已读完</option>
-  </select>
-  <label>封面</label>
-  <select id="fCover">
-    <option value="">全部</option>
-    <option value="yes">有封面</option>
-    <option value="no">无封面</option>
-  </select>
-  <label>排序</label>
+  <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
+  <button class="fgroup" data-kind="state" title="按阅读状态筛（可多选）">状态 <i>▾</i></button>
+  <button class="fgroup" data-kind="cover" title="按有没有封面筛">封面 <i>▾</i></button>
+  <button class="fgroup" data-kind="tags" title="按标签筛（可多选）">标签 <i>▾</i></button>
+  <div class="fchips" id="fChips"></div>
+  <button class="chip clrall" id="fReset" hidden>清空全部</button>
+  <div class="sp"></div>
+  <label for="fSort">排序</label>
   <select id="fSort">
     <option value="recent">最近更新</option>
     <option value="title">书名 A→Z</option>
     <option value="author">作者 A→Z</option>
     <option value="size">文件大小（大→小）</option>
   </select>
-  <button class="chip" id="fReset">清空筛选</button>
-  <div class="sp"></div>
   <div class="cnt" id="fCount"></div>
 </div>
+<div class="fpop" id="fPop" hidden></div>
 
 <div class="cont" id="contBar" hidden>
   <span class="lab">继续阅读</span>
@@ -1783,10 +1828,21 @@ function refresh() {
 
   let list = baseBooks;
   if (q) list = list.filter((b) => matchQuery(b, q));
-  if (filterState.fmt) list = list.filter((b) => (b.fmt || "epub").toLowerCase() === filterState.fmt);
-  if (filterState.state) list = list.filter((b) => (b.state || "unread") === filterState.state);
+  // R7 B2-02：格式 / 状态 / 标签都改成多选，命中任一即可
+  if (filterState.fmt.length) {
+    const set = new Set(filterState.fmt);
+    list = list.filter((b) => set.has((b.fmt || "epub").toLowerCase()));
+  }
+  if (filterState.state.length) {
+    const set = new Set(filterState.state);
+    list = list.filter((b) => set.has(b.state || "unread"));
+  }
   if (filterState.cover === "yes") list = list.filter((b) => !!b.cover_meta);
   if (filterState.cover === "no") list = list.filter((b) => !b.cover_meta);
+  if (filterState.tags.length) {
+    const set = new Set(filterState.tags);
+    list = list.filter((b) => (b.tags || []).some((t) => set.has(t)));
+  }
   books = sortBooks(list);
 
   const ms = Math.round(performance.now() - t0);
@@ -1801,14 +1857,16 @@ function refresh() {
     );
   }
   if (q) parts.push(`搜索「${q}」`);
-  if (filterState.fmt) parts.push(filterState.fmt.toUpperCase());
-  if (filterState.state) parts.push(stateText(filterState.state));
+  if (filterState.fmt.length) parts.push(filterState.fmt.map((f) => f.toUpperCase()).join("/"));
+  if (filterState.state.length) parts.push(filterState.state.map(stateText).join("/"));
   if (filterState.cover) parts.push(filterState.cover === "yes" ? "有封面" : "无封面");
+  if (filterState.tags.length) parts.push(`标签 ${filterState.tags.length}`);
   if (filterState.sort !== "recent") parts.push(`按${SORT_LABEL[filterState.sort]}`);
   parts.push(`${books.length} 本`);
   parts.push(`筛 ${ms} ms`);
   $("stat").textContent = parts.join(" · ");
   $("fCount").textContent = `显示 ${books.length} / ${baseBooks.length} 本`;
+  renderChips();
   updateStatus(ms);
   render(books);
 }
@@ -1829,7 +1887,21 @@ function updateStatus(ms) {
 
 // ---------- 筛选与排序 ----------
 const SORT_LABEL = { recent: "最近更新", title: "书名", author: "作者", size: "大小" };
-let filterState = { fmt: "", state: "", cover: "", sort: "recent" };
+// R7 B2-02：格式 / 状态 / 标签是多选数组，封面是单选，排序单独
+let filterState = { fmt: [], state: [], cover: "", tags: [], sort: "recent" };
+const STATE_OPTIONS = [
+  { value: "unread", label: "未读" },
+  { value: "reading", label: "在读" },
+  { value: "finished", label: "已读完" },
+];
+const COVER_OPTIONS = [
+  { value: "yes", label: "有封面" },
+  { value: "no", label: "无封面" },
+];
+
+function hasAnyFilter() {
+  return !!(filterState.fmt.length || filterState.state.length || filterState.cover || filterState.tags.length);
+}
 
 // 中文按拼音、英文按字母，数值型字段单独处理
 const collator = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
@@ -1875,70 +1947,245 @@ function formatRank(fmt) {
   return s ? FORMAT_SPECS.indexOf(s) : 999;
 }
 
-// 格式下拉按注册表生成；未知格式仍保留，避免旧库数据被藏起来
+// R7 B2-02：格式、状态、标签的数量统计集中算，浮层里带数字
+let fmtOptions = [];
+
+// 格式清单按注册表生成；未知格式仍保留，避免旧库数据被藏起来
 function fillFormats() {
   const counts = new Map();
   for (const b of baseBooks) {
     const f = (b.fmt || "epub").toLowerCase();
     counts.set(f, (counts.get(f) || 0) + 1);
   }
-  const cur = filterState.fmt;
   const opts = FORMAT_SPECS.map((s) => ({
     value: s.id,
     label: s.label,
     count: counts.get(s.id) || 0,
-    reader: s.reader,
-    scanner: s.scanner,
     rank: FORMAT_SPECS.indexOf(s),
   }));
   for (const [f, n] of counts) {
     if (!opts.some((o) => o.value === f)) {
-      opts.push({ value: f, label: f.toUpperCase(), count: n, reader: "", scanner: false, rank: 999 });
+      opts.push({ value: f, label: f.toUpperCase(), count: n, rank: 999 });
     }
   }
   opts.sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
-  const sel = $("fFmt");
-  sel.innerHTML = '<option value="">全部格式</option>';
-  for (const o of opts) {
-    const el = document.createElement("option");
-    el.value = o.value;
-    el.textContent = o.count ? `${o.label} (${o.count})` : o.label;
-    const readerName = { reflow: "重排", fixed: "固定版式", metadata_only: "仅元数据" }[o.reader] || "";
-    el.title = [readerName, o.scanner ? "参与扫描" : "暂不扫描"].filter(Boolean).join(" · ");
-    sel.appendChild(el);
+  fmtOptions = opts.filter((o) => o.count > 0);
+  // 已选格式如果在新库里不存在了，自动摘掉
+  const alive = new Set(opts.map((o) => o.value));
+  const kept = filterState.fmt.filter((f) => alive.has(f));
+  if (kept.length !== filterState.fmt.length) {
+    filterState.fmt = kept;
+    saveFilters();
   }
-  sel.value = opts.some((o) => o.value === cur) ? cur : "";
-  if (!opts.some((o) => o.value === cur)) filterState.fmt = "";
+}
+
+function tagCounts() {
+  const counts = new Map();
+  for (const b of baseBooks) for (const t of b.tags || []) counts.set(t, (counts.get(t) || 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]))
+    .map(([name, count]) => ({ value: name, label: name, count }));
 }
 
 function saveFilters() {
   localStorage.setItem("bookshelf.filters", JSON.stringify(filterState));
 }
 
-function bindFilters() {
-  const map = { fFmt: "fmt", fState: "state", fCover: "cover", fSort: "sort" };
-  for (const [id, key] of Object.entries(map)) {
-    const el = $(id);
-    el.value = filterState[key];
-    el.onchange = () => {
-      filterState[key] = el.value;
+// 旧版本的筛选是 4 个字符串，读进来统一折成新结构
+function loadFilters() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem("bookshelf.filters") || "{}") || {};
+  } catch (e) {
+    saved = {};
+  }
+  const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : v ? [v] : []);
+  filterState = {
+    fmt: arr(saved.fmt),
+    state: arr(saved.state),
+    cover: ["yes", "no"].includes(saved.cover) ? saved.cover : "",
+    tags: arr(saved.tags),
+    sort: SORT_LABEL[saved.sort] ? saved.sort : "recent",
+  };
+}
+
+// 已选条件渲染成 chip：点 ✕ 摘掉单个条件，不用重新打开面板
+function renderChips() {
+  const box = $("fChips");
+  const groups = [
+    { key: "fmt", names: (v) => (fmtOptions.find((o) => o.value === v) || {}).label || v.toUpperCase() },
+    { key: "state", names: (v) => stateText(v) },
+    { key: "tags", names: (v) => v },
+  ];
+  box.innerHTML = "";
+  for (const g of groups) {
+    for (const v of filterState[g.key]) {
+      const chip = document.createElement("span");
+      chip.className = "fchip";
+      const b = document.createElement("b");
+      b.textContent = g.names(v);
+      const x = document.createElement("button");
+      x.type = "button";
+      x.textContent = "✕";
+      x.title = "移除这个条件";
+      x.onclick = () => {
+        filterState[g.key] = filterState[g.key].filter((x2) => x2 !== v);
+        saveFilters();
+        refresh();
+        if (!$("fPop").hidden) renderFpop(popKind);
+      };
+      chip.append(b, x);
+      box.appendChild(chip);
+    }
+  }
+  if (filterState.cover) {
+    const chip = document.createElement("span");
+    chip.className = "fchip";
+    const b = document.createElement("b");
+    b.textContent = filterState.cover === "yes" ? "有封面" : "无封面";
+    const x = document.createElement("button");
+    x.type = "button";
+    x.textContent = "✕";
+    x.title = "移除这个条件";
+    x.onclick = () => {
+      filterState.cover = "";
       saveFilters();
       refresh();
+      if (!$("fPop").hidden) renderFpop(popKind);
+    };
+    chip.append(b, x);
+    box.appendChild(chip);
+  }
+  $("fReset").hidden = !hasAnyFilter();
+  for (const btn of document.querySelectorAll(".filters .fgroup")) {
+    const k = btn.dataset.kind;
+    const on = k === "cover" ? !!filterState.cover : filterState[k] === undefined ? false : filterState[k].length > 0;
+    btn.classList.toggle("has", !!on);
+  }
+}
+
+// ---------- 筛选浮层 ----------
+let popKind = "";
+function closeFpop() {
+  $("fPop").hidden = true;
+  popKind = "";
+}
+function openFpop(kind, anchor) {
+  popKind = kind;
+  renderFpop(kind);
+  const pop = $("fPop");
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.round(r.left)}px`;
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+  pop.style.minWidth = `${Math.max(208, Math.round(r.width + 90))}px`;
+}
+function renderFpop(kind) {
+  const pop = $("fPop");
+  pop.innerHTML = "";
+  let opts = [];
+  if (kind === "fmt") opts = fmtOptions.length ? fmtOptions : [{ value: "", label: "还没读到格式", count: 0, disabled: true }];
+  else if (kind === "state") {
+    const counts = {};
+    for (const b of baseBooks) counts[b.state || "unread"] = (counts[b.state || "unread"] || 0) + 1;
+    opts = STATE_OPTIONS.map((o) => ({ ...o, count: counts[o.value] || 0 }));
+  } else if (kind === "cover") {
+    const yes = baseBooks.filter((b) => b.cover_meta).length;
+    opts = COVER_OPTIONS.map((o) => ({ ...o, count: o.value === "yes" ? yes : baseBooks.length - yes }));
+  } else if (kind === "tags") {
+    opts = tagCounts();
+  }
+  const head = document.createElement("div");
+  head.className = "fp-h";
+  head.textContent = { fmt: "格式（可多选）", state: "阅读状态（可多选）", cover: "封面", tags: "标签（可多选）" }[kind] || "";
+  pop.appendChild(head);
+  if (!opts.length) {
+    const em = document.createElement("div");
+    em.className = "fp-empty";
+    em.textContent = kind === "tags" ? "这个范围里还没有标签" : "没有可选项";
+    pop.appendChild(em);
+  }
+  for (const o of opts) {
+    const row = document.createElement("div");
+    row.className = "fp-i";
+    const on =
+      kind === "cover"
+        ? filterState.cover === o.value
+        : (filterState[kind] || []).includes(o.value);
+    row.classList.toggle("on", on);
+    const bx = document.createElement("span");
+    bx.className = "bx";
+    bx.textContent = on ? "✓" : "";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = o.label;
+    const c = document.createElement("span");
+    c.className = "c";
+    c.textContent = o.count || "";
+    row.append(bx, nm, c);
+    if (!o.disabled) {
+      row.onclick = () => {
+        if (kind === "cover") {
+          filterState.cover = filterState.cover === o.value ? "" : o.value;
+        } else {
+          const arr = filterState[kind] || [];
+          filterState[kind] = arr.includes(o.value) ? arr.filter((v) => v !== o.value) : arr.concat(o.value);
+        }
+        saveFilters();
+        refresh();
+        renderFpop(kind);
+      };
+    }
+    pop.appendChild(row);
+  }
+  const foot = document.createElement("div");
+  foot.className = "fp-f";
+  const clear = document.createElement("button");
+  clear.textContent = "清空本组";
+  clear.onclick = () => {
+    if (kind === "cover") filterState.cover = "";
+    else filterState[kind] = [];
+    saveFilters();
+    refresh();
+    renderFpop(kind);
+  };
+  const done = document.createElement("button");
+  done.textContent = "收起";
+  done.onclick = () => closeFpop();
+  foot.append(clear, done);
+  pop.appendChild(foot);
+}
+
+function bindFilters() {
+  loadFilters();
+  $("fSort").value = filterState.sort;
+  $("fSort").onchange = () => {
+    filterState.sort = $("fSort").value;
+    saveFilters();
+    refresh();
+  };
+  for (const btn of document.querySelectorAll(".filters .fgroup")) {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const kind = btn.dataset.kind;
+      if (!($("fPop").hidden) && popKind === kind) closeFpop();
+      else openFpop(kind, btn);
     };
   }
   $("fReset").onclick = () => {
-    filterState = { fmt: "", state: "", cover: "", sort: "recent" };
+    filterState = { fmt: [], state: [], cover: "", tags: [], sort: filterState.sort };
     saveFilters();
-    for (const id of Object.keys(map)) $(id).value = filterState[map[id]];
     refresh();
+    if (!$("fPop").hidden) renderFpop(popKind);
   };
-  try {
-    const saved = JSON.parse(localStorage.getItem("bookshelf.filters") || "{}");
-    filterState = { ...filterState, ...saved };
-    for (const [id, key] of Object.entries(map)) $(id).value = filterState[key] || (key === "sort" ? "recent" : "");
-  } catch (e) {
-    console.warn("筛选状态读不出来", e);
-  }
+  document.addEventListener("click", (ev) => {
+    if ($("fPop").hidden) return;
+    if (!$("fPop").contains(ev.target) && !ev.target.closest(".filters .fgroup")) closeFpop();
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$("fPop").hidden) closeFpop();
+  });
+  window.addEventListener("resize", () => closeFpop());
 }
 
 // 主路径：先读库，库里没有这个目录的书再现场扫描
@@ -2086,11 +2333,38 @@ function renderEmpty(kind) {
     archived: ["归档里是空的", "批量栏「归档」可以把不常看的书从书架主视图收起来"],
     failed: ["没有识别失败的书", "扫描时读不出元数据（书名 / 作者 / 封面的来源都没有）的书会集中在这里"],
     none: ["这个目录下还没书", "换一个书库目录，或点顶栏「扫描」把文件收进来"],
-    search: ["没找到匹配的书", "试试更短的关键词，或点筛选条「清空筛选」"],
+    search: ["没找到匹配的书", "换个更短的关键词，或者把筛选条件清掉再看"],
   }[kind] || ["这里没有书", ""];
   grid.innerHTML = `<div class="emptybox"><b></b><div></div></div>`;
   grid.querySelector("b").textContent = info[0];
   grid.querySelector(".emptybox div").textContent = info[1];
+  // 筛空了就地把条件摘掉，不用再回顶栏找
+  if (kind === "search") {
+    const acts = document.createElement("div");
+    acts.className = "eacts";
+    if (hasAnyFilter()) {
+      const b1 = document.createElement("button");
+      b1.className = "btn";
+      b1.textContent = "清空筛选条件";
+      b1.onclick = () => {
+        filterState = { fmt: [], state: [], cover: "", tags: [], sort: filterState.sort };
+        saveFilters();
+        refresh();
+      };
+      acts.appendChild(b1);
+    }
+    if ($("q").value.trim()) {
+      const b2 = document.createElement("button");
+      b2.className = "btn";
+      b2.textContent = "清空关键词";
+      b2.onclick = () => {
+        $("q").value = "";
+        refresh();
+      };
+      acts.appendChild(b2);
+    }
+    if (acts.children.length) grid.querySelector(".emptybox").appendChild(acts);
+  }
 }
 
 function renderGrid(list) {
@@ -2098,7 +2372,7 @@ function renderGrid(list) {
   grid.innerHTML = "";
   grid.className = "grid";
   if (!list.length) {
-    const filtering = !!($("q").value.trim() || filterState.fmt || filterState.state || filterState.cover);
+    const filtering = !!($("q").value.trim()) || hasAnyFilter();
     renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
     return;
   }
@@ -2203,7 +2477,7 @@ function renderList(list) {
   grid.innerHTML = "";
   grid.className = "";
   if (!list.length) {
-    const filtering = !!($("q").value.trim() || filterState.fmt || filterState.state || filterState.cover);
+    const filtering = !!($("q").value.trim()) || hasAnyFilter();
     renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
     return;
   }
@@ -6246,4 +6520,6 @@ renderLog();
 </script>
 </body>
 </html>
+
+
 
