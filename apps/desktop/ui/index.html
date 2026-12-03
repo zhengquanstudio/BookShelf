@@ -823,11 +823,23 @@
   .rsb .bact { padding: 2px 2px 7px; border-bottom: 0; }
   .rsb .nfilter { padding: 0 2px 7px; border-bottom: 0; }
   .rsb .bact button { font-size: 12px; }
-  /* ---------- R5-08 阅读尺 ---------- */
+  /* ---------- R5-08 阅读尺（B1-07 色带 / 单线 / 线宽 / 浓度） ---------- */
   .ruler { position: fixed; inset: 0; pointer-events: none; z-index: 59; display: none; }
   .ruler.on { display: block; }
-  .ruler i { position: absolute; background: rgba(38, 30, 18, var(--ro, .28)); }
+  .ruler > * { position: absolute; display: none; }
+  .ruler > .on { display: block; }
+  .ruler .rsh { background: rgba(38, 30, 18, var(--ro, .28)); }
+  .ruler .rband { background: rgba(122, 92, 58, .16); border-radius: 3px; }
+  .ruler .rline { background: rgba(122, 92, 58, .95); border-radius: 99px; }
   #rulerBtn.on { border-color: var(--accent); color: var(--accent); }
+  .rset .hlsw.r5 { grid-template-columns: repeat(5, 1fr); }
+  .rset .hlsw.r5 button { justify-content: center; padding: 8px 4px; gap: 6px; }
+  .rset .hlsw.r5 button span { font-size: 11.5px; }
+  .rset .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; }
+  .rset .grid2 .lbl { margin-top: 12px; }
+  .rset .grid2.checks { margin-top: 12px; }
+  .rset .grid2.checks .rcheck { margin-top: 0; }
+  .rset .dim { opacity: .38; }
   /* ---------- 阅读设置 ---------- */
   .rset-mask {
     position: fixed; inset: 0; background: rgba(20, 18, 15, .26);
@@ -1417,15 +1429,48 @@
       <div class="tip">页宽限制正文栏的最大宽度；窗口更窄时自动缩到可用宽度，不会横向溢出。</div>
     </div>
     <div class="pane" data-pane="read">
-      <label class="rcheck"><input type="checkbox" id="rsRuler"> 开启阅读尺</label>
-      <div class="lbl">尺高 <span id="rsRhV">56 px</span></div>
-      <input type="range" id="rsRh" min="28" max="140" step="4">
-      <div class="lbl">遮罩深浅 <span id="rsRoV">0.28</span></div>
-      <input type="range" id="rsRo" min="0" max="0.6" step="0.02">
-      <label class="rcheck"><input type="checkbox" id="rsAuto"> 开启自动翻页</label>
+      <label class="rcheck"><input type="checkbox" id="rsRuler"> 开启阅读尺（快捷键 R）</label>
+      <div class="lbl">样式</div>
+      <div class="opts" id="rsetRMode">
+        <button data-val="band" class="on">色带</button>
+        <button data-val="line">单线</button>
+        <button data-val="both">色带 + 线</button>
+      </div>
+      <div class="lbl">颜色</div>
+      <div class="hlsw r5" id="rsetRCol">
+        <button type="button" data-val="accent" class="on" title="跟随主题"><i style="background:var(--accent)"></i><span>主题</span></button>
+        <button type="button" data-val="gold" title="琥珀"><i style="background:#f2c86b"></i><span>琥珀</span></button>
+        <button type="button" data-val="green" title="青草"><i style="background:#a9d7a0"></i><span>青草</span></button>
+        <button type="button" data-val="blue" title="天青"><i style="background:#9cc7ea"></i><span>天青</span></button>
+        <button type="button" data-val="rose" title="樱粉"><i style="background:#efa6b0"></i><span>樱粉</span></button>
+      </div>
+      <div class="grid2">
+        <div>
+          <div class="lbl">色带浓度 <span id="rsRaV">0.16</span></div>
+          <input type="range" id="rsRa" min="0.04" max="0.5" step="0.02">
+        </div>
+        <div>
+          <div class="lbl">尺高（色带） <span id="rsRhV">56 px</span></div>
+          <input type="range" id="rsRh" min="20" max="140" step="4">
+        </div>
+      </div>
+      <div class="grid2">
+        <div>
+          <div class="lbl">线宽 <span id="rsRlwV">2 px</span></div>
+          <input type="range" id="rsRlw" min="1" max="8" step="1">
+        </div>
+        <div>
+          <div class="lbl">压暗深浅 <span id="rsRoV">0.28</span></div>
+          <input type="range" id="rsRo" min="0" max="0.6" step="0.02">
+        </div>
+      </div>
+      <div class="grid2 checks">
+        <label class="rcheck"><input type="checkbox" id="rsRShade" checked> 两侧压暗</label>
+        <label class="rcheck"><input type="checkbox" id="rsAuto"> 开启自动翻页</label>
+      </div>
       <div class="lbl">每页停留 <span id="rsAsV">15 秒</span></div>
       <input type="range" id="rsAs" min="5" max="90" step="1">
-      <div class="tip">阅读尺是一条跟着鼠标走的横向亮带；自动翻页会在章末接下一章，全书末尾自动停下。</div>
+      <div class="tip">阅读尺跟着鼠标走：色带是横向亮带，单线是一条定位线，可两者叠加；两侧压暗能单独关掉。自动翻页会在章末接下一章，全书末尾自动停下。</div>
     </div>
     <div class="pane" data-pane="gesture">
       <div class="lbl">翻页模式</div>
@@ -1472,7 +1517,7 @@
   <button class="act" id="selExcerpt" title="摘录并写批注">✎ 摘录</button>
   <button class="act" id="selCopy" title="复制选中文字">复制</button>
 </div>
-<div class="ruler" id="ruler"><i></i><i></i></div>
+<div class="ruler" id="ruler"><i class="rsh" id="rShadeU"></i><i class="rsh" id="rShadeD"></i><b class="rband" id="rBand"></b><b class="rline" id="rLine"></b></div>
 
 <script>
 const invoke = window.__TAURI__.core.invoke;
@@ -4288,6 +4333,14 @@ const HLS = {
   blue: { label: "天青", color: "#9cc7ea" },
   rose: { label: "樱粉", color: "#efa6b0" },
 };
+// 阅读尺配色：accent 跟随当前主题
+const RULER_COL = {
+  accent: "var(--accent)",
+  gold: "#f2c86b",
+  green: "#a9d7a0",
+  blue: "#9cc7ea",
+  rose: "#efa6b0",
+};
 const RS_DEF = {
   font: "wenkai",
   fs: 17,
@@ -4304,6 +4357,11 @@ const RS_DEF = {
   mode: "scroll",
   wheel: true,
   ruler: false,
+  rulerMode: "band",
+  rulerCol: "accent",
+  rulerA: 0.16,
+  rulerLW: 2,
+  rulerShade: true,
   rulerH: 56,
   rulerO: 0.28,
   auto: false,
@@ -4329,6 +4387,11 @@ try {
   if (!HLS[rset.hl]) rset.hl = "gold";
   if (![400, 500, 600].includes(+rset.weight)) rset.weight = 400;
   rset.pagew = Math.min(960, Math.max(560, +rset.pagew || 780));
+  // R7 B1-07 阅读尺新参数兜底
+  if (!["band", "line", "both"].includes(rset.rulerMode)) rset.rulerMode = "band";
+  if (!RULER_COL[rset.rulerCol]) rset.rulerCol = "accent";
+  rset.rulerA = Math.min(0.5, Math.max(0.04, +rset.rulerA || 0.16));
+  rset.rulerLW = Math.min(8, Math.max(1, Math.round(+rset.rulerLW || 2)));
 } catch (e) {}
 // R5-09 自动翻页的计时器状态先声明，避免 applyRset() 初始化时踩到暂时性死区
 let autoTimer = null;
@@ -4431,10 +4494,23 @@ function syncRsetUi() {
   $("rsWheel").checked = !!rset.wheel;
   if ($("rsRuler")) {
     $("rsRuler").checked = !!rset.ruler;
+    for (const b of $("rsetRMode").children) b.classList.toggle("on", b.dataset.val === rset.rulerMode);
+    for (const b of $("rsetRCol").children) b.classList.toggle("on", b.dataset.val === rset.rulerCol);
+    $("rsRa").value = rset.rulerA;
+    $("rsRaV").textContent = Number(rset.rulerA).toFixed(2);
     $("rsRh").value = rset.rulerH;
     $("rsRhV").textContent = rset.rulerH + " px";
+    $("rsRlw").value = rset.rulerLW;
+    $("rsRlwV").textContent = rset.rulerLW + " px";
+    $("rsRShade").checked = !!rset.rulerShade;
     $("rsRo").value = rset.rulerO;
     $("rsRoV").textContent = Number(rset.rulerO).toFixed(2);
+    // 单线模式不画色带、色带模式不画线，对应控件淡出提示
+    const bandOn = rset.rulerMode !== "line";
+    const lineOn = rset.rulerMode !== "band";
+    $("rsRa").classList.toggle("dim", !bandOn);
+    $("rsRh").classList.toggle("dim", !bandOn);
+    $("rsRlw").classList.toggle("dim", !lineOn);
   }
   if ($("rsAuto")) {
     $("rsAuto").checked = !!rset.auto;
@@ -4520,6 +4596,21 @@ $("rsWheel").onchange = () => { rset.wheel = $("rsWheel").checked; applyRset(); 
 $("rsRuler").onchange = () => { rset.ruler = $("rsRuler").checked; applyRset(); };
 $("rsRh").oninput = () => { rset.rulerH = +$("rsRh").value; applyRset(); };
 $("rsRo").oninput = () => { rset.rulerO = +$("rsRo").value; applyRset(); };
+$("rsRa").oninput = () => { rset.rulerA = +$("rsRa").value; applyRset(); };
+$("rsRlw").oninput = () => { rset.rulerLW = +$("rsRlw").value; applyRset(); };
+$("rsRShade").onchange = () => { rset.rulerShade = $("rsRShade").checked; applyRset(); };
+$("rsetRMode").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.rulerMode = b.dataset.val;
+  applyRset();
+};
+$("rsetRCol").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.rulerCol = b.dataset.val;
+  applyRset();
+};
 $("rsAuto").onchange = () => { rset.auto = $("rsAuto").checked; applyRset(); };
 $("rsAs").oninput = () => {
   rset.autoSec = +$("rsAs").value;
@@ -4534,30 +4625,72 @@ $("rsetReset").onclick = () => {
 renderPapers();
 applyRset(false);
 
-// ---------- R5-08 阅读尺 ----------
+// ---------- R5-08 阅读尺 / R7 B1-07 色带 · 单线 · 线宽 · 浓度 ----------
 let rulerY = 0;
+let _rulerCache = { key: "", rgb: "122,92,58" };
 
-// 一条亮带跟着鼠标走，两侧压暗；只覆盖正文区，别压住顶栏和目录
+// 把选中的颜色（含跟随主题的 accent）解析成 "r,g,b"，供 rgba 直接拼
+function rulerRgb() {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  const key = rset.rulerCol + "|" + accent;
+  if (_rulerCache.key === key) return _rulerCache.rgb;
+  const fixed = { gold: "#f2c86b", green: "#a9d7a0", blue: "#9cc7ea", rose: "#efa6b0" };
+  const c = fixed[rset.rulerCol] || accent || "#7a5c3a";
+  const probe = document.createElement("span");
+  probe.style.display = "none";
+  probe.style.color = c;
+  document.body.append(probe);
+  const cs = getComputedStyle(probe).color;
+  probe.remove();
+  const m = cs.match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+  _rulerCache = { key, rgb: m ? `${m[1]},${m[2]},${m[3]}` : "122,92,58" };
+  return _rulerCache.rgb;
+}
+
+// 三层跟着鼠标走：可关的两侧压暗、色带、定位线；只覆盖正文区，不压顶栏和侧栏
 function moveRuler(y) {
   rulerY = y;
   const pages = $("pages");
   if (!pages || !rset.ruler) return;
   const b = pages.getBoundingClientRect();
-  const bands = $("ruler").children;
-  if (!bands || bands.length < 2) return;
-  const h = Math.min(rset.rulerH, b.height);
-  const top = Math.max(b.top, Math.min(b.bottom, y));
-  const upper = Math.max(0, top - b.top - h / 2);
-  const lower = Math.max(0, top - b.top + h / 2);
-  bands[0].style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top}px;height:${upper}px`;
-  bands[1].style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top + lower}px;height:${Math.max(0, b.height - lower)}px`;
+  if (!b.height || !b.width) return;
+  const h = Math.min(Math.max(20, +rset.rulerH || 56), b.height);
+  const lw = Math.min(8, Math.max(1, +rset.rulerLW || 2));
+  const cy = Math.max(0, Math.min(b.height, y - b.top));
+  const mode = rset.rulerMode === "line" || rset.rulerMode === "both" ? rset.rulerMode : "band";
+  const su = $("rShadeU"), sd = $("rShadeD"), band = $("rBand"), line = $("rLine");
+  const shade = !!rset.rulerShade;
+
+  su.classList.toggle("on", shade);
+  sd.classList.toggle("on", shade);
+  if (shade) {
+    const up = Math.max(0, cy - h / 2);
+    const dn = Math.max(0, cy + h / 2);
+    su.style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top}px;height:${up}px`;
+    sd.style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top + dn}px;height:${Math.max(0, b.height - dn)}px`;
+  }
+
+  band.classList.toggle("on", mode !== "line");
+  if (mode !== "line") {
+    const up = Math.max(0, cy - h / 2);
+    const rgb = rulerRgb();
+    const a = Math.min(0.5, Math.max(0.04, +rset.rulerA || 0.16));
+    band.style.cssText = `left:${b.left}px;width:${b.width}px;top:${b.top + up}px;height:${Math.min(h, b.height - up)}px;background:rgba(${rgb},${a});box-shadow:inset 0 0 0 1px rgba(${rgb},${Math.min(0.55, a * 2)})`;
+  }
+
+  line.classList.toggle("on", mode !== "band");
+  if (mode !== "band") {
+    const top = Math.max(b.top, Math.min(b.top + b.height - lw, b.top + cy - lw / 2));
+    line.style.cssText = `left:${b.left}px;width:${b.width}px;top:${top}px;height:${lw}px;background:rgba(${rulerRgb()},.95);box-shadow:0 0 0 1px rgba(0,0,0,.05)`;
+  }
 }
 
 function applyRuler() {
   const on = !!rset.ruler && $("reader").classList.contains("on");
   $("ruler").classList.toggle("on", on);
   $("rulerBtn").classList.toggle("on", !!rset.ruler);
-  $("ruler").style.setProperty("--ro", String(rset.rulerO));
+  const st = $("ruler").style;
+  st.setProperty("--ro", String(rset.rulerO));
   if (on) moveRuler(rulerY || window.innerHeight * 0.55);
 }
 
