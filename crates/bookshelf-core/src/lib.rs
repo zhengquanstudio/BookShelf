@@ -36,6 +36,7 @@ pub mod reading;
 pub mod rewrite;
 pub mod scan;
 pub mod sessions;
+pub mod stats;
 pub mod thumb;
 pub mod trashbin;
 

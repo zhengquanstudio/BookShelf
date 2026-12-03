@@ -338,7 +338,7 @@
   .abcp button.off { color: var(--muted-2); background: transparent; cursor: default; opacity: .45; }
   .abcp button.off:hover { border-color: transparent; color: var(--muted-2); }
   /* ---------- 书库 ---------- */
-  main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; }
+  main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; position: relative; }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -1278,6 +1278,105 @@
   .dgf button { border: 1px solid var(--line-3); background: var(--card); border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
   .dgf button:hover { border-color: var(--danger, #c0504d); color: var(--danger, #c0504d); }
 
+  /* ---------- R7 B3-02 统计页 ---------- */
+  .nav .row.statrow { margin-top: 6px; }
+  .nav .row.statrow .nm::before {
+    content: "";
+    width: 6px; height: 6px; border-radius: 2px;
+    background: var(--accent); opacity: .55;
+    display: inline-block; margin-right: 8px; vertical-align: 2px;
+  }
+  .nav .row.statrow.on .nm::before { opacity: 1; }
+
+  .statpage {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    padding: 18px 22px 26px;
+    background: var(--bg);
+  }
+  .statpage[hidden] { display: none; }
+  .sp-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .sp-t { display: flex; align-items: baseline; gap: 10px; }
+  .sp-t b { font-size: 16px; }
+  .sp-t span { font-size: 12px; color: var(--muted); }
+  .sp-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .sp-goal { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+  .sp-goal em { font-style: normal; }
+  .sp-goal button {
+    padding: 3px 9px; font-size: 12px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--btn-soft); color: var(--ink-3);
+  }
+  .sp-goal button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .sp-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr);
+    gap: 14px;
+  }
+  .spcard {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px 16px;
+    min-height: 96px;
+  }
+  .spcard.sp-week, .spcard.sp-months { grid-column: span 1; }
+  .spcard.sp-miles { grid-column: 1 / -1; }
+  .sph { font-size: 12.5px; color: var(--ink-3); display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  .sph-sub { font-size: 11.5px; color: var(--muted-2); }
+
+  .ringwrap { position: relative; width: 132px; height: 132px; margin: 2px auto 8px; }
+  .ring { width: 132px; height: 132px; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 9; stroke-linecap: round; }
+  .ring .bg { stroke: var(--track); }
+  .ring .fg { stroke: var(--accent); stroke-dasharray: 0 999; transition: stroke-dasharray .4s ease; }
+  .ringtxt {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px;
+  }
+  .ringtxt b { font-size: 20px; letter-spacing: .5px; }
+  .ringtxt span { font-size: 11.5px; color: var(--muted); }
+  .spmeta { text-align: center; font-size: 12px; color: var(--muted); line-height: 1.7; }
+
+  .spcont { font-size: 13px; color: var(--ink-2); line-height: 1.7; }
+  .spcont .title { font-size: 14px; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
+  .spcont .bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; margin: 8px 0 8px; }
+  .spcont .bar i { display: block; height: 100%; background: var(--accent); }
+  .spcont .go {
+    margin-top: 4px; padding: 5px 12px; font-size: 12px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--btn-soft); color: var(--ink);
+  }
+  .spcont .empty { color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+
+  .bars { display: flex; align-items: flex-end; gap: 8px; height: 132px; }
+  .bars .col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; }
+  .bars .stem { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+  .bars .stem i {
+    display: block; width: 100%; min-height: 2px; border-radius: 4px 4px 2px 2px;
+    background: color-mix(in srgb, var(--accent) 55%, var(--track));
+  }
+  .bars .col.on .stem i { background: var(--accent); }
+  .bars .col.future .stem { position: relative; }
+  .bars .col.future .stem::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0;
+    border-bottom: 1px dashed var(--line-3);
+  }
+  .bars .lab { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .bars .col.on .lab { color: var(--ink); }
+  .bars .val { font-size: 10.5px; color: var(--muted-2); height: 13px; }
+  .bars .col.on .val { color: var(--ink-3); }
+
+  .miles { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px; }
+  .mile {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    background: var(--soft); font-size: 12px; color: var(--ink-3);
+  }
+  .mile b { display: block; font-size: 12.5px; color: var(--ink); margin-bottom: 3px; font-weight: 600; }
+  .mile.done { border-color: var(--accent-line); background: var(--accent-soft); }
+  .mile.done b::after { content: " ✓"; color: var(--accent); }
+  .mile .pg { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; margin-top: 6px; }
+  .mile .pg i { display: block; height: 100%; background: var(--accent); }
+
   /* ---------- R7 B2-07 批量元数据识别 ---------- */
   .modalbox.bmbox { width: min(620px, calc(100vw - 40px)); }
   .bmbox .mb { padding: 14px 18px 12px; }
@@ -1394,6 +1493,7 @@
   <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
   <button class="row view" id="navArchived" data-view="archived"><span class="nm">已归档</span><span class="c" id="archivedCount">—</span></button>
   <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
+  <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
   <div class="grp" id="grp-authors">
     <div class="grp-h">作者<button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button></div>
     <div class="grp-b empty" id="list-authors"></div>
@@ -1406,6 +1506,47 @@
 <main>
   <div id="boot">正在读取书库…</div>
   <div class="grid" id="grid"></div>
+  <section class="statpage" id="statPage" hidden>
+    <div class="sp-head">
+      <div class="sp-t"><b>阅读统计</b><span id="spSub">—</span></div>
+      <div class="sp-tools">
+        <span class="sp-goal">今日目标
+          <button data-goal="15">15</button><button data-goal="30">30</button><button data-goal="60">60</button><button data-goal="120">120</button>
+          <em>分钟</em>
+        </span>
+        <button class="x" id="spClose" title="关闭">✕</button>
+      </div>
+    </div>
+    <div class="sp-grid">
+      <div class="spcard sp-today">
+        <div class="sph">今日</div>
+        <div class="ringwrap">
+          <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="bg" cx="60" cy="60" r="50"></circle>
+            <circle class="fg" id="spRing" cx="60" cy="60" r="50"></circle>
+          </svg>
+          <div class="ringtxt"><b id="spRingBig">—</b><span id="spRingSub"></span></div>
+        </div>
+        <div class="spmeta" id="spMeta">—</div>
+      </div>
+      <div class="spcard sp-cont">
+        <div class="sph">接着读</div>
+        <div id="spCont" class="spcont">—</div>
+      </div>
+      <div class="spcard sp-week">
+        <div class="sph">本周 <span class="sph-sub" id="spWeekSum"></span></div>
+        <div class="bars" id="spWeek"></div>
+      </div>
+      <div class="spcard sp-months">
+        <div class="sph">近 6 个月 <span class="sph-sub" id="spMonSum"></span></div>
+        <div class="bars" id="spMonths"></div>
+      </div>
+      <div class="spcard sp-miles">
+        <div class="sph">里程碑</div>
+        <div class="miles" id="spMiles"></div>
+      </div>
+    </div>
+  </section>
 </main>
 </div>
 
@@ -6582,6 +6723,7 @@ function closeFind() {
 }
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && $("selBar").classList.contains("on")) hideSelBtn();
+  if (ev.key === "Escape" && statsOpen && !$("reader").classList.contains("on")) closeStats();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && $("reader").classList.contains("on")) {
     ev.preventDefault();
     openSidebar("find");
@@ -6777,6 +6919,7 @@ async function reloadCurrent() {
 }
 
 $("navAll").onclick = () => {
+  closeStats();
   activeFilter = null;
   bookView = null;
   markActive();
@@ -6788,11 +6931,199 @@ for (const id of ["navFav", "navPending", "navArchived", "navFailed"]) {
   const el = $(id);
   if (el) {
     el.onclick = () => {
+      closeStats();
       bookView = el.dataset.view;
       applyFilter("view", el.dataset.view);
     };
   }
 }
+
+// ---------- R7 B3-02 统计页 ----------
+const STAT_GOAL_KEY = "bookshelf.stat.goal";
+const RING_LEN = 2 * Math.PI * 50;
+let statsOpen = false;
+
+function statGoal() {
+  const n = Number(localStorage.getItem(STAT_GOAL_KEY));
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+/// 时长口径：<1 分钟显示「不到 1 分」，0 显示「—」（空数据不画假数字）。
+function fmtDur(sec) {
+  if (!sec || sec <= 0) return "—";
+  if (sec < 60) return "不到 1 分";
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r ? `${h} 小时 ${r} 分` : `${h} 小时`;
+}
+
+function fmtDurLong(sec) {
+  if (!sec || sec <= 0) return "0 分钟";
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} 分钟`;
+  const h = (m / 60).toFixed(1);
+  return `${h.replace(/\.0$/, "")} 小时`;
+}
+
+async function openStats() {
+  statsOpen = true;
+  $("statPage").hidden = false;
+  $("grid").style.display = "none";
+  $("navStats").classList.add("on");
+  await loadStats();
+}
+
+function closeStats() {
+  if (!statsOpen) return;
+  statsOpen = false;
+  $("statPage").hidden = true;
+  $("grid").style.display = "";
+  $("navStats").classList.remove("on");
+}
+
+function statBars(host, items, opts) {
+  const max = Math.max(1, ...items.map((x) => x.seconds));
+  host.innerHTML = "";
+  items.forEach((it) => {
+    const col = document.createElement("div");
+    col.className = "col" + (it.on ? " on" : "") + (it.future ? " future" : "");
+    const val = document.createElement("div");
+    val.className = "val";
+    val.textContent = it.future || !it.seconds ? "" : fmtDur(it.seconds).replace(" 分钟", "分");
+    const stem = document.createElement("div");
+    stem.className = "stem";
+    const h = it.seconds > 0 ? Math.max(4, Math.round((it.seconds / max) * 100)) : 0;
+    if (h > 0) {
+      const i = document.createElement("i");
+      i.style.height = `${h}%`;
+      stem.appendChild(i);
+    }
+    const lab = document.createElement("div");
+    lab.className = "lab";
+    lab.textContent = it.label;
+    col.append(val, stem, lab);
+    col.title = it.future ? "还没到" : `${it.label}：${fmtDur(it.seconds)}`;
+    host.appendChild(col);
+  });
+}
+
+function statMiles(host, miles) {
+  host.innerHTML = "";
+  for (const m of miles) {
+    const d = document.createElement("div");
+    d.className = "mile" + (m.done ? " done" : "");
+    const b = document.createElement("b");
+    b.textContent = m.label;
+    const t = document.createElement("div");
+    const isTime = m.target > 300; // 时长类阈值都远大于天数/本数
+    t.textContent = isTime
+      ? `${(m.current / 3600).toFixed(1)} / ${m.target / 3600} 小时`
+      : `${m.current} / ${m.target}${m.id.startsWith("streak") ? " 天" : " 本"}`;
+    const pg = document.createElement("div");
+    pg.className = "pg";
+    const i = document.createElement("i");
+    i.style.width = `${Math.min(100, Math.round((m.current / m.target) * 100))}%`;
+    pg.appendChild(i);
+    d.append(b, t, pg);
+    host.appendChild(d);
+  }
+}
+
+async function loadStats() {
+  const goal = statGoal();
+  for (const b of $("statPage").querySelectorAll(".sp-goal button")) {
+    b.classList.toggle("on", Number(b.dataset.goal) === goal);
+  }
+  let o;
+  try {
+    o = await invoke("stats_overview", { goalMinutes: goal });
+  } catch (e) {
+    $("spSub").textContent = "读取失败：" + e;
+    return;
+  }
+  const pct = Math.min(1, o.today / Math.max(1, o.goal_seconds));
+  $("spRing").style.opacity = pct > 0 ? "1" : "0";
+  $("spRing").style.strokeDasharray = `${pct * RING_LEN} ${RING_LEN}`;
+  $("spRingBig").textContent = o.today > 0 ? fmtDur(o.today) : "0 分钟";
+  $("spRingSub").textContent = `目标 ${Math.round(o.goal_seconds / 60)} 分钟 · ${Math.round(pct * 100)}%`;
+  const bits = [];
+  if (o.today_pages) bits.push(`翻页 ${o.today_pages} 页`);
+  if (o.today_auto) bits.push(`其中自动 ${fmtDur(o.today_auto)}`);
+  bits.push(`连续 ${o.streak} 天`);
+  $("spMeta").textContent = bits.join(" · ");
+  $("spSub").textContent = `累计 ${fmtDurLong(o.total_seconds)} · ${o.total_days} 天有记录 · 读完 ${o.books_finished} 本`;
+  $("statStreak").textContent = `${o.streak} 天`;
+
+  const weekLabels = ["一", "二", "三", "四", "五", "六", "日"];
+  const todayKey = new Date().toLocaleDateString("sv-SE");
+  statBars(
+    $("spWeek"),
+    o.week.map((d, i) => ({
+      label: weekLabels[i],
+      seconds: d.seconds,
+      on: d.day === todayKey,
+      future: d.day > todayKey,
+    }))
+  );
+  const weekSum = o.week.reduce((a, d) => a + d.seconds, 0);
+  $("spWeekSum").textContent = weekSum ? `共 ${fmtDur(weekSum)}` : "本周还没读";
+
+  statBars(
+    $("spMonths"),
+    o.months.map((m) => ({
+      label: `${Number(m.month.slice(5))} 月`,
+      seconds: m.seconds,
+      on: m.month === todayKey.slice(0, 7),
+    }))
+  );
+  const monSum = o.months.reduce((a, m) => a + m.seconds, 0);
+  $("spMonSum").textContent = monSum ? `共 ${fmtDur(monSum)}` : "近半年还没有记录";
+
+  statMiles($("spMiles"), o.milestones);
+
+  // 接着读
+  const cand = baseBooks
+    .filter((b) => b.percent > 0 && b.percent < 0.99 && b.state !== "finished" && (b.status || "") !== "archived")
+    .sort((a, b) => (b.last_read || 0) - (a.last_read || 0))[0];
+  const box = $("spCont");
+  box.innerHTML = "";
+  if (!cand) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "没有读到一半的书。打开一本读几页，这里会接着上次的位置。";
+    box.appendChild(e);
+  } else {
+    const t = document.createElement("div");
+    t.className = "title";
+    t.textContent = cand.title || "(无标题)";
+    const p = document.createElement("div");
+    p.textContent = `已读 ${Math.round(cand.percent * 100)}%${cand.author ? " · " + cand.author : ""}`;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const i = document.createElement("i");
+    i.style.width = `${Math.round(cand.percent * 100)}%`;
+    bar.appendChild(i);
+    const go = document.createElement("button");
+    go.className = "go";
+    go.textContent = "继续阅读 →";
+    go.onclick = () => {
+      closeStats();
+      openBook(cand);
+    };
+    box.append(t, p, bar, go);
+  }
+}
+
+$("navStats").onclick = () => openStats();
+$("spClose").onclick = () => closeStats();
+$("statPage").addEventListener("click", (ev) => {
+  const b = ev.target.closest(".sp-goal button");
+  if (!b) return;
+  localStorage.setItem(STAT_GOAL_KEY, b.dataset.goal);
+  loadStats();
+});
 
 // ---------- 搜索框事件 ----------
 $("q").addEventListener("input", refresh);
@@ -6856,6 +7187,7 @@ $("back").onclick = () => {
   curSection = null;
   refresh();
   renderContinue();
+  if (statsOpen) loadStats();
 };
 $("rescan").onclick = rescan;
 

@@ -1355,6 +1355,22 @@ fn get_position(key: String) -> Option<Position> {
     positions().lock().unwrap().get(&key).cloned()
 }
 
+/// R7 B3-02：统计总览。`goal_minutes` 由前端传（今日目标分钟），后端算出环与里程碑。
+#[tauri::command]
+fn stats_overview(goal_minutes: Option<i64>) -> Result<bookshelf_core::stats::StatsOverview, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("书库还没建好".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::stats::overview(
+        &conn,
+        bookshelf_core::stats::local_today(),
+        goal_minutes.unwrap_or(30),
+    )
+    .map_err(|e| format!("统计查询失败: {e}"))
+}
+
 /// R7 B3-01：落一段阅读场次。前端按「活跃秒数」自己计时，这里只管拆分与写库。
 /// `auto` 为 true 表示这段基本是自动翻页（期间没有人工操作），统计时可单独排除。
 #[tauri::command]
@@ -1549,7 +1565,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B3-01 阅读场次计时",
+        "stage": "R7 B3-02 阅读统计页",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2204,6 +2220,7 @@ fn main() {
             save_position,
             get_position,
             log_reading_session,
+            stats_overview,
             add_bookmark,
             list_bookmarks,
             delete_bookmark,
@@ -2220,6 +2237,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
 
 
 
