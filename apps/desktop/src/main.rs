@@ -598,6 +598,29 @@ fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
     Ok(out)
 }
 
+/// R7 B2-06：重复书扫描（只读），返回「文件相同 / 同名同作者」两类分组。
+#[tauri::command]
+fn dup_scan() -> Result<Vec<bookshelf_core::dups::DupGroup>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    bookshelf_core::dups::scan(&conn).map_err(|e| format!("扫描重复书失败: {e}"))
+}
+
+/// R7 B2-06：按行 id 把重复书移入回收站，并写一条撤销记录。
+#[tauri::command]
+fn dup_trash(ids: Vec<i64>) -> Result<batch::BatchOutcome, String> {
+    let mut conn = rw_conn()?;
+    let (out, items) = batch::trash_ids(&mut conn, &ids, &trash_root())
+        .map_err(|e| format!("移入回收站失败: {e}"))?;
+    if !items.is_empty() {
+        save_undo(&UndoAction::Trash(items))?;
+    }
+    Ok(out)
+}
+
 /// R6-03 回收站列表。
 #[tauri::command]
 fn trash_list() -> Result<Vec<bookshelf_core::trashbin::TrashEntry>, String> {
@@ -1498,7 +1521,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B2-05 封面显示",
+        "stage": "R7 B2-06 重复书面板",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2126,6 +2149,8 @@ fn main() {
             batch_archive,
             batch_tags,
             batch_trash,
+            dup_scan,
+            dup_trash,
             trash_list,
             trash_count,
             trash_restore,
@@ -2166,6 +2191,8 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
+
 
 
 

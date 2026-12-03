@@ -122,7 +122,7 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
-           AND COALESCE(b.status, '') <> 'archived'
+           AND COALESCE(b.status, '') NOT IN ('trash', 'archived')
          ORDER BY COALESCE(b.updated_at, b.added_at) DESC LIMIT ?2",
     )?;
     let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
@@ -1437,6 +1437,7 @@ mod tests {
         assert!(sort_key("Alice") < sort_key("Bob"));
     }
 }
+
 
 
 

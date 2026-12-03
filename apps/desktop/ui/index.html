@@ -1242,6 +1242,42 @@
   }
   .uibox .uihint { font-size: 11px; color: var(--muted); margin-top: 6px; }
 
+  /* ---------- R7 B2-06 重复书面板 ---------- */
+  .modalbox.dupbox { width: min(760px, calc(100vw - 40px)); }
+  .dupbox .mhsub { flex: 1; font-size: 11.5px; color: var(--muted); text-align: left; margin-left: 4px; }
+  .dupbar {
+    display: flex; align-items: center; gap: 8px; padding: 9px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel-3); font-size: 11.5px;
+  }
+  .dupbar .duphint { color: var(--muted); line-height: 1.5; max-width: 52%; }
+  .dupbar button { border: 1px solid var(--line-3); background: var(--card); border-radius: 6px; padding: 5px 11px; font-size: 12px; cursor: pointer; }
+  .dupbar button:hover { border-color: var(--accent); color: var(--accent); }
+  .dupbody { flex: 1; overflow: auto; padding: 12px 16px 4px; max-height: 62vh; }
+  .dupbody .dempty { text-align: center; color: var(--muted); padding: 60px 10px; font-size: 13px; line-height: 1.9; }
+  .dgroup { border: 1px solid var(--line); border-radius: 9px; margin-bottom: 12px; overflow: hidden; background: var(--card); }
+  .dgh { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--soft); border-bottom: 1px solid var(--line-2); font-size: 12.5px; }
+  .dgh b { font-weight: 600; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dgh .dgtag { font-size: 10.5px; padding: 1px 7px; border-radius: 20px; border: 1px solid var(--line-3); color: var(--muted); }
+  .dgh .dgtag.file { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
+  .dgh .dgcount { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+  .drow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+  .drow:last-child { border-bottom: 0; }
+  .drow:hover { background: var(--hover-bg); }
+  .drow.dim { opacity: .52; }
+  .drow input { accent-color: var(--accent); }
+  .drow .dthumb { width: 30px; height: 45px; border-radius: 3px; overflow: hidden; background: var(--cover-bg); flex: none; }
+  .drow .dthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .drow .dinfo { flex: 1; min-width: 0; }
+  .drow .dinfo b { display: block; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drow .dinfo small { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drow .dinfo .dp { color: var(--muted-2); font-size: 10.5px; }
+  .drow .dkeep { font-size: 11px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 20px; padding: 1px 8px; visibility: hidden; flex: none; }
+  .drow.dim .dkeep { visibility: hidden; }
+  .drow:not(.dim) .dkeep { visibility: visible; }
+  .dgf { display: flex; justify-content: flex-end; padding: 7px 12px; background: var(--soft); border-top: 1px solid var(--line-2); }
+  .dgf button { border: 1px solid var(--line-3); background: var(--card); border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+  .dgf button:hover { border-color: var(--danger, #c0504d); color: var(--danger, #c0504d); }
+
   /* ---------- R7 B2：骨架屏 / 错误态 ---------- */
   .skel { padding: 2px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px 18px; }
   .skel .sc { display: flex; flex-direction: column; gap: 8px; }
@@ -1281,6 +1317,7 @@
     <div class="tmenu" id="toolsMenu" hidden>
       <button id="normalizeBtn"><span class="ti">归一</span><small>合并同名作者与系列</small></button>
       <button id="cleanBtn"><span class="ti">清洗</span><small>ISBN 校验、文件名补空字段</small></button>
+      <button id="dupBtn"><span class="ti">重复</span><small>同名同作者 / 同文件分组清理</small></button>
       <button id="namingBtn"><span class="ti">命名</span><small>按模板生成新文件名</small></button>
       <div class="tsep"></div>
       <button id="trashBtn"><span class="ti">回收站<span id="trashCount"></span></span><small>恢复误删的书或彻底删除</small></button>
@@ -1426,6 +1463,26 @@
     <div class="mf">
       <button id="uiCancel">关闭</button>
       <button class="primary" id="uiSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="dupModal">
+  <div class="modalbox dupbox">
+    <div class="mh">
+      <b>重复书</b>
+      <span class="mhsub" id="dupSub">正在扫描…</span>
+      <button class="x" id="dupClose" title="关闭">✕</button>
+    </div>
+    <div class="dupbar">
+      <span class="duphint">先按「文件指纹相同」分组，剩下的按「同名同作者」；每组默认勾选体积最大的那本</span>
+      <span class="grow"></span>
+      <button id="dupRescan">重新扫描</button>
+      <button id="dupAuto">全部按建议处理</button>
+    </div>
+    <div class="dupbody" id="dupBody"></div>
+    <div class="mf">
+      <button id="dupDone">关闭</button>
     </div>
   </div>
 </div>
@@ -7009,6 +7066,176 @@ document.addEventListener("click", (ev) => {
   if (!$("logPop").hidden && !$("logPop").contains(ev.target) && ev.target !== $("logBtn")) setLogOpen(false);
 });
 
+// ---------- 重复书（B2-06） ----------
+let dupGroups = [];
+let dupConfirm = false;
+
+async function scanDup() {
+  $("dupSub").textContent = "正在扫描…";
+  $("dupBody").innerHTML = '<div class="dempty">正在按文件指纹和书名比对…</div>';
+  dupConfirm = false;
+  try {
+    dupGroups = await invoke("dup_scan");
+  } catch (e) {
+    dupGroups = [];
+    $("dupBody").innerHTML = `<div class="dempty">扫描失败：${e}</div>`;
+    $("dupSub").textContent = "扫描失败";
+    return;
+  }
+  renderDup();
+}
+
+function dupKeepId(g, gi) {
+  const r = document.querySelector(`input[name="dup${gi}"]:checked`);
+  return r ? Number(r.value) : (g.books.find((b) => b.suggested) || g.books[0]).id;
+}
+
+function renderDup() {
+  const body = $("dupBody");
+  body.innerHTML = "";
+  const total = dupGroups.reduce((n, g) => n + g.books.length, 0);
+  const extra = total - dupGroups.length;
+  $("dupSub").textContent = dupGroups.length
+    ? `${dupGroups.length} 组 · ${total} 本，可清掉 ${extra} 本`
+    : "没有发现重复书";
+  $("dupAuto").disabled = !dupGroups.length;
+  $("dupAuto").textContent = "全部按建议处理";
+
+  if (!dupGroups.length) {
+    body.innerHTML =
+      '<div class="dempty">没有发现重复书 🎉<br><small>「同名同作者」要书名和作者都不为空才参与比对，只有指纹相同的书进「文件指纹相同」那一档。</small></div>';
+    return;
+  }
+
+  dupGroups.forEach((g, gi) => {
+    const box = document.createElement("div");
+    box.className = "dgroup";
+
+    const head = document.createElement("div");
+    head.className = "dgh";
+    const title = document.createElement("b");
+    title.textContent = g.label;
+    const tag = document.createElement("span");
+    tag.className = "dgtag" + (g.kind === "file" ? " file" : "");
+    tag.textContent = g.kind === "file" ? "文件指纹相同" : "同名同作者";
+    const cnt = document.createElement("span");
+    cnt.className = "dgcount";
+    cnt.textContent = `${g.books.length} 本`;
+    head.append(title, tag, cnt);
+
+    const rows = document.createElement("div");
+    const keepMark = () => {
+      for (const r of rows.children) {
+        const on = r.querySelector("input").checked;
+        r.classList.toggle("dim", !on);
+      }
+      const keepId = dupKeepId(g, gi);
+      const btn = box.querySelector(".dgf button");
+      const n = g.books.filter((b) => b.id !== keepId).length;
+      btn.textContent = `保留这本，其余 ${n} 本移入回收站`;
+    };
+
+    g.books.forEach((b) => {
+      const row = document.createElement("label");
+      row.className = "drow" + (b.suggested ? "" : " dim");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = `dup${gi}`;
+      radio.value = String(b.id);
+      radio.checked = !!b.suggested;
+      radio.onchange = keepMark;
+
+      const thumb = document.createElement("div");
+      thumb.className = "dthumb";
+      if (b.key) {
+        const im = document.createElement("img");
+        im.loading = "lazy";
+        im.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`;
+        im.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
+        im.src = getCvOpt().fit === "contain" ? im.dataset.fit : im.dataset.thumb;
+        im.onerror = () => im.remove();
+        thumb.appendChild(im);
+      }
+
+      const info = document.createElement("div");
+      info.className = "dinfo";
+      const t = document.createElement("b");
+      t.textContent = b.title || "（无书名）";
+      const meta = document.createElement("small");
+      const kb = b.size ? `${Math.round(b.size / 1024)} KB` : "大小未知";
+      meta.textContent = [b.author || "作者未知", (b.format || "").toUpperCase(), kb].filter(Boolean).join(" · ");
+      const p = document.createElement("small");
+      p.className = "dp";
+      p.textContent = b.path;
+      info.append(t, meta, p);
+
+      const keep = document.createElement("span");
+      keep.className = "dkeep";
+      keep.textContent = "保留";
+
+      row.append(radio, thumb, info, keep);
+      rows.appendChild(row);
+    });
+
+    const foot = document.createElement("div");
+    foot.className = "dgf";
+    const btn = document.createElement("button");
+    btn.textContent = `保留这本，其余 ${g.books.length - 1} 本移入回收站`;
+    btn.onclick = () => {
+      const keepId = dupKeepId(g, gi);
+      const ids = g.books.filter((b) => b.id !== keepId).map((b) => b.id);
+      trashDup(ids, `${g.label} 留一本，清掉 ${ids.length} 本`);
+    };
+    foot.appendChild(btn);
+
+    box.append(head, rows, foot);
+    body.appendChild(box);
+  });
+}
+
+async function trashDup(ids, note) {
+  if (!ids.length) return;
+  try {
+    const out = await invoke("dup_trash", { ids });
+    logLine(out.message + (note ? `（${note}）` : ""));
+    toast(out.message);
+  } catch (e) {
+    toast("移入回收站失败：" + e);
+    return;
+  }
+  await loadLibrary();
+  refreshTrashCount();
+  await scanDup();
+}
+
+$("dupBtn").onclick = async () => {
+  $("dupModal").classList.add("on");
+  await scanDup();
+};
+$("dupClose").onclick = () => $("dupModal").classList.remove("on");
+$("dupDone").onclick = () => $("dupModal").classList.remove("on");
+$("dupRescan").onclick = () => scanDup();
+$("dupModal").addEventListener("click", (ev) => {
+  if (ev.target === $("dupModal")) $("dupModal").classList.remove("on");
+});
+$("dupAuto").onclick = async () => {
+  // 两步确认：第一下换成"确认清掉 N 本"，第二下才真动手
+  const ids = [];
+  dupGroups.forEach((g, gi) => {
+    const keepId = dupKeepId(g, gi);
+    for (const b of g.books) if (b.id !== keepId) ids.push(b.id);
+  });
+  if (!ids.length) return;
+  if (!dupConfirm) {
+    dupConfirm = true;
+    $("dupAuto").textContent = `确认清掉 ${ids.length} 本？再点一次`;
+    return;
+  }
+  dupConfirm = false;
+  $("dupAuto").textContent = "全部按建议处理";
+  await trashDup(ids, "全部按建议");
+};
+
 // ---------- 设置弹层（主题 / 强调色 / 启动视图 / 书库目录） ----------
 const UI_THEME_LABEL = { paper: "纸白", sand: "米黄", gray: "灰调", eye: "护眼", night: "夜读", black: "纯黑" };
 const UI_ACCENT_COLOR = { bronze: "#a8794a", blue: "#4f8cf7", green: "#3fa06a", purple: "#8a72d8", amber: "#d99a2b", rose: "#d4607f" };
@@ -7119,6 +7346,8 @@ renderLog();
 </script>
 </body>
 </html>
+
+
 
 
 

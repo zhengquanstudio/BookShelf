@@ -24,6 +24,7 @@ pub mod hash;
 pub mod maintenance;
 pub mod meta_fetch;
 pub mod cleanup;
+pub mod dups;
 pub mod isbn;
 pub mod normalize;
 pub mod opf_write;
@@ -51,4 +52,5 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["epub", "pdf", "mobi", "azw3"];
 
 /// 数据库结构版本。
 pub const LEGACY_SCHEMA_VERSION: i64 = 5;
+
 

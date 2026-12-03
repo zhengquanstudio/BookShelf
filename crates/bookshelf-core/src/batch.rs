@@ -242,7 +242,17 @@ pub fn trash(
     keys: &[String],
     trash_root: &Path,
 ) -> Result<(BatchOutcome, Vec<TrashItem>)> {
-    let ids = rows_of(conn, keys)?;
+    let ids: Vec<i64> = rows_of(conn, keys)?.into_iter().map(|(id, _)| id).collect();
+    trash_ids(conn, &ids, trash_root)
+}
+
+/// 按**行 id** 移入回收站。重复书面板用这个：同指纹的多行共用一个 key，
+/// 按 key 只会动到第一行，按 id 才能精确搬走指定那一本。
+pub fn trash_ids(
+    conn: &mut Connection,
+    ids: &[i64],
+    trash_root: &Path,
+) -> Result<(BatchOutcome, Vec<TrashItem>)> {
     if ids.is_empty() {
         return Ok((BatchOutcome::default(), Vec::new()));
     }
@@ -252,11 +262,17 @@ pub fn trash(
 
     let mut items: Vec<TrashItem> = Vec::new();
     let mut failed = 0usize;
-    for (id, key) in ids {
-        let (from, status) = conn.query_row(
-            "SELECT file_path, COALESCE(status, 'active') FROM books WHERE id = ?1",
+    for &id in ids {
+        let (from, status, key) = conn.query_row(
+            "SELECT file_path, COALESCE(status, 'active'), quick_hash FROM books WHERE id = ?1",
             rusqlite::params![id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
         )?;
         let src = PathBuf::from(&from);
         if !src.exists() {
