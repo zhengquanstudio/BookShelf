@@ -24,7 +24,7 @@ use bookshelf_core::naming::{archive_preview_names, preview_names, NamingRules, 
 
 use bookshelf_core::{batch, db, format as book_format, platform, scan};
 use bookshelf_core::parser;
-use bookshelf_core::{book::EpubBook, hash, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
+use bookshelf_core::{book::EpubBook, hash, make_fit, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
@@ -757,6 +757,7 @@ fn save_cover(key: String, data: String) -> Result<String, String> {
     db::set_cover_path(&conn, &key, &path.display().to_string())
         .map_err(|e| format!("写回封面路径失败: {e}"))?;
     thumbs().lock().unwrap().remove(&key);
+    thumbs().lock().unwrap().remove(&format!("fit:{key}"));
     Ok(path.display().to_string())
 }
 
@@ -1497,7 +1498,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B2-04 作者拼音索引",
+        "stage": "R7 B2-05 封面显示",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -1636,6 +1637,33 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
     Some(jpeg)
 }
 
+/// 「完整显示」模式用：等比缩放到 512×768 以内、不裁切，保留原图比例。
+/// 手动替换的封面优先，解不出来（坏图 / 占位小文件）再回书里取。
+fn fit_for(key: &str) -> Option<Vec<u8>> {
+    let ck = format!("fit:{key}");
+    if let Some(v) = thumbs().lock().unwrap().get(&ck) {
+        return Some(v.clone());
+    }
+    let mut candidates: Vec<Vec<u8>> = Vec::new();
+    if let Some(b) = stored_cover(key) {
+        candidates.push(b);
+    }
+    if let Some(entry) = entry_of(key) {
+        if let Ok(mut book) = EpubBook::open(&entry.path) {
+            if let Ok(Some(cover)) = book.read_cover() {
+                candidates.push(cover.bytes);
+            }
+        }
+    }
+    for bytes in candidates {
+        if let Ok(jpeg) = make_fit(&bytes, 512, 768) {
+            thumbs().lock().unwrap().insert(ck, jpeg.clone());
+            return Some(jpeg);
+        }
+    }
+    None
+}
+
 fn stored_cover(key: &str) -> Option<Vec<u8>> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -1675,6 +1703,10 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
         "thumb" => match thumb_for(key) {
             Some(bytes) => reply(200, "image/jpeg", bytes),
             None => not_found("thumb"),
+        },
+        "fit" => match fit_for(key) {
+            Some(bytes) => reply(200, "image/jpeg", bytes),
+            None => not_found("fit"),
         },
         "res" => {
             let entry = match entry_of(key) {
@@ -2134,6 +2166,8 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
+
 
 
 

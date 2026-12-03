@@ -155,6 +155,34 @@ pub fn make_thumb(original: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// 把任意封面字节缩成"整张图都在"的 JPEG（不裁切），用于「完整显示」模式。
+///
+/// 策略：等比缩放到不超过 `max_w × max_h`，原图更小就不放大；输出尺寸随原图比例变化。
+pub fn make_fit(original: &[u8], max_w: u32, max_h: u32) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(original)
+        .map_err(|e| anyhow!("封面解码失败（可能是坏图或 CMYK JPEG）: {e}"))?;
+    let (src_w, src_h) = (img.width(), img.height());
+    if src_w == 0 || src_h == 0 {
+        return Err(anyhow!("封面尺寸为 0"));
+    }
+    let scale = f32::min(max_w as f32 / src_w as f32, max_h as f32 / src_h as f32).min(1.0);
+    let new_w = ((src_w as f32 * scale).round() as u32).max(1);
+    let new_h = ((src_h as f32 * scale).round() as u32).max(1);
+    let resized = if (new_w, new_h) == (src_w, src_h) {
+        img
+    } else {
+        img.resize_exact(new_w, new_h, FilterType::Triangle)
+    };
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    let rgb = resized.to_rgb8();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 82);
+    encoder
+        .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+        .map_err(|e| anyhow!("封面编码失败: {e}"))?;
+    Ok(out)
+}
+
 /// 从一本书直接产出缩略图字节（读封面 → 缩放 → 编码）。
 pub fn thumb_for_book(
     book: &mut EpubBook,
@@ -272,5 +300,29 @@ mod tests {
         assert!(!path.to_string_lossy().contains(".."));
         assert_eq!(path.parent().unwrap(), dir.as_path());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn make_fit_keeps_aspect_without_cropping() {
+        // 宽幅封面：长边压到 512，高度按比例缩
+        let wide = solid_png(900, 420);
+        let out = make_fit(&wide, 512, 768).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (512, 239));
+        // 方图：滚到 512 以内，仍是正方形
+        let sq = solid_png(640, 640);
+        let out = make_fit(&sq, 512, 768).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (512, 512));
+        // 竖版：高度撑满 768
+        let tall = solid_png(300, 900);
+        let out = make_fit(&tall, 512, 768).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (256, 768));
+        // 小图不放大
+        let tiny = solid_png(100, 150);
+        let out = make_fit(&tiny, 512, 768).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (100, 150));
     }
 }
