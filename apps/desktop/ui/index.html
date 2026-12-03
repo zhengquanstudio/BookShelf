@@ -870,6 +870,8 @@
   .rset .opts { display: flex; flex-wrap: wrap; gap: 6px; }
   .rset .opts button { flex: 1 0 30%; padding: 7px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); cursor: pointer; color: var(--ink-2); }
   .rset .opts button.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .rset .opts.opts4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .rset .opts.opts4 button { padding: 7px 4px; }
   .rset input[type="range"] { width: 100%; accent-color: var(--accent); }
   .rset .tip { font-size: 11px; color: var(--muted); line-height: 1.6; margin-top: 10px; }
   .rset .rsel {
@@ -1382,6 +1384,15 @@
       <div class="lbl">纸面主题 <span>8 套，所见即所得</span></div>
       <div class="papers" id="rsetTheme"></div>
       <label class="rcheck"><input type="checkbox" id="rsOled"> 纯黑纸面（OLED 纯黑，不跟随上方纸面）</label>
+      <div class="lbl">纸张纹理 <span>纯 CSS 生成，不占素材</span></div>
+      <div class="opts opts4" id="rsetTex">
+        <button data-val="none" class="on">无</button>
+        <button data-val="fiber">纸纹</button>
+        <button data-val="line">横格</button>
+        <button data-val="grid">方格</button>
+      </div>
+      <div class="lbl">纹理浓度 <span id="rsTexV">0.55</span></div>
+      <input type="range" id="rsTex" min="0.05" max="1" step="0.05">
       <div class="lbl">高亮色 <span>选中文字与标注共用</span></div>
       <div class="hlsw" id="rsetHl">
         <button data-val="gold" class="on"><i style="background:#f2c86b"></i>琥珀</button>
@@ -4356,6 +4367,8 @@ const RS_DEF = {
   indent: true,
   mode: "scroll",
   wheel: true,
+  tex: "none",
+  texA: 0.55,
   ruler: false,
   rulerMode: "band",
   rulerCol: "accent",
@@ -4392,6 +4405,8 @@ try {
   if (!RULER_COL[rset.rulerCol]) rset.rulerCol = "accent";
   rset.rulerA = Math.min(0.5, Math.max(0.04, +rset.rulerA || 0.16));
   rset.rulerLW = Math.min(8, Math.max(1, Math.round(+rset.rulerLW || 2)));
+  if (!["none", "fiber", "line", "grid"].includes(rset.tex)) rset.tex = "none";
+  rset.texA = Math.min(1, Math.max(0.05, +rset.texA || 0.4));
 } catch (e) {}
 // R5-09 自动翻页的计时器状态先声明，避免 applyRset() 初始化时踩到暂时性死区
 let autoTimer = null;
@@ -4423,6 +4438,53 @@ function renderPapers() {
     pv.append(big, small);
     b.append(pv);
     host.append(b);
+  }
+}
+
+// R7 B1-08 纸张纹理：纸纹（SVG 噪点）/ 横格 / 方格，全部 CSS 生成，不加图片素材
+function paperIsDark() {
+  const m = /^#([0-9a-f]{6})$/i.exec(activePaper().bg || "");
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const lum = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
+  return lum < 110;
+}
+
+function syncTex() {
+  const pages = $("pages");
+  if (!pages) return;
+  const kind = rset.tex || "none";
+  if (kind === "none") {
+    pages.style.backgroundImage = "";
+    pages.style.backgroundPosition = "";
+    return;
+  }
+  const a = Math.min(1, Math.max(0.05, +rset.texA || 0.4));
+  const dark = paperIsDark();
+  const ink = dark ? "255,255,255" : "0,0,0";
+  if (kind === "fiber") {
+    // 浓度 0.05–1 映射到噪点透明度：浅纸 0.08–0.30，深色纸面白噪点更显眼，减到 0.04–0.16
+    const op = (dark ? 0.04 + a * 0.12 : 0.08 + a * 0.22).toFixed(3);
+    const fill = dark ? "#ffffff" : "#000000";
+    const svg =
+      `<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'>` +
+      `<filter id='f'><feTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='4' stitchTiles='stitch'/>` +
+      `<feColorMatrix type='saturate' values='0'/></filter>` +
+      `<rect width='200' height='200' fill='${fill}' filter='url(#f)' opacity='${op}'/></svg>`;
+    pages.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+    return;
+  }
+  // 横格 / 方格：格距跟着行高走，线压在行与行之间的空隙里
+  const alpha = (0.04 + a * 0.14).toFixed(3);
+  const lh = (+rset.fs || 17) * (+rset.lh || 1.9);
+  const gap = Math.max(16, Math.round(lh)) + "px";
+  pages.style.backgroundPosition = `0px ${Math.round(lh * 0.95)}px`;
+  const hLines = `repeating-linear-gradient(to bottom, rgba(${ink},${alpha}) 0 1px, transparent 1px ${gap})`;
+  if (kind === "line") {
+    pages.style.backgroundImage = hLines;
+  } else {
+    const vLines = `repeating-linear-gradient(to right, rgba(${ink},${alpha}) 0 1px, transparent 1px ${gap})`;
+    pages.style.backgroundImage = `${hLines}, ${vLines}`;
   }
 }
 
@@ -4467,6 +4529,7 @@ function applyRset(save = true) {
   }
   syncRsetUi();
   applyRuler();
+  syncTex();
   syncAutoState();
 }
 
@@ -4488,6 +4551,10 @@ function syncRsetUi() {
   for (const b of $("rsetAlign").children) b.classList.toggle("on", b.dataset.val === rset.align);
   for (const b of $("rsetTheme").children) b.classList.toggle("on", b.dataset.val === rset.paper);
   for (const b of $("rsetHl").children) b.classList.toggle("on", b.dataset.val === rset.hl);
+  for (const b of $("rsetTex").children) b.classList.toggle("on", b.dataset.val === (rset.tex || "none"));
+  $("rsTex").value = rset.texA;
+  $("rsTexV").textContent = Number(rset.texA).toFixed(2);
+  $("rsTex").classList.toggle("dim", (rset.tex || "none") === "none");
   $("rsOled").checked = !!rset.oled;
   $("rsIndent").checked = !!rset.indent;
   for (const b of $("rsetMode").children) b.classList.toggle("on", b.dataset.val === rset.mode);
@@ -4586,6 +4653,13 @@ $("rsOled").onchange = () => {
   rset.oled = $("rsOled").checked;
   applyRset();
 };
+$("rsetTex").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.tex = b.dataset.val;
+  applyRset();
+};
+$("rsTex").oninput = () => { rset.texA = +$("rsTex").value; applyRset(); };
 $("rsFs").oninput = () => { rset.fs = +$("rsFs").value; applyRset(); };
 $("rsLh").oninput = () => { rset.lh = +$("rsLh").value; applyRset(); };
 $("rsPw").oninput = () => { rset.pagew = +$("rsPw").value; applyRset(); };
