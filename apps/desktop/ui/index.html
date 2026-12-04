@@ -1515,6 +1515,41 @@
   }
   .emptybox b { display: block; font-size: 14px; color: var(--ink-2); margin-bottom: 4px; }
   .emptybox .eacts { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+
+  /* R7 B5：CBZ 漫画视图 —— 铺满窗口，纸面深色，图居中不裁切 */
+  .comic { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column;
+    background: #17140f; color: #e9e1d2; }
+  .comic[hidden] { display: none; }
+  .comic > header { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+    background: rgba(20,18,14,.94); border-bottom: 1px solid #332c22; font-size: 12.5px; }
+  .comic > header button { padding: 6px 12px; font-size: 12px; border: 1px solid #453b2d;
+    border-radius: 7px; background: #241f18; color: #e9e1d2; cursor: pointer; }
+  .comic > header button:hover { background: #2f2820; }
+  .comic .cm-title { font-weight: 600; max-width: 40vw; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .comic .grow { flex: 1; }
+  .comic .cm-count { color: #a99b84; font-variant-numeric: tabular-nums; }
+  .cm-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center;
+    justify-content: center; gap: 4px; padding: 8px; overflow: hidden; }
+  .cm-imgs { display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; height: 100%; }
+  .cm-imgs img { max-width: 100%; max-height: 100%; width: auto; height: auto;
+    object-fit: contain; background: #0f0d0a; border-radius: 2px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.5); }
+  .cm-imgs.double img { max-width: calc(50% - 3px); }
+  .cm-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 96px;
+    display: flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1;
+    border: 0; border-radius: 10px; background: rgba(0,0,0,.28); color: #f0e8d8;
+    cursor: pointer; opacity: .28; transition: opacity .15s; }
+  .cm-nav:hover { opacity: .9; }
+  .cm-nav:disabled { opacity: .08; cursor: default; }
+  .cm-nav.prev { left: 6px; }
+  .cm-nav.next { right: 6px; }
+  .cm-foot { display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 7px 14px; background: rgba(20,18,14,.94); border-top: 1px solid #332c22; font-size: 12px; }
+  .cm-foot input { width: 68px; padding: 4px 8px; text-align: center; font-size: 12px;
+    border: 1px solid #453b2d; border-radius: 6px; background: #241f18; color: #e9e1d2; }
+  .cm-hint { color: #8c7f6b; }
 </style>
 </head>
 <body>
@@ -2059,6 +2094,28 @@
 </section>
 
 <button id="immersExit" class="immers-exit" title="退出沉浸（Esc）">退出沉浸 Esc</button>
+
+<!-- R7 B5：CBZ 图片漫画视图：单页 / 双页，只渲染当前页前后各两页 -->
+<div class="comic" id="comic" hidden>
+  <header>
+    <button id="cmBack">← 返回书库</button>
+    <span class="cm-title" id="cmTitle"></span>
+    <span class="grow"></span>
+    <span class="cm-count" id="cmCount">1 / 1</span>
+    <button id="cmMode" title="单页 / 双页（快捷键 D）">单页</button>
+  </header>
+  <div class="cm-stage" id="cmStage">
+    <button class="cm-nav prev" id="cmPrev" title="上一页（←）">‹</button>
+    <div class="cm-imgs" id="cmImgs"></div>
+    <button class="cm-nav next" id="cmNext" title="下一页（→）">›</button>
+  </div>
+  <div class="cm-foot">
+    <span>跳到</span>
+    <input id="cmJump" type="number" min="1" value="1" title="输入页码后回车">
+    <span id="cmTotal">/ 1</span>
+    <span class="cm-hint">← → 翻页 · D 切单双页 · Esc 返回</span>
+  </div>
+</div>
 
 <aside class="rset" id="rsetPanel" role="dialog" aria-label="阅读设置">
   <div class="rh">
@@ -4370,6 +4427,8 @@ async function openBook(b) {
   let saved = null;
   try {
     const view = await invoke("open_book", { key: b.key });
+    // R7 B5：CBZ 走漫画视图，不进重排阅读器
+    if (view.kind === "comic") { openComic(b, view); return; }
     startIndex = view.start || 0;
     saved = view.position || null;
   } catch (e) {
@@ -4428,6 +4487,145 @@ let chapters = [];
 const tocMap = new Map();
 let obs = null;
 let curSection = null;
+
+// ---------------------------------------------------------------- R7 B5 漫画视图
+// CBZ 一本书就是一个图片序列。这里只让 DOM 里存在「当前页 ±2」，
+// 100 页的漫画也只挂 5 个 img，翻页靠 display 切换，不会把内存吃爆。
+let comic = null;
+
+function openComic(b, view) {
+  const pages = (view.chapters || []).map((c) => ({ url: c.url, title: c.title }));
+  if (!pages.length) { $("statusText").textContent = "这本漫画没有可显示的页"; return; }
+  let idx = 0;
+  const pos = view.position || null;
+  if (pos) {
+    if (typeof pos.href === "string" && pos.href.startsWith("page:")) {
+      idx = parseInt(pos.href.slice(5), 10) || 0;
+    } else if (typeof pos.ratio === "number") {
+      idx = Math.round(pos.ratio * (pages.length - 1));
+    }
+  }
+  comic = {
+    key: b.key,
+    title: b.title || "漫画",
+    pages,
+    idx: Math.max(0, Math.min(idx, pages.length - 1)),
+    double: false,
+    openedAt: Date.now(),
+  };
+  $("cmTitle").textContent = comic.title;
+  $("cmTotal").textContent = "/ " + pages.length;
+  $("cmMode").textContent = "单页";
+  $("comic").hidden = false;
+  renderComic();
+  $("statusText").textContent = `漫画 · 共 ${pages.length} 页`;
+  renderRecent();
+}
+
+function renderComic() {
+  if (!comic) return;
+  const box = $("cmImgs");
+  const span = comic.double ? 2 : 1;
+  const first = comic.idx;
+  const last = Math.min(comic.pages.length - 1, first + span - 1);
+  box.classList.toggle("double", comic.double);
+  // 只保留当前页前后各两页：向前翻不用等网络，也不会挂满整本
+  const lo = Math.max(0, first - 2);
+  const hi = Math.min(comic.pages.length - 1, last + 2);
+  const want = [];
+  for (let i = lo; i <= hi; i++) want.push(i);
+  const have = [...box.children].map((el) => Number(el.dataset.i));
+  const same = want.length === have.length && want.every((v, i) => v === have[i]);
+  if (!same) {
+    box.innerHTML = "";
+    for (const i of want) {
+      const im = document.createElement("img");
+      im.dataset.i = String(i);
+      im.src = comic.pages[i].url;
+      im.alt = "第 " + (i + 1) + " 页";
+      im.draggable = false;
+      box.appendChild(im);
+    }
+  }
+  for (const el of box.children) {
+    const i = Number(el.dataset.i);
+    el.style.display = i >= first && i <= last ? "" : "none";
+  }
+  $("cmCount").textContent = span > 1 && last > first
+    ? `${first + 1}-${last + 1} / ${comic.pages.length}`
+    : `${first + 1} / ${comic.pages.length}`;
+  $("cmJump").value = String(first + 1);
+  $("cmPrev").disabled = first <= 0;
+  $("cmNext").disabled = last >= comic.pages.length - 1;
+  saveComicPos();
+}
+
+function goComic(delta) {
+  if (!comic) return;
+  const step = delta > 0 ? (comic.double ? 2 : 1) : -(comic.double ? 2 : 1);
+  const next = comic.idx + step;
+  if (next < 0 || next >= comic.pages.length) return;
+  comic.idx = next;
+  renderComic();
+}
+
+function jumpComic(n) {
+  if (!comic) return;
+  const i = Math.max(1, Math.min(comic.pages.length, n)) - 1;
+  comic.idx = i;
+  renderComic();
+}
+
+function toggleComicDouble() {
+  if (!comic) return;
+  comic.double = !comic.double;
+  $("cmMode").textContent = comic.double ? "双页" : "单页";
+  // 双页模式下光标停在奇数页边界上更自然
+  if (comic.double && comic.idx % 2 === 1) comic.idx = Math.max(0, comic.idx - 1);
+  renderComic();
+}
+
+async function saveComicPos() {
+  if (!comic) return;
+  const len = comic.pages.length;
+  const secs = Math.round((Date.now() - comic.openedAt) / 1000);
+  try {
+    await invoke("save_position", {
+      key: comic.key,
+      href: "page:" + comic.idx,
+      ratio: len > 1 ? comic.idx / (len - 1) : 0,
+      index: comic.idx,
+      total: len,
+      seconds: secs,
+    });
+  } catch (e) { /* 进度写不上不影响看 */ }
+}
+
+function closeComic() {
+  if (!comic) return;
+  saveComicPos();
+  comic = null;
+  $("comic").hidden = true;
+  $("cmImgs").innerHTML = "";
+  // 复用阅读器的返回逻辑：清状态、刷新书库、重绘最近打开
+  $("back").click();
+}
+
+$("cmPrev").onclick = () => goComic(-1);
+$("cmNext").onclick = () => goComic(1);
+$("cmMode").onclick = toggleComicDouble;
+$("cmBack").onclick = closeComic;
+$("cmJump").onchange = () => jumpComic(parseInt($("cmJump").value, 10) || 1);
+$("cmJump").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); jumpComic(parseInt($("cmJump").value, 10) || 1); }
+});
+addEventListener("keydown", (e) => {
+  if (!comic) return;
+  if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); e.stopPropagation(); goComic(-1); }
+  else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); goComic(1); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeComic(); }
+  else if (e.key === "d" || e.key === "D") { e.preventDefault(); e.stopPropagation(); toggleComicDouble(); }
+}, true);
 
 // 用 Shadow DOM 渲染正文：EPUB 样式只在影子树内生效，不污染界面
 const FLOW_CSS = `

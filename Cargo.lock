@@ -334,6 +334,7 @@ name = "bookshelf-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "encoding_rs",
  "image",

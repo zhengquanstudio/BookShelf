@@ -160,6 +160,9 @@ struct BookView {
     /// 上次读到的位置（有就恢复）
     position: Option<Position>,
     chapters: Vec<ChapterItem>,
+    /// R7 B5：阅读器类型。`flow` 重排正文，`comic` 图片逐页
+    #[serde(default)]
+    kind: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1127,7 +1130,151 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     if is_opf_book(&path) {
         return import_opf_inner(&path);
     }
+    if is_fb2_book(&path) {
+        return import_fb2_inner(&path);
+    }
+    if is_cbz_book(&path) {
+        return import_cbz_inner(&path);
+    }
     import_text_inner(&path)
+}
+
+/// R7 B5：FB2 / FB2.ZIP 入库。标题作者取自 description，封面顺手落一张。
+fn import_fb2_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let cache = parse_cache_dir(&key);
+    let doc = bookshelf_core::fb2::render(path, "", &cache)
+        .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let title = if doc.title.trim().is_empty() {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("未命名")
+            .to_string()
+    } else {
+        doc.title.clone()
+    };
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: "fb2".to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: if doc.author.trim().is_empty() { None } else { Some(doc.author.clone()) },
+        isbn: None,
+        publisher: None,
+        publish_date: None,
+        language: None,
+        description: if doc.description.is_empty() { None } else { Some(doc.description.clone()) },
+        cover_path: doc.cover.as_ref().map(|p| p.to_string_lossy().to_string()),
+        page_count: Some(doc.chapters.len() as i64),
+        meta_source: Some("file".to_string()),
+        confidence: 0.9,
+    };
+    store_import(&input, &key, path)?;
+    let mut message = format!("已把《{title}》加进书库，{} 章可读", doc.chapters.len());
+    if doc.images > 0 {
+        message.push_str(&format!("，{} 张图", doc.images));
+    }
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": "fb2",
+        "chapters": doc.chapters.len(),
+        "images": doc.images,
+    }));
+    Ok(ImportedBook {
+        key,
+        title,
+        author: doc.author,
+        format: "fb2".to_string(),
+        readable: true,
+        missing: doc.warnings,
+        message,
+    })
+}
+
+/// R7 B5：CBZ 入库。页数就是图片数，第一页当封面。
+fn import_cbz_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let pages = bookshelf_core::comic::list_pages(path)
+        .map_err(|e| format!("CBZ 解析失败: {e:#}"))?;
+    if pages.is_empty() {
+        return Err("这个 CBZ 里没有图片页".into());
+    }
+    let cache = parse_cache_dir(&key);
+    std::fs::create_dir_all(&cache).map_err(|e| format!("建缓存目录失败: {e}"))?;
+    let mut cover_path = None;
+    if let Ok(Some(bytes)) = bookshelf_core::comic::first_page(path) {
+        let ext = pages[0]
+            .rsplit('.')
+            .next()
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_else(|| "jpg".into());
+        let p = cache.join(format!("cover.{ext}"));
+        if std::fs::write(&p, bytes).is_ok() {
+            cover_path = Some(p.to_string_lossy().to_string());
+        }
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名")
+        .to_string();
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: "cbz".to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: None,
+        isbn: None,
+        publisher: None,
+        publish_date: None,
+        language: None,
+        description: None,
+        cover_path,
+        page_count: Some(pages.len() as i64),
+        meta_source: Some("file".to_string()),
+        confidence: 0.9,
+    };
+    store_import(&input, &key, path)?;
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": "cbz",
+        "pages": pages.len(),
+    }));
+    Ok(ImportedBook {
+        key,
+        title: title.clone(),
+        author: String::new(),
+        format: "cbz".to_string(),
+        readable: true,
+        missing: Vec::new(),
+        message: format!("已把《{title}》加进书库，共 {} 页漫画", pages.len()),
+    })
 }
 
 /// TXT / MD / HTML：拿文本渲染的标题与作者入库，章节数就是可读篇数。
@@ -1554,6 +1701,62 @@ fn open_book(key: String) -> Result<BookView, String> {
             start: 0,
             position,
             chapters,
+            kind: "flow".into(),
+        });
+    }
+    // R7 B5：CBZ 是图片漫画，目录就是页，交给前端的漫画视图逐页取
+    if is_cbz_book(&entry.path) {
+        let pages = bookshelf_core::comic::list_pages(&entry.path)
+            .map_err(|e| format!("CBZ 解析失败: {e:#}"))?;
+        if pages.is_empty() {
+            return Err("这个 CBZ 里没有图片页".into());
+        }
+        let prefix = res_prefix(&key);
+        let chapters: Vec<ChapterItem> = pages
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ChapterItem {
+                index: i,
+                href: format!("page:{i}"),
+                url: format!("{prefix}{}", encode_path(&format!("pages/{name}"))),
+                shell: false,
+                title: format!("第 {} 页", i + 1),
+            })
+            .collect();
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters,
+            kind: "comic".into(),
+        });
+    }
+    // R7 B5：FB2 单文件 XML，章节与图片都现成渲染
+    if is_fb2_book(&entry.path) {
+        let doc = bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
+        let chapters: Vec<ChapterItem> = doc
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ChapterItem {
+                index: i,
+                href: c.href.clone(),
+                url: format!("{}/chapter/{key}/{}", base_url(), encode_path(&c.href)),
+                shell: false,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title.clone()
+                },
+            })
+            .collect();
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters,
+            kind: "flow".into(),
         });
     }
     // R7 B4-02：OPF 包描述直接按 spine 出目录，章节 url 仍走统一协议
@@ -1581,6 +1784,7 @@ fn open_book(key: String) -> Result<BookView, String> {
             start: 0,
             position,
             chapters,
+            kind: "flow".into(),
         });
     }
     let manifest = parser::default_registry()
@@ -1609,6 +1813,7 @@ fn open_book(key: String) -> Result<BookView, String> {
         start,
         position,
         chapters,
+        kind: "flow".into(),
     })
 }
 
@@ -1646,6 +1851,38 @@ fn book_body(key: String) -> Result<FullBook, String> {
             chapters,
             // 文本类的 truncated 是布尔（文件太大只读了一截），按 1 章计
             truncated: usize::from(doc.truncated),
+        });
+    }
+    // R7 B5：CBZ 逐页看图，不走重排正文
+    if is_cbz_book(&entry.path) {
+        return Err("这是图片漫画，请用漫画视图打开".into());
+    }
+    // R7 B5：FB2 整本渲染
+    if is_fb2_book(&entry.path) {
+        let doc = bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
+        let chapters: Vec<FullChapter> = doc
+            .chapters
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| FullChapter {
+                href: c.href,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title
+                },
+                html: c.html,
+                shell: false,
+                level: 1,
+            })
+            .collect();
+        if chapters.is_empty() {
+            return Err("这个 FB2 里没有正文".into());
+        }
+        return Ok(FullBook {
+            chapters,
+            truncated: 0,
         });
     }
     // R7 B4-02：OPF 整包渲染；缺资源不报错，逐章标出来
@@ -2081,7 +2318,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B4-03 文件关联与最近打开",
+        "stage": "R7 B5-01 FB2 与 CBZ 漫画",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2174,6 +2411,28 @@ fn is_opf_book(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// R7 B5：FB2 / DOCX 这类「包里套 base64 或媒体文件」的格式，解析时落一份到缓存。
+/// 按 quick_hash 分目录，删库重扫也不会串。
+fn parse_cache_dir(key: &str) -> PathBuf {
+    platform::data_dir().join("cache").join("book").join(key)
+}
+
+/// R7 B5：FB2（含 `.fb2.zip`）
+fn is_fb2_book(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(bookshelf_core::fb2::looks_like)
+        .unwrap_or(false)
+}
+
+/// R7 B5：CBZ 图片漫画
+fn is_cbz_book(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cbz"))
+        .unwrap_or(false)
+}
+
 /// 按扩展名猜 MIME。WebView 全靠这个决定是显示还是下载。
 fn mime_of(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
@@ -2182,6 +2441,8 @@ fn mime_of(path: &str) -> &'static str {
         "png" => "image/png",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "avif" => "image/avif",
+        "jxl" => "image/jxl",
         "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
         "css" => "text/css",
@@ -2369,6 +2630,33 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                 return match std::fs::read(&canon) {
                     Ok(bytes) => reply(200, mime_of(&rest), bytes),
                     Err(_) => not_found(&format!("res {rest}")),
+                };
+            }
+            // R7 B5：FB2 的图片落在这个 key 的解析缓存目录里
+            if is_fb2_book(&entry.path) {
+                let cache = parse_cache_dir(key);
+                let target = cache.join(&rest);
+                let (canon_base, canon) = match (cache.canonicalize(), target.canonicalize()) {
+                    (Ok(b), Ok(t)) => (b, t),
+                    _ => return not_found(&format!("fb2 res {rest}")),
+                };
+                if !canon.starts_with(&canon_base) || !canon.is_file() {
+                    return not_found(&format!("fb2 res {rest}"));
+                }
+                return match std::fs::read(&canon) {
+                    Ok(bytes) => reply(200, mime_of(&rest), bytes),
+                    Err(_) => not_found(&format!("fb2 res {rest}")),
+                };
+            }
+            // R7 B5：CBZ 每页按 ZIP 条目名现取，不解包到磁盘
+            if is_cbz_book(&entry.path) {
+                let name = match rest.strip_prefix("pages/") {
+                    Some(n) if !n.is_empty() => n.to_string(),
+                    _ => return not_found(&format!("cbz res {rest}")),
+                };
+                return match bookshelf_core::comic::read_page(&entry.path, &name) {
+                    Ok(bytes) => reply(200, mime_of(&name), bytes),
+                    Err(_) => not_found(&format!("cbz page {name}")),
                 };
             }
             let mut book = match EpubBook::open(&entry.path) {

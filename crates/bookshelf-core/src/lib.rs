@@ -17,6 +17,8 @@ pub mod backup;
 pub mod book;
 pub mod bookmarks;
 pub mod cfi;
+pub mod comic;
+pub mod fb2;
 pub mod cover;
 pub mod db;
 pub mod format;
