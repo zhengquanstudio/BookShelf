@@ -50,3 +50,6 @@ docs/lxgw-wenkai-v1.521/
 docs/SiYuanSongTiRegular/
 docs/XiaMingXinSong/
 docs/icon-candidates/build/
+
+# ---------- Python 遗留：保留在本机，不上传 ----------
+/legacy/
