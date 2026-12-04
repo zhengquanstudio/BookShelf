@@ -1550,6 +1550,100 @@
   .cm-foot input { width: 68px; padding: 4px 8px; text-align: center; font-size: 12px;
     border: 1px solid #453b2d; border-radius: 6px; background: #241f18; color: #e9e1d2; }
   .cm-hint { color: #8c7f6b; }
+
+  /* R7 B6：PDF 视图 —— 内置 pdf.js，单页 / 双页 / 连续，可反色 */
+  .pdfx { position: fixed; inset: 0; z-index: 71; display: flex; flex-direction: column;
+    background: #14120e; color: #e9e1d2; }
+  .pdfx[hidden] { display: none; }
+  .pdfx > header { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+    background: rgba(20,18,14,.95); border-bottom: 1px solid #332c22; font-size: 12.5px; }
+  .pdfx > header button { padding: 5px 10px; font-size: 12px; border: 1px solid #453b2d;
+    border-radius: 7px; background: #241f18; color: #e9e1d2; cursor: pointer; }
+  .pdfx > header button:hover { background: #2f2820; }
+  .pdfx > header button.on { background: #3d3325; border-color: #7a6a4c; color: #f4e7c8; }
+  .px-title { font-weight: 600; max-width: 34vw; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
+  .pdfx .grow { flex: 1; }
+  .px-count, .px-zoom { color: #a99b84; font-variant-numeric: tabular-nums; }
+  .px-zoom { min-width: 42px; text-align: center; }
+  .px-body { flex: 1; min-height: 0; display: flex; }
+  .px-side { width: 244px; flex: 0 0 244px; display: none; overflow: auto;
+    background: #1b1712; border-right: 1px solid #332c22; }
+  .px-side.on { display: block; }
+  .px-side .ph { padding: 8px 12px; font-size: 11.5px; color: #a99b84;
+    border-bottom: 1px solid #2b241c; position: sticky; top: 0; background: #1b1712; }
+  .px-toc button { display: flex; align-items: center; gap: 8px; width: 100%;
+    text-align: left; padding: 5px 11px;
+    background: none; border: 0; color: #d8cfbe; font-size: 12px; cursor: pointer; }
+  .px-toc button span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .px-toc button i { font-style: normal; font-size: 10.5px; color: #7d7160; flex: 0 0 auto; }
+  .px-toc button:hover { background: #2a231a; }
+  .px-toc button.lv2 { padding-left: 24px; color: #c4b9a4; }
+  .px-toc button.lv3, .px-toc button.lv4 { padding-left: 36px; color: #b0a48e; font-size: 11.5px; }
+  .px-toc button.cur { color: #f0d79a; }
+  .px-none { padding: 12px; font-size: 12px; color: #8c7f6b; }
+  .px-main { flex: 1; min-width: 0; position: relative; }
+  .px-stage { position: absolute; inset: 0; overflow: auto; padding: 12px 14px 16px; }
+  .px-list { display: flex; gap: 10px; align-items: flex-start; justify-content: center;
+    margin: auto; width: max-content; }
+  .px-stage.cont .px-list { display: block; width: auto; max-width: 100%; }
+  .px-page { position: relative; background: #fff; box-shadow: 0 6px 22px rgba(0,0,0,.5);
+    flex: 0 0 auto; }
+  .px-stage.cont .px-page { margin: 0 auto 12px; }
+  .px-page canvas { display: block; width: 100%; height: 100%; }
+  .px-page .txt { position: absolute; inset: 0; overflow: hidden; line-height: 1;
+    text-align: left; }
+  .px-page .txt span { position: absolute; white-space: pre; color: transparent;
+    cursor: text; transform-origin: 0% 0%; }
+  .px-page .txt span.hl { background: rgba(255,214,102,.42); border-radius: 2px; }
+  .px-page .txt span.cur { background: rgba(255,160,60,.6); }
+  .px-page .txt ::selection { background: rgba(120,170,255,.5); }
+  /* 反色只翻纸面，彩色页保留原色（JS 检测色度后加 .keepcolor） */
+  .px-stage.dark .px-page canvas { filter: invert(1) hue-rotate(180deg); }
+  .px-stage.dark .px-page { background: #101010; }
+  .px-stage.dark .px-page.keepcolor canvas { filter: none; }
+  .px-stage.dark .px-page.keepcolor { background: #fff; }
+  .px-ph { display: flex; align-items: center; justify-content: center;
+    background: repeating-linear-gradient(45deg,#1e1a14,#1e1a14 10px,#221d16 10px,#221d16 20px);
+    color: #6d6152; font-size: 12px; border-radius: 2px; }
+  .px-loading { position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; text-align: center; padding: 24px; font-size: 13px;
+    color: #cfc3ad; background: rgba(16,14,11,.72); z-index: 3; line-height: 1.8; }
+  .px-loading[hidden] { display: none; }
+  /* 出错 / 加密这类要人看清楚的提示，单独做成纸色卡片 */
+  .px-loading.err { color: #3a332a; }
+  .px-loading.err::before { content: ""; }
+  .px-loading.err > span { background: #f7f2e8; border-radius: 10px;
+    padding: 22px 26px; max-width: 520px; box-shadow: 0 8px 26px rgba(0,0,0,.35);
+    display: inline-block; font-size: 13.5px; line-height: 1.9; }
+  .px-results { position: absolute; right: 12px; top: 12px; width: 300px; max-height: 62%;
+    overflow: auto; background: #1f1a14; border: 1px solid #3a3226; border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(0,0,0,.45); display: none; z-index: 4; }
+  .px-results.on { display: block; }
+  .px-results .rh { padding: 7px 10px; font-size: 11.5px; color: #a99b84;
+    border-bottom: 1px solid #2b241c; position: sticky; top: 0; background: #1f1a14;
+    display: flex; align-items: center; gap: 8px; }
+  .px-results .rh span { flex: 1; }
+  .px-results .rh button { width: auto; border: 0; background: none; color: #a99b84;
+    font-size: 13px; padding: 0 2px; cursor: pointer; }
+  .px-results button { display: block; width: 100%; text-align: left; background: none;
+    border: 0; border-bottom: 1px solid #2b241c; color: #d8cfbe; padding: 7px 10px;
+    font-size: 12px; cursor: pointer; line-height: 1.5; }
+  .px-results button:hover { background: #2a231a; }
+  .px-results .pg { color: #a99b84; font-size: 11px; margin-right: 6px; }
+  .px-results mark { background: #7a6a3a; color: #fff8e2; padding: 0 1px; }
+  .px-foot { display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+    background: rgba(20,18,14,.95); border-top: 1px solid #332c22; font-size: 12px; }
+  .px-search { display: flex; align-items: center; gap: 6px; }
+  .px-search input { width: 190px; padding: 4px 8px; font-size: 12px; border-radius: 6px;
+    border: 1px solid #453b2d; background: #241f18; color: #e9e1d2; }
+  .px-search button { padding: 4px 10px; font-size: 12px; border-radius: 6px;
+    border: 1px solid #453b2d; background: #241f18; color: #e9e1d2; cursor: pointer; }
+  .px-hit { color: #a99b84; }
+  .px-foot input[type=number] { width: 62px; padding: 4px 6px; text-align: center;
+    font-size: 12px; border: 1px solid #453b2d; border-radius: 6px; background: #241f18;
+    color: #e9e1d2; }
+  .px-hint { color: #8c7f6b; }
 </style>
 </head>
 <body>
@@ -2114,6 +2208,50 @@
     <input id="cmJump" type="number" min="1" value="1" title="输入页码后回车">
     <span id="cmTotal">/ 1</span>
     <span class="cm-hint">← → 翻页 · D 切单双页 · Esc 返回</span>
+  </div>
+</div>
+
+<!-- R7 B6：PDF 视图 —— pdf.js 渲染，单页/双页/连续 + 适应宽度/整页 + 缩放 + 反色 -->
+<div class="pdfx" id="pdfx" hidden>
+  <header>
+    <button id="pxBack">← 返回书库</button>
+    <button id="pxTocBtn" title="目录（T）">目录</button>
+    <span class="px-title" id="pxTitle"></span>
+    <span class="grow"></span>
+    <span class="px-count" id="pxCount">1 / —</span>
+    <button id="pxMode" title="单页 / 双页 / 连续（M）">单页</button>
+    <button id="pxFit" title="适应宽度 / 整页（F）">宽度</button>
+    <button id="pxZoomOut" title="缩小（-）">−</button>
+    <span class="px-zoom" id="pxZoom">100%</span>
+    <button id="pxZoomIn" title="放大（+）">+</button>
+    <button id="pxInvert" title="深色反色（I），彩色页保留原色">反色</button>
+  </header>
+  <div class="px-body">
+    <aside class="px-side" id="pxSide">
+      <div class="ph">目录</div>
+      <div class="px-toc" id="pxToc"><div class="px-none">这份 PDF 没有内嵌目录</div></div>
+    </aside>
+    <div class="px-main">
+      <div class="px-stage" id="pxStage">
+        <div class="px-list" id="pxList"></div>
+      </div>
+      <button class="cm-nav prev" id="pxPrev" title="上一页（←）">‹</button>
+      <button class="cm-nav next" id="pxNext" title="下一页（→）">›</button>
+      <div class="px-loading" id="pxLoading" hidden>正在载入 PDF…</div>
+      <div class="px-results" id="pxSearchOut"></div>
+    </div>
+  </div>
+  <div class="px-foot">
+    <div class="px-search">
+      <input id="pxQ" type="search" placeholder="全文搜索（回车）" spellcheck="false">
+      <button id="pxQGo">搜索</button>
+      <span class="px-hit" id="pxHit"></span>
+    </div>
+    <span class="grow"></span>
+    <span>跳到</span>
+    <input id="pxJump" type="number" min="1" value="1">
+    <span id="pxTotal">/ —</span>
+    <span class="px-hint">← → 翻页 · M 模式 · F 适应 · I 反色 · Esc 返回</span>
   </div>
 </div>
 
@@ -4435,6 +4573,8 @@ async function openBook(b) {
     const view = await invoke("open_book", { key: b.key });
     // R7 B5：CBZ 走漫画视图，不进重排阅读器
     if (view.kind === "comic") { openComic(b, view); return; }
+    // R7 B6：PDF 走 pdf.js 视图
+    if (view.kind === "pdf") { openPdf(b, view); return; }
     startIndex = view.start || 0;
     saved = view.position || null;
   } catch (e) {
@@ -4631,6 +4771,787 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); goComic(1); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeComic(); }
   else if (e.key === "d" || e.key === "D") { e.preventDefault(); e.stopPropagation(); toggleComicDouble(); }
+}, true);
+
+// ---------------------------------------------------------------- R7 B6 PDF 视图
+// 内置 pdf.js（ui/vendor/pdfjs），Rust 侧只按 Range 把字节喂过来。
+// 大文件策略：单页/双页只画当前页；连续模式用占位块，只渲染可视区 ±2 页，
+// 滑远了就把 canvas 拆掉换回占位，500 页也只挂几张大图。
+const PX_LIB = "./vendor/pdfjs/pdf.min.mjs";
+const PX_WORKER = "./vendor/pdfjs/pdf.worker.min.mjs";
+const PX_CMAPS = "./vendor/pdfjs/cmaps/";
+const PX_FONTS = "./vendor/pdfjs/standard_fonts/";
+let pxLib = null;
+let pdfx = null;
+let pxToken = 0;
+
+async function pxLoadLib() {
+  if (pxLib) return pxLib;
+  const mod = await import(PX_LIB);
+  mod.GlobalWorkerOptions.workerSrc = new URL(PX_WORKER, document.baseURI).href;
+  pxLib = mod;
+  return mod;
+}
+
+function pxInvertOn() { return !!(pdfx && pdfx.invert); }
+
+// 舞台中央的那块提示：载入进度、出错、加密都往这里写。
+// err=true 时套一层纸色卡片，深色纸面下也能一眼看清。
+function pxSay(msg, isErr) {
+  const el = $("pxLoading");
+  if (!el) return;
+  el.hidden = false;
+  const err = !!isErr;
+  if (el.classList.contains("err") !== err) el.classList.toggle("err", err);
+  let s = el.querySelector("span");
+  if (!s) {
+    el.innerHTML = "";
+    s = document.createElement("span");
+    el.appendChild(s);
+  }
+  if (s.textContent !== msg) s.textContent = msg;
+}
+
+async function openPdf(b, view) {
+  $("pdfx").hidden = false;
+  $("pxTitle").textContent = b.title || "PDF";
+  $("pxCount").textContent = "1 / —";
+  $("pxTotal").textContent = "/ —";
+  $("pxHit").textContent = "";
+  $("pxSearchOut").classList.remove("on");
+  $("pxSearchOut").innerHTML = "";
+  $("pxList").innerHTML = "";
+  $("pxToc").innerHTML = "";
+  $("pxSide").classList.remove("on");
+  $("pxTocBtn").classList.remove("on");
+  const loading = $("pxLoading");
+  loading.style.whiteSpace = "pre-line";
+  pxSay("正在载入 PDF…");
+
+  let lib;
+  try {
+    lib = await pxLoadLib();
+  } catch (e) {
+    pxSay("pdf.js 没载起来：" + (e && e.message ? e.message : e), true);
+    return;
+  }
+  let doc;
+  try {
+    const task = lib.getDocument({
+      url: `${BASE}/pdf/${encodeURIComponent(b.key)}`,
+      cMapUrl: new URL(PX_CMAPS, document.baseURI).href,
+      cMapPacked: true,
+      standardFontDataUrl: new URL(PX_FONTS, document.baseURI).href,
+      disableAutoFetch: true,
+      rangeChunkSize: 262144,
+    });
+    task.onProgress = (p) => {
+      if (!p || !p.total) return;
+      const pct = Math.max(1, Math.min(100, Math.round((p.loaded / p.total) * 100)));
+      pxSay(`正在载入 PDF… ${pct}%`);
+    };
+    doc = await task.promise;
+  } catch (e) {
+    const name = (e && e.name) || "";
+    if (name === "PasswordException") {
+      pxSay("这份 PDF 加了密码，书格不会去尝试绕过。\n请在原来的软件里去掉密码（或另存一份未加密的）再导入。", true);
+    } else if (name === "InvalidPDFException") {
+      pxSay("这个文件不是有效的 PDF，或者已经损坏。", true);
+    } else {
+      pxSay("PDF 打不开：" + (e && e.message ? e.message : e), true);
+    }
+    return;
+  }
+
+  let page = 1;
+  const pos = view.position || null;
+  if (pos && typeof pos.href === "string" && pos.href.startsWith("page:")) {
+    page = (parseInt(pos.href.slice(5), 10) || 0) + 1;
+  } else if (pos && typeof pos.ratio === "number") {
+    page = Math.round(pos.ratio * (doc.numPages - 1)) + 1;
+  }
+  page = Math.max(1, Math.min(doc.numPages, page));
+  pdfx = {
+    key: b.key,
+    title: b.title || "PDF",
+    doc,
+    pages: doc.numPages,
+    page,
+    mode: localStorage.getItem("bookshelf.pxMode") || "single",
+    fit: localStorage.getItem("bookshelf.pxFit") || "width",
+    zoom: 1,
+    invert: localStorage.getItem("bookshelf.pxInvert") === "1",
+    openedAt: Date.now(),
+    toc: [],
+    textCache: new Map(),
+    dims: new Map(),
+    results: [],
+    resIdx: -1,
+    q: "",
+    contW: 0,
+  };
+  $("pxTotal").textContent = "/ " + pdfx.pages;
+  $("pxJump").max = String(pdfx.pages);
+  $("pxStage").classList.toggle("dark", pdfx.invert);
+  invoke("save_pdf_pages", { key: b.key, pages: pdfx.pages }).catch(() => {});
+  if (!b.cover) pxMakeCover(b.key).catch(() => {});
+  await pxBuildToc();
+  pxSyncButtons();
+  loading.hidden = true;
+  loading.classList.remove("err");
+  if (pdfx.mode === "cont") await pxRenderCont();
+  else await pxRenderPaged();
+  $("statusText").textContent = `PDF · 共 ${doc.numPages} 页`;
+  renderRecent();
+}
+
+/// 拿第一页画成封面回写书库（书库卡片、最近打开都有图）
+async function pxMakeCover(key) {
+  if (!pdfx || pdfx.key !== key) return;
+  const page = await pdfx.doc.getPage(1);
+  const vp = page.getViewport({ scale: 1 });
+  const scale = Math.min(1.4, 640 / vp.width);
+  const v = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.floor(v.width);
+  canvas.height = Math.floor(v.height);
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: v }).promise;
+  const data = canvas.toDataURL("image/jpeg", 0.82).split(",")[1];
+  await invoke("set_pdf_cover", { key, data });
+  coverV++;
+}
+
+async function pxPageGeom(n) {
+  if (pdfx.dims.has(n)) return pdfx.dims.get(n);
+  const p = await pdfx.doc.getPage(n);
+  const vp = p.getViewport({ scale: 1 });
+  const g = { w: vp.width || 595, h: vp.height || 842 };
+  pdfx.dims.set(n, g);
+  return g;
+}
+
+function pxTargetWidth(geom, span) {
+  const stage = $("pxStage");
+  const availW = Math.max(160, (stage.clientWidth - 44) / span);
+  const availH = Math.max(160, stage.clientHeight - 44);
+  let w = availW;
+  if (pdfx.fit === "page") w = Math.min(availW, (availH * geom.w) / geom.h);
+  // 双页并排时，光是铺满宽度页面会顶出屏幕，按高度再收一下
+  else if (span > 1) w = Math.min(availW, (availH * geom.w) / geom.h);
+  return Math.max(120, w * pdfx.zoom);
+}
+
+function pxPlaceholder(box, n) {
+  const ph = document.createElement("div");
+  ph.className = "px-ph";
+  ph.style.height = "100%";
+  ph.textContent = String(n);
+  box.appendChild(ph);
+}
+
+// ---- 文本：偏移量与文本层共用一套切分，搜索和选中才对得上
+function pxJoinText(items) {
+  let text = "";
+  const marks = [];
+  let prevEnd = null;
+  for (const it of items) {
+    const s = it.str || "";
+    if (!s) {
+      if (it.hasEOL) { text += "\n"; prevEnd = null; }
+      marks.push({ o: text.length, len: 0 });
+      continue;
+    }
+    if (text && !/[\s\u3000]$/.test(text) && !/^[\s\u3000]/.test(s)) {
+      const x = it.transform ? it.transform[4] : null;
+      if (prevEnd !== null && x !== null && x - prevEnd > 1.2) text += " ";
+    }
+    marks.push({ o: text.length, len: s.length });
+    text += s;
+    if (it.transform && typeof it.width === "number") prevEnd = it.transform[4] + it.width;
+    else prevEnd = null;
+    if (it.hasEOL) text += "\n";
+  }
+  return { text, marks };
+}
+
+async function pxPageText(n) {
+  const hit = pdfx.textCache.get(n);
+  if (hit) return hit.text;
+  const page = await pdfx.doc.getPage(n);
+  const tc = await page.getTextContent();
+  const j = pxJoinText(tc.items);
+  pdfx.textCache.set(n, j);
+  return j.text;
+}
+
+// ---- 画一页：canvas + 透明文本层
+async function pxPaint(box, n, token) {
+  const page = await pdfx.doc.getPage(n);
+  if (token !== pxToken) return;
+  const g = await pxPageGeom(n);
+  const cssW = parseFloat(box.style.width) || box.clientWidth || 600;
+  const scale = cssW / g.w;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vp = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.floor(vp.width * dpr));
+  canvas.height = Math.max(1, Math.floor(vp.height * dpr));
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({
+    canvasContext: ctx,
+    viewport: vp,
+    transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+  }).promise;
+  if (token !== pxToken) return;
+  box.innerHTML = "";
+  box.appendChild(canvas);
+  box.dataset.painted = "1";
+  // 彩页检测：反色时彩色页保留原色，别把插画翻成负片
+  box.dataset.color = pxHasColor(canvas) ? "1" : "0";
+  box.classList.toggle("keepcolor", pxInvertOn() && box.dataset.color === "1");
+  await pxTextLayer(box, page, vp, n);
+}
+
+function pxHasColor(canvas) {
+  try {
+    const s = document.createElement("canvas");
+    s.width = 64;
+    s.height = 64;
+    const c = s.getContext("2d");
+    c.drawImage(canvas, 0, 0, 64, 64);
+    const d = c.getImageData(0, 0, 64, 64).data;
+    let colored = 0;
+    let total = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      total++;
+      if (mx - mn > 36 && mx > 64) colored++;
+    }
+    return total > 0 && colored / total > 0.02;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function pxTextLayer(box, page, vp, n) {
+  const tc = await page.getTextContent();
+  const j = pxJoinText(tc.items);
+  pdfx.textCache.set(n, j);
+  const txt = document.createElement("div");
+  txt.className = "txt";
+  const frag = document.createDocumentFragment();
+  const spans = [];
+  tc.items.forEach((it, i) => {
+    if (!it.str || !it.str.trim()) return;
+    const tx = pxLib.Util.transform(vp.transform, it.transform);
+    const fontH = Math.hypot(tx[2], tx[3]);
+    if (!(fontH > 0.1)) return;
+    const span = document.createElement("span");
+    span.textContent = it.str;
+    const m = j.marks[i] || { o: 0, len: it.str.length };
+    span.dataset.o = String(m.o);
+    span.dataset.len = String(m.len);
+    span.dataset.w = String((it.width || 0) * vp.scale);
+    span.style.left = tx[4].toFixed(2) + "px";
+    span.style.top = (tx[5] - fontH).toFixed(2) + "px";
+    span.style.fontSize = fontH.toFixed(2) + "px";
+    frag.appendChild(span);
+    spans.push(span);
+  });
+  txt.appendChild(frag);
+  box.appendChild(txt);
+  // 字体宽度和 PDF 量出来的宽度对不上时横向压一下，选中范围才准
+  for (const span of spans) {
+    const w = parseFloat(span.dataset.w || "0");
+    if (!(w > 1)) continue;
+    const mw = span.getBoundingClientRect().width;
+    if (mw > 1 && Math.abs(w - mw) > 1.5) {
+      const k = w / mw;
+      if (k > 0.25 && k < 4) span.style.transform = `scaleX(${k.toFixed(3)})`;
+    }
+  }
+  const hits = pdfx.results.filter((r) => r.page === n);
+  if (hits.length) {
+    const curHit = pdfx.resIdx >= 0 ? pdfx.results[pdfx.resIdx] : null;
+    for (const span of spans) {
+      const o = +span.dataset.o, l = +span.dataset.len;
+      if (hits.some((h) => o < h.at + h.len && h.at < o + l)) span.classList.add("hl");
+      if (curHit && curHit.page === n && o < curHit.at + curHit.len && curHit.at < o + l) {
+        span.classList.add("cur");
+      }
+    }
+  }
+}
+
+// ---- 单页 / 双页
+async function pxRenderPaged() {
+  const token = ++pxToken;
+  const list = $("pxList");
+  $("pxStage").classList.remove("cont");
+  list.className = "px-list";
+  const span = pdfx.mode === "double" ? 2 : 1;
+  const nums = [];
+  for (let i = 0; i < span; i++) {
+    const n = pdfx.page + i;
+    if (n <= pdfx.pages) nums.push(n);
+  }
+  list.innerHTML = "";
+  const g0 = await pxPageGeom(nums[0]);
+  const w = pxTargetWidth(g0, nums.length);
+  const boxes = [];
+  for (const n of nums) {
+    const g = await pxPageGeom(n);
+    const box = document.createElement("div");
+    box.className = "px-page";
+    box.dataset.n = String(n);
+    box.style.width = Math.round(w) + "px";
+    box.style.height = Math.round((w * g.h) / g.w) + "px";
+    pxPlaceholder(box, n);
+    list.appendChild(box);
+    boxes.push([n, box]);
+  }
+  pxUpdateChrome();
+  for (const [n, box] of boxes) {
+    if (token !== pxToken) return;
+    await pxPaint(box, n, token);
+  }
+}
+
+// ---- 连续（虚拟滚动）
+async function pxRenderCont() {
+  const token = ++pxToken;
+  const list = $("pxList");
+  $("pxStage").classList.add("cont");
+  list.className = "px-list";
+  list.innerHTML = "";
+  const g1 = await pxPageGeom(1);
+  if (token !== pxToken) return;
+  const w = pxTargetWidth(g1, 1);
+  pdfx.contW = w;
+  const frag = document.createDocumentFragment();
+  for (let n = 1; n <= pdfx.pages; n++) {
+    const box = document.createElement("div");
+    box.className = "px-page";
+    box.dataset.n = String(n);
+    box.style.width = Math.round(w) + "px";
+    box.style.height = Math.round((w * g1.h) / g1.w) + "px";
+    pxPlaceholder(box, n);
+    frag.appendChild(box);
+  }
+  list.appendChild(frag);
+  pxUpdateChrome();
+  requestAnimationFrame(() => {
+    pxScrollToPage(pdfx.page, false);
+    pxContRefresh();
+  });
+}
+
+function pxContTop(n) {
+  const kids = $("pxList").children;
+  const box = kids[n - 1];
+  if (!box) return 0;
+  const stage = $("pxStage");
+  return box.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop;
+}
+
+function pxContCurPage() {
+  const stage = $("pxStage");
+  const mid = stage.getBoundingClientRect().top + stage.clientHeight * 0.45;
+  const kids = $("pxList").children;
+  let best = 1;
+  for (let i = 0; i < kids.length; i++) {
+    const r = kids[i].getBoundingClientRect();
+    if (r.top <= mid) best = i + 1;
+    else break;
+  }
+  return best;
+}
+
+function pxContRefresh() {
+  if (!pdfx || pdfx.mode !== "cont") return;
+  const cur = pxContCurPage();
+  if (cur !== pdfx.page) {
+    pdfx.page = cur;
+    pxUpdateChrome();
+    pxSavePosSoon();
+  }
+  const lo = Math.max(1, cur - 2);
+  const hi = Math.min(pdfx.pages, cur + 2);
+  const kids = $("pxList").children;
+  const token = pxToken;
+  for (let n = 1; n <= kids.length; n++) {
+    const box = kids[n - 1];
+    if (!box) continue;
+    if (n < lo || n > hi) {
+      if (box.dataset.painted === "1" || box.dataset.busy === "1") {
+        delete box.dataset.painted;
+        delete box.dataset.busy;
+        box.innerHTML = "";
+        pxPlaceholder(box, n);
+      }
+      continue;
+    }
+    if (box.dataset.painted === "1" || box.dataset.busy === "1") continue;
+    box.dataset.busy = "1";
+    const page = n;
+    pxPaint(box, page, token)
+      .then(() => {
+        delete box.dataset.busy;
+        if (token !== pxToken) return;
+        const g = pdfx.dims.get(page);
+        if (!g) return;
+        const want = Math.round((pdfx.contW * g.h) / g.w);
+        if (Math.abs(want - box.offsetHeight) > 2) {
+          const before = box.getBoundingClientRect().top;
+          box.style.height = want + "px";
+          const after = box.getBoundingClientRect().top;
+          if (after !== before) $("pxStage").scrollTop += after - before;
+        }
+      })
+      .catch(() => { delete box.dataset.busy; });
+  }
+}
+
+function pxScrollToPage(n, smooth) {
+  if (!pdfx || pdfx.mode !== "cont") return;
+  const stage = $("pxStage");
+  stage.scrollTo({ top: Math.max(0, pxContTop(n) - 10), behavior: smooth ? "smooth" : "auto" });
+}
+
+// ---- 目录
+async function pxBuildToc() {
+  const box = $("pxToc");
+  let outline = null;
+  try {
+    outline = await pdfx.doc.getOutline();
+  } catch (e) {
+    outline = null;
+  }
+  if (!outline || !outline.length) {
+    box.innerHTML = '<div class="px-none">这份 PDF 没有内嵌目录</div>';
+    pdfx.toc = [];
+    return;
+  }
+  const flat = [];
+  const walk = (items, lv) => {
+    for (const it of items) {
+      flat.push({ title: (it.title || "(无题)").trim(), dest: it.dest, lv, page: 0 });
+      if (it.items && it.items.length) walk(it.items, Math.min(4, lv + 1));
+    }
+  };
+  walk(outline, 1);
+  // 顺手把目的页解出来，侧栏高亮要用
+  for (const it of flat) {
+    try {
+      let d = it.dest;
+      if (typeof d === "string") d = await pdfx.doc.getDestination(d);
+      if (!Array.isArray(d)) continue;
+      const ref = d[0];
+      it.page = (typeof ref === "number" ? ref : await pdfx.doc.getPageIndex(ref)) + 1;
+    } catch (e) { /* 个别目的坏了不影响别的 */ }
+  }
+  pdfx.toc = flat;
+  box.innerHTML = "";
+  flat.forEach((it) => {
+    const b = document.createElement("button");
+    const t = document.createElement("span");
+    t.textContent = it.title;
+    const pg = document.createElement("i");
+    pg.textContent = it.page > 0 ? `第 ${it.page} 页` : "";
+    b.appendChild(t);
+    b.appendChild(pg);
+    if (it.lv > 1) b.className = "lv" + it.lv;
+    b.onclick = () => { if (it.page > 0) pxGoto(it.page); };
+    box.appendChild(b);
+  });
+}
+
+// ---- 翻页
+async function pxGoto(n) {
+  if (!pdfx) return;
+  const page = Math.max(1, Math.min(pdfx.pages, n | 0 || 1));
+  pdfx.page = page;
+  if (pdfx.mode === "cont") {
+    pxScrollToPage(page, true);
+    pxUpdateChrome();
+  } else {
+    await pxRenderPaged();
+  }
+  pxSavePosSoon();
+}
+
+function pxStep(delta) {
+  if (!pdfx) return;
+  const step = pdfx.mode === "double" ? 2 : 1;
+  pxGoto(pdfx.page + delta * step);
+}
+
+async function pxSetMode(mode) {
+  if (!pdfx) return;
+  pdfx.mode = mode;
+  localStorage.setItem("bookshelf.pxMode", mode);
+  pxSyncButtons();
+  if (mode === "double") {
+    // 双页从奇数页起更自然
+    if (pdfx.page % 2 === 0) pdfx.page = Math.max(1, pdfx.page - 1);
+  }
+  if (mode === "cont") await pxRenderCont();
+  else await pxRenderPaged();
+}
+
+async function pxSetFit(fit) {
+  if (!pdfx) return;
+  pdfx.fit = fit;
+  localStorage.setItem("bookshelf.pxFit", fit);
+  pdfx.zoom = 1;
+  pxSyncButtons();
+  if (pdfx.mode === "cont") await pxRenderCont();
+  else await pxRenderPaged();
+}
+
+async function pxZoom(delta) {
+  if (!pdfx) return;
+  const next = Math.max(0.4, Math.min(4, Math.round((pdfx.zoom + delta) * 10) / 10));
+  if (next === pdfx.zoom) return;
+  pdfx.zoom = next;
+  pxSyncButtons();
+  if (pdfx.mode === "cont") await pxRenderCont();
+  else await pxRenderPaged();
+}
+
+function pxToggleInvert() {
+  if (!pdfx) return;
+  pdfx.invert = !pdfx.invert;
+  localStorage.setItem("bookshelf.pxInvert", pdfx.invert ? "1" : "0");
+  $("pxStage").classList.toggle("dark", pdfx.invert);
+  for (const box of $("pxList").children) {
+    box.classList.toggle("keepcolor", pdfx.invert && box.dataset.color === "1");
+  }
+  pxSyncButtons();
+}
+
+function pxSyncButtons() {
+  if (!pdfx) return;
+  const label = { single: "单页", double: "双页", cont: "连续" }[pdfx.mode] || "单页";
+  $("pxMode").textContent = label;
+  $("pxMode").title = "单页 / 双页 / 连续（M）";
+  $("pxFit").textContent = pdfx.fit === "page" ? "整页" : "宽度";
+  $("pxZoom").textContent = Math.round(pdfx.zoom * 100) + "%";
+  $("pxInvert").classList.toggle("on", pdfx.invert);
+  $("pxTocBtn").classList.toggle("on", $("pxSide").classList.contains("on"));
+}
+
+function pxUpdateChrome() {
+  if (!pdfx) return;
+  const span = pdfx.mode === "double" ? 2 : 1;
+  const last = Math.min(pdfx.pages, pdfx.page + span - 1);
+  $("pxCount").textContent = span > 1 && last > pdfx.page
+    ? `${pdfx.page}-${last} / ${pdfx.pages}`
+    : `${pdfx.page} / ${pdfx.pages}`;
+  $("pxJump").value = String(pdfx.page);
+  $("pxPrev").disabled = pdfx.page <= 1;
+  $("pxNext").disabled = last >= pdfx.pages;
+  // 目录里高亮当前所在条
+  const btns = $("pxToc").querySelectorAll("button");
+  let cur = -1;
+  pdfx.toc.forEach((it, i) => { if (it.page > 0 && it.page <= pdfx.page) cur = i; });
+  btns.forEach((b, i) => b.classList.toggle("cur", i === cur));
+}
+
+let pxSaveTimer = null;
+function pxSavePosSoon() {
+  if (pxSaveTimer) clearTimeout(pxSaveTimer);
+  pxSaveTimer = setTimeout(pxSavePos, 700);
+}
+
+async function pxSavePos() {
+  pxSaveTimer = null;
+  if (!pdfx) return;
+  const secs = Math.round((Date.now() - pdfx.openedAt) / 1000);
+  try {
+    await invoke("save_position", {
+      key: pdfx.key,
+      href: "page:" + (pdfx.page - 1),
+      ratio: pdfx.pages > 1 ? (pdfx.page - 1) / (pdfx.pages - 1) : 0,
+      index: pdfx.page - 1,
+      total: pdfx.pages,
+      seconds: secs,
+    });
+  } catch (e) { /* 进度写不上不影响看 */ }
+}
+
+async function closePdf() {
+  if (!pdfx) return;
+  await pxSavePos();
+  const doc = pdfx.doc;
+  pdfx = null;
+  pxToken++;
+  $("pdfx").hidden = true;
+  $("pxList").innerHTML = "";
+  $("pxSide").classList.remove("on");
+  $("pxSearchOut").classList.remove("on");
+  try { await doc.destroy(); } catch (e) { /* 关了就算了 */ }
+  // 复用阅读器的返回逻辑：清状态、刷新书库、重绘最近打开
+  $("back").click();
+}
+
+// ---- 搜索
+async function pxSearch(q) {
+  if (!pdfx) return;
+  q = (q || "").trim();
+  const out = $("pxSearchOut");
+  if (!q) {
+    pdfx.q = "";
+    pdfx.results = [];
+    pdfx.resIdx = -1;
+    out.classList.remove("on");
+    out.innerHTML = "";
+    $("pxHit").textContent = "";
+    return;
+  }
+  const needle = q.toLowerCase();
+  pdfx.q = q;
+  out.classList.add("on");
+  out.innerHTML = '<div class="rh">搜索中…</div>';
+  $("pxHit").textContent = "搜索中…";
+  const results = [];
+  for (let n = 1; n <= pdfx.pages; n++) {
+    if (pdfx.q !== q) return;
+    let text = "";
+    try {
+      text = await pxPageText(n);
+    } catch (e) {
+      continue;
+    }
+    const hay = text.toLowerCase();
+    let from = 0;
+    while (results.length < 300) {
+      const at = hay.indexOf(needle, from);
+      if (at < 0) break;
+      results.push({
+        page: n,
+        at,
+        len: q.length,
+        snippet: text.slice(Math.max(0, at - 26), at + q.length + 26).replace(/\s+/g, " ").trim(),
+      });
+      from = at + Math.max(1, needle.length);
+    }
+    if (n % 25 === 0) out.innerHTML = `<div class="rh">搜索中… 已扫到第 ${n} 页</div>`;
+    if (results.length >= 300) break;
+  }
+  if (pdfx.q !== q) return;
+  pdfx.results = results;
+  pdfx.resIdx = -1;
+  $("pxHit").textContent = results.length ? `${results.length} 处` : "没找到";
+  out.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "rh";
+  const label = document.createElement("span");
+  label.textContent = results.length ? `找到 ${results.length} 处，点一条跳过去` : "没找到";
+  const x = document.createElement("button");
+  x.textContent = "✕";
+  x.title = "关掉结果面板";
+  x.onclick = (e) => {
+    e.stopPropagation();
+    out.classList.remove("on");
+    $("pxQ").value = "";
+    pdfx.q = "";
+    pdfx.results = [];
+    pdfx.resIdx = -1;
+    $("pxHit").textContent = "";
+  };
+  head.appendChild(label);
+  head.appendChild(x);
+  out.appendChild(head);
+  const escRe = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  results.slice(0, 200).forEach((r, i) => {
+    const b = document.createElement("button");
+    const raw = r.snippet.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+    b.innerHTML = `<span class="pg">第 ${r.page} 页</span>` + raw.replace(escRe, (m) => `<mark>${m}</mark>`);
+    b.onclick = () => {
+      pdfx.resIdx = i;
+      pxGoto(r.page);
+    };
+    out.appendChild(b);
+  });
+  if (results.length) {
+    pdfx.resIdx = 0;
+    pxGoto(results[0].page);
+  }
+}
+
+// ---- 事件
+$("pxBack").onclick = closePdf;
+$("pxPrev").onclick = () => pxStep(-1);
+$("pxNext").onclick = () => pxStep(1);
+$("pxMode").onclick = () => {
+  const order = ["single", "double", "cont"];
+  const i = order.indexOf(pdfx.mode);
+  pxSetMode(order[(i + 1) % order.length]);
+};
+$("pxFit").onclick = () => pxSetFit(pdfx.fit === "page" ? "width" : "page");
+$("pxZoomIn").onclick = () => pxZoom(0.2);
+$("pxZoomOut").onclick = () => pxZoom(-0.2);
+$("pxInvert").onclick = pxToggleInvert;
+$("pxTocBtn").onclick = () => {
+  const on = !$("pxSide").classList.contains("on");
+  $("pxSide").classList.toggle("on", on);
+  $("pxTocBtn").classList.toggle("on", on);
+  if (on && pdfx && pdfx.mode !== "cont") pxUpdateChrome();
+};
+$("pxJump").onchange = () => pxGoto(parseInt($("pxJump").value, 10) || 1);
+$("pxJump").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); pxGoto(parseInt($("pxJump").value, 10) || 1); }
+});
+$("pxQGo").onclick = () => pxSearch($("pxQ").value);
+$("pxQ").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); pxSearch($("pxQ").value); }
+});
+let pxScrollTick = null;
+$("pxStage").addEventListener("scroll", () => {
+  if (!pdfx || pdfx.mode !== "cont") return;
+  if (pxScrollTick) return;
+  pxScrollTick = requestAnimationFrame(() => {
+    pxScrollTick = null;
+    pxContRefresh();
+  });
+}, { passive: true });
+// 窗口变了重排一次；连续模式记住当前页
+let pxResizeTimer = null;
+window.addEventListener("resize", () => {
+  if (!pdfx) return;
+  if (pxResizeTimer) clearTimeout(pxResizeTimer);
+  pxResizeTimer = setTimeout(async () => {
+    if (!pdfx) return;
+    const page = pdfx.page;
+    if (pdfx.mode === "cont") await pxRenderCont();
+    else await pxRenderPaged();
+    pdfx.page = page;
+    if (pdfx.mode === "cont") pxScrollToPage(page, false);
+  }, 260);
+});
+addEventListener("keydown", (e) => {
+  if (!pdfx) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA") {
+    if (e.key === "Escape") { e.target.blur(); }
+    return;
+  }
+  if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); e.stopPropagation(); pxStep(-1); }
+  else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); pxStep(1); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePdf(); }
+  else if (e.key === "m" || e.key === "M") { e.preventDefault(); e.stopPropagation(); $("pxMode").click(); }
+  else if (e.key === "f" || e.key === "F") { e.preventDefault(); e.stopPropagation(); $("pxFit").click(); }
+  else if (e.key === "i" || e.key === "I") { e.preventDefault(); e.stopPropagation(); pxToggleInvert(); }
+  else if (e.key === "+" || e.key === "=") { e.preventDefault(); e.stopPropagation(); pxZoom(0.2); }
+  else if (e.key === "-" || e.key === "_") { e.preventDefault(); e.stopPropagation(); pxZoom(-0.2); }
+  else if (e.key === "t" || e.key === "T") { e.preventDefault(); e.stopPropagation(); $("pxTocBtn").click(); }
 }, true);
 
 // 用 Shadow DOM 渲染正文：EPUB 样式只在影子树内生效，不污染界面
@@ -8907,6 +9828,10 @@ $("uiModal").addEventListener("click", (ev) => {
 
 // 启动时把日志区初始化，并把最近一次读库写进日志
 renderLog();
+
+// 预先把 pdf.js 的模块拉进来（只是 import + 定 worker 地址，不开文档），
+// 这样点开 PDF 时不用现等模块解析；失败了不影响其它格式。
+window.setTimeout(() => { pxLoadLib().catch(() => {}); }, 2500);
 
 </script>
 </body>

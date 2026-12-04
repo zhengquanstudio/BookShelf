@@ -1119,10 +1119,25 @@ fn import_file(path: String) -> Result<ImportedBook, String> {
     import_file_inner(Path::new(&path))
 }
 
+/// `canonicalize()` 在 Windows 会给 `\\?\` 前缀，而扫描目录拿到的路径没有。
+/// 两边写法不一样，书库就会把同一个文件当成两本，所以统一剥掉。
+fn norm_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest.to_string());
+    }
+    p.to_path_buf()
+}
+
 fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
-    let path = path
-        .canonicalize()
-        .map_err(|e| format!("路径打不开: {e}"))?;
+    let path = norm_path(
+        &path
+            .canonicalize()
+            .map_err(|e| format!("路径打不开: {e}"))?,
+    );
     if !path.is_file() {
         return Err("文件不存在".into());
     }
@@ -1139,7 +1154,103 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     if is_docx_book(&path) {
         return import_docx_inner(&path);
     }
+    // R7 B6：PDF 只登记，页数 / 目录 / 封面等前端用 pdf.js 解开后再回填
+    if is_pdf_book(&path) {
+        return import_pdf_inner(&path);
+    }
     import_text_inner(&path)
+}
+
+/// R7 B6：PDF 入库。Rust 不解析 PDF，先只登记文件和指纹，
+/// 页数（`save_pdf_pages`）和封面（`set_pdf_cover`）由前端 pdf.js 回填。
+fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名")
+        .to_string();
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: "pdf".to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: None,
+        isbn: None,
+        publisher: None,
+        publish_date: None,
+        language: None,
+        description: None,
+        cover_path: None,
+        page_count: None,
+        meta_source: Some("file".to_string()),
+        confidence: 0.8,
+    };
+    store_import(&input, &key, path)?;
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": "pdf",
+        "bytes": meta.len(),
+    }));
+    Ok(ImportedBook {
+        key,
+        title: title.clone(),
+        author: String::new(),
+        format: "pdf".to_string(),
+        readable: true,
+        missing: Vec::new(),
+        message: format!("已把《{title}》加进书库，固定版式按页显示"),
+    })
+}
+
+/// R7 B6：pdf.js 解出页数后回填，书库卡片、统计、进度条都靠它。
+#[tauri::command]
+fn save_pdf_pages(key: String, pages: i64) -> Result<(), String> {
+    if pages <= 0 || pages > 100_000 {
+        return Err("页数不合理".into());
+    }
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    conn.execute(
+        "UPDATE books SET page_count = ?1 WHERE quick_hash = ?2",
+        rusqlite::params![pages, key],
+    )
+    .map_err(|e| format!("写页数失败: {e}"))?;
+    Ok(())
+}
+
+/// R7 B6：拿 PDF 首页当封面。前端给 base64 的 JPEG/PNG，这里统一压成 jpg 落 covers/。
+#[tauri::command]
+fn set_pdf_cover(key: String, data: String) -> Result<(), String> {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| format!("封面解码失败: {e}"))?;
+    let jpeg = make_thumb(&raw, 512, 768).map_err(|e| format!("封面转换失败: {e:#}"))?;
+    let covers = platform::data_dir().join("covers");
+    std::fs::create_dir_all(&covers).map_err(|e| format!("建封面目录失败: {e}"))?;
+    let out = covers.join(format!("{key}.jpg"));
+    std::fs::write(&out, &jpeg).map_err(|e| format!("写封面失败: {e}"))?;
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    db::set_cover_path(&conn, &key, &out.display().to_string())
+        .map_err(|e| format!("记录封面失败: {e}"))?;
+    let mut cache = thumbs().lock().unwrap();
+    cache.remove(&key);
+    cache.insert(key.clone(), jpeg.clone());
+    cache.insert(format!("fit:{key}"), jpeg);
+    Ok(())
 }
 
 /// R7 B5：DOCX 入库。标题作者取 docProps，正文按标题切章，提示里说明重排。
@@ -1884,6 +1995,17 @@ fn open_book(key: String) -> Result<BookView, String> {
             kind: "flow".into(),
         });
     }
+    // R7 B6：PDF 交给前端 pdf.js 渲染，Rust 只给字节地址。
+    // 页数 / 目录 / 加密标记都由 pdf.js 解出来再回传，这里先给个空目录和上次位置。
+    if is_pdf_book(&entry.path) {
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters: Vec::new(),
+            kind: "pdf".into(),
+        });
+    }
     let manifest = parser::default_registry()
         .parse(&entry.path)
         .map_err(|e| format!("解析失败: {e:#}"))?;
@@ -1981,6 +2103,10 @@ fn book_body(key: String) -> Result<FullBook, String> {
     // R7 B5：CBZ 逐页看图，不走重排正文
     if is_cbz_book(&entry.path) {
         return Err("这是图片漫画，请用漫画视图打开".into());
+    }
+    // R7 B6：PDF 固定版式，一律走 pdf.js 视图
+    if is_pdf_book(&entry.path) {
+        return Err("这是固定版式的 PDF，请用 PDF 视图打开".into());
     }
     // R7 B5：FB2 整本渲染
     if is_fb2_book(&entry.path) {
@@ -2443,7 +2569,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B5-02 DOCX 与解析缓存",
+        "stage": "R7 B6 PDF（pdf.js 按页渲染）",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2566,6 +2692,14 @@ fn is_cbz_book(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// R7 B6：PDF 固定版式，交给前端的 pdf.js 渲染
+fn is_pdf_book(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+}
+
 /// 按扩展名猜 MIME。WebView 全靠这个决定是显示还是下载。
 fn mime_of(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
@@ -2632,8 +2766,7 @@ fn encode_path(s: &str) -> String {
     out
 }
 
-fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
-    Response::builder()
+fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {    Response::builder()
         .status(status)
         .header("Content-Type", mime)
         .header("Access-Control-Allow-Origin", "*")
@@ -2644,6 +2777,67 @@ fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
 
 fn not_found(what: &str) -> Response<Vec<u8>> {
     reply(404, "text/plain; charset=utf-8", format!("404 {what}").into_bytes())
+}
+
+/// R7 B6：PDF 按字节区间喂给 pdf.js。
+/// 支持 `Range: bytes=a-b`（含 `a-` 开后界、`-N` 要尾巴），不支持就整份给。
+/// 500 页 / 100MB 也不整个读进内存。
+fn serve_pdf(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(_) => return not_found("pdf"),
+    };
+    let total = meta.len();
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return not_found("pdf"),
+    };
+    let mut start: u64 = 0;
+    let mut end: u64 = total.saturating_sub(1);
+    let mut partial = false;
+    if let Some(h) = range {
+        if let Some(spec) = h.trim().strip_prefix("bytes=") {
+            let first = spec.split(',').next().unwrap_or("").trim();
+            let mut it = first.splitn(2, '-');
+            let a = it.next().unwrap_or("").trim();
+            let b = it.next().unwrap_or("").trim();
+            if !a.is_empty() {
+                if let Ok(v) = a.parse::<u64>() {
+                    start = v.min(total.saturating_sub(1));
+                }
+            }
+            if !b.is_empty() {
+                if let Ok(v) = b.parse::<u64>() {
+                    end = v.min(total.saturating_sub(1));
+                }
+            } else if a.is_empty() {
+                // `bytes=-N`：最后 N 字节
+                if let Ok(n) = b.parse::<u64>() {
+                    start = total.saturating_sub(n);
+                }
+            }
+            if end < start {
+                end = total.saturating_sub(1);
+            }
+            partial = true;
+        }
+    }
+    let len = end.saturating_sub(start) + 1;
+    let mut buf = vec![0u8; len as usize];
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut buf).is_err() {
+        return not_found("pdf read");
+    }
+    let mut b = Response::builder()
+        .status(if partial { 206 } else { 200 })
+        .header("Content-Type", "application/pdf")
+        .header("Accept-Ranges", "bytes")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Cache-Control", "no-store");
+    if partial {
+        b = b.header("Content-Range", format!("bytes {start}-{end}/{total}"));
+    }
+    b.body(buf).unwrap()
 }
 
 fn thumb_for(key: &str) -> Option<Vec<u8>> {
@@ -2739,6 +2933,24 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
             Some(bytes) => reply(200, "image/jpeg", bytes),
             None => not_found("fit"),
         },
+        // R7 B6：PDF 原始字节，前端 pdf.js 直接 fetch 这个地址
+        "pdf" => {
+            let entry = match entry_of(key) {
+                Some(e) => e,
+                None => return not_found("book"),
+            };
+            if !is_pdf_book(&entry.path) {
+                return not_found("pdf");
+            }
+            let range = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok());
+            if std::env::var("BOOKSHELF_DEBUG").is_ok() {
+                eprintln!("[pdf] {key} range={range:?}");
+            }
+            serve_pdf(&entry.path, range)
+        }
         "res" => {
             let entry = match entry_of(key) {
                 Some(e) => e,
@@ -3222,6 +3434,8 @@ fn main() {
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
         .invoke_handler(tauri::generate_handler![
             open_library,
+            save_pdf_pages,
+            set_pdf_cover,
             library_facets,
             library_books,
             format_specs,
