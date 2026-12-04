@@ -1096,6 +1096,132 @@ fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
     Ok(report)
 }
 
+// ---------------------------------------------------------------- R7 B4-02 OPF
+
+/// 导入一个 OPF（EPUB 解包目录里的 `content.opf`）。
+#[derive(Serialize)]
+struct OpfImport {
+    key: String,
+    title: String,
+    author: String,
+    readable: bool,
+    missing: Vec<String>,
+    message: String,
+}
+
+#[tauri::command]
+fn import_opf(path: String) -> Result<OpfImport, String> {
+    import_opf_inner(Path::new(&path))
+}
+
+/// OPF 不是独立书：解析 metadata / manifest / spine，按同一张 books 表入库。
+/// 完整包直接可读；缺资源仍旧入库，只在提示里说清楚缺什么。
+fn import_opf_inner(path: &Path) -> Result<OpfImport, String> {
+    if !is_opf_book(path) {
+        return Err("不是 .opf 文件".into());
+    }
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("路径打不开: {e}"))?;
+    if !path.is_file() {
+        return Err("OPF 文件不存在".into());
+    }
+    ensure_library_schema();
+    let pkg = bookshelf_core::opf::parse(&path).map_err(|e| format!("OPF 解析失败: {e:#}"))?;
+    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let missing = pkg.missing(&base);
+    let readable = pkg.readable(&base);
+
+    let key = hash::quick_hash(&path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let title = pkg
+        .title
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未命名包")
+                .to_string()
+        });
+
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: "opf".to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: pkg.creator.clone(),
+        isbn: None,
+        publisher: pkg.publisher.clone(),
+        publish_date: pkg.date.clone(),
+        language: pkg.language.clone(),
+        description: pkg.description.clone(),
+        cover_path: None,
+        page_count: Some(pkg.spine.len() as i64),
+        meta_source: Some("opf".to_string()),
+        confidence: 1.0,
+    };
+    let db_path = library_db();
+    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    db::upsert_books(&mut conn, std::slice::from_ref(&input))
+        .map_err(|e| format!("写入失败: {e}"))?;
+    books().lock().unwrap().insert(
+        key.clone(),
+        Entry {
+            path: path.clone(),
+        },
+    );
+
+    let message = if readable {
+        format!("已把《{title}》加进书库，{} 章可直接阅读", pkg.spine.len())
+    } else if pkg.spine.is_empty() {
+        format!("《{title}》已入库，但这个包没有 spine（没有阅读顺序），读不了正文")
+    } else {
+        let first = missing.first().cloned().unwrap_or_default();
+        format!(
+            "《{title}》已入库，但缺少 {} 个正文资源（如 {first}）：找到同目录的 EPUB 或补全解包文件后再读",
+            missing.len()
+        )
+    };
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-opf",
+        "path": path.to_string_lossy(),
+        "readable": readable,
+        "missing": missing.len(),
+        "spine": pkg.spine.len(),
+    }));
+    Ok(OpfImport {
+        key,
+        title,
+        author: pkg.creator.unwrap_or_default(),
+        readable,
+        missing,
+        message,
+    })
+}
+
+/// 启动参数 `--open=<文件>` 带进来的书（也供 B4-03 文件关联用）。
+fn pending_open_slot() -> &'static Mutex<Option<OpfImport>> {
+    static SLOT: OnceLock<Mutex<Option<OpfImport>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// 前端启动时取一次：有就等着直接打开，取完清空。
+#[tauri::command]
+fn pending_open() -> Option<OpfImport> {
+    pending_open_slot().lock().unwrap().take()
+}
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
 #[tauri::command]
 async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
@@ -1242,6 +1368,33 @@ fn open_book(key: String) -> Result<BookView, String> {
             chapters,
         });
     }
+    // R7 B4-02：OPF 包描述直接按 spine 出目录，章节 url 仍走统一协议
+    if is_opf_book(&entry.path) {
+        let doc = bookshelf_core::opf::render(&entry.path, &res_prefix(&key))
+            .map_err(|e| format!("OPF 解析失败: {e:#}"))?;
+        let chapters: Vec<ChapterItem> = doc
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ChapterItem {
+                index: i,
+                href: c.href.clone(),
+                url: format!("{}/chapter/{key}/{}", base_url(), encode_path(&c.href)),
+                shell: false,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title.clone()
+                },
+            })
+            .collect();
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters,
+        });
+    }
     let manifest = parser::default_registry()
         .parse(&entry.path)
         .map_err(|e| format!("解析失败: {e:#}"))?;
@@ -1307,8 +1460,38 @@ fn book_body(key: String) -> Result<FullBook, String> {
             truncated: usize::from(doc.truncated),
         });
     }
+    // R7 B4-02：OPF 整包渲染；缺资源不报错，逐章标出来
+    if is_opf_book(&entry.path) {
+        let doc = bookshelf_core::opf::render(&entry.path, &res_prefix(&key))
+            .map_err(|e| format!("OPF 解析失败: {e:#}"))?;
+        let chapters: Vec<FullChapter> = doc
+            .chapters
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| FullChapter {
+                href: c.href,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title
+                },
+                html: c.html,
+                shell: false,
+                level: 1,
+            })
+            .collect();
+        if chapters.is_empty() {
+            return Err("这个 OPF 里没有 spine，读不到正文".into());
+        }
+        return Ok(FullBook {
+            chapters,
+            truncated: 0,
+        });
+    }
     if ext != "epub" {
-        return Err(format!("阅读器暂只支持 EPUB / TXT / MD / HTML，当前是 {ext}"));
+        return Err(format!(
+            "阅读器暂只支持 EPUB / OPF / TXT / MD / HTML，当前是 {ext}"
+        ));
     }
     let manifest = parser::default_registry()
         .parse(&entry.path)
@@ -1710,7 +1893,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B4-01 文本类格式阅读",
+        "stage": "R7 B4-02 OPF 包描述",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -1793,6 +1976,14 @@ fn is_text_book(path: &std::path::Path) -> bool {
             .as_str(),
         "txt" | "md" | "markdown" | "html" | "htm" | "xhtml"
     )
+}
+
+/// R7 B4-02：`.opf` 是 EPUB 的包描述，不是独立书，只在导入/打开时识别。
+fn is_opf_book(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|e| e.eq_ignore_ascii_case("opf"))
+        .unwrap_or(false)
 }
 
 /// 按扩展名猜 MIME。WebView 全靠这个决定是显示还是下载。
@@ -1973,7 +2164,7 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
             };
             // R7 B4-01：TXT / MD / HTML 的图片是书旁边的真实文件，按相对路径取；
             // 路径必须落在书的父目录里，挡住 ../ 越界。
-            if is_text_book(&entry.path) {
+            if is_text_book(&entry.path) || is_opf_book(&entry.path) {
                 let base = match entry.path.parent() {
                     Some(p) => p.to_path_buf(),
                     None => return not_found("parent"),
@@ -2384,6 +2575,14 @@ fn main() {
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
+    // R7 B4-02：`--open=<文件>` 带进来的书先入库并暂存，前端取走后直接打开。
+    // 目前只认 .opf（B4-03 接文件关联后再扩到文本类）。
+    if let Some(p) = std::env::args().find_map(|a| a.strip_prefix("--open=").map(|s| s.to_string())) {
+        match import_opf_inner(Path::new(&p)) {
+            Ok(r) => *pending_open_slot().lock().unwrap() = Some(r),
+            Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
+        }
+    }
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
     positions();
     tauri::Builder::default()
@@ -2429,6 +2628,8 @@ fn main() {
             batch_undo_available,
             scan_books,
             rescan_library,
+            import_opf,
+            pending_open,
             open_book,
             book_body,
             save_position,

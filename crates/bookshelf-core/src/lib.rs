@@ -28,6 +28,7 @@ pub mod dups;
 pub mod isbn;
 pub mod normalize;
 pub mod notes;
+pub mod opf;
 pub mod opf_write;
 pub mod model;
 pub mod naming;

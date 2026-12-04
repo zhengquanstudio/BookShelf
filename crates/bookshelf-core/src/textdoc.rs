@@ -384,7 +384,7 @@ fn tag_text(html: &str, tag: &str) -> Option<String> {
 }
 
 /// 取 `<body>` 内部；没有 body 就整篇（再剥掉 head）。
-fn extract_body(html: &str) -> String {
+pub(crate) fn extract_body(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     if let Some(b) = lower.find("<body") {
         let start = lower[b..].find('>').map(|i| b + i + 1).unwrap_or(b);
@@ -406,7 +406,7 @@ fn extract_body(html: &str) -> String {
 // ---------------------------------------------------------------- 公共清理
 
 /// 清脚本 + 去事件属性 + 丢掉 javascript: 的链接。
-fn sanitize(html: &str) -> String {
+pub(crate) fn sanitize(html: &str) -> String {
     let s = strip_tag_blocks(
         html,
         &[
@@ -534,7 +534,7 @@ fn clean_tag(tag: &str) -> String {
 
 /// 相对图片改成资源协议：`![x](a/b.png)` → `src="<prefix>a/b.png"`。
 /// 外链和 `data:` 原样保留。
-fn rewrite_imgs(html: &str, res_prefix: &str) -> String {
+pub(crate) fn rewrite_imgs(html: &str, res_prefix: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len() + 128);
     let mut i = 0usize;
@@ -584,7 +584,7 @@ fn rewrite_one_img(tag: &str, res_prefix: &str) -> String {
 }
 
 /// 相对路径逐段百分号编码（保留 `/` 与 URL 安全字符）。
-fn encode_rel(rel: &str) -> String {
+pub(crate) fn encode_rel(rel: &str) -> String {
     let mut out = String::with_capacity(rel.len() + 16);
     for (i, seg) in rel.split('/').enumerate() {
         if i > 0 {

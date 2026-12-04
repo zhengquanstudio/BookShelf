@@ -8087,10 +8087,21 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
   await loadLibrary();
+  // R7 B4-02：启动参数 --open=<.opf> 带进来的书，入库后直接打开并提示
+  try {
+    const po = await invoke("pending_open");
+    if (po && po.key) {
+      await loadLibrary();
+      // 库里不一定有这张卡（书库目录可能为空），直接用导入结果开
+      await openBook({ key: po.key, title: po.title, author: po.author });
+      if (po.message) $("statusText").textContent = po.message;
+    }
+  } catch (e) {
+    console.warn("pending_open 失败", e);
+  }
   try {
     undoAvail = await invoke("batch_undo_available");
-  } catch (e) {}
-  updateBar();
+  } catch (e) {}  updateBar();
   if (wantSel) {
     setSelMode(true);
     for (let i = 0; i < Math.min(wantSel, currentList.length); i++) selection.add(currentList[i].key);
