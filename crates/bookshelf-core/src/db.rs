@@ -45,11 +45,99 @@ pub fn migrate(conn: &Connection) -> Result<()> {
            quick_hash TEXT PRIMARY KEY,
            prefs_json TEXT NOT NULL,
            updated_at TEXT
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS recent_opens (
+           quick_hash TEXT PRIMARY KEY,
+           file_path  TEXT NOT NULL,
+           title      TEXT,
+           author     TEXT,
+           format     TEXT,
+           opened_at  TEXT,
+           opens      INTEGER NOT NULL DEFAULT 1
+         );
+         CREATE INDEX IF NOT EXISTS ix_recent_opened ON recent_opens(opened_at DESC);",
     )?;
     Ok(())
 }
 
+/// R7 B4-03：一条「最近打开」记录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecentOpen {
+    pub quick_hash: String,
+    pub file_path: String,
+    pub title: String,
+    pub author: String,
+    pub format: String,
+    pub opened_at: String,
+    pub opens: i64,
+}
+
+/// 打开一本书时记一笔：同 key 只更新时间与次数，把位置顶上去。
+pub fn recent_touch(
+    conn: &Connection,
+    quick_hash: &str,
+    file_path: &str,
+    title: &str,
+    author: &str,
+    format: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO recent_opens (quick_hash, file_path, title, author, format, opened_at, opens)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+         ON CONFLICT(quick_hash) DO UPDATE SET
+           file_path = excluded.file_path,
+           title     = CASE WHEN excluded.title  <> '' THEN excluded.title  ELSE recent_opens.title  END,
+           author    = CASE WHEN excluded.author <> '' THEN excluded.author ELSE recent_opens.author END,
+           format    = excluded.format,
+           opened_at = excluded.opened_at,
+           opens     = recent_opens.opens + 1",
+        (
+            quick_hash,
+            file_path,
+            title,
+            author,
+            format,
+            chrono::Utc::now().to_rfc3339(),
+        ),
+    )?;
+    // 只留最近 60 条，别让这张表无限长
+    conn.execute(
+        "DELETE FROM recent_opens WHERE quick_hash NOT IN (
+           SELECT quick_hash FROM recent_opens ORDER BY opened_at DESC LIMIT 60
+         )",
+        [],
+    )?;
+    Ok(())
+}
+
+/// 最近打开列表，时间倒序。
+pub fn recent_list(conn: &Connection, limit: usize) -> Result<Vec<RecentOpen>> {
+    let mut stmt = conn.prepare(
+        "SELECT quick_hash, file_path, COALESCE(title,''), COALESCE(author,''),
+                COALESCE(format,''), COALESCE(opened_at,''), opens
+           FROM recent_opens ORDER BY opened_at DESC LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map([limit as i64], |r| {
+            Ok(RecentOpen {
+                quick_hash: r.get(0)?,
+                file_path: r.get(1)?,
+                title: r.get(2)?,
+                author: r.get(3)?,
+                format: r.get(4)?,
+                opened_at: r.get(5)?,
+                opens: r.get(6)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+/// 清空最近打开。
+pub fn recent_clear(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute("DELETE FROM recent_opens", [])?)
+}
 pub fn schema_version(conn: &Connection) -> Result<i64> {
     let ver: i64 = conn
         .query_row(
@@ -1215,12 +1303,55 @@ CREATE TABLE IF NOT EXISTS book_prefs (
   prefs_json TEXT NOT NULL,
   updated_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS recent_opens (
+  quick_hash TEXT PRIMARY KEY,
+  file_path  TEXT NOT NULL,
+  title      TEXT,
+  author     TEXT,
+  format     TEXT,
+  opened_at  TEXT,
+  opens      INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS ix_recent_opened ON recent_opens(opened_at DESC);
 "#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn recent_opens_touch_list_clear() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        recent_touch(&conn, "k1", r"E:\a.txt", "书一", "作者甲", "txt").unwrap();
+        recent_touch(&conn, "k2", r"E:\b.md", "书二", "", "md").unwrap();
+        // 同 key 再开一次：次数加一，标题不被空值覆盖
+        recent_touch(&conn, "k1", r"E:\a.txt", "", "", "txt").unwrap();
+        let list = recent_list(&conn, 10).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].quick_hash, "k1", "后打开的排前面");
+        assert_eq!(list[0].opens, 2);
+        assert_eq!(list[0].title, "书一");
+        assert_eq!(list[1].author, "");
+        assert_eq!(recent_clear(&conn).unwrap(), 2);
+        assert!(recent_list(&conn, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migrate_creates_recent_opens_on_old_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE books (id INTEGER PRIMARY KEY);").unwrap();
+        migrate(&conn).unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='recent_opens'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+    }
     #[test]
     fn fresh_db_reaches_version_5_with_full_schema() {
         let conn = Connection::open_in_memory().unwrap();

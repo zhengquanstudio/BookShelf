@@ -1096,44 +1096,141 @@ fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
     Ok(report)
 }
 
-// ---------------------------------------------------------------- R7 B4-02 OPF
+// ---------------------------------------------------------------- R7 B4-03 导入与最近打开
 
-/// 导入一个 OPF（EPUB 解包目录里的 `content.opf`）。
-#[derive(Serialize)]
-struct OpfImport {
+/// 导入结果：前端拿到 key 直接开书，顺手把提示贴到状态条。
+#[derive(Clone, Serialize)]
+struct ImportedBook {
     key: String,
     title: String,
     author: String,
+    format: String,
     readable: bool,
     missing: Vec<String>,
     message: String,
 }
 
+/// 按路径导入一个文件（`--open=` / 双击关联 / 以后的「导入文件」都走这里）。
 #[tauri::command]
-fn import_opf(path: String) -> Result<OpfImport, String> {
-    import_opf_inner(Path::new(&path))
+fn import_file(path: String) -> Result<ImportedBook, String> {
+    import_file_inner(Path::new(&path))
 }
 
-/// OPF 不是独立书：解析 metadata / manifest / spine，按同一张 books 表入库。
-/// 完整包直接可读；缺资源仍旧入库，只在提示里说清楚缺什么。
-fn import_opf_inner(path: &Path) -> Result<OpfImport, String> {
-    if !is_opf_book(path) {
-        return Err("不是 .opf 文件".into());
-    }
+fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     let path = path
         .canonicalize()
         .map_err(|e| format!("路径打不开: {e}"))?;
     if !path.is_file() {
-        return Err("OPF 文件不存在".into());
+        return Err("文件不存在".into());
     }
     ensure_library_schema();
-    let pkg = bookshelf_core::opf::parse(&path).map_err(|e| format!("OPF 解析失败: {e:#}"))?;
+    if is_opf_book(&path) {
+        return import_opf_inner(&path);
+    }
+    import_text_inner(&path)
+}
+
+/// TXT / MD / HTML：拿文本渲染的标题与作者入库，章节数就是可读篇数。
+fn import_text_inner(path: &Path) -> Result<ImportedBook, String> {
+    if !is_text_book(path) {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("?")
+            .to_ascii_lowercase();
+        return Err(format!("暂不支持直接打开 .{ext}，先把文件放进书库扫描"));
+    }
+    let doc = bookshelf_core::textdoc::render(path, "")
+        .map_err(|e| format!("解析失败: {e:#}"))?;
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let fmt = match ext.as_str() {
+        "md" | "markdown" => "md",
+        "html" | "htm" | "xhtml" => "html",
+        _ => "txt",
+    };
+    let title = doc
+        .title_hint
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未命名")
+                .to_string()
+        });
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: fmt.to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: doc.author_hint.clone(),
+        isbn: None,
+        publisher: None,
+        publish_date: None,
+        language: None,
+        description: None,
+        cover_path: None,
+        page_count: Some(doc.chapters.len() as i64),
+        meta_source: Some("file".to_string()),
+        confidence: 0.9,
+    };
+    store_import(&input, &key, path)?;
+
+    let mut message = format!("已把《{title}》加进书库，{} 章可读", doc.chapters.len());
+    if doc.truncated {
+        message.push_str("（文件太大，只读了前 24MB）");
+    }
+    if !doc.encoding.to_ascii_lowercase().starts_with("utf-8") {
+        message.push_str(&format!("，编码按 {} 识别的", doc.encoding));
+    }
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": fmt,
+        "chapters": doc.chapters.len(),
+        "truncated": doc.truncated,
+    }));
+    Ok(ImportedBook {
+        key,
+        title,
+        author: doc.author_hint.unwrap_or_default(),
+        format: fmt.to_string(),
+        readable: !doc.chapters.is_empty(),
+        missing: Vec::new(),
+        message,
+    })
+}
+
+/// OPF 不是独立书：解析 metadata / manifest / spine，按同一张 books 表入库。
+/// 完整包直接可读；缺资源仍旧入库，只在提示里说清楚缺什么。
+fn import_opf_inner(path: &Path) -> Result<ImportedBook, String> {
+    if !is_opf_book(path) {
+        return Err("不是 .opf 文件".into());
+    }
+    let pkg = bookshelf_core::opf::parse(path).map_err(|e| format!("OPF 解析失败: {e:#}"))?;
     let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let missing = pkg.missing(&base);
     let readable = pkg.readable(&base);
 
-    let key = hash::quick_hash(&path).map_err(|e| format!("算指纹失败: {e}"))?;
-    let meta = std::fs::metadata(&path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
     let mtime = meta
         .modified()
         .ok()
@@ -1171,16 +1268,7 @@ fn import_opf_inner(path: &Path) -> Result<OpfImport, String> {
         meta_source: Some("opf".to_string()),
         confidence: 1.0,
     };
-    let db_path = library_db();
-    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
-    db::upsert_books(&mut conn, std::slice::from_ref(&input))
-        .map_err(|e| format!("写入失败: {e}"))?;
-    books().lock().unwrap().insert(
-        key.clone(),
-        Entry {
-            path: path.clone(),
-        },
-    );
+    store_import(&input, &key, path)?;
 
     let message = if readable {
         format!("已把《{title}》加进书库，{} 章可直接阅读", pkg.spine.len())
@@ -1201,27 +1289,125 @@ fn import_opf_inner(path: &Path) -> Result<OpfImport, String> {
         "missing": missing.len(),
         "spine": pkg.spine.len(),
     }));
-    Ok(OpfImport {
+    Ok(ImportedBook {
         key,
         title,
         author: pkg.creator.unwrap_or_default(),
+        format: "opf".to_string(),
         readable,
         missing,
         message,
     })
 }
 
-/// 启动参数 `--open=<文件>` 带进来的书（也供 B4-03 文件关联用）。
-fn pending_open_slot() -> &'static Mutex<Option<OpfImport>> {
-    static SLOT: OnceLock<Mutex<Option<OpfImport>>> = OnceLock::new();
+/// 入库 + 塞进内存表 + 记一笔「最近打开」。
+fn store_import(input: &db::BookInput, key: &str, path: &Path) -> Result<(), String> {
+    let db_path = library_db();
+    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    db::upsert_books(&mut conn, std::slice::from_ref(input))
+        .map_err(|e| format!("写入失败: {e}"))?;
+    books().lock().unwrap().insert(
+        key.to_string(),
+        Entry {
+            path: path.to_path_buf(),
+        },
+    );
+    let _ = db::recent_touch(
+        &conn,
+        key,
+        &path.to_string_lossy(),
+        input.title.as_deref().unwrap_or(""),
+        input.author_raw.as_deref().unwrap_or(""),
+        &input.format,
+    );
+    Ok(())
+}
+
+/// 打开一本书时记一笔最近打开（标题 / 作者 / 格式按库里最新的来）。
+fn record_recent(key: &str, path: &Path) {
+    let db_path = library_db();
+    let Ok(conn) = db::open_readwrite(&db_path) else {
+        return;
+    };
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT COALESCE(title,''), COALESCE(author_raw,''), COALESCE(format,'')
+               FROM books WHERE quick_hash = ?1 LIMIT 1",
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    let (title, author, fmt) = row.unwrap_or_else(|| {
+        (
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string(),
+            String::new(),
+            path.extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        )
+    });
+    let _ = db::recent_touch(
+        &conn,
+        key,
+        &path.to_string_lossy(),
+        &title,
+        &author,
+        &fmt,
+    );
+}
+
+/// 最近打开列表（时间倒序）。
+#[tauri::command]
+fn recent_opens(limit: Option<usize>) -> Result<Vec<db::RecentOpen>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    db::recent_list(&conn, limit.unwrap_or(12).clamp(1, 60))
+        .map_err(|e| format!("读最近打开失败: {e}"))
+}
+
+/// 清空最近打开。
+#[tauri::command]
+fn recent_clear() -> Result<usize, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e}"))?;
+    db::recent_clear(&conn).map_err(|e| format!("清空失败: {e}"))
+}
+
+/// 启动命令行里带的文件：`--open=<文件>`，或者文件关联直接把路径当第一个参数。
+fn open_from_args() -> Option<String> {
+    std::env::args().skip(1).find_map(|a| {
+        if let Some(p) = a.strip_prefix("--open=") {
+            return Some(p.to_string());
+        }
+        if a.starts_with('-') || a.is_empty() {
+            return None;
+        }
+        Path::new(&a).is_file().then_some(a)
+    })
+}
+
+/// 启动参数 / 第二个实例带进来的书，等前端取走。
+fn pending_open_slot() -> &'static Mutex<Option<ImportedBook>> {
+    static SLOT: OnceLock<Mutex<Option<ImportedBook>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
 /// 前端启动时取一次：有就等着直接打开，取完清空。
 #[tauri::command]
-fn pending_open() -> Option<OpfImport> {
+fn pending_open() -> Option<ImportedBook> {
     pending_open_slot().lock().unwrap().take()
 }
+
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
 #[tauri::command]
 async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
@@ -1340,6 +1526,8 @@ fn resolve_entry(key: &str) -> Option<Entry> {
 #[tauri::command]
 fn open_book(key: String) -> Result<BookView, String> {
     let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
+    // R7 B4-03：每开一次就记一笔最近打开
+    record_recent(&key, &entry.path);
     // R7 B4-01：TXT / MD / HTML 走文本渲染，目录直接取渲染出来的章节，
     // 和 `book_body` 口径一致，位置恢复才对得上。
     if is_text_book(&entry.path) {
@@ -1893,7 +2081,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B4-02 OPF 包描述",
+        "stage": "R7 B4-03 文件关联与最近打开",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2575,10 +2763,9 @@ fn main() {
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
-    // R7 B4-02：`--open=<文件>` 带进来的书先入库并暂存，前端取走后直接打开。
-    // 目前只认 .opf（B4-03 接文件关联后再扩到文本类）。
-    if let Some(p) = std::env::args().find_map(|a| a.strip_prefix("--open=").map(|s| s.to_string())) {
-        match import_opf_inner(Path::new(&p)) {
+    // R7 B4-03：`--open=<文件>` 或文件关联直接传来的路径，先入库并暂存，前端取走后直接打开
+    if let Some(p) = open_from_args() {
+        match import_file_inner(Path::new(&p)) {
             Ok(r) => *pending_open_slot().lock().unwrap() = Some(r),
             Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
         }
@@ -2586,6 +2773,30 @@ fn main() {
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
     positions();
     tauri::Builder::default()
+        // 已经在跑的时候双击第二个文件：不再开新窗口，转给已有窗口打开
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            use tauri::{Emitter, Manager};
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            let Some(p) = argv
+                .iter()
+                .skip(1)
+                .find(|a| !a.starts_with('-') && Path::new(a).is_file())
+                .cloned()
+            else {
+                return;
+            };
+            match import_file_inner(Path::new(&p)) {
+                Ok(r) => {
+                    if app.emit("open-file", &r).is_err() {
+                        eprintln!("[open] 事件发不出去，前端可能还没就绪");
+                    }
+                }
+                Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
+            }
+        }))
         .manage(root.clone())
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
         .invoke_handler(tauri::generate_handler![
@@ -2628,7 +2839,9 @@ fn main() {
             batch_undo_available,
             scan_books,
             rescan_library,
-            import_opf,
+            import_file,
+            recent_opens,
+            recent_clear,
             pending_open,
             open_book,
             book_body,

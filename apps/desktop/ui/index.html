@@ -1589,6 +1589,10 @@
   <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
   <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
   <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
+  <div class="grp" id="grp-recent">
+    <div class="grp-h">最近打开<button class="abcbtn" id="recentClear" title="清空最近打开">清空</button></div>
+    <div class="grp-b empty" id="list-recent"></div>
+  </div>
   <div class="grp" id="grp-authors">
     <div class="grp-h">作者<button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button></div>
     <div class="grp-b empty" id="list-authors"></div>
@@ -4385,6 +4389,8 @@ async function openBook(b) {
     $("statusText").textContent = "这本书没有可显示的正文";
     return;
   }
+  // R7 B4-03：刚打开的这本顶到最近打开最前面
+  renderRecent();
   $("statusText").textContent = saved
     ? `${chapters.length} 章 · 从上次位置继续（${Math.round(saved.ratio * 100)}%）`
     : `${chapters.length} 章 · ${isPaged() ? "分页阅读" : "整书拼接 + 虚拟滚动"}`;
@@ -6989,8 +6995,69 @@ async function loadFacets(root) {
     return;
   }
   renderSide();
+  // R7 B4-03：最近打开跟着书库刷新
+  renderRecent();
 }
 
+// R7 B4-03：最近打开（侧栏最上面一组，双击/导入进来的书都在这里）
+function agoText(iso) {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 90) return "刚刚";
+  if (s < 3600) return `${Math.round(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.round(s / 3600)} 小时前`;
+  if (s < 86400 * 7) return `${Math.round(s / 86400)} 天前`;
+  const d = new Date(t);
+  return `${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+let recentItems = [];
+
+async function renderRecent() {
+  const box = $("list-recent");
+  if (!box) return;
+  try {
+    recentItems = await invoke("recent_opens", { limit: 10 });
+  } catch (e) {
+    recentItems = [];
+  }
+  box.innerHTML = "";
+  if (!recentItems.length) {
+    box.classList.add("empty");
+    return;
+  }
+  box.classList.remove("empty");
+  for (const it of recentItems) {
+    const b = document.createElement("button");
+    b.className = "row recent-row";
+    b.title = it.file_path;
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = it.title || it.file_path.split(/[\\/]/).pop();
+    const c = document.createElement("span");
+    c.className = "c";
+    c.textContent = `${(it.format || "").toUpperCase()} · ${agoText(it.opened_at)}`;
+    b.append(nm, c);
+    b.onclick = () => {
+      openBook({ key: it.quick_hash, title: it.title, author: it.author || "" });
+    };
+    box.appendChild(b);
+  }
+}
+
+async function clearRecent() {
+  if (!recentItems.length) return;
+  try {
+    await invoke("recent_clear");
+  } catch (e) {
+    $("statusText").textContent = "清空失败：" + e;
+    return;
+  }
+  await renderRecent();
+  $("statusText").textContent = "已清空最近打开";
+}
 // R7 B2-04：作者按拼音首字母分组，右侧 A–Z 面板直接跳
 const ABC_ALL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").concat(["#"]);
 let authorGroups = {};
@@ -7715,6 +7782,8 @@ async function np2Export(fmt) {
 }
 
 $("navNotes").onclick = () => (notesOpen ? closeNotes() : openNotes());
+// R7 B4-03：清空最近打开
+$("recentClear").onclick = clearRecent;
 $("np2Close").onclick = () => closeNotes();
 $("np2Filters").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
@@ -8098,6 +8167,21 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     }
   } catch (e) {
     console.warn("pending_open 失败", e);
+  }
+  // R7 B4-03：程序已经在跑时又双击了文件，第二个实例把路径转过来，这里直接翻开
+  try {
+    const ev = window.__TAURI__ && window.__TAURI__.event;
+    if (ev && ev.listen) {
+      await ev.listen("open-file", async (e) => {
+        const po = e.payload;
+        if (!po || !po.key) return;
+        await loadLibrary();
+        await openBook({ key: po.key, title: po.title, author: po.author || "" });
+        if (po.message) $("statusText").textContent = po.message;
+      });
+    }
+  } catch (e) {
+    console.warn("open-file 监听失败", e);
   }
   try {
     undoAvail = await invoke("batch_undo_available");
