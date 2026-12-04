@@ -1,11 +1,52 @@
-# 构建产物
+# ---------- 构建产物 ----------
 /target/
 **/target/
-
-# Tauri 生成
 apps/desktop/gen/
 
-# 本地
-*.log
+# ---------- 本地工作目录（不进版本库） ----------
+# archive/   历史快照：Python 1.1.7 快照、旧仓 .git、归档测试
+# audit/     发布物料、测试书库、截图、密钥
+# releases/  本地留档安装包
+# references/ 只读参考代码（9 个开源项目）
+/archive/
+/audit/
+/releases/
+/references/
+
+# ---------- 系统与编辑器 ----------
 .DS_Store
 Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# ---------- 日志与临时 ----------
+*.log
+*.tmp
+*.bak
+*.zip
+*.7z
+
+# ---------- Python（legacy/python 保留可跑的 pytest） ----------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+
+# ---------- 本地数据库 ----------
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ---------- docs 里的字体/设计源文件（只留说明与截图） ----------
+docs/*.ttf
+docs/*.otf
+docs/*.ttc
+docs/fonts-src/
+docs/lxgw-wenkai-v1.521/
+docs/SiYuanSongTiRegular/
+docs/XiaMingXinSong/
+docs/icon-candidates/build/

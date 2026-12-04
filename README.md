@@ -4,6 +4,9 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
+- 当前版本：**0.1.59**（见 `apps/desktop/tauri.conf.json`）
+- 许可：GPL-3.0-or-later
+
 ## 现在能做什么（v0.1.0）
 
 | 能力 | 状态 |
@@ -91,6 +94,18 @@ cargo build --release
 │       └── tauri.conf.json
 └── docs/                      # 路线图、打包与发版说明、截图
 ```
+
+以下目录**不进版本库**（见 `.gitignore`），只在本机存在：
+
+| 目录 | 用途 |
+| --- | --- |
+| `target/` | Cargo 构建缓存 |
+| `archive/` | 历史快照：`_archive/python-1.1.7-full`（Python 1.1.7 完整可运行快照）、`python-repo-git`（Python 仓完整 `.git`）、`workbuddy-memory` |
+| `audit/` | 发布物料、测试书库、验收截图、`_audit/.gh-token` |
+| `references/` | 9 个同类开源项目源码，只读，用于对照实现（AGPL/GPL，只能借思路） |
+| `releases/` | 本地留档的安装包 |
+
+`legacy/python/`（**进版本库**）存放 Python 1.1.7 遗留规则与测试：`app/{core,net,services,db}` + `tests/`，可独立跑 pytest，不参与 Rust 构建。迁移待办见 `docs/书格-整改总纲-v6-2026-12-05.md`。
 
 ## 架构要点
 

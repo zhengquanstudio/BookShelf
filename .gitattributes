@@ -1,0 +1,10 @@
+# 统一换行与编码，避免 Actions 上因 BOM/CRLF 导致的脚本解析错误
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.py text eol=lf
+*.yml text eol=lf
+
+
+*.rs text eol=lf
+*.md text eol=lf
+*.json text eol=lf
