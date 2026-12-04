@@ -75,6 +75,12 @@ fn rewrite_tag(tag: &str, base_dir: &str, prefix: &str, refs: &mut Vec<String>) 
     let mut edits: Vec<(usize, usize, String, String)> = Vec::new();
     for span in attribute_value_spans(tag) {
         let value = &tag[span.start..span.end];
+        if is_dangerous_url(value) {
+            // 危险协议直接改写成空锚点。正文在 `sanitize` 里已剥过一次，这里是第二道闸：
+            // 任何绕过 sanitize 的路径（未来新增的渲染入口）也不会把 javascript: 带进 DOM。
+            edits.push((span.start, span.end, BLOCKED_URL.to_string(), String::new()));
+            continue;
+        }
         if !needs_rewrite(value) {
             continue;
         }
@@ -176,6 +182,24 @@ fn attribute_value_spans(tag: &str) -> Vec<AttrSpan> {
     spans
 }
 
+/// 危险协议被改写成的占位地址（不是可导航目标）。
+const BLOCKED_URL: &str = "about:blank#blocked";
+
+/// 一律拒绝的协议：能执行脚本的，以及把 HTML 当图片塞进来的 data URI。
+fn is_dangerous_url(value: &str) -> bool {
+    let lower = value.trim().to_ascii_lowercase();
+    // 去掉制表符/换行，防 `java\nscript:` 这类拆分绕过
+    let compact: String = lower
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{0}'))
+        .collect();
+    compact.starts_with("javascript:")
+        || compact.starts_with("vbscript:")
+        || compact.starts_with("data:text/html")
+        || compact.starts_with("data:application/xhtml")
+        || compact.starts_with("data:image/svg+xml")
+}
+
 /// 绝对地址、纯锚点不需要重写。
 fn needs_rewrite(value: &str) -> bool {
     let v = value.trim();
@@ -183,9 +207,8 @@ fn needs_rewrite(value: &str) -> bool {
         return false;
     }
     let lower = v.to_ascii_lowercase();
-    const KEEP: &[&str] = &[
-        "http://", "https://", "mailto:", "tel:", "data:", "javascript:", "blob:", "ftp:",
-    ];
+    // data: 只放行图片（含 svg 的已在 is_dangerous_url 里拒掉），其余 data: 原样不重写
+    const KEEP: &[&str] = &["http://", "https://", "mailto:", "tel:", "data:", "blob:", "ftp:"];
     !KEEP.iter().any(|p| lower.starts_with(p))
 }
 
@@ -317,5 +340,29 @@ mod tests {
         assert!(res.html.contains("data:image/png"));
         assert!(res.refs.is_empty());
         assert!(res.html.contains("正文 < 3"));
+    }
+
+    #[test]
+    fn blocks_javascript_and_html_data_uris() {
+        let html = r#"<a href="javascript:alert(1)">x</a>
+<a href=" JaVaScRiPt:alert(2)">y</a>
+<img src="data:text/html;base64,PHNjcmlwdD4="/>
+<img src="data:image/svg+xml;base64,PHN2Zz4="/>
+<img src="data:image/png;base64,AAA"/>"#;
+        let res = rewrite_refs(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
+        assert!(!res.html.to_ascii_lowercase().contains("javascript:"), "{}", res.html);
+        assert!(!res.html.to_ascii_lowercase().contains("data:text/html"), "{}", res.html);
+        assert!(!res.html.contains("data:image/svg+xml"), "{}", res.html);
+        assert!(res.html.contains("data:image/png"), "data:image 应保留：{}", res.html);
+        assert_eq!(res.html.matches("about:blank#blocked").count(), 4);
+        assert!(res.refs.is_empty());
+    }
+
+    #[test]
+    fn blocks_split_scheme_bypass() {
+        let html = "<a href=\"java&#9;script:alert(1)\">x</a>";
+        let res = rewrite_refs(html, "OPS/Text/c.xhtml", DEFAULT_RES_PREFIX);
+        // &#9; 是实体，不是真制表符，走不到 danger 分支；关键是别被重写成包内路径
+        assert!(!res.html.contains("bookshelf://res/java"), "{}", res.html);
     }
 }

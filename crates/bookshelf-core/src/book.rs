@@ -182,15 +182,20 @@ impl EpubBook {
         })
     }
 
-    /// 取一章**可直接渲染**的正文：把 `../Images/x.jpg` 这类相对引用改写成
+    /// 取一章**可直接渲染**的正文：先净化（剥 script/iframe/表单、去 `on*` 事件属性、
+    /// 丢弃 `javascript:` 链接），再把 `../Images/x.jpg` 这类相对引用改写成
     /// `bookshelf://res/OPS/Images/x.jpg`。WebView 注册同名协议后即可按 URL 取字节。
+    ///
+    /// 净化必须在这里做：`opf::render` 那条路自带 `textdoc::sanitize`，而这里是
+    /// 打开整本（`main.rs::open_book`）与 `bookshelf://chapter/` 协议的唯一入口。
     pub fn read_chapter_for_render(
         &mut self,
         href: &str,
         prefix: &str,
     ) -> Result<RewrittenChapter> {
         let source = self.read_chapter(href)?;
-        let rewritten = crate::rewrite::rewrite_refs(&source.text, &source.href, prefix);
+        let clean = crate::textdoc::sanitize(&source.text);
+        let rewritten = crate::rewrite::rewrite_refs(&clean, &source.href, prefix);
         let missing = rewritten
             .refs
             .iter()
@@ -387,6 +392,64 @@ mod tests {
         // 协议 URL 里的百分号编码要能被反查回真实文件
         let res = book.read_resource("OPS/Images/%E5%B0%81%E9%9D%A2%201.jpg").unwrap();
         assert_eq!(res.bytes.len(), 10);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 造一本正文带“脏内容”的 EPUB：`on*` 事件、`<script>`、`javascript:` 链接、`<iframe>`。
+    fn build_dirty_epub(path: &Path) {
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opt = zip::write::SimpleFileOptions::default();
+        let mut put = |zip: &mut zip::ZipWriter<File>, name: &str, body: &str| {
+            zip.start_file(name, opt).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        };
+        put(&mut zip, "META-INF/container.xml", r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+ <rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#);
+        put(&mut zip, "OPS/content.opf", r#"<?xml version="1.0"?>
+<package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+ <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>脏书</dc:title></metadata>
+ <manifest><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  <item id="pic" href="Images/pic1.jpg" media-type="image/jpeg"/></manifest>
+ <spine><itemref idref="c1"/></spine>
+</package>"#);
+        put(&mut zip, "OPS/Text/ch1.xhtml", r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<h1>第一章</h1><p>正文 MARKER</p>
+<img src="../Images/pic1.jpg" onerror="alert(1)" onload="alert(2)"/>
+<p onclick="alert(3)">点我</p>
+<a href="javascript:alert(4)">危险</a>
+<a href="https://example.com/ok">外链</a>
+<script>alert(5)</script>
+<iframe src="https://evil.example/x"></iframe>
+</body></html>"#);
+        put(&mut zip, "OPS/Images/pic1.jpg", "JPEG");
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn render_sanitizes_chapter_html() {
+        let path = std::env::temp_dir()
+            .join(format!("bs_book_dirty_{}.epub", std::process::id()));
+        build_dirty_epub(&path);
+        let mut book = EpubBook::open(&path).unwrap();
+        let ch = book
+            .read_chapter_for_render("OPS/Text/ch1.xhtml", crate::DEFAULT_RES_PREFIX)
+            .unwrap();
+        let lower = ch.html.to_ascii_lowercase();
+        assert!(ch.html.contains("MARKER"), "正文不能丢：{}", ch.html);
+        assert!(!lower.contains("onerror"), "{}", ch.html);
+        assert!(!lower.contains("onload"), "{}", ch.html);
+        assert!(!lower.contains("onclick"), "{}", ch.html);
+        assert!(!lower.contains("<script"), "{}", ch.html);
+        assert!(!lower.contains("<iframe"), "{}", ch.html);
+        assert!(!lower.contains("javascript:"), "{}", ch.html);
+        assert!(!lower.contains("evil.example"), "{}", ch.html);
+        // 正常内容照旧：图片改成协议 URL，外链保留
+        assert!(ch.html.contains("bookshelf://res/OPS/Images/pic1.jpg"), "{}", ch.html);
+        assert!(ch.html.contains("https://example.com/ok"), "{}", ch.html);
+        assert_eq!(ch.refs, vec!["OPS/Images/pic1.jpg".to_string()]);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -2834,7 +2834,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B7-02 封面补抽",
+        "stage": "R8 A1 正文净化",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3301,11 +3301,7 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                     if !r.missing.is_empty() {
                         eprintln!("[chapter] {} 缺 {} 个引用", rest, r.missing.len());
                     }
-                    reply(
-                        200,
-                        "text/html; charset=utf-8",
-                        with_bridge(&r.html).into_bytes(),
-                    )
+                    reply(200, "text/html; charset=utf-8", r.html.into_bytes())
                 }
                 Err(e) => reply(
                     404,
@@ -3318,56 +3314,9 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
     }
 }
 
-/// 章节页和主界面不同源，父窗口读不到 iframe 的滚动位置，
-/// 所以在章节里塞一段很小的桥：滚动时按比例 postMessage，父窗口要恢复时再回一条 seek。
-fn with_bridge(html: &str) -> String {
-    const BRIDGE: &str = r##"<script>(function(){
-  // XHTML 书里滚动元素有时是 body、有时是 documentElement，用 scrollingElement 兜住
-  function sc(){return document.scrollingElement||document.documentElement||document.body;}
-  function maxScroll(){var e=sc();var m=e.scrollHeight-e.clientHeight;return m>0?m:0;}
-  function offset(){var e=sc();return e.scrollTop||document.body.scrollTop||0;}
-  var last=-1,timer=null;
-  function report(){
-    var m=maxScroll();if(m<=0)return;
-    var r=offset()/m;
-    if(Math.abs(r-last)>0.02){last=r;parent.postMessage({t:'bspos',r:r},'*');}
-  }
-  addEventListener('scroll',function(){clearTimeout(timer);timer=setTimeout(report,260);},{passive:true});
-  addEventListener('message',function(e){
-    var d=e.data||{};
-    if(d.t==='bpseek'){
-      var m=maxScroll();if(m<=0)return;
-      var y=m*(d.r||0);
-      sc().scrollTop=y;document.body.scrollTop=y;
-      last=d.r;
-      setTimeout(report,120);
-    }
-  });
-  setTimeout(function(){parent.postMessage({t:'bready'},'*');},60);
-})();</script>"##;
-    match html.rfind("</body>") {
-        Some(idx) => format!("{}{}{}", &html[..idx], BRIDGE, &html[idx..]),
-        None => format!("{html}{BRIDGE}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bridge_is_injected_before_body_end() {
-        let html = "<html><body><p>x</p></body></html>";
-        let out = with_bridge(html);
-        assert!(out.contains("bspos"), "桥脚本没注入");
-        assert!(out.ends_with("</body></html>"), "应该插在 </body> 之前");
-    }
-
-    #[test]
-    fn bridge_falls_back_to_append() {
-        let out = with_bridge("<html><p>no body tag</p></html>");
-        assert!(out.contains("bpseek"));
-    }
 
     #[test]
     fn shell_pages_are_recognised() {
