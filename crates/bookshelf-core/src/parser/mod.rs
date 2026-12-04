@@ -86,7 +86,8 @@ pub fn parser_support_level(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "epub" | "kepub" => "full",
         "txt" | "md" | "markdown" => "full",
-        "pdf" | "mobi" | "azw3" | "azw" | "kf8" | "prc" => "meta",
+        "pdf" => "meta",
+        "mobi" | "azw3" | "azw" | "kf8" | "prc" => "full", // R7 B7-01 正文已接
         "kfx" | "fb2" | "cbz" | "docx" | "doc" => "stub",
         _ => "unsupported",
     }

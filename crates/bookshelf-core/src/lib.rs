@@ -26,6 +26,7 @@ pub mod format;
 pub mod hash;
 pub mod maintenance;
 pub mod meta_fetch;
+pub mod mobi;
 pub mod cleanup;
 pub mod dups;
 pub mod isbn;

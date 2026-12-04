@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BookShelf",
-  "version": "0.1.57",
+  "version": "0.1.58",
   "identifier": "studio.zhengquan.bookshelf",
   "build": {
     "frontendDist": "ui"
@@ -93,6 +93,18 @@
         "name": "Word Document",
         "description": "书格 文档",
         "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      },
+      {
+        "ext": ["mobi", "prc"],
+        "name": "Mobipocket eBook",
+        "description": "书格 MOBI 电子书",
+        "mimeType": "application/x-mobipocket-ebook"
+      },
+      {
+        "ext": ["azw3", "azw"],
+        "name": "Kindle eBook",
+        "description": "书格 AZW3 电子书",
+        "mimeType": "application/vnd.amazon.ebook"
       }
     ],
     "windows": {

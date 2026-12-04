@@ -136,7 +136,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
     FormatSpec {
         format: BookFormat::Mobi,
         ext: &["mobi", "prc", "pdb"],
-        reader: ReaderKind::MetadataOnly,
+        reader: ReaderKind::Reflow,
         scanner: true,
         needs_convert: false,
         label: "MOBI",
@@ -144,7 +144,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
     FormatSpec {
         format: BookFormat::Azw3,
         ext: &["azw3", "azw", "kf8", "kfx"],
-        reader: ReaderKind::MetadataOnly,
+        reader: ReaderKind::Reflow,
         scanner: true,
         needs_convert: false,
         label: "AZW3",
@@ -254,7 +254,9 @@ mod tests {
     fn reader_kind_matches_format() {
         assert_eq!(spec(BookFormat::Pdf).reader, ReaderKind::Fixed);
         assert_eq!(spec(BookFormat::Cbz).reader, ReaderKind::Fixed);
-        assert_eq!(spec(BookFormat::Mobi).reader, ReaderKind::MetadataOnly);
+        // R7 B7-01：MOBI / AZW3 接上正文，走重排
+        assert_eq!(spec(BookFormat::Mobi).reader, ReaderKind::Reflow);
+        assert_eq!(spec(BookFormat::Azw3).reader, ReaderKind::Reflow);
         assert_eq!(spec(BookFormat::Docx).reader, ReaderKind::Reflow);
         assert!(spec(BookFormat::Doc).needs_convert);
     }
