@@ -21,6 +21,7 @@ pub mod comic;
 pub mod fb2;
 pub mod cover;
 pub mod db;
+pub mod docx;
 pub mod format;
 pub mod hash;
 pub mod maintenance;
@@ -43,6 +44,7 @@ pub mod scan;
 pub mod sessions;
 pub mod stats;
 pub mod textdoc;
+pub mod xmldom;
 pub mod thumb;
 pub mod trashbin;
 

@@ -148,6 +148,11 @@ pub struct CacheStats {
     pub covers_orphan: CacheKind,
     pub converted: CacheKind,
     pub backup_temp: CacheKind,
+    /// R7 B5：FB2 / DOCX 解析时落盘的内嵌图片（cache/book/<quick_hash>/）
+    #[serde(default)]
+    pub parsed: CacheKind,
+    #[serde(default)]
+    pub parsed_orphan: CacheKind,
     pub referenced: usize,
     pub hashes: usize,
 }
@@ -238,11 +243,32 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
     }
     let converted_dir = cache_root(data_dir).join("converted");
     let backup_temp = scan_backup_temp(&backup_root(data_dir));
+    // R7 B5：解析缓存按 quick_hash 分目录，库里有这本书就留着，没有就是孤儿
+    let mut parsed = CacheKind::default();
+    let mut parsed_orphan = CacheKind::default();
+    if let Ok(items) = fs::read_dir(cache_root(data_dir).join("book")) {
+        for it in items.flatten() {
+            let p = it.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let key = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let kind = scan_dir(&p);
+            parsed.files += kind.files;
+            parsed.bytes += kind.bytes;
+            if !hashes.contains(&key) {
+                parsed_orphan.files += kind.files;
+                parsed_orphan.bytes += kind.bytes;
+            }
+        }
+    }
     Ok(CacheStats {
         covers,
         covers_orphan: orphan,
         converted: scan_dir(&converted_dir),
         backup_temp,
+        parsed,
+        parsed_orphan,
         referenced: names.len(),
         hashes: hashes.len(),
     })
@@ -272,6 +298,11 @@ pub struct CleanReport {
     pub freed_converted_bytes: i64,
     pub removed_temp: usize,
     pub freed_temp_bytes: i64,
+    /// R7 B5：孤儿解析缓存（书已从库里删掉的 key 目录）
+    #[serde(default)]
+    pub removed_parsed: usize,
+    #[serde(default)]
+    pub freed_parsed_bytes: i64,
     pub kept_covers: usize,
     pub errors: Vec<String>,
 }
@@ -319,6 +350,30 @@ pub fn cache_clean(
                     Ok(()) => {
                         rep.removed_converted += 1;
                         rep.freed_converted_bytes += size;
+                    }
+                    Err(e) => rep.errors.push(format!("{}: {e}", p.display())),
+                }
+            }
+        }
+    }
+    // R7 B5：书已经不在库里的 key 目录整份删掉
+    if include_converted {
+        let dir = cache_root(data_dir).join("book");
+        if let Ok(items) = fs::read_dir(&dir) {
+            for it in items.flatten() {
+                let p = it.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let key = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                if hashes.contains(&key) {
+                    continue;
+                }
+                let size = scan_dir(&p).bytes;
+                match fs::remove_dir_all(&p) {
+                    Ok(()) => {
+                        rep.removed_parsed += 1;
+                        rep.freed_parsed_bytes += size;
                     }
                     Err(e) => rep.errors.push(format!("{}: {e}", p.display())),
                 }

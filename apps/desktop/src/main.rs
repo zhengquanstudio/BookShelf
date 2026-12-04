@@ -1136,7 +1136,76 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     if is_cbz_book(&path) {
         return import_cbz_inner(&path);
     }
+    if is_docx_book(&path) {
+        return import_docx_inner(&path);
+    }
     import_text_inner(&path)
+}
+
+/// R7 B5：DOCX 入库。标题作者取 docProps，正文按标题切章，提示里说明重排。
+fn import_docx_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e}"))?;
+    let cache = parse_cache_dir(&key);
+    let doc = bookshelf_core::docx::render(path, "", &cache)
+        .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let title = if doc.title.trim().is_empty() {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("未命名")
+            .to_string()
+    } else {
+        doc.title.clone()
+    };
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format: "docx".to_string(),
+        title: Some(title.clone()),
+        subtitle: None,
+        author_raw: if doc.author.trim().is_empty() { None } else { Some(doc.author.clone()) },
+        isbn: None,
+        publisher: None,
+        publish_date: None,
+        language: None,
+        description: None,
+        cover_path: doc.cover.as_ref().map(|p| p.to_string_lossy().to_string()),
+        page_count: Some(doc.chapters.len() as i64),
+        meta_source: Some("file".to_string()),
+        confidence: 0.85,
+    };
+    store_import(&input, &key, path)?;
+    let mut message = format!("已把《{title}》加进书库，{} 章可读", doc.chapters.len());
+    if doc.images > 0 {
+        message.push_str(&format!("，{} 张图", doc.images));
+    }
+    message.push_str("；Word 分页按重排显示");
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": "docx",
+        "chapters": doc.chapters.len(),
+        "images": doc.images,
+    }));
+    Ok(ImportedBook {
+        key,
+        title,
+        author: doc.author,
+        format: "docx".to_string(),
+        readable: true,
+        missing: doc.warnings,
+        message,
+    })
 }
 
 /// R7 B5：FB2 / FB2.ZIP 入库。标题作者取自 description，封面顺手落一张。
@@ -1704,6 +1773,34 @@ fn open_book(key: String) -> Result<BookView, String> {
             kind: "flow".into(),
         });
     }
+    // R7 B5：DOCX 也是整本渲染，图片同样落缓存
+    if is_docx_book(&entry.path) {
+        let doc = bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let chapters: Vec<ChapterItem> = doc
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ChapterItem {
+                index: i,
+                href: c.href.clone(),
+                url: format!("{}/chapter/{key}/{}", base_url(), encode_path(&c.href)),
+                shell: false,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title.clone()
+                },
+            })
+            .collect();
+        let position = positions().lock().unwrap().get(&key).cloned();
+        return Ok(BookView {
+            start: 0,
+            position,
+            chapters,
+            kind: "flow".into(),
+        });
+    }
     // R7 B5：CBZ 是图片漫画，目录就是页，交给前端的漫画视图逐页取
     if is_cbz_book(&entry.path) {
         let pages = bookshelf_core::comic::list_pages(&entry.path)
@@ -1851,6 +1948,34 @@ fn book_body(key: String) -> Result<FullBook, String> {
             chapters,
             // 文本类的 truncated 是布尔（文件太大只读了一截），按 1 章计
             truncated: usize::from(doc.truncated),
+        });
+    }
+    // R7 B5：DOCX 整本渲染（Word 分页按重排处理）
+    if is_docx_book(&entry.path) {
+        let doc = bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let chapters: Vec<FullChapter> = doc
+            .chapters
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| FullChapter {
+                href: c.href,
+                title: if c.title.trim().is_empty() {
+                    format!("第 {} 节", i + 1)
+                } else {
+                    c.title
+                },
+                html: c.html,
+                shell: false,
+                level: 1,
+            })
+            .collect();
+        if chapters.is_empty() {
+            return Err("这个 DOCX 里没有正文".into());
+        }
+        return Ok(FullBook {
+            chapters,
+            truncated: 0,
         });
     }
     // R7 B5：CBZ 逐页看图，不走重排正文
@@ -2318,7 +2443,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B5-01 FB2 与 CBZ 漫画",
+        "stage": "R7 B5-02 DOCX 与解析缓存",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2422,6 +2547,14 @@ fn is_fb2_book(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|s| s.to_str())
         .map(bookshelf_core::fb2::looks_like)
+        .unwrap_or(false)
+}
+
+/// R7 B5：DOCX（Word 2007+ 的 zip 包）
+fn is_docx_book(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(bookshelf_core::docx::looks_like)
         .unwrap_or(false)
 }
 
@@ -2632,8 +2765,8 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                     Err(_) => not_found(&format!("res {rest}")),
                 };
             }
-            // R7 B5：FB2 的图片落在这个 key 的解析缓存目录里
-            if is_fb2_book(&entry.path) {
+            // R7 B5：FB2 / DOCX 的图片落在这个 key 的解析缓存目录里
+            if is_fb2_book(&entry.path) || is_docx_book(&entry.path) {
                 let cache = parse_cache_dir(key);
                 let target = cache.join(&rest);
                 let (canon_base, canon) = match (cache.canonicalize(), target.canonicalize()) {

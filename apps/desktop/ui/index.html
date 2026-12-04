@@ -3951,10 +3951,13 @@ async function loadCacheStats() {
   try {
     const s = await invoke("maintenance_cache_stats");
     const orphanPct = s.covers.files ? Math.round((s.covers_orphan.files / s.covers.files) * 100) : 0;
+    const parsedOrphanPct = s.parsed.files ? Math.round((s.parsed_orphan.files / s.parsed.files) * 100) : 0;
     mtSet("mtCacheOut",
       `封面缓存：${s.covers.files} 个 / ${fmtSize(s.covers.bytes)}\n` +
       `其中未被书库引用：${s.covers_orphan.files} 个 / ${fmtSize(s.covers_orphan.bytes)}（${orphanPct}%）\n` +
       `转换缓存：${s.converted.files} 个 / ${fmtSize(s.converted.bytes)}\n` +
+      `解析缓存（FB2/DOCX 内嵌图）：${s.parsed.files} 个 / ${fmtSize(s.parsed.bytes)}\n` +
+      `其中书已不在库：${s.parsed_orphan.files} 个 / ${fmtSize(s.parsed_orphan.bytes)}（${parsedOrphanPct}%）\n` +
       `备份临时文件：${s.backup_temp.files} 个 / ${fmtSize(s.backup_temp.bytes)}\n` +
       `书库引用：${s.referenced} 条 cover_path　quick_hash：${s.hashes} 个`
     );
@@ -4019,17 +4022,20 @@ $("mtClean").onclick = async () => {
   mtSet("mtCacheOut", "清理中…", "muted");
   try {
     const r = await invoke("maintenance_cache_clean", { includeConverted });
-    const freed = r.freed_cover_bytes + r.freed_converted_bytes + r.freed_temp_bytes;
+    const freed = r.freed_cover_bytes + r.freed_converted_bytes + r.freed_temp_bytes + (r.freed_parsed_bytes || 0);
     const errLine = r.errors && r.errors.length ? `\n有 ${r.errors.length} 个文件没删掉（可能被占用）` : "";
-    mtSet("mtCacheOut",
+    const report =
       `已删除封面 ${r.removed_covers} 个（${fmtSize(r.freed_cover_bytes)}），保留 ${r.kept_covers} 个\n` +
       `转换缓存：${r.removed_converted} 个（${fmtSize(r.freed_converted_bytes)}）\n` +
+      `解析缓存：${r.removed_parsed || 0} 本（${fmtSize(r.freed_parsed_bytes || 0)}）\n` +
       `备份临时文件：${r.removed_temp} 个（${fmtSize(r.freed_temp_bytes)}）\n` +
-      `共释放 ${fmtSize(freed)}` + errLine,
-      "ok"
-    );
+      `共释放 ${fmtSize(freed)}` + errLine;
+    mtSet("mtCacheOut", `清理结果：\n${report}`, "ok");
     toast("缓存已清理");
-    setTimeout(loadCacheStats, 600);
+    // 刷新统计时把清理报告一起留在上面，别让报告一闪就没
+    await loadCacheStats();
+    const stats = $("mtCacheOut").textContent;
+    mtSet("mtCacheOut", `清理结果：\n${report}\n\n当前占用：\n${stats}`, "ok");
   } catch (e) {
     mtSet("mtCacheOut", "清理失败：" + e, "bad");
   } finally {
