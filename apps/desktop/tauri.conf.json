@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BookShelf",
-  "version": "0.1.60",
+  "version": "0.1.61",
   "identifier": "studio.zhengquan.bookshelf",
   "build": {
     "frontendDist": "ui"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "label": "main",
@@ -21,7 +21,8 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: bookshelf: http://bookshelf.localhost; font-src 'self' data: bookshelf: http://bookshelf.localhost; media-src 'self' blob: bookshelf: http://bookshelf.localhost; connect-src 'self' ipc: http://ipc.localhost bookshelf: http://bookshelf.localhost; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "capabilities": ["default"]
     }
   },
   "bundle": {

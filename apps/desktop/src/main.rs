@@ -2834,7 +2834,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 A1 正文净化",
+        "stage": "R8 A2 隔离与权限",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3039,10 +3039,21 @@ fn encode_path(s: &str) -> String {
     out
 }
 
+/// R8 A2：只放行本应用自己的页面来源，不再用 `*`。
+/// 页面在 Windows 上是 `http://tauri.localhost`，Linux/macOS 是 `tauri://localhost`。
+/// 图片/CSS 这类不进 CORS 检查的请求不受影响；@font-face 跨源则需要这条头。
+fn allow_origin() -> &'static str {
+    if cfg!(windows) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    }
+}
+
 fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {    Response::builder()
         .status(status)
         .header("Content-Type", mime)
-        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Origin", allow_origin())
         .header("Cache-Control", "no-store")
         .body(body)
         .unwrap()
@@ -3105,7 +3116,7 @@ fn serve_pdf(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
         .status(if partial { 206 } else { 200 })
         .header("Content-Type", "application/pdf")
         .header("Accept-Ranges", "bytes")
-        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Origin", allow_origin())
         .header("Cache-Control", "no-store");
     if partial {
         b = b.header("Content-Range", format!("bytes {start}-{end}/{total}"));
