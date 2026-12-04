@@ -1220,6 +1220,143 @@ fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
     })
 }
 
+/// R7 B7-02：扫描入库只登记文件，封面是空的。这里按格式现抽一张，
+/// 落 covers/<key>.jpg 并写回 cover_path，前端补完就换图。
+/// 同一本书本次运行只试一次，抽不出来（比如 PDF 要 pdf.js）就记下来别反复解析。
+fn cover_tried() -> &'static Mutex<HashSet<String>> {
+    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+#[derive(Serialize)]
+struct CoverFill {
+    filled: Vec<String>,
+    remaining: i64,
+    skipped: i64,
+}
+
+/// 从一本书里取封面原始字节（不落盘）。
+fn cover_bytes_of(path: &Path, format: &str) -> Option<Vec<u8>> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ms = format.to_ascii_lowercase();
+    // 先按扩展名；`.fb2.zip` 这种压缩包的扩展名是 zip，按库里的 format 走
+    let kind = if ext == "zip" && !ms.is_empty() {
+        ms
+    } else if !ext.is_empty() {
+        ext
+    } else {
+        ms
+    };
+    match kind.as_str() {
+        "epub" | "kepub" => {
+            let mut book = EpubBook::open(path).ok()?;
+            let c = book.read_cover().ok().flatten()?;
+            Some(c.bytes)
+        }
+        "fb2" => {
+            let key = hash::quick_hash(path).ok()?;
+            let doc = bookshelf_core::fb2::render(path, "", &parse_cache_dir(&key)).ok()?;
+            std::fs::read(doc.cover?).ok()
+        }
+        "docx" => {
+            let key = hash::quick_hash(path).ok()?;
+            let doc = bookshelf_core::docx::render(path, "", &parse_cache_dir(&key)).ok()?;
+            std::fs::read(doc.cover?).ok()
+        }
+        "cbz" => bookshelf_core::comic::first_page(path).ok().flatten(),
+        "mobi" | "azw3" | "azw" | "prc" | "pdb" | "kf8" => {
+            let key = hash::quick_hash(path).ok()?;
+            let doc = bookshelf_core::mobi::render(path, "", &parse_cache_dir(&key)).ok()?;
+            std::fs::read(doc.cover?).ok()
+        }
+        // PDF 的首页要 pdf.js 画，留给前端打开时回填（set_pdf_cover）
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn fill_covers(limit: usize) -> Result<CoverFill, String> {
+    let limit = limit.clamp(1, 32);
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT quick_hash, file_path, format FROM books
+             WHERE cover_path IS NULL OR cover_path = ''
+             ORDER BY added_at DESC LIMIT 4000",
+        )
+        .map_err(|e| format!("查封面失败: {e}"))?;
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("读封面行失败: {e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+
+    let covers = platform::data_dir().join("covers");
+    let _ = std::fs::create_dir_all(&covers);
+
+    let mut filled = Vec::new();
+    let mut skipped = 0i64;
+    for (key, file, fmt) in &rows {
+        if filled.len() >= limit {
+            break;
+        }
+        if cover_tried().lock().unwrap().contains(key) {
+            skipped += 1;
+            continue;
+        }
+        let path = Path::new(file);
+        if !path.is_file() {
+            cover_tried().lock().unwrap().insert(key.clone());
+            skipped += 1;
+            continue;
+        }
+        let Some(raw) = cover_bytes_of(path, fmt) else {
+            cover_tried().lock().unwrap().insert(key.clone());
+            skipped += 1;
+            continue;
+        };
+        let Ok(jpeg) = make_thumb(&raw, 512, 768) else {
+            cover_tried().lock().unwrap().insert(key.clone());
+            skipped += 1;
+            continue;
+        };
+        let out = covers.join(format!("{key}.jpg"));
+        if std::fs::write(&out, &jpeg).is_err() {
+            cover_tried().lock().unwrap().insert(key.clone());
+            skipped += 1;
+            continue;
+        }
+        let _ = db::set_cover_path(&conn, key, &out.display().to_string());
+        {
+            let mut cache = thumbs().lock().unwrap();
+            cache.insert(key.clone(), jpeg.clone());
+            cache.insert(format!("fit:{key}"), jpeg);
+        }
+        filled.push(key.clone());
+    }
+
+    let mut left_stmt = conn
+        .prepare("SELECT COUNT(*) FROM books WHERE cover_path IS NULL OR cover_path = ''")
+        .map_err(|e| format!("统计剩余失败: {e}"))?;
+    let remaining: i64 = left_stmt.query_row([], |r| r.get(0)).unwrap_or(0);
+    Ok(CoverFill {
+        filled,
+        remaining,
+        skipped,
+    })
+}
+
 /// R7 B6：pdf.js 解出页数后回填，书库卡片、统计、进度条都靠它。
 #[tauri::command]
 fn save_pdf_pages(key: String, pages: i64) -> Result<(), String> {
@@ -2697,7 +2834,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R7 B7-01 MOBI/AZW3 正文",
+        "stage": "R7 B7-02 封面补抽",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3570,6 +3707,7 @@ fn main() {
         .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
         .invoke_handler(tauri::generate_handler![
             open_library,
+            fill_covers,
             save_pdf_pages,
             set_pdf_cover,
             library_facets,

@@ -2585,6 +2585,111 @@ function refresh() {
   renderChips();
   updateStatus(ms);
   render(books);
+  // R7 B7-02：扫描进来的书没有封面，后台按格式现抽，抽到就换图
+  clearTimeout(coverFillTimer);
+  coverFillTimer = setTimeout(fillMissingCovers, 400);
+}
+
+// R7 B7-02 懒抽封面：一次 6 本，抽到就把卡片上的占位块换成图，不整页重排
+let coverFillTimer = 0;
+let coverFilling = false;
+async function fillMissingCovers() {
+  if (coverFilling) return;
+  // 注意：卡片的 b.cover 扫描时一律写 true，真没图是 <img> onerror 退成 .ph，
+  // 所以这里不能看 b.cover，要看库里的 cover_path（由 fill_covers 返回）。
+  if (!baseBooks.length) return;
+  coverFilling = true;
+  try {
+    let filledAny = 0;
+    for (let round = 0; round < 200; round++) {
+      let r;
+      try {
+        r = await invoke("fill_covers", { limit: 6 });
+      } catch (e) {
+        console.warn("补封面失败", e);
+        break;
+      }
+      const filled = (r && r.filled) || [];
+      if (!filled.length) break;
+      filledAny += filled.length;
+      for (const k of filled) {
+        const b = baseBooks.find((x) => x.key === k);
+        if (b) { b.cover = true; b.cover_meta = true; }
+        swapCoverImg(k);
+      }
+      if (!r || r.remaining <= 0) break;
+    }
+    // Rust 抽不出来的 PDF（首页得 pdf.js 画），这里补
+    if (baseBooks.some((b) => (b.fmt || "").toLowerCase() === "pdf" && !b.cover_meta)) {
+      await fillPdfCovers();
+    }
+    if (filledAny) console.log(`补封面 ${filledAny} 本`);
+  } finally {
+    coverFilling = false;
+  }
+}
+
+// 把某张卡片上的占位块换成封面图（不整页重排）
+function swapCoverImg(key) {
+  const card = document.querySelector(`.card[data-key="${key}"]`);
+  const frame = card && card.querySelector(".frame");
+  if (!frame || frame.querySelector("img")) return;
+  const ph = frame.querySelector(".ph");
+  if (ph) ph.remove();
+  coverV++;
+  const img = document.createElement("img");
+  img.loading = "lazy";
+  img.dataset.thumb = `${BASE}/thumb/${key}?v=${coverV}`;
+  img.dataset.fit = `${BASE}/fit/${key}?v=${coverV}`;
+  img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+  img.style.opacity = "0";
+  img.style.transition = "opacity .25s";
+  img.onload = () => { img.style.opacity = "1"; };
+  img.onerror = () => { img.remove(); };
+  frame.insertBefore(img, frame.firstChild);
+}
+
+// PDF 没有封面：借 pdf.js 画首页，回写书库（一次最多 3 本，别拖慢首屏）
+const pdfCoverTried = new Set();
+async function fillPdfCovers() {
+  const list = baseBooks
+    .filter((b) => !b.cover_meta && (b.fmt || "").toLowerCase() === "pdf" && !pdfCoverTried.has(b.key))
+    .slice(0, 3);
+  if (!list.length) return;
+  let lib;
+  try { lib = await pxLoadLib(); } catch (e) { return; }
+  for (const b of list) {
+    pdfCoverTried.add(b.key);
+    let doc = null;
+    try {
+      doc = await lib.getDocument({
+        url: `${BASE}/pdf/${encodeURIComponent(b.key)}`,
+        cMapUrl: PX_CMAPS,
+        cMapPacked: true,
+        standardFontDataUrl: PX_FONTS,
+        disableAutoFetch: true,
+      }).promise;
+      const page = await doc.getPage(1);
+      const v0 = page.getViewport({ scale: 1 });
+      const v = page.getViewport({ scale: Math.min(1.2, 480 / v0.width) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(v.width));
+      canvas.height = Math.max(1, Math.floor(v.height));
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: v }).promise;
+      const data = canvas.toDataURL("image/jpeg", 0.86).split(",")[1];
+      await invoke("set_pdf_cover", { key: b.key, data });
+      b.cover = true;
+      b.cover_meta = true;
+      swapCoverImg(b.key);
+    } catch (e) {
+      console.warn("PDF 封面失败", b.key, e);
+    } finally {
+      if (doc) { try { doc.destroy(); } catch (e) {} }
+    }
+  }
 }
 
 // R7 B2：底部 24px 状态条，显示书库规模 / 当前显示 / 本次筛选耗时
