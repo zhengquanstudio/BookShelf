@@ -81,7 +81,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Fb2,
         ext: &["fb2"],
         reader: ReaderKind::Reflow,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "FB2",
     },
@@ -89,7 +89,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Docx,
         ext: &["docx"],
         reader: ReaderKind::Reflow,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "DOCX",
     },
@@ -121,7 +121,7 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
         format: BookFormat::Cbz,
         ext: &["cbz"],
         reader: ReaderKind::Fixed,
-        scanner: false,
+        scanner: true,
         needs_convert: false,
         label: "CBZ",
     },
@@ -236,8 +236,18 @@ mod tests {
             .filter(|s| s.scanner)
             .map(|s| s.format.as_str())
             .collect();
-        assert_eq!(scanned, ["epub", "txt", "md", "html", "pdf", "mobi", "azw3"]);
+        // R7 B6-01：FB2 / DOCX / CBZ 也进扫描，避免「双击才入库」的割裂
+        assert_eq!(
+            scanned,
+            [
+                "epub", "txt", "md", "html", "fb2", "docx", "cbz", "pdf", "mobi", "azw3"
+            ]
+        );
         assert!(!spec(BookFormat::Opf).scanner);
+        // 还没接解析器的先别收，免得扫进来一堆打不开的
+        assert!(!spec(BookFormat::Doc).scanner);
+        assert!(!spec(BookFormat::Rtf).scanner);
+        assert!(!spec(BookFormat::Odt).scanner);
     }
 
     #[test]

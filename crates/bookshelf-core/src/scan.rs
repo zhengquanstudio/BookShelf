@@ -162,8 +162,8 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             continue;
         }
 
-        let ext = match path.extension().and_then(|e| e.to_str()) {
-            Some(e) => e.to_ascii_lowercase(),
+        let ext = match scan_ext(path) {
+            Some(e) => e,
             None => {
                 summary.skip_stats.unsupported += 1;
                 continue;
@@ -294,8 +294,8 @@ pub fn scan_dir_incremental(
             out.skip_stats.hidden += 1;
             continue;
         }
-        let ext = match path.extension().and_then(|e| e.to_str()) {
-            Some(e) => e.to_ascii_lowercase(),
+        let ext = match scan_ext(path) {
+            Some(e) => e,
             None => {
                 out.skip_stats.unsupported += 1;
                 continue;
@@ -549,4 +549,15 @@ mod tests {
         assert_eq!(diff.removed.len(), 1);
         assert!(diff.changed.is_empty());
     }
+}
+
+/// 扫目录时认定的扩展名。`xxx.fb2.zip` 也算 fb2（B5 已支持这种打包）。
+fn scan_ext(path: &std::path::Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".fb2.zip") {
+        return Some("fb2".to_string());
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
 }
