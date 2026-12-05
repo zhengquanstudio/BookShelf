@@ -135,7 +135,9 @@ fn set_identifier(xml: &mut String, value: &Option<String>) {
     let mut insert_at: Option<usize> = None;
     while let Some(p) = xml[from..].find("<dc:identifier") {
         let abs = from + p;
-        let Some((open_end, _)) = open_tag_bounds(xml, abs) else { return };
+        let Some((open_end, _)) = open_tag_bounds(xml, abs) else {
+            return;
+        };
         let tag_lower = xml[abs..open_end].to_ascii_lowercase();
         if tag_lower.contains("isbn") && replace_element_value(xml, abs, "dc:identifier", v) {
             return;
@@ -164,7 +166,8 @@ fn remove_meta(xml: &mut String, name: &str) {
                 None => break,
             };
             let tag = &xml[abs..end];
-            if tag.contains(&format!("name=\"{name}\"")) || tag.contains(&format!("name='{name}'")) {
+            if tag.contains(&format!("name=\"{name}\"")) || tag.contains(&format!("name='{name}'"))
+            {
                 xml.replace_range(abs..end, "");
                 found = true;
                 break;
@@ -260,7 +263,8 @@ fn replace_cover_media_type(xml: &mut String, item_id: &str) {
         };
         let tag = xml[abs..end].to_string();
         if attr(&tag, "id").as_deref() == Some(item_id) {
-            if tag.contains("media-type=\"image/png\"") || tag.contains("media-type=\"image/gif\"") {
+            if tag.contains("media-type=\"image/png\"") || tag.contains("media-type=\"image/gif\"")
+            {
                 let new_tag = tag
                     .replace("image/png", "image/jpeg")
                     .replace("image/gif", "image/jpeg");
@@ -291,7 +295,9 @@ fn add_cover_item(xml: &mut String, href: &str) -> Result<()> {
 
 fn update_modified(xml: &mut String) {
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let Some(open) = find_open(xml, "dcterms:modified") else { return };
+    let Some(open) = find_open(xml, "dcterms:modified") else {
+        return;
+    };
     if let Some(end) = element_end(xml, open, "dcterms:modified") {
         let close = "</dcterms:modified>";
         let inner_start = xml[open..].find('>').map(|p| open + p + 1).unwrap_or(end);
@@ -383,7 +389,8 @@ fn write_zip(
             if name == cover_name {
                 out.start_file(
                     name,
-                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+                    SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated),
                 )?;
                 out.write_all(cover_bytes)?;
                 continue;
@@ -409,7 +416,11 @@ fn write_zip(
 }
 
 /// 写回 EPUB：覆盖元数据，可选嵌入新封面（JPEG 字节）。返回 OPF 路径等信息。
-pub fn write_epub_metadata(path: &Path, patch: &BookPatch, cover: Option<&[u8]>) -> Result<WriteOutcome> {
+pub fn write_epub_metadata(
+    path: &Path,
+    patch: &BookPatch,
+    cover: Option<&[u8]>,
+) -> Result<WriteOutcome> {
     if path
         .extension()
         .and_then(|s| s.to_str())
@@ -440,7 +451,10 @@ pub fn write_epub_metadata(path: &Path, patch: &BookPatch, cover: Option<&[u8]>)
         .get(&hint.to_ascii_lowercase())
         .cloned()
         .unwrap_or(hint);
-    let opf_dir = PathBuf::from(&opf_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let opf_dir = PathBuf::from(&opf_path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
     let mut opf = {
         let mut f = zip
             .by_name(&opf_path)
@@ -464,7 +478,10 @@ pub fn write_epub_metadata(path: &Path, patch: &BookPatch, cover: Option<&[u8]>)
             let mut href = "images/bookshelf-cover.jpg".to_string();
             let mut entry = normalize_join(&opf_dir, &href);
             while names.contains_key(&entry.to_ascii_lowercase()) {
-                href = format!("images/bookshelf-cover-{}.jpg", chrono::Utc::now().timestamp());
+                href = format!(
+                    "images/bookshelf-cover-{}.jpg",
+                    chrono::Utc::now().timestamp()
+                );
                 entry = normalize_join(&opf_dir, &href);
             }
             add_cover_item(&mut opf, &href)?;
@@ -659,8 +676,9 @@ mod tests {
     /// 自闭合的 `<dc:xxx/>`：以前 element_end 找不到闭合标签，会「另插一条」留个空壳
     #[test]
     fn fills_self_closing_element_instead_of_duplicating() {
-        let mut xml = r#"<metadata xmlns:dc="x"><dc:title/><dc:language>zh</dc:language></metadata>"#
-            .to_string();
+        let mut xml =
+            r#"<metadata xmlns:dc="x"><dc:title/><dc:language>zh</dc:language></metadata>"#
+                .to_string();
         set_element(&mut xml, "dc:title", &Some("新书名".into()));
         assert_eq!(xml.matches("<dc:title").count(), 1, "{xml}");
         assert!(xml.contains("<dc:title>新书名</dc:title>"), "{xml}");
@@ -672,7 +690,10 @@ mod tests {
     fn fills_self_closing_element_and_keeps_attributes() {
         let mut xml = r#"<metadata><dc:creator id="creator01"/></metadata>"#.to_string();
         set_element(&mut xml, "dc:creator", &Some("张三".into()));
-        assert!(xml.contains(r#"<dc:creator id="creator01">张三</dc:creator>"#), "{xml}");
+        assert!(
+            xml.contains(r#"<dc:creator id="creator01">张三</dc:creator>"#),
+            "{xml}"
+        );
         assert_eq!(xml.matches("<dc:creator").count(), 1, "{xml}");
     }
 
@@ -688,7 +709,7 @@ mod tests {
     /// 写 ISBN 不能覆盖 unique-identifier（那是书自己的 UUID）
     #[test]
     fn identifier_write_keeps_unique_id() {
-        let mut xml = r#"<package unique-identifier="BookId"><metadata>
+        let xml = r#"<package unique-identifier="BookId"><metadata>
   <dc:identifier id="BookId">urn:uuid:1234-5678</dc:identifier>
   <dc:title>t</dc:title>
 </metadata></package>"#
@@ -696,7 +717,10 @@ mod tests {
         let mut xml = xml.to_string();
         set_identifier(&mut xml, &Some("9780000000000".into()));
         assert!(xml.contains("urn:uuid:1234-5678"), "UUID 被覆盖了：{xml}");
-        assert!(xml.contains("<dc:identifier>9780000000000</dc:identifier>"), "{xml}");
+        assert!(
+            xml.contains("<dc:identifier>9780000000000</dc:identifier>"),
+            "{xml}"
+        );
         assert_eq!(xml.matches("<dc:identifier").count(), 2, "{xml}");
     }
 
@@ -709,7 +733,10 @@ mod tests {
 </metadata>"#
             .replace('\n', "");
         set_identifier(&mut xml, &Some("9780000000001".into()));
-        assert!(xml.contains(r#"<dc:identifier id="isbn">9780000000001</dc:identifier>"#), "{xml}");
+        assert!(
+            xml.contains(r#"<dc:identifier id="isbn">9780000000001</dc:identifier>"#),
+            "{xml}"
+        );
         assert!(xml.contains("urn:uuid:abc"), "{xml}");
         assert_eq!(xml.matches("<dc:identifier").count(), 2, "{xml}");
     }

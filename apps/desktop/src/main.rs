@@ -20,12 +20,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bookshelf_core::naming::{archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow};
+use bookshelf_core::naming::{
+    archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow,
+};
 
-use bookshelf_core::{batch, db, format as book_format, platform, scan};
-use bookshelf_core::parser;
-use bookshelf_core::{book::EpubBook, hash, make_fit, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use bookshelf_core::parser;
+use bookshelf_core::{batch, db, format as book_format, platform, scan};
+use bookshelf_core::{
+    book::EpubBook, hash, make_fit, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W,
+};
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
 
@@ -103,7 +107,10 @@ fn load_positions() -> HashMap<String, Position> {
                 let _ = bookshelf_core::reading::save(&mut conn, key, &loc, 0.0, 0);
             }
         }
-        let _ = std::fs::rename(positions_file(), positions_file().with_extension("json.migrated"));
+        let _ = std::fs::rename(
+            positions_file(),
+            positions_file().with_extension("json.migrated"),
+        );
     }
     // 库里可能留着老版本写的进度（CFI 定位、状态还是 unread）：按百分比把状态对齐一次
     if let Ok(conn) = db::open_readwrite(&db_path) {
@@ -286,7 +293,11 @@ fn backup_config_get() -> BackupSettings {
 }
 
 #[tauri::command]
-fn backup_config_set(enabled: bool, interval_days: u32, keep_last: usize) -> Result<BackupSettings, String> {
+fn backup_config_set(
+    enabled: bool,
+    interval_days: u32,
+    keep_last: usize,
+) -> Result<BackupSettings, String> {
     let mut s = load_backup_settings();
     s.enabled = enabled;
     s.interval_days = interval_days.clamp(1, 365);
@@ -301,7 +312,10 @@ fn backup_list() -> Vec<bookshelf_core::backup::BackupMeta> {
 }
 
 #[tauri::command]
-fn backup_create(note: Option<String>, settings_json: Option<String>) -> Result<bookshelf_core::backup::BackupMeta, String> {
+fn backup_create(
+    note: Option<String>,
+    settings_json: Option<String>,
+) -> Result<bookshelf_core::backup::BackupMeta, String> {
     let meta = bookshelf_core::backup::create(
         &library_db(),
         &backup_dir(),
@@ -335,11 +349,19 @@ struct AutoBackupResult {
 fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
     let s = load_backup_settings();
     if !s.enabled {
-        return AutoBackupResult { created: false, reason: "自动备份已关闭".into(), meta: None };
+        return AutoBackupResult {
+            created: false,
+            reason: "自动备份已关闭".into(),
+            meta: None,
+        };
     }
     let db_path = library_db();
     if !db_path.is_file() {
-        return AutoBackupResult { created: false, reason: "书库还没建好".into(), meta: None };
+        return AutoBackupResult {
+            created: false,
+            reason: "书库还没建好".into(),
+            meta: None,
+        };
     }
     let empty = db::open_readonly(&db_path)
         .ok()
@@ -347,15 +369,31 @@ fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
         .unwrap_or(0)
         == 0;
     if empty {
-        return AutoBackupResult { created: false, reason: "书库为空，先扫描再备份".into(), meta: None };
+        return AutoBackupResult {
+            created: false,
+            reason: "书库为空，先扫描再备份".into(),
+            meta: None,
+        };
     }
     let now = chrono::Local::now().timestamp();
     if s.last_backup_at > 0 && now - s.last_backup_at < (s.interval_days as i64) * 86400 {
-        return AutoBackupResult { created: false, reason: "还没到备份时间".into(), meta: None };
+        return AutoBackupResult {
+            created: false,
+            reason: "还没到备份时间".into(),
+            meta: None,
+        };
     }
     match backup_create(Some("定时自动备份".into()), settings_json) {
-        Ok(meta) => AutoBackupResult { created: true, reason: "已创建定时备份".into(), meta: Some(meta) },
-        Err(e) => AutoBackupResult { created: false, reason: e, meta: None },
+        Ok(meta) => AutoBackupResult {
+            created: true,
+            reason: "已创建定时备份".into(),
+            meta: Some(meta),
+        },
+        Err(e) => AutoBackupResult {
+            created: false,
+            reason: e,
+            meta: None,
+        },
     }
 }
 
@@ -392,7 +430,9 @@ fn maintenance_cache_stats() -> Result<bookshelf_core::maintenance::CacheStats, 
 }
 
 #[tauri::command]
-fn maintenance_cache_clean(include_converted: bool) -> Result<bookshelf_core::maintenance::CleanReport, String> {
+fn maintenance_cache_clean(
+    include_converted: bool,
+) -> Result<bookshelf_core::maintenance::CleanReport, String> {
     let rep = bookshelf_core::maintenance::cache_clean(
         &platform::data_dir(),
         &library_db(),
@@ -429,7 +469,8 @@ fn open_library(root: String) -> Result<LibraryView, String> {
         Err(e) => return Err(format!("库打不开: {e}")),
     };
     // 只读打开，库里没有 books 表也不算错（可能是别的库）
-    let rows: Vec<db::BookRow> = db::list_books_in_root(&conn, Some(&root), 4000).unwrap_or_default();
+    // -1 = 不设上限：万册以上书库也要一次读全，否则界面只显示前 4000 本
+    let rows: Vec<db::BookRow> = db::list_books_in_root(&conn, Some(&root), -1).unwrap_or_default();
     if rows.is_empty() {
         return Ok(LibraryView {
             source: "none".into(),
@@ -478,12 +519,7 @@ fn cards_from_rows(
         let path = PathBuf::from(&row.file_path);
         let key = row.quick_hash.clone();
         let tag_list = tag_map.get(&key).cloned().unwrap_or_default();
-        map.insert(
-            key.clone(),
-            Entry {
-                path: path.clone(),
-            },
-        );
+        map.insert(key.clone(), Entry { path: path.clone() });
         cards.push(BookCard {
             key,
             title: row
@@ -611,8 +647,8 @@ fn batch_tags(keys: Vec<String>, tags: String) -> Result<batch::BatchOutcome, St
 #[tauri::command]
 fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
-    let (out, items) =
-        batch::trash(&mut conn, &keys, &trash_root()).map_err(|e| format!("移入回收站失败: {e:#}"))?;
+    let (out, items) = batch::trash(&mut conn, &keys, &trash_root())
+        .map_err(|e| format!("移入回收站失败: {e:#}"))?;
     if !items.is_empty() {
         save_undo(&UndoAction::Trash(items))?;
     }
@@ -659,7 +695,9 @@ fn trash_count() -> i64 {
     if !db_path.exists() {
         return 0;
     }
-    let Ok(conn) = db::open_readonly(&db_path) else { return 0 };
+    let Ok(conn) = db::open_readonly(&db_path) else {
+        return 0;
+    };
     bookshelf_core::trashbin::count(&conn).unwrap_or(0)
 }
 
@@ -719,14 +757,13 @@ fn batch_undo() -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
     if let Some(action) = take_undo() {
         return match action {
-            UndoAction::Db(snaps) => {
-                batch::restore(&mut conn, &snaps).map_err(|e| e.to_string())
-            }
+            UndoAction::Db(snaps) => batch::restore(&mut conn, &snaps).map_err(|e| e.to_string()),
             UndoAction::Trash(items) => {
                 batch::untrash(&mut conn, &items).map_err(|e| e.to_string())
             }
             UndoAction::Meta(snaps) => {
-                let n = db::restore_meta(&mut conn, &snaps).map_err(|e| format!("撤销失败: {e:#}"))?;
+                let n =
+                    db::restore_meta(&mut conn, &snaps).map_err(|e| format!("撤销失败: {e:#}"))?;
                 Ok(batch::BatchOutcome {
                     affected: n,
                     message: format!("已撤销 {n} 本的元数据写回"),
@@ -765,13 +802,11 @@ fn undo_from_db(conn: &mut rusqlite::Connection) -> Result<batch::BatchOutcome, 
             let to = Path::new(&r.source_path);
             match bookshelf_core::move_file(from, to) {
                 Ok(()) => {
-                    let _ = db::update_file_path(
-                        conn,
-                        &r.target_path,
-                        &r.source_path,
-                    );
+                    let _ = db::update_file_path(conn, &r.target_path, &r.source_path);
                     if let Ok(mut map) = books().lock() {
-                        if let Some(ent) = map.get_mut(&db::quick_hash_of(conn, r.book_id).unwrap_or_default()) {
+                        if let Some(ent) =
+                            map.get_mut(&db::quick_hash_of(conn, r.book_id).unwrap_or_default())
+                        {
                             ent.path = to.to_path_buf();
                         }
                     }
@@ -832,7 +867,10 @@ fn book_detail(key: String) -> Result<Option<db::BookDetail>, String> {
 
 /// R4-04：按 key 在线检索元数据。网络请求放 spawn_blocking，别卡 UI 线程。
 #[tauri::command]
-async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_core::meta_fetch::FetchReport, String> {
+async fn fetch_metadata(
+    key: String,
+    sources: Vec<String>,
+) -> Result<bookshelf_core::meta_fetch::FetchReport, String> {
     use bookshelf_core::meta_fetch::{self, FetchQuery, SourceId};
 
     let db_path = library_db();
@@ -849,7 +887,11 @@ async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_c
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let query = FetchQuery {
-        title: detail.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or(fallback_title),
+        title: detail
+            .title
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_title),
         author: detail.author.clone().filter(|s| !s.trim().is_empty()),
         isbn: detail.isbn.clone().filter(|s| !s.trim().is_empty()),
     };
@@ -869,11 +911,15 @@ async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_c
 
 /// R4-05：把用户选中的候选写回库。
 #[tauri::command]
-fn apply_fetched_metadata(key: String, candidate: bookshelf_core::meta_fetch::Candidate) -> Result<usize, String> {
+fn apply_fetched_metadata(
+    key: String,
+    candidate: bookshelf_core::meta_fetch::Candidate,
+) -> Result<usize, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     // B-06：先把写回之前的元数据存一份，界面上的「撤销」能退回原样。
     // 批量识别是逐本调这个命令的，快照会累积在同一个撤销记录里。
-    if let Some(snap) = db::snapshot_meta(&conn, &key).map_err(|e| format!("快照失败: {e:#}"))? {
+    if let Some(snap) = db::snapshot_meta(&conn, &key).map_err(|e| format!("快照失败: {e:#}"))?
+    {
         append_meta_undo(snap)?;
     }
     db::apply_metadata(&conn, &key, &candidate).map_err(|e| format!("写回失败: {e:#}"))
@@ -900,14 +946,22 @@ fn save_metadata(key: String, patch: db::BookPatch) -> Result<usize, String> {
 #[tauri::command]
 fn save_cover(key: String, data: String) -> Result<String, String> {
     let raw = data.split(',').last().unwrap_or(&data);
-    let bytes = B64.decode(raw.trim()).map_err(|e| format!("图片数据解码失败: {e:#}"))?;
+    let bytes = B64
+        .decode(raw.trim())
+        .map_err(|e| format!("图片数据解码失败: {e:#}"))?;
     let dir = platform::data_dir();
     let path = save_cover_image(&dir, &key, &bytes).map_err(|e| format!("封面保存失败: {e:#}"))?;
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     db::set_cover_path(&conn, &key, &path.display().to_string())
         .map_err(|e| format!("写回封面路径失败: {e:#}"))?;
-    thumbs().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-    thumbs().lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("fit:{key}"));
+    thumbs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&key);
+    thumbs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&format!("fit:{key}"));
     Ok(path.display().to_string())
 }
 
@@ -949,16 +1003,11 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     if !path.is_file() {
         return Err("原文件不存在".into());
     }
-    let cover_bytes = detail
-        .cover_path
-        .as_deref()
-        .and_then(|p| bookshelf_core::limits::read_file(std::path::Path::new(p), MAX_READ_BYTES).ok());
-    let out = bookshelf_core::opf_write::write_epub_metadata(
-        &path,
-        &patch,
-        cover_bytes.as_deref(),
-    )
-    .map_err(|e| format!("写回失败: {e:#}"))?;
+    let cover_bytes = detail.cover_path.as_deref().and_then(|p| {
+        bookshelf_core::limits::read_file(std::path::Path::new(p), MAX_READ_BYTES).ok()
+    });
+    let out = bookshelf_core::opf_write::write_epub_metadata(&path, &patch, cover_bytes.as_deref())
+        .map_err(|e| format!("写回失败: {e:#}"))?;
 
     let new_key = hash::quick_hash(&path).map_err(|e| format!("重算指纹失败: {e:#}"))?;
     let meta = std::fs::metadata(&path).map_err(|e| format!("读文件属性失败: {e:#}"))?;
@@ -969,7 +1018,8 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
-    db::rekey_book(&conn, &key, &new_key, size, mtime).map_err(|e| format!("更新指纹失败: {e:#}"))?;
+    db::rekey_book(&conn, &key, &new_key, size, mtime)
+        .map_err(|e| format!("更新指纹失败: {e:#}"))?;
 
     // 封面缓存文件跟着换名，并把 cover_path 指到新 key
     if let Some(old_cover) = detail.cover_path.as_deref() {
@@ -1012,14 +1062,16 @@ fn clean_library(apply: bool) -> Result<bookshelf_core::cleanup::CleanReport, St
 #[tauri::command]
 fn normalize_library(apply: bool) -> Result<bookshelf_core::normalize::NormalizeReport, String> {
     let mut conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
-    bookshelf_core::normalize::normalize(&mut conn, apply)
-        .map_err(|e| format!("归一失败: {e:#}"))
+    bookshelf_core::normalize::normalize(&mut conn, apply).map_err(|e| format!("归一失败: {e:#}"))
 }
 
 fn rekey_position(old: &str, new: &str) {
     let p = positions_file();
-    let Ok(text) = std::fs::read_to_string(&p) else { return };
-    let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) else {
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return;
+    };
+    let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text)
+    else {
         return;
     };
     if let Some(v) = map.remove(old) {
@@ -1094,7 +1146,8 @@ fn library_books(
         },
         _ => {}
     }
-    let rows = db::query_books(&conn, &f, limit.unwrap_or(-1)).map_err(|e| format!("查询失败: {e:#}"))?;
+    let rows =
+        db::query_books(&conn, &f, limit.unwrap_or(-1)).map_err(|e| format!("查询失败: {e:#}"))?;
     let cards = cards_from_rows(rows, &load_tag_map(&db_path));
     Ok(LibraryView {
         source: "db".into(),
@@ -1129,7 +1182,11 @@ fn append_scan_log(line: serde_json::Value) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = writeln!(f, "{}", line);
     }
 }
@@ -1175,14 +1232,20 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
         })
         .collect();
 
-    let opts = scan::ScanOptions { min_size_kb: 0, ..Default::default() };
+    let opts = scan::ScanOptions {
+        min_size_kb: 0,
+        ..Default::default()
+    };
     let inc = scan::scan_dir_incremental(Path::new(&root), &opts, &known)
         .map_err(|e| format!("扫描失败: {e:#}"))?;
 
     let mut inputs = Vec::with_capacity(inc.added.len() + inc.changed.len());
     for entry in inc.added.iter().chain(inc.changed.iter()) {
         let path = Path::new(&entry.path);
-        let meta = parser::default_registry().parse(path).map(|m| m.metadata).unwrap_or_default();
+        let meta = parser::default_registry()
+            .parse(path)
+            .map(|m| m.metadata)
+            .unwrap_or_default();
         inputs.push(db::BookInput {
             file_path: entry.path.clone(),
             quick_hash: entry.quick_hash.clone(),
@@ -1200,7 +1263,11 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
             description: meta.description.clone(),
             cover_path: None,
             page_count: meta.page_count,
-            meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".to_string())),
+            meta_source: Some(
+                meta.meta_source
+                    .clone()
+                    .unwrap_or_else(|| "embedded".to_string()),
+            ),
             confidence: meta.confidence,
         });
     }
@@ -1432,9 +1499,11 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     let mut stmt = conn
         .prepare(
+            // 不设 LIMIT：原来写死 4000，超过 4000 本之后靠后的书永远补不到封面。
+            // 这里只取三列（约 160 字节/行），十万行也就十几 MB，且新书排在前面。
             "SELECT quick_hash, file_path, format FROM books
              WHERE cover_path IS NULL OR cover_path = ''
-             ORDER BY added_at DESC LIMIT 4000",
+             ORDER BY added_at DESC",
         )
         .map_err(|e| format!("查封面失败: {e:#}"))?;
     let rows: Vec<(String, String, String)> = stmt
@@ -1460,30 +1529,46 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
         if filled.len() >= limit {
             break;
         }
-        if cover_tried().lock().unwrap_or_else(|e| e.into_inner()).contains(key) {
+        if cover_tried()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(key)
+        {
             skipped += 1;
             continue;
         }
         let path = Path::new(file);
         if !path.is_file() {
-            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            cover_tried()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
             skipped += 1;
             continue;
         }
         let Some(raw) = cover_bytes_of(path, fmt) else {
-            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            cover_tried()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
             skipped += 1;
             continue;
         };
         let Ok(jpeg) = make_thumb(&raw, 512, 768) else {
-            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            cover_tried()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
             skipped += 1;
             continue;
         };
         // R8 A3：key 参与拼路径，先净化再落盘
         let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(&key)));
         if std::fs::write(&out, &jpeg).is_err() {
-            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            cover_tried()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
             skipped += 1;
             continue;
         }
@@ -1491,7 +1576,10 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
         // 否则下一轮还会再解一次同一张图，永远补不完
         if let Err(e) = db::set_cover_path(&conn, key, &out.display().to_string()) {
             let _ = std::fs::remove_file(&out);
-            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            cover_tried()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
             skipped += 1;
             eprintln!("补封面写库失败 {key}: {e}");
             continue;
@@ -1583,7 +1671,11 @@ fn import_docx_inner(path: &Path) -> Result<ImportedBook, String> {
         format: "docx".to_string(),
         title: Some(title.clone()),
         subtitle: None,
-        author_raw: if doc.author.trim().is_empty() { None } else { Some(doc.author.clone()) },
+        author_raw: if doc.author.trim().is_empty() {
+            None
+        } else {
+            Some(doc.author.clone())
+        },
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -1649,12 +1741,20 @@ fn import_fb2_inner(path: &Path) -> Result<ImportedBook, String> {
         format: "fb2".to_string(),
         title: Some(title.clone()),
         subtitle: None,
-        author_raw: if doc.author.trim().is_empty() { None } else { Some(doc.author.clone()) },
+        author_raw: if doc.author.trim().is_empty() {
+            None
+        } else {
+            Some(doc.author.clone())
+        },
         isbn: None,
         publisher: None,
         publish_date: None,
         language: None,
-        description: if doc.description.is_empty() { None } else { Some(doc.description.clone()) },
+        description: if doc.description.is_empty() {
+            None
+        } else {
+            Some(doc.description.clone())
+        },
         cover_path: doc.cover.as_ref().map(|p| p.to_string_lossy().to_string()),
         page_count: Some(doc.chapters.len() as i64),
         meta_source: Some("file".to_string()),
@@ -1716,12 +1816,20 @@ fn import_mobi_inner(path: &Path) -> Result<ImportedBook, String> {
         format: fmt.to_string(),
         title: Some(title.clone()),
         subtitle: None,
-        author_raw: if doc.author.trim().is_empty() { None } else { Some(doc.author.clone()) },
+        author_raw: if doc.author.trim().is_empty() {
+            None
+        } else {
+            Some(doc.author.clone())
+        },
         isbn: None,
         publisher: None,
         publish_date: None,
         language: None,
-        description: if doc.description.is_empty() { None } else { Some(doc.description.clone()) },
+        description: if doc.description.is_empty() {
+            None
+        } else {
+            Some(doc.description.clone())
+        },
         cover_path,
         page_count: Some(doc.chapters.len() as i64),
         meta_source: Some("file".to_string()),
@@ -1732,7 +1840,11 @@ fn import_mobi_inner(path: &Path) -> Result<ImportedBook, String> {
     if doc.images > 0 {
         message.push_str(&format!("，{} 张图", doc.images));
     }
-    message.push_str(if doc.kf8 { "；KF8 版式按重排显示" } else { "；MOBI 版式按重排显示" });
+    message.push_str(if doc.kf8 {
+        "；KF8 版式按重排显示"
+    } else {
+        "；MOBI 版式按重排显示"
+    });
     append_scan_log(serde_json::json!({
         "at": chrono::Local::now().to_rfc3339(),
         "mode": "import-file",
@@ -1755,8 +1867,8 @@ fn import_mobi_inner(path: &Path) -> Result<ImportedBook, String> {
 /// R7 B5：CBZ 入库。页数就是图片数，第一页当封面。
 fn import_cbz_inner(path: &Path) -> Result<ImportedBook, String> {
     let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
-    let pages = bookshelf_core::comic::list_pages(path)
-        .map_err(|e| format!("CBZ 解析失败: {e:#}"))?;
+    let pages =
+        bookshelf_core::comic::list_pages(path).map_err(|e| format!("CBZ 解析失败: {e:#}"))?;
     if pages.is_empty() {
         return Err("这个 CBZ 里没有图片页".into());
     }
@@ -1835,8 +1947,7 @@ fn import_text_inner(path: &Path) -> Result<ImportedBook, String> {
             .to_ascii_lowercase();
         return Err(format!("暂不支持直接打开 .{ext}，先把文件放进书库扫描"));
     }
-    let doc = bookshelf_core::textdoc::render(path, "")
-        .map_err(|e| format!("解析失败: {e:#}"))?;
+    let doc = bookshelf_core::textdoc::render(path, "").map_err(|e| format!("解析失败: {e:#}"))?;
     let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
     let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e:#}"))?;
     let mtime = meta
@@ -2045,14 +2156,7 @@ fn record_recent(key: &str, path: &Path) {
                 .to_ascii_lowercase(),
         )
     });
-    let _ = db::recent_touch(
-        &conn,
-        key,
-        &path.to_string_lossy(),
-        &title,
-        &author,
-        &fmt,
-    );
+    let _ = db::recent_touch(&conn, key, &path.to_string_lossy(), &title, &author, &fmt);
 }
 
 /// 最近打开列表（时间倒序）。
@@ -2100,7 +2204,10 @@ fn pending_open_slot() -> &'static Mutex<Option<ImportedBook>> {
 /// 前端启动时取一次：有就等着直接打开，取完清空。
 #[tauri::command]
 fn pending_open() -> Option<ImportedBook> {
-    pending_open_slot().lock().unwrap_or_else(|e| e.into_inner()).take()
+    pending_open_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
 
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
@@ -2139,7 +2246,12 @@ fn scan_books_at(root: String, db_path: &std::path::Path) -> Result<Vec<BookCard
 
 /// 已登记优先；归档移动到书库根以外后，从库里按路径把书重新登记回来。
 fn resolve_entry(key: &str) -> Option<Entry> {
-    if let Some(ent) = books().lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned() {
+    if let Some(ent) = books()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .cloned()
+    {
         return Some(ent);
     }
     let db_path = library_db();
@@ -2152,12 +2264,12 @@ fn resolve_entry(key: &str) -> Option<Entry> {
         .ok()?
         .flatten()
         .collect();
-    let path = paths
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file())?;
+    let path = paths.into_iter().map(PathBuf::from).find(|p| p.is_file())?;
     let ent = Entry { path };
-    books().lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), ent.clone());
+    books()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.to_string(), ent.clone());
     Some(ent)
 }
 
@@ -2188,7 +2300,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2198,8 +2314,9 @@ fn open_book(key: String) -> Result<BookView, String> {
     }
     // R7 B5：DOCX 也是整本渲染，图片同样落缓存
     if is_docx_book(&entry.path) {
-        let doc = bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
         let chapters: Vec<ChapterItem> = doc
             .chapters
             .iter()
@@ -2216,7 +2333,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2243,7 +2364,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 title: format!("第 {} 页", i + 1),
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2253,8 +2378,9 @@ fn open_book(key: String) -> Result<BookView, String> {
     }
     // R7 B7：MOBI / AZW3 也是「整本渲染 + 切章」
     if is_mobi_book(&entry.path) {
-        let doc = bookshelf_core::mobi::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("MOBI 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::mobi::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("MOBI 解析失败: {e:#}"))?;
         let chapters: Vec<ChapterItem> = doc
             .chapters
             .iter()
@@ -2271,7 +2397,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2281,8 +2411,9 @@ fn open_book(key: String) -> Result<BookView, String> {
     }
     // R7 B5：FB2 单文件 XML，章节与图片都现成渲染
     if is_fb2_book(&entry.path) {
-        let doc = bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
         let chapters: Vec<ChapterItem> = doc
             .chapters
             .iter()
@@ -2299,7 +2430,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2327,7 +2462,11 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2338,7 +2477,11 @@ fn open_book(key: String) -> Result<BookView, String> {
     // R7 B6：PDF 交给前端 pdf.js 渲染，Rust 只给字节地址。
     // 页数 / 目录 / 加密标记都由 pdf.js 解出来再回传，这里先给个空目录和上次位置。
     if is_pdf_book(&entry.path) {
-        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        let position = positions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2352,22 +2495,25 @@ fn open_book(key: String) -> Result<BookView, String> {
 
     let mut chapters: Vec<ChapterItem> = Vec::with_capacity(manifest.chapters.len());
     for (i, ch) in manifest.chapters.iter().enumerate() {
-        let title = ch.title.clone().unwrap_or_else(|| format!("第 {} 节", i + 1));
+        let title = ch
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("第 {} 节", i + 1));
         chapters.push(ChapterItem {
             index: i,
             href: ch.href.clone(),
-            url: format!(
-                "{}/chapter/{key}/{}",
-                base_url(),
-                encode_path(&ch.href)
-            ),
+            url: format!("{}/chapter/{key}/{}", base_url(), encode_path(&ch.href)),
             shell: is_shell_page(&title, &ch.href),
             title,
         });
     }
     // 起始页 = 第一个不像壳页的章节；全书都是壳页才退回第一篇。
     let start = chapters.iter().position(|c| !c.shell).unwrap_or(0);
-    let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    let position = positions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned();
     Ok(BookView {
         start,
         position,
@@ -2414,8 +2560,9 @@ fn book_body(key: String) -> Result<FullBook, String> {
     }
     // R7 B5：DOCX 整本渲染（Word 分页按重排处理）
     if is_docx_book(&entry.path) {
-        let doc = bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
         let chapters: Vec<FullChapter> = doc
             .chapters
             .into_iter()
@@ -2450,8 +2597,9 @@ fn book_body(key: String) -> Result<FullBook, String> {
     }
     // R7 B7：MOBI / AZW3 整本渲染
     if is_mobi_book(&entry.path) {
-        let doc = bookshelf_core::mobi::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("MOBI 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::mobi::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("MOBI 解析失败: {e:#}"))?;
         let chapters: Vec<FullChapter> = doc
             .chapters
             .into_iter()
@@ -2478,8 +2626,9 @@ fn book_body(key: String) -> Result<FullBook, String> {
     }
     // R7 B5：FB2 整本渲染
     if is_fb2_book(&entry.path) {
-        let doc = bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-            .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
+        let doc =
+            bookshelf_core::fb2::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+                .map_err(|e| format!("FB2 解析失败: {e:#}"))?;
         let chapters: Vec<FullChapter> = doc
             .chapters
             .into_iter()
@@ -2540,8 +2689,7 @@ fn book_body(key: String) -> Result<FullBook, String> {
     let manifest = parser::default_registry()
         .parse(&entry.path)
         .map_err(|e| format!("解析失败: {e:#}"))?;
-    let mut book =
-        EpubBook::open(&entry.path).map_err(|e| format!("打开 EPUB 失败: {e:#}"))?;
+    let mut book = EpubBook::open(&entry.path).map_err(|e| format!("打开 EPUB 失败: {e:#}"))?;
     let prefix = format!("{}/res/{}/", base_url(), key);
 
     // R5-04：目录层级按 href 对回书脊，没有目录条目的按第 1 层
@@ -2570,7 +2718,10 @@ fn book_body(key: String) -> Result<FullBook, String> {
             truncated += 1;
             continue;
         }
-        let title = ch.title.clone().unwrap_or_else(|| format!("第 {} 节", i + 1));
+        let title = ch
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("第 {} 节", i + 1));
         match book.read_chapter_for_render(&ch.href, &prefix) {
             Ok(r) => chapters.push(FullChapter {
                 href: r.href,
@@ -2592,7 +2743,10 @@ fn book_body(key: String) -> Result<FullBook, String> {
             }),
         }
     }
-    Ok(FullBook { chapters, truncated })
+    Ok(FullBook {
+        chapters,
+        truncated,
+    })
 }
 
 /// 记录阅读位置。前端在滚动时防抖调用，浏览器关闭前还会再补一次。
@@ -2614,7 +2768,10 @@ fn save_position(
         ratio,
         updated: now,
     };
-    positions().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), position.clone());
+    positions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.clone(), position.clone());
 
     let pct = match (index, total) {
         (Some(i), Some(t)) if t > 0 => (i as f64 + ratio) / t as f64,
@@ -2633,12 +2790,18 @@ fn save_position(
 
 #[tauri::command]
 fn get_position(key: String) -> Option<Position> {
-    positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
+    positions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
 }
 
 /// R7 B3-02：统计总览。`goal_minutes` 由前端传（今日目标分钟），后端算出环与里程碑。
 #[tauri::command]
-fn stats_overview(goal_minutes: Option<i64>) -> Result<bookshelf_core::stats::StatsOverview, String> {
+fn stats_overview(
+    goal_minutes: Option<i64>,
+) -> Result<bookshelf_core::stats::StatsOverview, String> {
     let db_path = library_db();
     if !db_path.exists() {
         return Err("书库还没建好".into());
@@ -2773,7 +2936,11 @@ fn export_notes(key: String) -> Result<String, String> {
             |r| r.get(0),
         )
         .unwrap_or_default();
-    let title = if title.trim().is_empty() { "未命名".to_string() } else { title };
+    let title = if title.trim().is_empty() {
+        "未命名".to_string()
+    } else {
+        title
+    };
     let md = bookshelf_core::bookmarks::export_markdown(&conn, &key, &title)
         .map_err(|e| format!("导出失败: {e:#}"))?;
 
@@ -2937,7 +3104,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B5 首扫与路径",
+        "stage": "R8 B6 工程线",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2973,7 +3140,11 @@ fn base_url() -> &'static str {
 }
 
 fn entry_of(key: &str) -> Option<Entry> {
-    books().lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+    books()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .cloned()
 }
 
 // ------------------------------------------------------------ R8 A3 路径围栏
@@ -3012,7 +3183,10 @@ fn accept_root(input: &str, what: &str) -> Result<PathBuf, String> {
 ///
 /// 用在「路径由用户输入参与构造」的写操作上：归档目标、按模板生成的新文件名。
 fn fence_target(target: &Path) -> Result<PathBuf, String> {
-    let mut bases: Vec<PathBuf> = authorized_roots().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut bases: Vec<PathBuf> = authorized_roots()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     bases.push(platform::data_dir());
     let mut last = String::new();
     for base in &bases {
@@ -3049,7 +3223,9 @@ fn ensure_library_schema() {
     if let Some(dir) = db_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(conn) = db::open_readwrite(&db_path) else { return };
+    let Ok(conn) = db::open_readwrite(&db_path) else {
+        return;
+    };
     let _ = db::init_schema(&conn);
     let _ = conn.execute(
         "INSERT OR IGNORE INTO schema_version (ver, applied_at) VALUES (?1, ?2)",
@@ -3209,7 +3385,8 @@ fn allow_origin() -> &'static str {
     }
 }
 
-fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {    Response::builder()
+fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
         .status(status)
         .header("Content-Type", mime)
         .header("Access-Control-Allow-Origin", allow_origin())
@@ -3219,7 +3396,11 @@ fn reply(status: u16, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {    Respo
 }
 
 fn not_found(what: &str) -> Response<Vec<u8>> {
-    reply(404, "text/plain; charset=utf-8", format!("404 {what}").into_bytes())
+    reply(
+        404,
+        "text/plain; charset=utf-8",
+        format!("404 {what}").into_bytes(),
+    )
 }
 
 /// R7 B6：PDF 按字节区间喂给 pdf.js。
@@ -3290,7 +3471,10 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
     // 手动替换过的封面优先，没有再回书里取
     if let Some(bytes) = stored_cover(key) {
         if let Ok(jpeg) = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H) {
-            thumbs().lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), jpeg.clone());
+            thumbs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.to_string(), jpeg.clone());
             return Some(jpeg);
         }
     }
@@ -3325,7 +3509,10 @@ fn fit_for(key: &str) -> Option<Vec<u8>> {
     }
     for bytes in candidates {
         if let Ok(jpeg) = make_fit(&bytes, 512, 768) {
-            thumbs().lock().unwrap_or_else(|e| e.into_inner()).insert(ck, jpeg.clone());
+            thumbs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(ck, jpeg.clone());
             return Some(jpeg);
         }
     }
@@ -3385,10 +3572,7 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
             if !is_pdf_book(&entry.path) {
                 return not_found("pdf");
             }
-            let range = request
-                .headers()
-                .get("range")
-                .and_then(|v| v.to_str().ok());
+            let range = request.headers().get("range").and_then(|v| v.to_str().ok());
             if std::env::var("BOOKSHELF_DEBUG").is_ok() {
                 eprintln!("[pdf] {key} range={range:?}");
             }
@@ -3407,11 +3591,10 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                     None => return not_found("parent"),
                 };
                 let target = base.join(&rest);
-                let (canon_base, canon) =
-                    match (base.canonicalize(), target.canonicalize()) {
-                        (Ok(b), Ok(t)) => (b, t),
-                        _ => return not_found(&format!("res {rest}")),
-                    };
+                let (canon_base, canon) = match (base.canonicalize(), target.canonicalize()) {
+                    (Ok(b), Ok(t)) => (b, t),
+                    _ => return not_found(&format!("res {rest}")),
+                };
                 if !canon.starts_with(&canon_base) || !canon.is_file() {
                     return not_found(&format!("res {rest}"));
                 }
@@ -3494,7 +3677,10 @@ mod tests {
         assert!(is_shell_page("版权", "OEBPS/Text/x.html"));
         assert!(is_shell_page("总目录", "OEBPS/Text/toc.xhtml"));
         assert!(is_shell_page("第一卷", "OEBPS/Text/v1.xhtml"));
-        assert!(!is_shell_page("七星鲁王 第一章 血尸", "OEBPS/Text/part0001.xhtml"));
+        assert!(!is_shell_page(
+            "七星鲁王 第一章 血尸",
+            "OEBPS/Text/part0001.xhtml"
+        ));
         assert!(!is_shell_page("序言", "OEBPS/Text/preface.xhtml"));
     }
 
@@ -3531,7 +3717,9 @@ mod tests {
 fn default_root() -> String {
     // 优先级：--root= 参数 → 上次打开过的库（<数据目录>/last-root.txt）
     // → 文档\书格 → 当前目录。不再把某个人的盘符写死在代码里。
-    if let Some(arg) = std::env::args().find_map(|a| a.strip_prefix("--root=").map(|s| s.to_string())) {
+    if let Some(arg) =
+        std::env::args().find_map(|a| a.strip_prefix("--root=").map(|s| s.to_string()))
+    {
         return arg;
     }
     let last = platform::data_dir().join("last-root.txt");
@@ -3624,7 +3812,8 @@ fn naming_items(keys: Vec<String>, limit: usize) -> Result<Vec<PreviewItem>, Str
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let mut items = Vec::new();
     for key in keys.into_iter().take(limit) {
-        let Some(d) = db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e:#}"))? else {
+        let Some(d) = db::book_detail(&conn, &key).map_err(|e| format!("详情查询失败: {e:#}"))?
+        else {
             continue;
         };
         let ext = if d.format.trim().is_empty() {
@@ -3642,8 +3831,17 @@ fn naming_items(keys: Vec<String>, limit: usize) -> Result<Vec<PreviewItem>, Str
         let year = d
             .publish_date
             .as_deref()
-            .and_then(|s| s.char_indices().find(|(_, c)| c.is_ascii_digit()).map(|(i, _)| i))
-            .map(|i| d.publish_date.as_deref().unwrap_or("")[i..].chars().take(4).collect::<String>())
+            .and_then(|s| {
+                s.char_indices()
+                    .find(|(_, c)| c.is_ascii_digit())
+                    .map(|(i, _)| i)
+            })
+            .map(|i| {
+                d.publish_date.as_deref().unwrap_or("")[i..]
+                    .chars()
+                    .take(4)
+                    .collect::<String>()
+            })
             .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or_default();
         items.push(PreviewItem {
@@ -3694,14 +3892,28 @@ fn naming_archive_preview(
     let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
     let root = Path::new(root);
     let base = Path::new(base.trim());
-    let first = archive_preview_names(&template, &items, &rules, root, base, &layout, &HashSet::new());
+    let first = archive_preview_names(
+        &template,
+        &items,
+        &rules,
+        root,
+        base,
+        &layout,
+        &HashSet::new(),
+    );
     let dirs: HashSet<PathBuf> = first
         .iter()
         .filter(|r| !r.proposed_path.is_empty())
-        .filter_map(|r| Path::new(&r.proposed_path).parent().map(|p| p.to_path_buf()))
+        .filter_map(|r| {
+            Path::new(&r.proposed_path)
+                .parent()
+                .map(|p| p.to_path_buf())
+        })
         .collect();
     let reserved = disk_names(dirs);
-    Ok(archive_preview_names(&template, &items, &rules, root, base, &layout, &reserved))
+    Ok(archive_preview_names(
+        &template, &items, &rules, root, base, &layout, &reserved,
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -3719,7 +3931,9 @@ struct NamingApplyResult {
 /// 目标已存在就报错不覆盖（以前 `fs::copy` 会静默覆盖同名书）。
 fn move_or_copy(src: &Path, dst: &Path, action: &str) -> Result<(), String> {
     if action == "copy" {
-        bookshelf_core::copy_file(src, dst).map(|_| ()).map_err(|e| format!("{e:#}"))
+        bookshelf_core::copy_file(src, dst)
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
     } else {
         bookshelf_core::move_file(src, dst).map_err(|e| format!("{e:#}"))
     }
@@ -3810,11 +4024,23 @@ fn naming_apply(
         )
     } else {
         let root_path = archive_root.as_deref().unwrap_or(Path::new(""));
-        let first = archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &HashSet::new());
+        let first = archive_preview_names(
+            &template,
+            &items,
+            &rules,
+            root_path,
+            base_path,
+            &layout,
+            &HashSet::new(),
+        );
         let dirs: HashSet<PathBuf> = first
             .iter()
             .filter(|r| !r.proposed_path.is_empty())
-            .filter_map(|r| Path::new(&r.proposed_path).parent().map(|p| p.to_path_buf()))
+            .filter_map(|r| {
+                Path::new(&r.proposed_path)
+                    .parent()
+                    .map(|p| p.to_path_buf())
+            })
             .collect();
         disk_names(dirs)
     };
@@ -3828,7 +4054,9 @@ fn naming_apply(
         preview_names(&template, &items, &rules, &cleaned)
     } else {
         let root_path = archive_root.as_deref().unwrap_or(Path::new(""));
-        archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &reserved)
+        archive_preview_names(
+            &template, &items, &rules, root_path, base_path, &layout, &reserved,
+        )
     };
 
     let target_db = library_db();
@@ -3852,19 +4080,37 @@ fn naming_apply(
         if row.status == "blocked" || row.proposed_path.is_empty() {
             result.failed += 1;
             let msg = format!("{}：{}", row.original_name, row.message);
-            log_naming(&conn, &batch_id, row, action, old, "failed", Some(&row.message));
+            log_naming(
+                &conn,
+                &batch_id,
+                row,
+                action,
+                old,
+                "failed",
+                Some(&row.message),
+            );
             result.errors.push(msg);
             continue;
         }
         if action == "rename" && row.proposed_path.eq_ignore_ascii_case(&row.original_path) {
             result.skipped += 1;
-            log_naming(&conn, &batch_id, row, action, old, "skipped", Some("名字没变"));
+            log_naming(
+                &conn,
+                &batch_id,
+                row,
+                action,
+                old,
+                "skipped",
+                Some("名字没变"),
+            );
             continue;
         }
         // R8 A3：新路径由模板 + 用户输入的根目录拼出来，落地前必须确认没跑出授权目录。
         // 改名只允许在同一目录内；移动/复制允许跑到归档根。
         let fenced = match action {
-            "rename" => old.parent().ok_or_else(|| "源文件没有父目录".to_string())
+            "rename" => old
+                .parent()
+                .ok_or_else(|| "源文件没有父目录".to_string())
                 .and_then(|p| bookshelf_core::ensure_within(p, Path::new(&row.proposed_path))),
             _ => fence_target(Path::new(&row.proposed_path)),
         };
@@ -3906,9 +4152,12 @@ fn naming_apply(
         if action == "copy" {
             continue;
         }
-        if let Err(e) = db::update_file_path(&conn, &old.to_string_lossy(), &new.to_string_lossy()) {
+        if let Err(e) = db::update_file_path(&conn, &old.to_string_lossy(), &new.to_string_lossy())
+        {
             result.failed += 1;
-            result.errors.push(format!("{}：写库失败 {e}", new.display()));
+            result
+                .errors
+                .push(format!("{}：写库失败 {e}", new.display()));
             continue;
         }
         if let Ok(mut map) = books().lock() {
@@ -3939,7 +4188,11 @@ fn naming_apply(
 
 /// R6-01 命名模板预览：按 key 取详情，按模板渲染新文件名，遇到盘上/本批重名自动加序号。
 #[tauri::command]
-fn naming_preview(template: String, keys: Vec<String>, limit: Option<usize>) -> Result<Vec<PreviewRow>, String> {
+fn naming_preview(
+    template: String,
+    keys: Vec<String>,
+    limit: Option<usize>,
+) -> Result<Vec<PreviewRow>, String> {
     let rules = NamingRules::default();
     let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
     let reserved = disk_names(
@@ -3958,7 +4211,11 @@ fn main() {
     // R7 B4-03：`--open=<文件>` 或文件关联直接传来的路径，先入库并暂存，前端取走后直接打开
     if let Some(p) = open_from_args() {
         match import_file_inner(Path::new(&p)) {
-            Ok(r) => *pending_open_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(r),
+            Ok(r) => {
+                *pending_open_slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(r)
+            }
             Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
         }
     }
@@ -4064,14 +4321,13 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
-
 }
 
 #[cfg(test)]
 mod scan_tests {
     use super::*;
 
-// B-01：首次扫描必须落库，且覆盖所有支持格式（以前只认 epub、结果只放内存）
+    // B-01：首次扫描必须落库，且覆盖所有支持格式（以前只认 epub、结果只放内存）
     #[test]
     fn first_scan_persists_all_formats() {
         let base = std::env::temp_dir().join(format!("bs-scan-{}", std::process::id()));
@@ -4087,7 +4343,11 @@ mod scan_tests {
         assert_eq!(cards.len(), 3, "epub / pdf / txt 三种格式都要入库");
         assert!(db_path.exists(), "扫描必须把库建出来");
         let conn = db::open_readonly(&db_path).unwrap();
-        assert_eq!(db::book_count(&conn).unwrap(), 3, "首次扫描要写进 library.db");
+        assert_eq!(
+            db::book_count(&conn).unwrap(),
+            3,
+            "首次扫描要写进 library.db"
+        );
 
         // 再扫一次：没变的书不该被重复插入
         let again = scan_books_at(lib.display().to_string(), &db_path).unwrap();
@@ -4101,4 +4361,5 @@ mod scan_tests {
         assert_eq!(third.len(), 3, "换个路径写法不该变成 6 本");
 
         let _ = std::fs::remove_dir_all(&base);
-    }}
+    }
+}

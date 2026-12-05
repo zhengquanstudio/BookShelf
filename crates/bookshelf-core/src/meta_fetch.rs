@@ -52,7 +52,12 @@ impl SourceId {
     }
 
     pub fn all() -> [Self; 4] {
-        [Self::Douban, Self::Crossref, Self::GoogleBooks, Self::OpenLibrary]
+        [
+            Self::Douban,
+            Self::Crossref,
+            Self::GoogleBooks,
+            Self::OpenLibrary,
+        ]
     }
 }
 
@@ -199,7 +204,10 @@ fn get(url: &str) -> anyhow::Result<String> {
     // R8 A4：以前 `into_string()` 无上限，一个坏接口就能把响应体全灌进内存。
     // 先看 Content-Length 早退，再用 take 兜底（分块编码时没有长度）。
     let max = crate::limits::MAX_HTTP_BODY_BYTES;
-    if let Some(len) = resp.header("content-length").and_then(|v| v.parse::<u64>().ok()) {
+    if let Some(len) = resp
+        .header("content-length")
+        .and_then(|v| v.parse::<u64>().ok())
+    {
         if len > max {
             anyhow::bail!("响应体 {len} 字节，超过上限 {max}");
         }
@@ -228,7 +236,6 @@ fn enc(s: &str) -> String {
     }
     out
 }
-
 
 /// 截取两个标记之间的文本（找不到返回空串），不重叠、索引严格前进。
 fn between<'a>(hay: &'a str, start_mark: &str, end_mark: &str) -> Option<&'a str> {
@@ -259,7 +266,14 @@ fn looks_year(s: &str) -> bool {
 
 fn looks_publisher(s: &str) -> bool {
     const KEYS: [&str; 8] = [
-        "出版社", "出版", "书局", "书店", "印书馆", "三联", "Press", "Press,",
+        "出版社",
+        "出版",
+        "书局",
+        "书店",
+        "印书馆",
+        "三联",
+        "Press",
+        "Press,",
     ];
     KEYS.iter().any(|k| s.contains(k))
 }
@@ -318,7 +332,7 @@ fn parse_douban(html: &str) -> Vec<Candidate> {
 
         let detail_url = block.find("url=").and_then(|p| {
             let raw = &block[p + "url=".len()..];
-            let end = raw.find(|c| c == '&' || c == '"' || c == '>').unwrap_or(raw.len());
+            let end = raw.find(['&', '"', '>']).unwrap_or(raw.len());
             let decoded = percent_decode(&raw[..end]);
             decoded.contains("book.douban.com").then_some(decoded)
         });
@@ -656,10 +670,7 @@ fn title_ratio(a: &str, b: &str) -> f64 {
         m
     };
     let (ga, gb) = (grams(&a), grams(&b));
-    let inter: usize = ga
-        .iter()
-        .map(|(k, v)| v.min(gb.get(k).unwrap_or(&0)))
-        .sum();
+    let inter: usize = ga.iter().map(|(k, v)| v.min(gb.get(k).unwrap_or(&0))).sum();
     let total: usize = ga.values().sum::<usize>() + gb.values().sum::<usize>();
     if total == 0 {
         return 0.0;
@@ -698,7 +709,10 @@ fn score_and_why(c: &Candidate, q: &FetchQuery) -> (f64, Vec<String>) {
     let ratio = title_ratio(&q.title, c.title.as_deref().unwrap_or(""));
     // 否决 3：本地知道书号、候选却给不出，而书名又不像 —— 多半是另一本书
     if !local.is_empty() && remote.is_empty() && ratio < 0.85 {
-        return (0.0, vec![format!("书名相似度不足（{:.0}%）", ratio * 100.0)]);
+        return (
+            0.0,
+            vec![format!("书名相似度不足（{:.0}%）", ratio * 100.0)],
+        );
     }
 
     let mut score = 5.0;
@@ -750,7 +764,9 @@ fn score_and_why(c: &Candidate, q: &FetchQuery) -> (f64, Vec<String>) {
 }
 
 fn digits_only(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_digit() || *c == 'X' || *c == 'x').collect()
+    s.chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'X' || *c == 'x')
+        .collect()
 }
 
 /// 打分 + 按标题合并同一条书的多源结果，最高分在前。
@@ -765,7 +781,11 @@ pub fn rank_and_merge(list: Vec<Candidate>, q: &FetchQuery) -> Vec<Candidate> {
             c
         })
         .collect();
-    scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    scored.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut merged: Vec<Candidate> = Vec::new();
     for cand in scored {
@@ -773,14 +793,18 @@ pub fn rank_and_merge(list: Vec<Candidate>, q: &FetchQuery) -> Vec<Candidate> {
         let existing = if key.is_empty() {
             None
         } else {
-            merged.iter().position(|m| {
-                m.title.as_deref().map(norm).unwrap_or_default() == key
-            })
+            merged
+                .iter()
+                .position(|m| m.title.as_deref().map(norm).unwrap_or_default() == key)
         };
         match existing {
             Some(i) => {
                 // 只补空字段，不覆盖高分源
-                let (title, author, isbn) = (merged[i].title.clone(), merged[i].author.clone(), merged[i].isbn.clone());
+                let (title, author, isbn) = (
+                    merged[i].title.clone(),
+                    merged[i].author.clone(),
+                    merged[i].isbn.clone(),
+                );
                 merged[i].fill_from(&cand);
                 merged[i].title = title;
                 merged[i].author = author;
@@ -863,7 +887,10 @@ mod tests {
 
     #[test]
     fn merge_keeps_high_score_fields() {
-        let q = FetchQuery { title: "活着".into(), ..Default::default() };
+        let q = FetchQuery {
+            title: "活着".into(),
+            ..Default::default()
+        };
         let a = Candidate {
             source: "douban".into(),
             title: Some("活着".into()),

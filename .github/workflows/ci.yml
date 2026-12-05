@@ -1,0 +1,69 @@
+name: CI
+
+# 只跑「能在一台干净机器上跑完」的部分：
+#   - bookshelf-core / bookshelf-cli 的 fmt + clippy + test
+#   - apps/desktop（Tauri 壳）只做 cargo check，不构建安装包
+#     （NSIS 打包要 WebView2 / 签名环境，交给 release 手工做）
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint-and-test:
+    name: fmt + clippy + test
+    runs-on: windows-latest
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      - name: 装 Rust（带 fmt / clippy 组件）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 cargo 依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          # test 与 clippy 用不同 target 子目录时也命中共用缓存
+          workspaces: ". -> target"
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（警告即失败）
+        run: cargo clippy -p bookshelf-core -p bookshelf-cli --all-targets -- -D warnings
+
+      - name: 单元测试
+        run: cargo test -p bookshelf-core -p bookshelf-cli --all-targets
+
+      - name: 桌面壳类型检查
+        # 不构建 NSIS，只确认 apps/desktop 还能编过；Windows runner 自带 WebView2
+        run: cargo check -p bookshelf-desktop --all-targets
+
+  desktop-tests:
+    name: desktop 集成测试
+    runs-on: windows-latest
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      - name: 装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 cargo 依赖
+        uses: Swatinem/rust-cache@v2
+
+      - name: 跑 desktop 测试（首扫入库 / 路径归一）
+        # 这些测试只碰临时目录与 SQLite，不拉窗口
+        run: cargo test -p bookshelf-desktop

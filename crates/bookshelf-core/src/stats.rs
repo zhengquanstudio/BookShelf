@@ -92,7 +92,11 @@ fn seconds_of_month(conn: &Connection, month: &str) -> rusqlite::Result<i64> {
 }
 
 /// 生成统计总览。`today` 由调用方传入，方便测试固定日期。
-pub fn overview(conn: &Connection, today: NaiveDate, goal_minutes: i64) -> rusqlite::Result<StatsOverview> {
+pub fn overview(
+    conn: &Connection,
+    today: NaiveDate,
+    goal_minutes: i64,
+) -> rusqlite::Result<StatsOverview> {
     let goal_seconds = goal_minutes.clamp(1, 24 * 60) * 60;
     let today_key = day_key(today);
 
@@ -110,7 +114,11 @@ pub fn overview(conn: &Connection, today: NaiveDate, goal_minutes: i64) -> rusql
     let mut week = Vec::with_capacity(7);
     for i in 0..7 {
         let d = monday + chrono::Duration::days(i);
-        let seconds = if d > today { 0 } else { seconds_of_day(conn, &day_key(d))? };
+        let seconds = if d > today {
+            0
+        } else {
+            seconds_of_day(conn, &day_key(d))?
+        };
         week.push(DayStat {
             day: day_key(d),
             seconds,
@@ -139,7 +147,11 @@ pub fn overview(conn: &Connection, today: NaiveDate, goal_minutes: i64) -> rusql
 
     // 连续天数
     let mut streak = 0i64;
-    let mut cursor = if today_secs > 0 { today } else { today - chrono::Duration::days(1) };
+    let mut cursor = if today_secs > 0 {
+        today
+    } else {
+        today - chrono::Duration::days(1)
+    };
     loop {
         let s = seconds_of_day(conn, &day_key(cursor))?;
         if s <= 0 {
@@ -264,7 +276,10 @@ mod tests {
         assert_eq!(o.total_seconds, 0);
         assert_eq!(o.milestones.len(), MILESTONES.len());
         assert!(
-            o.milestones.iter().filter(|m| m.id != "books-1").all(|m| !m.done),
+            o.milestones
+                .iter()
+                .filter(|m| m.id != "books-1")
+                .all(|m| !m.done),
             "没读过书，时长与连续天数的里程碑都不该点亮"
         );
     }
@@ -312,7 +327,10 @@ mod tests {
         add(&conn, "2026-06-30", 300, false, 1); // 7 个月前，不含
         let o = overview(&conn, d("2026-12-04"), 30).unwrap();
         let keys: Vec<&str> = o.months.iter().map(|m| m.month.as_str()).collect();
-        assert_eq!(keys, ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+        assert_eq!(
+            keys,
+            ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
+        );
         assert_eq!(o.months[0].seconds, 200);
         assert_eq!(o.months[5].seconds, 100);
         assert_eq!(o.months.iter().map(|m| m.seconds).sum::<i64>(), 300);
@@ -359,8 +377,17 @@ mod tests {
     #[test]
     fn goal_is_clamped_to_sane_range() {
         let conn = db();
-        assert_eq!(overview(&conn, d("2026-12-04"), 0).unwrap().goal_seconds, 60);
-        assert_eq!(overview(&conn, d("2026-12-04"), 9999).unwrap().goal_seconds, 86_400);
-        assert_eq!(overview(&conn, d("2026-12-04"), 45).unwrap().goal_seconds, 2700);
+        assert_eq!(
+            overview(&conn, d("2026-12-04"), 0).unwrap().goal_seconds,
+            60
+        );
+        assert_eq!(
+            overview(&conn, d("2026-12-04"), 9999).unwrap().goal_seconds,
+            86_400
+        );
+        assert_eq!(
+            overview(&conn, d("2026-12-04"), 45).unwrap().goal_seconds,
+            2700
+        );
     }
 }

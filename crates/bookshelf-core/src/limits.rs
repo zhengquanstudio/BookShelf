@@ -109,8 +109,7 @@ pub fn read_entry<R: Read>(reader: R, name: &str, declared: u64) -> Result<Vec<u
 
 /// 整份读文件，先看 metadata 再读，避免先吃进内存才发现太大。
 pub fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
-    let meta = fs::metadata(path)
-        .with_context(|| format!("读文件信息失败: {}", path.display()))?;
+    let meta = fs::metadata(path).with_context(|| format!("读文件信息失败: {}", path.display()))?;
     if meta.len() > max {
         bail!(
             "{} 有 {}，超过上限 {}",
@@ -119,8 +118,7 @@ pub fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
             mb(max)
         );
     }
-    let file = fs::File::open(path)
-        .with_context(|| format!("打开失败: {}", path.display()))?;
+    let file = fs::File::open(path).with_context(|| format!("打开失败: {}", path.display()))?;
     read_entry(file, &path.display().to_string(), meta.len())
 }
 
@@ -214,8 +212,8 @@ mod tests {
         {
             let f = fs::File::create(&p).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            let opt = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
+            let opt =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             zw.start_file("big.txt", opt).unwrap();
             let chunk = vec![0u8; 1 << 20];
             for _ in 0..64 {

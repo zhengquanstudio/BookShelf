@@ -22,7 +22,8 @@ fn apply_pragmas(conn: &Connection, writable: bool) -> Result<()> {
     conn.pragma_update(None, "busy_timeout", 5000_i64)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     if writable {
-        conn.pragma_update(None, "journal_mode", "WAL").map_err(friendly)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(friendly)?;
         // 崩溃时最多丢最后一个事务，换来每次写少一次磁盘同步
         conn.pragma_update(None, "synchronous", "NORMAL")?;
     }
@@ -47,7 +48,9 @@ pub fn open_readonly(path: &Path) -> Result<Connection> {
 pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
     let s = e.to_string();
     if s.contains("readonly") {
-        return anyhow::anyhow!("数据库是只读的（检查 library.db 的文件属性，或它所在磁盘/目录的权限）");
+        return anyhow::anyhow!(
+            "数据库是只读的（检查 library.db 的文件属性，或它所在磁盘/目录的权限）"
+        );
     }
     if s.contains("database is locked") || s.contains("database table is locked") {
         return anyhow::anyhow!("数据库被别的进程占着（先关掉另一个书格窗口再试）");
@@ -60,8 +63,8 @@ pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
 
 /// 新客户端自有库用可写打开；迁移期只在临时目录/测试里使用。
 pub fn open_readwrite(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path)
-        .with_context(|| format!("打开数据库失败: {}", path.display()))?;
+    let conn =
+        Connection::open(path).with_context(|| format!("打开数据库失败: {}", path.display()))?;
     apply_pragmas(&conn, true)?;
     // 老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，每次可写打开顺手补一次（幂等、开销可忽略）。
     // R8 B1：以前是 `let _ =`，迁移失败被吞掉，后续命令就在半新半旧的表结构上跑。
@@ -95,11 +98,16 @@ pub const MIGRATIONS: &[MigrationStep] = &[
 ];
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(DDL).map_err(|e| friendly(e))
+    conn.execute_batch(DDL).map_err(friendly)
 }
 
 fn m_v2_reading_session_auto(conn: &Connection) -> Result<()> {
-    ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(
+        conn,
+        "reading_sessions",
+        "auto",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
 }
 
@@ -242,7 +250,10 @@ fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
                 conn.execute("DELETE FROM book_tags WHERE book_id = ?1", [dup])?;
             }
             if has_table("task_log") {
-                conn.execute("UPDATE task_log SET book_id = ?1 WHERE book_id = ?2", [keep, dup])?;
+                conn.execute(
+                    "UPDATE task_log SET book_id = ?1 WHERE book_id = ?2",
+                    [keep, dup],
+                )?;
             }
             conn.execute("DELETE FROM books WHERE id = ?1", [dup])?;
         }
@@ -255,8 +266,7 @@ fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
 
     // 最近打开表自带路径列，顺手统一写法
     if has_table("recent_opens") {
-        let mut stmt =
-            conn.prepare("SELECT quick_hash, file_path FROM recent_opens")?;
+        let mut stmt = conn.prepare("SELECT quick_hash, file_path FROM recent_opens")?;
         let pairs: Vec<(String, String)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?;
@@ -276,7 +286,8 @@ fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
 }
 
 /// 增量结构迁移：按版本链把库补到 `SCHEMA_VERSION`，真升级前先备份。
-pub fn migrate(conn: &Connection) -> Result<()> {    let cur = schema_version(conn)?;
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let cur = schema_version(conn)?;
     if cur >= SCHEMA_VERSION {
         return Ok(());
     }
@@ -313,7 +324,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {    let cur = schema_version(co
 /// 为什么必须先 checkpoint：WAL 模式下最近的写入还在 `-wal` 文件里，
 /// 只复制主库会拿到一个「数据停在半小时前」的备份。
 fn backup_before_migrate(conn: &Connection, from_ver: i64) -> Result<()> {
-    let Some(raw) = conn.path() else { return Ok(()) };
+    let Some(raw) = conn.path() else {
+        return Ok(());
+    };
     // 内存库（测试）没有文件可备份
     if raw.trim().is_empty() {
         return Ok(());
@@ -337,7 +350,9 @@ fn backup_before_migrate(conn: &Connection, from_ver: i64) -> Result<()> {
 
 fn prune_migration_backups(dir: &Path, base_name: &str, keep: usize) {
     let prefix = format!("{base_name}.bak-v");
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut found: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
     for ent in rd.flatten() {
         let fname = ent.file_name().to_string_lossy().to_string();
@@ -503,7 +518,11 @@ pub(crate) fn ts_seconds(s: &str) -> i64 {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
         return dt.timestamp();
     }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
             return ndt.and_utc().timestamp();
         }
@@ -516,7 +535,11 @@ pub fn list_books(conn: &Connection, limit: i64) -> Result<Vec<BookRow>> {
 }
 
 /// 按目录前缀读书架；`root` 为空读全库。
-pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> Result<Vec<BookRow>> {
+pub fn list_books_in_root(
+    conn: &Connection,
+    root: Option<&str>,
+    limit: i64,
+) -> Result<Vec<BookRow>> {
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
@@ -611,10 +634,25 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         conds.push(sql.replace("{}", &vals.len().to_string()));
     };
 
-    if let Some(root) = f.root.as_deref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", norm_prefix(root));
+    if let Some(root) = f
+        .root
+        .as_deref()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty())
+    {
+        push(
+            &mut conds,
+            &mut vals,
+            "file_path LIKE ?{} || '%' ESCAPE '\\'",
+            norm_prefix(root),
+        );
     }
-    if let Some(a) = f.author.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(a) = f
+        .author
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         vals.push(a.to_string());
         let n1 = vals.len();
         vals.push(a.to_string());
@@ -623,10 +661,25 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             "(author_raw = ?{n1} OR author_id IN (SELECT id FROM authors WHERE name_zh = ?{n2}))"
         ));
     }
-    if let Some(fd) = f.folder.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", norm_prefix(fd));
+    if let Some(fd) = f
+        .folder
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        push(
+            &mut conds,
+            &mut vals,
+            "file_path LIKE ?{} || '%' ESCAPE '\\'",
+            norm_prefix(fd),
+        );
     }
-    if let Some(s) = f.series.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(s) = f
+        .series
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         push(
             &mut conds,
             &mut vals,
@@ -665,15 +718,26 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             "COALESCE(favorite, 0) = 0".to_string()
         });
     }
-    if let Some(st) = f.status.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        push(&mut conds, &mut vals, "COALESCE(status, '') = ?{}", st.to_string());
+    if let Some(st) = f
+        .status
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        push(
+            &mut conds,
+            &mut vals,
+            "COALESCE(status, '') = ?{}",
+            st.to_string(),
+        );
     } else if !f.include_archived {
         conds.push("COALESCE(status, '') <> 'archived'".to_string());
     }
     if f.failed_only {
         // 没读到任何元数据：既没有来源，置信度也是 0
         conds.push(
-            "(TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01)".to_string(),
+            "(TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01)"
+                .to_string(),
         );
     }
 
@@ -905,7 +969,7 @@ pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDet
         )
         .and_then(|mut s| {
             let rows = s.query_map(rusqlite::params![detail.id], |row| row.get::<_, String>(0))?;
-            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            rows.collect::<std::result::Result<Vec<_>, _>>()
         })
         .unwrap_or_default();
 
@@ -915,15 +979,16 @@ pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDet
 /// 聚合左栏用到的作者 / 系列 / 标签 / 文件夹；`root` 为空则统计全库。
 pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     let prefix = prefix_of(root);
-    let mut out = Facets::default();
-
-    out.total = conn
-        .query_row(
-            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(status, '') NOT IN ('trash','archived')",
-            rusqlite::params![prefix],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let mut out = Facets {
+        total: conn
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(status, '') NOT IN ('trash','archived')",
+                rusqlite::params![prefix],
+                |row| row.get(0),
+            )
+            .unwrap_or(0),
+        ..Default::default()
+    };
 
     // R7 B2：收藏 / 待整理 / 已归档 / 识别失败 四个专用视图的计数
     let view_count = |extra: &str| -> i64 {
@@ -937,7 +1002,8 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         )
         .unwrap_or(0)
     };
-    out.favorite = view_count("AND COALESCE(favorite, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
+    out.favorite =
+        view_count("AND COALESCE(favorite, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
     out.pending = view_count("AND COALESCE(status, '') = 'pending'");
     out.archived = view_count("AND COALESCE(status, '') = 'archived'");
     out.failed = view_count(
@@ -1004,9 +1070,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         .query_map(rusqlite::params![prefix], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     // 切路径要用**没转义**的原前缀，否则带 `_` 的根目录会从中间切断
-    let raw_prefix = root
-        .map(|r| crate::platform::norm_key(r))
-        .unwrap_or_default();
+    let raw_prefix = root.map(crate::platform::norm_key).unwrap_or_default();
     let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for p in paths {
         let rest = if raw_prefix.is_empty() {
@@ -1330,16 +1394,19 @@ pub fn resolve_author(conn: &Connection, name: &str) -> Result<Option<i64>> {
         [name],
     )?;
     let id = conn
-        .query_row("SELECT id FROM authors WHERE name_zh = ?1 LIMIT 1", [name], |r| {
-            r.get::<_, i64>(0)
-        })
+        .query_row(
+            "SELECT id FROM authors WHERE name_zh = ?1 LIMIT 1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
         .optional()?;
     Ok(id)
 }
 
 /// R6-02 整理后同步磁盘路径。按旧路径精确匹配，避免误改同内容的副本。
 /// 按 key 取行 id（操作日志要 book_id，前端手里只有 key）。
-pub fn id_by_key(conn: &Connection, quick_hash: &str) -> Option<i64> {    conn.query_row(
+pub fn id_by_key(conn: &Connection, quick_hash: &str) -> Option<i64> {
+    conn.query_row(
         "SELECT id FROM books WHERE quick_hash = ?1 ORDER BY id LIMIT 1",
         [quick_hash],
         |r| r.get(0),
@@ -1494,7 +1561,11 @@ pub fn restore_meta(conn: &mut Connection, snaps: &[MetaSnapshot]) -> Result<usi
 
 /// 手动编辑后整行覆盖元数据（R4-05）。与 `apply_metadata` 不同：
 /// 这里以表单为准，空值就是清空，并标记 `meta_source='manual'`。
-pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPatch) -> Result<usize> {
+pub fn update_book_metadata(
+    conn: &Connection,
+    quick_hash: &str,
+    patch: &BookPatch,
+) -> Result<usize> {
     let title = clean(patch.title.clone());
     let subtitle = clean(patch.subtitle.clone());
     let author = clean(patch.author.clone());
@@ -1509,9 +1580,11 @@ pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPat
         None => None,
         Some(name) => {
             if let Some(id) = conn
-                .query_row("SELECT id FROM series WHERE name = ?1 LIMIT 1", [&name], |r| {
-                    r.get::<_, i64>(0)
-                })
+                .query_row(
+                    "SELECT id FROM series WHERE name = ?1 LIMIT 1",
+                    [&name],
+                    |r| r.get::<_, i64>(0),
+                )
                 .optional()?
             {
                 Some(id)
@@ -1628,7 +1701,12 @@ pub fn inspect(path: &Path) -> Result<DbReport> {
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(DDL)?;
     // v5 之前建的老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，这里逐列补齐。
-    ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(
+        conn,
+        "reading_sessions",
+        "auto",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
@@ -1877,7 +1955,12 @@ pub fn log_item(conn: &Connection, e: &ItemLog<'_>) -> Result<i64> {
 }
 
 /// 搬运结束后回填结果（先登记 pending，落地后改 ok/failed）。
-pub fn set_item_result(conn: &Connection, item_id: i64, result: &str, message: Option<&str>) -> Result<()> {
+pub fn set_item_result(
+    conn: &Connection,
+    item_id: i64,
+    result: &str,
+    message: Option<&str>,
+) -> Result<()> {
     conn.execute(
         "UPDATE library_items SET result = ?2, message = COALESCE(?3, message) WHERE id = ?1",
         rusqlite::params![item_id, result, message],
@@ -2010,8 +2093,10 @@ pub fn mark_batch_undone(conn: &Connection, batch: &str) -> Result<usize> {
 
 /// 按 id 取指纹（撤销要从行 id 还原出前端认的 key）。
 pub fn quick_hash_of(conn: &Connection, id: i64) -> Option<String> {
-    conn.query_row("SELECT quick_hash FROM books WHERE id = ?1", [id], |r| r.get(0))
-        .ok()
+    conn.query_row("SELECT quick_hash FROM books WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })
+    .ok()
 }
 
 #[cfg(test)]
@@ -2183,7 +2268,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 1);
-        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION, "补完要记到最新版本");
+        assert_eq!(
+            schema_version(&conn).unwrap(),
+            SCHEMA_VERSION,
+            "补完要记到最新版本"
+        );
     }
 
     #[test]
@@ -2308,7 +2397,11 @@ mod tests {
     fn search_treats_percent_and_underscore_literally() {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
-        for (k, title) in [("k1", "银河帝国_基地"), ("k2", "银河帝国X基地"), ("k3", "一百%满意")] {
+        for (k, title) in [
+            ("k1", "银河帝国_基地"),
+            ("k2", "银河帝国X基地"),
+            ("k3", "一百%满意"),
+        ] {
             conn.execute(
                 "INSERT INTO books (quick_hash, title, file_path, format, status)
                  VALUES (?1, ?2, ?3, 'epub', 'active')",
@@ -2317,7 +2410,10 @@ mod tests {
             .unwrap();
         }
         let q = |s: &str| {
-            let f = BookFilter { q: Some(s.to_string()), ..Default::default() };
+            let f = BookFilter {
+                q: Some(s.to_string()),
+                ..Default::default()
+            };
             query_books(&conn, &f, -1).unwrap().len()
         };
         assert_eq!(q("银河帝国_基地"), 1, "下划线要当字面量");
@@ -2454,7 +2550,8 @@ mod tests {
     }
 
     #[test]
-    fn list_books_filters_by_root_and_orders() {        let mut conn = Connection::open_in_memory().unwrap();
+    fn list_books_filters_by_root_and_orders() {
+        let mut conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         let mk = |path: &str, title: &str| BookInput {
             file_path: path.to_string(),
@@ -2530,7 +2627,12 @@ mod tests {
         assert_eq!(query_books(&conn, &f, -1).unwrap().len(), 1);
 
         // 空条件等价于全库
-        assert_eq!(query_books(&conn, &BookFilter::default(), -1).unwrap().len(), 4);
+        assert_eq!(
+            query_books(&conn, &BookFilter::default(), -1)
+                .unwrap()
+                .len(),
+            4
+        );
 
         // 搜索：书名 / 作者 / 路径任一命中，且能和其它条件叠加
         let f = BookFilter {
@@ -2577,7 +2679,7 @@ mod tests {
             confidence: 0.4,
             ..Default::default()
         };
-        let st = upsert_books(&mut conn, &[first.clone()]).unwrap();
+        let st = upsert_books(&mut conn, std::slice::from_ref(&first)).unwrap();
         assert_eq!(st.inserted, 1);
         assert_eq!(st.updated, 0);
 
@@ -2656,18 +2758,22 @@ mod tests {
         assert_eq!(d.confidence, Some(100.0));
 
         let (num, sid): (Option<i64>, Option<i64>) = conn
-            .query_row("SELECT volume, series_id FROM books WHERE quick_hash='hk'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT volume, series_id FROM books WHERE quick_hash='hk'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!(num, Some(3), "卷号要从文本里抽数字");
         assert!(sid.is_some());
 
-        assert!(
-            set_cover_path(&conn, "hk", r"D:\covers\hk.jpg").unwrap() >= 1
-        );
+        assert!(set_cover_path(&conn, "hk", r"D:\covers\hk.jpg").unwrap() >= 1);
         assert_eq!(
-            book_detail(&conn, "hk").unwrap().unwrap().cover_path.as_deref(),
+            book_detail(&conn, "hk")
+                .unwrap()
+                .unwrap()
+                .cover_path
+                .as_deref(),
             Some(r"D:\covers\hk.jpg")
         );
     }
@@ -2739,7 +2845,8 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("INSERT INTO tags(id, name) VALUES (1, '科幻')", []).unwrap();
+        conn.execute("INSERT INTO tags(id, name) VALUES (1, '科幻')", [])
+            .unwrap();
         conn.execute_batch(
             "INSERT INTO book_tags(book_id, tag_id) VALUES (11, 1), (12, 1);
              INSERT INTO bookmarks(book_id, locator_json, text) VALUES (11, '{}', '笔记');",
@@ -2750,23 +2857,35 @@ mod tests {
 
         assert_eq!(book_count(&conn).unwrap(), 1, "重复行要合掉");
         let (id, path): (i64, String) = conn
-            .query_row("SELECT id, file_path FROM books", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row("SELECT id, file_path FROM books", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .unwrap();
         assert_eq!(id, 12, "留置信度高的那行");
         assert_eq!(path, crate::platform::norm_key(canon));
         let (pct, secs): (f64, i64) = conn
-            .query_row("SELECT percent, total_seconds FROM reading_state", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT percent, total_seconds FROM reading_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert!((pct - 0.7).abs() < 1e-9, "进度取更靠后的一份");
         assert_eq!(secs, 600);
         let bm: i64 = conn
-            .query_row("SELECT COUNT(*) FROM bookmarks WHERE book_id = 12", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM bookmarks WHERE book_id = 12",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(bm, 1, "书签要搬到留下的那本书上");
         let tags: i64 = conn
-            .query_row("SELECT COUNT(*) FROM book_tags WHERE book_id = 12", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM book_tags WHERE book_id = 12",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(tags, 1, "标签合并后不该重复");
         // 幂等：再跑一次不动数据
@@ -2793,7 +2912,8 @@ mod tests {
         )
         .unwrap();
         let old = resolve_author(&conn, "刘慈欣").unwrap().unwrap();
-        conn.execute("UPDATE books SET author_id = ?1", [old]).unwrap();
+        conn.execute("UPDATE books SET author_id = ?1", [old])
+            .unwrap();
 
         update_book_metadata(
             &conn,
@@ -2806,15 +2926,23 @@ mod tests {
         .unwrap();
 
         let (raw, aid): (String, i64) = conn
-            .query_row("SELECT author_raw, author_id FROM books WHERE quick_hash = 'h9'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT author_raw, author_id FROM books WHERE quick_hash = 'h9'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!(raw, "刘宇昆");
         assert_ne!(aid, old, "作者换了，author_id 不能还是旧的");
         let f = facets(&conn, None).unwrap();
-        assert!(f.authors.iter().any(|a| a.name == "刘宇昆"), "左栏要出现新作者");
-        assert!(!f.authors.iter().any(|a| a.name == "刘慈欣"), "旧作者不该还在");
+        assert!(
+            f.authors.iter().any(|a| a.name == "刘宇昆"),
+            "左栏要出现新作者"
+        );
+        assert!(
+            !f.authors.iter().any(|a| a.name == "刘慈欣"),
+            "旧作者不该还在"
+        );
     }
 
     /// B-06：元数据写回前的快照能原样恢复。
@@ -2853,12 +2981,10 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
-        assert_eq!((t.as_str(), a.as_str(), p.as_str()), ("原名", "原作家", "原出版社"));
+        assert_eq!(
+            (t.as_str(), a.as_str(), p.as_str()),
+            ("原名", "原作家", "原出版社")
+        );
         assert_ne!(src.as_deref(), Some("network"), "来源标记也要退回原样");
     }
 }
-
-
-
-
-

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 use std::path::{Path, PathBuf};
 
-use crate::xmldom::{esc, parse, document, Kid, Node};
+use crate::xmldom::{document, esc, parse, Kid, Node};
 
 #[derive(Debug, Clone, Default)]
 pub struct DocxChapter {
@@ -55,7 +55,9 @@ fn read_entry(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<Ve
 fn parse_rels(bytes: &[u8]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Ok(root) = parse(bytes) else { return out };
-    let Some(rels) = document(&root) else { return out };
+    let Some(rels) = document(&root) else {
+        return out;
+    };
     for r in rels.children("relationship") {
         let (Some(id), Some(target)) = (r.attr("id"), r.attr("target")) else {
             continue;
@@ -69,10 +71,8 @@ fn parse_rels(bytes: &[u8]) -> HashMap<String, String> {
 fn resolve_target(target: &str) -> String {
     let t = target.replace('\\', "/");
     let t = t.trim_start_matches('/');
-    let full = if t.starts_with("word/") || t.starts_with("media/") && false {
+    let full = if t.starts_with("word/") {
         t.to_string()
-    } else if t.starts_with("../") {
-        format!("word/{t}")
     } else {
         format!("word/{t}")
     };
@@ -288,7 +288,8 @@ fn para_is_empty(p: &Node) -> bool {
 
 /// 主入口：解析 + 图片落盘 + 切章。
 pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<DocxDoc> {
-    let f = std::fs::File::open(path).with_context(|| format!("打开 DOCX 失败: {}", path.display()))?;
+    let f =
+        std::fs::File::open(path).with_context(|| format!("打开 DOCX 失败: {}", path.display()))?;
     let mut zip = zip::ZipArchive::new(f).context("DOCX 不是合法 ZIP（可能是加密或损坏的文件）")?;
 
     let doc_xml = read_entry(&mut zip, "word/document.xml")
@@ -366,8 +367,15 @@ pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<DocxDoc
             warnings.push(format!("包里缺图片 {entry}"));
             continue;
         };
-        let ext = entry.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
-        let ext = if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "emf" | "wmf") {
+        let ext = entry
+            .rsplit('.')
+            .next()
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let ext = if matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "emf" | "wmf"
+        ) {
             ext
         } else {
             "png".to_string()
@@ -383,7 +391,11 @@ pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<DocxDoc
 
     // 封面：Word 存缩略图时用它
     let mut cover = None;
-    for candidate in ["docProps/thumbnail.jpeg", "docProps/thumbnail.jpg", "docProps/thumbnail.png"] {
+    for candidate in [
+        "docProps/thumbnail.jpeg",
+        "docProps/thumbnail.jpg",
+        "docProps/thumbnail.png",
+    ] {
         if let Some(bytes) = read_entry(&mut zip, candidate) {
             let ext = candidate.rsplit('.').next().unwrap_or("jpg");
             let p = cache_dir.join(format!("cover.{ext}"));
@@ -468,9 +480,9 @@ pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<DocxDoc
                     Some(3) => cur.html.push_str(&format!("<h4>{inner}</h4>\n")),
                     Some(4) => cur.html.push_str(&format!("<h5>{inner}</h5>\n")),
                     Some(_) => cur.html.push_str(&format!("<h6>{inner}</h6>\n")),
-                    None if para_is_list(b) => {
-                        cur.html.push_str(&format!("<p class=\"docx-li\">{inner}</p>\n"))
-                    }
+                    None if para_is_list(b) => cur
+                        .html
+                        .push_str(&format!("<p class=\"docx-li\">{inner}</p>\n")),
                     // 整段只有一张图的段落，别再套一层 <p>
                     None if image_only(&inner) => {
                         cur.html.push_str(&inner);
@@ -615,7 +627,10 @@ mod tests {
         assert!(h.contains("<h2>第一章 进山</h2>"), "章标题要留在正文: {h}");
         assert!(h.contains("天刚亮，<strong>雾</strong>还没散。"), "{h}");
         assert!(h.contains("docx-li") && h.contains("第一件事"));
-        assert!(h.contains("docx-img") && h.contains("/res/k/img_001.png"), "{h}");
+        assert!(
+            h.contains("docx-img") && h.contains("/res/k/img_001.png"),
+            "{h}"
+        );
         assert!(h.contains("colspan=\"2\""), "{h}");
         assert!(h.contains("docx-table") && h.contains("12 页"));
         assert_eq!(doc.images, 1);
@@ -646,7 +661,10 @@ mod tests {
         build(&p, &sample_body(), false);
         let doc = render(&p, "/r/", &dir.join("c")).unwrap();
         assert_eq!(doc.images, 0);
-        assert!(doc.warnings.iter().any(|w| w.contains("image1.png") || w.contains("缺图片")));
+        assert!(doc
+            .warnings
+            .iter()
+            .any(|w| w.contains("image1.png") || w.contains("缺图片")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

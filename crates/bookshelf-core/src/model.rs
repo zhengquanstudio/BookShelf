@@ -71,7 +71,10 @@ impl BookFormat {
 
     /// 是否需要重排（对照 PDF / CBZ 的固定版式；MOBI/AZW3 暂只入库）。
     pub fn is_reflowable(&self) -> bool {
-        !matches!(self, Self::Pdf | Self::Cbz | Self::Mobi | Self::Azw3 | Self::Unknown)
+        !matches!(
+            self,
+            Self::Pdf | Self::Cbz | Self::Mobi | Self::Azw3 | Self::Unknown
+        )
     }
 }
 

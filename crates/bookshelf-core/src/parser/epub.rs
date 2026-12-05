@@ -6,9 +6,7 @@
 //! 目录（R1-01）：EPUB3 走 nav 文档，EPUB2 走 NCX；两者都解析成
 //! 「标题 + 目标 + 层级」写进 `manifest.toc`，并用目标路径回填书脊章节标题。
 
-use crate::model::{
-    BookFormat, BookManifest, Chapter, LocatorScheme, Metadata, ResourceEntry,
-};
+use crate::model::{BookFormat, BookManifest, Chapter, LocatorScheme, Metadata, ResourceEntry};
 use crate::parser::epub_toc::{self, TocKind};
 use crate::parser::EbookParser;
 use crate::textutil::{percent_decode, strip_tags};
@@ -31,8 +29,8 @@ impl EbookParser for EpubParser {
     }
 
     fn parse(&self, path: &Path) -> Result<BookManifest> {
-        let file = File::open(path)
-            .with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
+        let file =
+            File::open(path).with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
         // R8 A4：条目数上限，挡目录炸弹
         crate::limits::check_entry_count(zip.len())?;
@@ -51,8 +49,8 @@ impl EbookParser for EpubParser {
             .unwrap_or(opf_hint);
 
         // 2. OPF → 元数据 / manifest / spine
-        let opf = read_entry(&mut zip, &opf_path)?
-            .ok_or_else(|| anyhow!("找不到 OPF: {opf_path}"))?;
+        let opf =
+            read_entry(&mut zip, &opf_path)?.ok_or_else(|| anyhow!("找不到 OPF: {opf_path}"))?;
         let opf_dir = PathBuf::from(&opf_path)
             .parent()
             .map(|p| p.to_path_buf())
@@ -73,10 +71,7 @@ impl EbookParser for EpubParser {
                 id: item.id.clone(),
                 href: href.clone(),
                 media_type: item.media_type.clone(),
-                size: zip
-                    .by_name(&href)
-                    .ok()
-                    .map(|f| f.size()),
+                size: zip.by_name(&href).ok().map(|f| f.size()),
             });
         }
 
@@ -117,8 +112,7 @@ impl EbookParser for EpubParser {
                         };
                         // 目录目标落在书脊章节上时，把标题回填给章节
                         if let Some(t) = title.as_ref() {
-                            if let Some(ch) =
-                                manifest.chapters.iter_mut().find(|c| c.href == href)
+                            if let Some(ch) = manifest.chapters.iter_mut().find(|c| c.href == href)
                             {
                                 if ch.title.is_none() {
                                     ch.title = Some(t.clone());
@@ -144,18 +138,14 @@ impl EbookParser for EpubParser {
                         .extra
                         .insert("toc_entries".into(), manifest.toc.len().to_string());
                     if titled == 0 {
-                        manifest
-                            .warnings
-                            .push("目录条目全部没有标题文本".into());
+                        manifest.warnings.push("目录条目全部没有标题文本".into());
                     }
                 }
                 Ok(_) => manifest.warnings.push(format!(
                     "目录文件 {} 存在但没有解析出条目",
                     toc_kind_name(kind)
                 )),
-                Err(err) => manifest
-                    .warnings
-                    .push(format!("目录解析失败：{err}")),
+                Err(err) => manifest.warnings.push(format!("目录解析失败：{err}")),
             }
         } else {
             manifest
@@ -175,9 +165,7 @@ impl EbookParser for EpubParser {
             .insert("spine_len".into(), manifest.chapters.len().to_string());
 
         if manifest.chapters.is_empty() {
-            manifest
-                .warnings
-                .push("书脊为空，无法确定阅读顺序".into());
+            manifest.warnings.push("书脊为空，无法确定阅读顺序".into());
         }
         if !missing.is_empty() {
             manifest.warnings.push(format!(
@@ -374,10 +362,16 @@ fn extract_heading(head: &str, book_title: &str) -> Option<String> {
     for tag in ["h1", "h2", "title"] {
         let open = format!("<{tag}");
         let close = format!("</{tag}");
-        let Some(pos) = lower.find(&open) else { continue };
-        let Some(gt) = lower[pos..].find('>') else { continue };
+        let Some(pos) = lower.find(&open) else {
+            continue;
+        };
+        let Some(gt) = lower[pos..].find('>') else {
+            continue;
+        };
         let start = pos + gt + 1;
-        let Some(end) = lower[start..].find(&close) else { continue };
+        let Some(end) = lower[start..].find(&close) else {
+            continue;
+        };
         let text = strip_tags(&head[start..start + end]);
         if text.is_empty() {
             continue;
@@ -503,8 +497,8 @@ pub(crate) fn parse_opf(xml: &str) -> Result<OpfData> {
             Ok(Event::Start(e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 match name.as_str() {
-                    "title" | "creator" | "language" | "publisher" | "date"
-                    | "description" | "identifier" => {
+                    "title" | "creator" | "language" | "publisher" | "date" | "description"
+                    | "identifier" => {
                         collecting = Some(name);
                         buf.clear();
                     }
@@ -553,7 +547,8 @@ pub(crate) fn parse_opf(xml: &str) -> Result<OpfData> {
                     _ => {}
                 }
             }
-            Ok(Event::Empty(e)) => {                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+            Ok(Event::Empty(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if name == "item" {
                     let item = read_item(&e);
                     if item.properties.split_whitespace().any(|p| p == "nav") {
@@ -625,11 +620,10 @@ fn apply_field(meta: &mut Metadata, field: &str, value: &str) {
         "publisher" => meta.publisher = Some(value.to_string()),
         "date" => meta.publish_date = Some(value.to_string()),
         "description" => meta.description = Some(value.to_string()),
-        "identifier" => {
-            if meta.isbn.is_none() && looks_like_isbn(value) {
-                meta.isbn = Some(normalize_isbn(value));
-            }
+        "identifier" if meta.isbn.is_none() && looks_like_isbn(value) => {
+            meta.isbn = Some(normalize_isbn(value));
         }
+        "identifier" => {}
         _ => {}
     }
 }
@@ -652,7 +646,11 @@ pub(crate) fn resolve_href(opf_dir: &Path, href: &str) -> String {
     let joined = if opf_dir.as_os_str().is_empty() {
         decoded
     } else {
-        format!("{}/{}", opf_dir.to_string_lossy().replace('\\', "/"), decoded)
+        format!(
+            "{}/{}",
+            opf_dir.to_string_lossy().replace('\\', "/"),
+            decoded
+        )
     };
     normalize_path(&joined)
 }
@@ -797,7 +795,10 @@ mod tests {
 
     #[test]
     fn splits_fragments() {
-        assert_eq!(split_fragment("a/b.xhtml#s1"), ("a/b.xhtml", Some("s1".into())));
+        assert_eq!(
+            split_fragment("a/b.xhtml#s1"),
+            ("a/b.xhtml", Some("s1".into()))
+        );
         assert_eq!(split_fragment("a/b.xhtml#"), ("a/b.xhtml", None));
         assert_eq!(split_fragment("a/b.xhtml"), ("a/b.xhtml", None));
     }

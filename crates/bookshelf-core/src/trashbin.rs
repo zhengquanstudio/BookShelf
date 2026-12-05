@@ -220,7 +220,10 @@ fn purge_one(conn: &mut Connection, entry: &TrashEntry) -> Result<bool> {
         "DELETE FROM book_tags WHERE book_id = ?1",
         rusqlite::params![entry.id],
     )?;
-    tx.execute("DELETE FROM books WHERE id = ?1", rusqlite::params![entry.id])?;
+    tx.execute(
+        "DELETE FROM books WHERE id = ?1",
+        rusqlite::params![entry.id],
+    )?;
     tx.commit()?;
     Ok(true)
 }
@@ -252,7 +255,9 @@ pub fn empty(conn: &mut Connection, root: &Path) -> Result<TrashOutcome> {
 }
 
 fn cleanup_empty_dirs(root: &Path) {
-    let Ok(batches) = fs::read_dir(root) else { return };
+    let Ok(batches) = fs::read_dir(root) else {
+        return;
+    };
     for batch in batches.flatten() {
         let dir = batch.path();
         if dir.is_dir() {
@@ -307,7 +312,11 @@ mod tests {
         let gone = purge(&mut conn, &root, &["k1".to_string()]).unwrap();
         assert_eq!(gone.purged, 1);
         let total: i64 = conn
-            .query_row("SELECT COUNT(*) FROM books WHERE quick_hash='k1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE quick_hash='k1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(total, 0, "彻底删除后记录应移除");
     }

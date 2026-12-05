@@ -26,11 +26,55 @@ pub struct NormalizeReport {
 
 /// 常见国籍前缀，如 `[美]`、`（英）`、`【日】`，只在开头剥离。
 const NATIONS: &[&str] = &[
-    "中", "中国", "美", "英", "法", "德", "日", "俄", "加", "澳", "意", "西", "荷", "韩", "印", "巴西",
-    "瑞典", "瑞士", "爱尔兰", "新西兰", "以色列", "土耳其", "波兰", "奥地利", "比利时",
-    "丹麦", "挪威", "芬兰", "葡萄牙", "希腊", "捷克", "匈牙利", "墨西哥", "阿根廷",
-    "智利", "南非", "埃及", "伊朗", "泰国", "越南", "新加坡", "马来西亚", "菲律宾",
-    "印尼", "冰岛", "哥伦比亚", "秘鲁", "乌克兰", "罗马尼亚",
+    "中",
+    "中国",
+    "美",
+    "英",
+    "法",
+    "德",
+    "日",
+    "俄",
+    "加",
+    "澳",
+    "意",
+    "西",
+    "荷",
+    "韩",
+    "印",
+    "巴西",
+    "瑞典",
+    "瑞士",
+    "爱尔兰",
+    "新西兰",
+    "以色列",
+    "土耳其",
+    "波兰",
+    "奥地利",
+    "比利时",
+    "丹麦",
+    "挪威",
+    "芬兰",
+    "葡萄牙",
+    "希腊",
+    "捷克",
+    "匈牙利",
+    "墨西哥",
+    "阿根廷",
+    "智利",
+    "南非",
+    "埃及",
+    "伊朗",
+    "泰国",
+    "越南",
+    "新加坡",
+    "马来西亚",
+    "菲律宾",
+    "印尼",
+    "冰岛",
+    "哥伦比亚",
+    "秘鲁",
+    "乌克兰",
+    "罗马尼亚",
 ];
 
 /// 作者原串里可能有多个作者，取第一个作为主作者（保留原串不动）。
@@ -174,7 +218,11 @@ pub fn split_series_volume(name: &str) -> (String, Option<i64>) {
     match hit {
         Some((char_pos, v)) => {
             let prefix: String = chars[..char_pos].iter().collect();
-            let base = prefix.trim().trim_end_matches(['-', '—', ':']).trim().to_string();
+            let base = prefix
+                .trim()
+                .trim_end_matches(['-', '—', ':'])
+                .trim()
+                .to_string();
             if base.is_empty() {
                 (n, None)
             } else {
@@ -219,7 +267,10 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
         names.insert(*id, name.clone());
         aliases.insert(*id, alias_list(alias_json.as_deref()));
         let k = author_key(name);
-        by_key.entry(k).and_modify(|v| *v = (*v).min(*id)).or_insert(*id);
+        by_key
+            .entry(k)
+            .and_modify(|v| *v = (*v).min(*id))
+            .or_insert(*id);
     }
 
     let book_authors: Vec<(i64, String)> = {
@@ -234,7 +285,9 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
     let mut created: HashMap<String, i64> = HashMap::new();
     let mut book_targets: Vec<(i64, i64)> = Vec::new();
     let mut next_id: i64 = tx
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM authors", [], |r| r.get(0))
+        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM authors", [], |r| {
+            r.get(0)
+        })
         .unwrap_or(1);
     for (book_id, raw) in &book_authors {
         let primary = primary_author(raw);
@@ -254,7 +307,7 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
                 tx.execute(
                     "INSERT INTO authors (name_zh, is_chinese, alias_json, created_at, updated_at)
                      VALUES (?1, ?2, '[]', datetime('now','localtime'), datetime('now','localtime'))",
-                    rusqlite::params![display, (display.chars().any(|c| !c.is_ascii())) as i64],
+                    rusqlite::params![display, (!display.is_ascii()) as i64],
                 )?;
             }
             created.insert(k.clone(), id);
@@ -289,7 +342,12 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
         ids.sort_unstable();
         let keep = ids[0];
         rep.authors_merged += (ids.len() - 1) as i64;
-        let mut alias_set: HashSet<String> = aliases.get(&keep).cloned().unwrap_or_default().into_iter().collect();
+        let mut alias_set: HashSet<String> = aliases
+            .get(&keep)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for dup in ids.iter().skip(1) {
             for a in aliases.get(dup).cloned().unwrap_or_default() {
                 alias_set.insert(a);
@@ -300,8 +358,14 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
                 }
             }
             if apply {
-                tx.execute("UPDATE books SET author_id = ?2 WHERE author_id = ?1", rusqlite::params![dup, keep])?;
-                tx.execute("UPDATE series SET author_id = ?2 WHERE author_id = ?1", rusqlite::params![dup, keep])?;
+                tx.execute(
+                    "UPDATE books SET author_id = ?2 WHERE author_id = ?1",
+                    rusqlite::params![dup, keep],
+                )?;
+                tx.execute(
+                    "UPDATE series SET author_id = ?2 WHERE author_id = ?1",
+                    rusqlite::params![dup, keep],
+                )?;
                 tx.execute("DELETE FROM authors WHERE id = ?1", rusqlite::params![dup])?;
             }
         }
@@ -422,7 +486,6 @@ pub fn normalize(conn: &mut Connection, apply: bool) -> Result<NormalizeReport> 
     Ok(rep)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,7 +511,13 @@ mod tests {
         conn.last_insert_rowid()
     }
 
-    fn add_book(conn: &Connection, path: &str, author: &str, sid: Option<i64>, vol: Option<i64>) -> i64 {
+    fn add_book(
+        conn: &Connection,
+        path: &str,
+        author: &str,
+        sid: Option<i64>,
+        vol: Option<i64>,
+    ) -> i64 {
         conn.execute(
             "INSERT INTO books (file_path, quick_hash, format, title, author_raw, series_id, volume)
              VALUES (?1, ?2, 'epub', 't', ?3, ?4, ?5)",
@@ -471,7 +540,10 @@ mod tests {
     #[test]
     fn series_split_detects_volume() {
         assert_eq!(split_series_volume("三体 第2卷"), ("三体".into(), Some(2)));
-        assert_eq!(split_series_volume("银河帝国 第 3 册"), ("银河帝国".into(), Some(3)));
+        assert_eq!(
+            split_series_volume("银河帝国 第 3 册"),
+            ("银河帝国".into(), Some(3))
+        );
         assert_eq!(split_series_volume("Dune Vol.2"), ("Dune".into(), Some(2)));
         assert_eq!(split_series_volume("三体"), ("三体".into(), None));
         assert_eq!(split_series_volume("第2卷"), ("第2卷".into(), None));
@@ -480,11 +552,23 @@ mod tests {
     /// 中文书名带 `Vol.2`：以前拿 rfind 的字节偏移去切字符数组，必 panic
     #[test]
     fn series_split_handles_multibyte_vol_suffix() {
-        assert_eq!(split_series_volume("银河帝国Vol.2"), ("银河帝国".into(), Some(2)));
-        assert_eq!(split_series_volume("银河帝国 Vol. 12"), ("银河帝国".into(), Some(12)));
-        assert_eq!(split_series_volume("基地与帝国—vol 3"), ("基地与帝国".into(), Some(3)));
+        assert_eq!(
+            split_series_volume("银河帝国Vol.2"),
+            ("银河帝国".into(), Some(2))
+        );
+        assert_eq!(
+            split_series_volume("银河帝国 Vol. 12"),
+            ("银河帝国".into(), Some(12))
+        );
+        assert_eq!(
+            split_series_volume("基地与帝国—vol 3"),
+            ("基地与帝国".into(), Some(3))
+        );
         assert_eq!(split_series_volume("Vol.2"), ("Vol.2".into(), None));
-        assert_eq!(split_series_volume("Dune Vol.2 外传"), ("Dune Vol.2 外传".into(), None));
+        assert_eq!(
+            split_series_volume("Dune Vol.2 外传"),
+            ("Dune Vol.2 外传".into(), None)
+        );
     }
 
     #[test]
@@ -503,10 +587,16 @@ mod tests {
         assert_eq!(rep.authors_merged, 1);
         assert_eq!(rep.series_merged, 1);
         assert!(!rep.applied);
-        let cnt: i64 = conn.query_row("SELECT COUNT(*) FROM authors", [], |r| r.get(0)).unwrap();
+        let cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM authors", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(cnt, 2, "dry run 不应删行");
         let nulls: i64 = conn
-            .query_row("SELECT COUNT(*) FROM books WHERE author_id IS NULL", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE author_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(nulls, 3, "dry run 不应写外键");
         let _ = a;
@@ -536,29 +626,45 @@ mod tests {
         assert_eq!(rep.series_split, 1);
 
         let keep: i64 = conn
-            .query_row("SELECT id FROM authors WHERE name_zh = '鲁迅'", [], |r| r.get(0))
+            .query_row("SELECT id FROM authors WHERE name_zh = '鲁迅'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let alias: String = conn
-            .query_row("SELECT alias_json FROM authors WHERE id = ?1", [keep], |r| r.get(0))
+            .query_row(
+                "SELECT alias_json FROM authors WHERE id = ?1",
+                [keep],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(alias.contains("鲁迅"), "合并后别名里要有原写法：{alias}");
         let linked: i64 = conn
-            .query_row("SELECT COUNT(*) FROM books WHERE author_id = ?1", [keep], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE author_id = ?1",
+                [keep],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(linked, 3);
         assert!(a1 == keep && a2 != keep && a3 != keep);
 
         let s_keep: i64 = conn
-            .query_row("SELECT id FROM series WHERE name = '三体'", [], |r| r.get(0))
+            .query_row("SELECT id FROM series WHERE name = '三体'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(s_keep, s1);
         assert!(s2 != s1);
         let vol: Option<i64> = conn
-            .query_row("SELECT volume FROM books WHERE file_path = 'b'", [], |r| r.get(0))
+            .query_row("SELECT volume FROM books WHERE file_path = 'b'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(vol, Some(2), "第2卷应写回卷号");
         let series_author: Option<i64> = conn
-            .query_row("SELECT author_id FROM series WHERE id = ?1", [s1], |r| r.get(0))
+            .query_row("SELECT author_id FROM series WHERE id = ?1", [s1], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(series_author, Some(keep), "系列作者应跟随书");
 

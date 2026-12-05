@@ -88,10 +88,11 @@ fn collect_nav(xml: &str, toc_only: bool) -> Result<Vec<TocEntry>> {
                         let name = attr.key.local_name();
                         let name = name.as_ref();
                         // epub:type 带命名空间前缀，local_name 只剩 type，需要看冒号
-                        if name == b"type" && raw_key.contains(&b':') {
-                            if v.split_whitespace().any(|t| t == "toc") {
-                                is_toc = true;
-                            }
+                        if name == b"type"
+                            && raw_key.contains(&b':')
+                            && v.split_whitespace().any(|t| t == "toc")
+                        {
+                            is_toc = true;
                         }
                         if name == b"role" && v.contains("doc-toc") {
                             is_toc = true;
@@ -111,8 +112,7 @@ fn collect_nav(xml: &str, toc_only: bool) -> Result<Vec<TocEntry>> {
                                 cur_href.clear();
                                 for attr in e.attributes().flatten() {
                                     if attr.key.local_name().as_ref() == b"href" {
-                                        cur_href =
-                                            String::from_utf8_lossy(&attr.value).to_string();
+                                        cur_href = String::from_utf8_lossy(&attr.value).to_string();
                                     }
                                 }
                             }
@@ -249,8 +249,7 @@ pub fn parse_ncx(xml: &str) -> Result<Vec<TocEntry>> {
                             if top.href.is_empty() {
                                 for attr in e.attributes().flatten() {
                                     if attr.key.local_name().as_ref() == b"src" {
-                                        top.href =
-                                            String::from_utf8_lossy(&attr.value).to_string();
+                                        top.href = String::from_utf8_lossy(&attr.value).to_string();
                                     }
                                 }
                             }

@@ -226,7 +226,7 @@ pub fn delete(conn: &Connection, quick_hash: &str, id: i64) -> rusqlite::Result<
 
     let mut removed = 0;
     for bid in ids {
-        if let Some(same) = find_same_spot(&conn, bid, &href, ratio, &kind, Some(&text))? {
+        if let Some(same) = find_same_spot(conn, bid, &href, ratio, &kind, Some(&text))? {
             removed += conn.execute("DELETE FROM bookmarks WHERE id = ?1", [same])?;
         }
     }
@@ -276,13 +276,18 @@ pub fn export_markdown(
 ) -> rusqlite::Result<String> {
     let mut items = list(conn, quick_hash)?;
     items.sort_by(|a, b| {
-        a.href
-            .cmp(&b.href)
-            .then((a.ratio - b.ratio).partial_cmp(&0.0f64).unwrap_or(std::cmp::Ordering::Equal))
+        a.href.cmp(&b.href).then(
+            (a.ratio - b.ratio)
+                .partial_cmp(&0.0f64)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
     let mut out = String::new();
-    out.push_str(&format!("# 《{}》笔记与摘录\n\n> 导出于 {}\n\n", title, now));
+    out.push_str(&format!(
+        "# 《{}》笔记与摘录\n\n> 导出于 {}\n\n",
+        title, now
+    ));
     if items.is_empty() {
         out.push_str("（这本书还没有书签或摘录）\n");
         return Ok(out);
@@ -293,16 +298,28 @@ pub fn export_markdown(
             out.push_str(&format!("## {}\n\n", it.chapter));
             last_chapter = it.chapter.clone();
         }
-        let tag = if it.kind == "excerpt" { "摘录" } else { "书签" };
+        let tag = if it.kind == "excerpt" {
+            "摘录"
+        } else {
+            "书签"
+        };
         if let Some(t) = it.text.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
             out.push_str(&format!("- **【{}】** {}\n", tag, t));
         } else {
-            out.push_str(&format!("- **【{}】**（第 {}% 处）\n", tag, (it.ratio * 100.0).round() as i64));
+            out.push_str(&format!(
+                "- **【{}】**（第 {}% 处）\n",
+                tag,
+                (it.ratio * 100.0).round() as i64
+            ));
         }
         if let Some(n) = it.note.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
             out.push_str(&format!("  - 备注：{}\n", n.replace('\n', " ")));
         }
-        out.push_str(&format!("  - 位置：{} @ {:.0}%\n\n", it.href, it.ratio * 100.0));
+        out.push_str(&format!(
+            "  - 位置：{} @ {:.0}%\n\n",
+            it.href,
+            it.ratio * 100.0
+        ));
     }
     Ok(out)
 }
@@ -312,9 +329,7 @@ pub fn counts(conn: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare(
         "SELECT b.quick_hash, bm.locator_json FROM bookmarks bm JOIN books b ON b.id = bm.book_id",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut seen: std::collections::HashMap<String, Vec<(String, f64)>> = Default::default();
     for row in rows {
         let (hash, loc) = row?;
@@ -358,7 +373,15 @@ mod tests {
     fn add_then_list_roundtrip() {
         let conn = db_with_book();
         let id = add(
-            &conn, "aaa", "c1.xhtml", 0.3, "第一章", Some("一句话"), None, "#ffe08a", "bookmark",
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            Some("一句话"),
+            None,
+            "#ffe08a",
+            "bookmark",
         )
         .unwrap()
         .unwrap();
@@ -374,7 +397,18 @@ mod tests {
     #[test]
     fn duplicate_book_rows_write_both_and_merge_in_list() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get(0))
             .unwrap();
@@ -386,9 +420,28 @@ mod tests {
     #[test]
     fn adding_same_place_updates_instead_of_piling_up() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark").unwrap();
         add(
-            &conn, "aaa", "c1.xhtml", 0.3005, "第一章", None, Some("备注"), "#ffe08a", "bookmark",
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3005,
+            "第一章",
+            None,
+            Some("备注"),
+            "#ffe08a",
+            "bookmark",
         )
         .unwrap();
         let got = list(&conn, "aaa").unwrap();
@@ -399,8 +452,30 @@ mod tests {
     #[test]
     fn nearby_places_stay_separate() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.30, "第一章", None, None, "#ffe08a", "bookmark").unwrap();
-        add(&conn, "aaa", "c1.xhtml", 0.60, "第一章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.30,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.60,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
         assert_eq!(list(&conn, "aaa").unwrap().len(), 2);
     }
 
@@ -408,7 +483,15 @@ mod tests {
     fn delete_removes_both_rows_and_ignores_other_book() {
         let conn = db_with_book();
         let id = add(
-            &conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark",
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
         )
         .unwrap()
         .unwrap();
@@ -425,7 +508,18 @@ mod tests {
     #[test]
     fn counts_group_by_book() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
         let c = counts(&conn).unwrap();
         assert_eq!(c.len(), 1);
         // 两条重复记录上的同一处书签只算一条
@@ -444,13 +538,55 @@ mod tests {
     #[test]
     fn different_excerpts_at_nearby_spots_stay_separate() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.30, "第一章", Some("第一句"), None, "#ffe08a", "excerpt")
-            .unwrap();
-        add(&conn, "aaa", "c1.xhtml", 0.3005, "第一章", Some("第二句"), None, "#ffe08a", "excerpt")
-            .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.30,
+            "第一章",
+            Some("第一句"),
+            None,
+            "#ffe08a",
+            "excerpt",
+        )
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3005,
+            "第一章",
+            Some("第二句"),
+            None,
+            "#ffe08a",
+            "excerpt",
+        )
+        .unwrap();
         // 普通书签仍按位置去重
-        add(&conn, "aaa", "c2.xhtml", 0.5, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
-        add(&conn, "aaa", "c2.xhtml", 0.5005, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.5,
+            "第二章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.5005,
+            "第二章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
         let got = list(&conn, "aaa").unwrap();
         assert_eq!(got.len(), 3);
         assert_eq!(got.iter().filter(|b| b.kind == "excerpt").count(), 2);
@@ -459,9 +595,19 @@ mod tests {
     #[test]
     fn update_note_edits_only_this_book() {
         let conn = db_with_book();
-        let id = add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", None, None, "#ffe08a", "bookmark")
-            .unwrap()
-            .unwrap();
+        let id = add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap()
+        .unwrap();
         assert!(update_note(&conn, "aaa", id, "想法").unwrap());
         assert_eq!(list(&conn, "aaa").unwrap()[0].note.as_deref(), Some("想法"));
         conn.execute(
@@ -476,9 +622,30 @@ mod tests {
     #[test]
     fn export_markdown_groups_chapters_and_includes_notes() {
         let conn = db_with_book();
-        add(&conn, "aaa", "c1.xhtml", 0.3, "第一章", Some("一句话"), Some("批注"), "#ffe08a", "excerpt")
-            .unwrap();
-        add(&conn, "aaa", "c2.xhtml", 0.6, "第二章", None, None, "#ffe08a", "bookmark").unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            Some("一句话"),
+            Some("批注"),
+            "#ffe08a",
+            "excerpt",
+        )
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.6,
+            "第二章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+        )
+        .unwrap();
         let md = export_markdown(&conn, "aaa", "测试书").unwrap();
         assert!(md.contains("# 《测试书》笔记与摘录"));
         assert!(md.contains("## 第一章"));

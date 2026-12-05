@@ -97,6 +97,9 @@ impl Cfi {
         }
     }
 
+    /// CFI 的字符串形式就是 `epubcfi(...)`，解析/定位/存储都直接调 `.to_string()`。
+    /// 不实现 Display 是为了避免与 Debug 混用时的歧义，这里显式 allow。
+    #[allow(clippy::inherent_to_string)]
     pub fn to_string(&self) -> String {
         format!("epubcfi({})", self.body())
     }
@@ -579,7 +582,10 @@ mod tests {
     #[test]
     fn generates_spine_and_element_paths() {
         assert_eq!(chapter_cfi(0, None), "epubcfi(/6/2)");
-        assert_eq!(chapter_cfi(1, Some("chap01ref")), "epubcfi(/6/4[chap01ref])");
+        assert_eq!(
+            chapter_cfi(1, Some("chap01ref")),
+            "epubcfi(/6/4[chap01ref])"
+        );
         assert_eq!(element_cfi(2, &[2, 10, 2]), "epubcfi(/6/6!/4/2/10/2)");
         // 字符偏移必须落在奇数文字步
         assert_eq!(point_cfi(2, &[2, 10, 2], 7), "epubcfi(/6/6!/4/2/10/2/1:7)");

@@ -127,12 +127,14 @@ fn attr_value_spans(tag: &str, names: &[&str]) -> Vec<AttrSpan> {
             let idx = from + rel;
             from = idx + name.len();
             // 左边界：必须是空白或 `<`，避免命中 `data-src` 或 `xlink:href` 中的 `href`
-            let prev = if idx == 0 {
-                b'<'
-            } else {
-                bytes[idx - 1]
-            };
-            if !(prev == b' ' || prev == b'\t' || prev == b'\n' || prev == b'\r' || prev == b'<' || prev == b'/') {
+            let prev = if idx == 0 { b'<' } else { bytes[idx - 1] };
+            if !(prev == b' '
+                || prev == b'\t'
+                || prev == b'\n'
+                || prev == b'\r'
+                || prev == b'<'
+                || prev == b'/')
+            {
                 continue;
             }
             if *name == "href" && idx >= 5 && &lower.as_bytes()[idx - 5..idx] == b"xlink:" {
@@ -173,10 +175,7 @@ fn attr_value_spans(tag: &str, names: &[&str]) -> Vec<AttrSpan> {
                 // 无引号属性：读到空白或 `>`
                 let start = i;
                 let mut end = start;
-                while end < bytes.len()
-                    && !bytes[end].is_ascii_whitespace()
-                    && bytes[end] != b'>'
-                {
+                while end < bytes.len() && !bytes[end].is_ascii_whitespace() && bytes[end] != b'>' {
                     end += 1;
                 }
                 spans.push(AttrSpan { start, end });
@@ -213,7 +212,9 @@ fn needs_rewrite(value: &str) -> bool {
     }
     let lower = v.to_ascii_lowercase();
     // data: 只放行图片（含 svg 的已在 is_dangerous_url 里拒掉），其余 data: 原样不重写
-    const KEEP: &[&str] = &["http://", "https://", "mailto:", "tel:", "data:", "blob:", "ftp:"];
+    const KEEP: &[&str] = &[
+        "http://", "https://", "mailto:", "tel:", "data:", "blob:", "ftp:",
+    ];
     !KEEP.iter().any(|p| lower.starts_with(p))
 }
 
@@ -327,7 +328,9 @@ fn rewrite_css_text(css: &str, base_dir: &str, prefix: &str) -> String {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
-        let Some(close_rel) = css[i..].find(')') else { break };
+        let Some(close_rel) = css[i..].find(')') else {
+            break;
+        };
         let close = i + close_rel;
         let raw = css[i..close].trim();
         let inner = raw.trim_matches(|c| c == '"' || c == '\'');
@@ -474,7 +477,11 @@ mod tests {
     fn encodes_spaces_and_chinese_names() {
         let html = r#"<img src="../图 片/封面 1.jpg"/>"#;
         let res = rewrite_refs(html, "OPS/Text/c.xhtml", DEFAULT_RES_PREFIX);
-        assert!(res.html.contains("%E5%9B%9B") || res.html.contains("%E5%9B%BE"), "{}", res.html);
+        assert!(
+            res.html.contains("%E5%9B%9B") || res.html.contains("%E5%9B%BE"),
+            "{}",
+            res.html
+        );
         assert!(res.html.contains("%20"), "{}", res.html);
         assert_eq!(res.refs, vec!["OPS/图 片/封面 1.jpg".to_string()]);
     }
@@ -505,10 +512,22 @@ mod tests {
 <img src="data:image/svg+xml;base64,PHN2Zz4="/>
 <img src="data:image/png;base64,AAA"/>"#;
         let res = rewrite_refs(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
-        assert!(!res.html.to_ascii_lowercase().contains("javascript:"), "{}", res.html);
-        assert!(!res.html.to_ascii_lowercase().contains("data:text/html"), "{}", res.html);
+        assert!(
+            !res.html.to_ascii_lowercase().contains("javascript:"),
+            "{}",
+            res.html
+        );
+        assert!(
+            !res.html.to_ascii_lowercase().contains("data:text/html"),
+            "{}",
+            res.html
+        );
         assert!(!res.html.contains("data:image/svg+xml"), "{}", res.html);
-        assert!(res.html.contains("data:image/png"), "data:image 应保留：{}", res.html);
+        assert!(
+            res.html.contains("data:image/png"),
+            "data:image 应保留：{}",
+            res.html
+        );
         assert_eq!(res.html.matches("about:blank#blocked").count(), 4);
         assert!(res.refs.is_empty());
     }
@@ -531,8 +550,14 @@ mod tests {
     </style><p style="background:url(../Images/inline.png)">x</p>"#;
         let out = rewrite_css_urls(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
         assert!(out.contains("bookshelf://res/OPS/Images/bg.jpg"), "{out}");
-        assert!(out.contains("bookshelf://res/OPS/Text/Fonts/f.ttf"), "{out}");
-        assert!(out.contains("bookshelf://res/OPS/Images/inline.png"), "{out}");
+        assert!(
+            out.contains("bookshelf://res/OPS/Text/Fonts/f.ttf"),
+            "{out}"
+        );
+        assert!(
+            out.contains("bookshelf://res/OPS/Images/inline.png"),
+            "{out}"
+        );
         assert!(!out.contains("@import"), "远程样式表要清掉：{out}");
         assert!(out.contains("font-family"), "正文 CSS 不能被删：{out}");
     }
@@ -550,7 +575,10 @@ mod tests {
     fn inline_style_rewrite_does_not_nest_quotes() {
         let html = r#"<p style="background:url('Images/bg.png') no-repeat">x</p>"#;
         let out = rewrite_css_urls(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
-        assert!(out.contains("bookshelf://res/OPS/Text/Images/bg.png"), "{out}");
+        assert!(
+            out.contains("bookshelf://res/OPS/Text/Images/bg.png"),
+            "{out}"
+        );
         assert!(!out.contains("url(\""), "不能出现双引号包裹：{out}");
         // 属性仍是完整一段，标签结构没被拆开
         assert!(out.starts_with("<p style=\""), "{out}");

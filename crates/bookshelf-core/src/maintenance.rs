@@ -52,8 +52,14 @@ pub fn check(db_path: &Path) -> Result<DbCheck> {
         .count();
     let schema_version = count(&conn, "SELECT COALESCE(MAX(ver), 0) FROM schema_version");
     let books = count(&conn, "SELECT COUNT(*) FROM books");
-    let active = count(&conn, "SELECT COUNT(*) FROM books WHERE COALESCE(status,'') <> 'trash'");
-    let trashed = count(&conn, "SELECT COUNT(*) FROM books WHERE COALESCE(status,'') = 'trash'");
+    let active = count(
+        &conn,
+        "SELECT COUNT(*) FROM books WHERE COALESCE(status,'') <> 'trash'",
+    );
+    let trashed = count(
+        &conn,
+        "SELECT COUNT(*) FROM books WHERE COALESCE(status,'') = 'trash'",
+    );
     let indexes = count(
         &conn,
         "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND sql IS NOT NULL",
@@ -176,9 +182,7 @@ fn referenced(db_path: &Path) -> Result<(HashSet<String>, HashSet<String>)> {
         return Ok((hashes, names));
     }
     let conn = crate::db::open_readonly(db_path)?;
-    let mut stmt = conn.prepare(
-        "SELECT quick_hash, COALESCE(cover_path, '') FROM books",
-    )?;
+    let mut stmt = conn.prepare("SELECT quick_hash, COALESCE(cover_path, '') FROM books")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (h, cp) = row?;
         if !h.trim().is_empty() {
@@ -210,7 +214,9 @@ fn cover_is_referenced(path: &Path, hashes: &HashSet<String>, names: &HashSet<St
 
 fn scan_dir(dir: &Path) -> CacheKind {
     let mut kind = CacheKind::default();
-    let Ok(items) = fs::read_dir(dir) else { return kind };
+    let Ok(items) = fs::read_dir(dir) else {
+        return kind;
+    };
     for it in items.flatten() {
         let p = it.path();
         if p.is_file() {
@@ -252,7 +258,10 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
             if !p.is_dir() {
                 continue;
             }
-            let key = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let key = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             let kind = scan_dir(&p);
             parsed.files += kind.files;
             parsed.bytes += kind.bytes;
@@ -276,11 +285,16 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
 
 fn scan_backup_temp(dir: &Path) -> CacheKind {
     let mut kind = CacheKind::default();
-    let Ok(items) = fs::read_dir(dir) else { return kind };
+    let Ok(items) = fs::read_dir(dir) else {
+        return kind;
+    };
     for it in items.flatten() {
         let p = it.path();
         if p.is_file() {
-            let n = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let n = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             if n.starts_with(".tmp-") || n.starts_with(".restore-") {
                 kind.files += 1;
                 kind.bytes += file_size(&p);
@@ -365,7 +379,10 @@ pub fn cache_clean(
                 if !p.is_dir() {
                     continue;
                 }
-                let key = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let key = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 if hashes.contains(&key) {
                     continue;
                 }
@@ -387,7 +404,10 @@ pub fn cache_clean(
             if !p.is_file() {
                 continue;
             }
-            let n = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let n = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             if n.starts_with(".tmp-") || n.starts_with(".restore-") {
                 let size = file_size(&p);
                 match fs::remove_file(&p) {

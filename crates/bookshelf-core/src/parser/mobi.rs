@@ -32,7 +32,11 @@ impl EbookParser for MobiParser {
         let has_exth = !meta.exth.is_empty();
         let mut manifest = BookManifest {
             format: if matches!(
-                path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str(),
                 "azw3" | "azw" | "kf8"
             ) {
                 BookFormat::Azw3
@@ -58,7 +62,11 @@ impl EbookParser for MobiParser {
                     .filter(|l| l.as_str() != "und")
                     .cloned()
                     .or(meta.locale.clone()),
-                meta_source: Some(if has_exth { "mobi-exth".into() } else { "filename".into() }),
+                meta_source: Some(if has_exth {
+                    "mobi-exth".into()
+                } else {
+                    "filename".into()
+                }),
                 confidence: if has_exth { 65.0 } else { 35.0 },
                 ..Default::default()
             },

@@ -61,8 +61,8 @@ pub struct EpubBook {
 
 impl EpubBook {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path)
-            .with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
+        let file =
+            File::open(path).with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
         // R8 A4：先卡条目数，再建索引（几百万条目的目录炸弹撑死在遍历阶段）
         crate::limits::check_entry_count(zip.len())?;
@@ -76,8 +76,8 @@ impl EpubBook {
             .get(&opf_hint.to_ascii_lowercase())
             .cloned()
             .unwrap_or(opf_hint);
-        let opf = read_entry(&mut zip, &opf_path)?
-            .ok_or_else(|| anyhow!("找不到 OPF: {opf_path}"))?;
+        let opf =
+            read_entry(&mut zip, &opf_path)?.ok_or_else(|| anyhow!("找不到 OPF: {opf_path}"))?;
         let data = parse_opf(&opf)?;
         let opf_dir = PathBuf::from(&opf_path)
             .parent()
@@ -396,7 +396,9 @@ mod tests {
             ch.html
         );
         // 协议 URL 里的百分号编码要能被反查回真实文件
-        let res = book.read_resource("OPS/Images/%E5%B0%81%E9%9D%A2%201.jpg").unwrap();
+        let res = book
+            .read_resource("OPS/Images/%E5%B0%81%E9%9D%A2%201.jpg")
+            .unwrap();
         assert_eq!(res.bytes.len(), 10);
         let _ = std::fs::remove_file(&path);
     }
@@ -406,22 +408,33 @@ mod tests {
         let file = File::create(path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
         let opt = zip::write::SimpleFileOptions::default();
-        let mut put = |zip: &mut zip::ZipWriter<File>, name: &str, body: &str| {
+        let put = |zip: &mut zip::ZipWriter<File>, name: &str, body: &str| {
             zip.start_file(name, opt).unwrap();
             zip.write_all(body.as_bytes()).unwrap();
         };
-        put(&mut zip, "META-INF/container.xml", r#"<?xml version="1.0"?>
+        put(
+            &mut zip,
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
  <rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"#);
-        put(&mut zip, "OPS/content.opf", r#"<?xml version="1.0"?>
+</container>"#,
+        );
+        put(
+            &mut zip,
+            "OPS/content.opf",
+            r#"<?xml version="1.0"?>
 <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>脏书</dc:title></metadata>
  <manifest><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
   <item id="pic" href="Images/pic1.jpg" media-type="image/jpeg"/></manifest>
  <spine><itemref idref="c1"/></spine>
-</package>"#);
-        put(&mut zip, "OPS/Text/ch1.xhtml", r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+</package>"#,
+        );
+        put(
+            &mut zip,
+            "OPS/Text/ch1.xhtml",
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
 <h1>第一章</h1><p>正文 MARKER</p>
 <img src="../Images/pic1.jpg" onerror="alert(1)" onload="alert(2)"/>
 <p onclick="alert(3)">点我</p>
@@ -429,15 +442,15 @@ mod tests {
 <a href="https://example.com/ok">外链</a>
 <script>alert(5)</script>
 <iframe src="https://evil.example/x"></iframe>
-</body></html>"#);
+</body></html>"#,
+        );
         put(&mut zip, "OPS/Images/pic1.jpg", "JPEG");
         zip.finish().unwrap();
     }
 
     #[test]
     fn render_sanitizes_chapter_html() {
-        let path = std::env::temp_dir()
-            .join(format!("bs_book_dirty_{}.epub", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bs_book_dirty_{}.epub", std::process::id()));
         build_dirty_epub(&path);
         let mut book = EpubBook::open(&path).unwrap();
         let ch = book
@@ -453,7 +466,11 @@ mod tests {
         assert!(!lower.contains("javascript:"), "{}", ch.html);
         assert!(!lower.contains("evil.example"), "{}", ch.html);
         // 正常内容照旧：图片改成协议 URL，外链保留
-        assert!(ch.html.contains("bookshelf://res/OPS/Images/pic1.jpg"), "{}", ch.html);
+        assert!(
+            ch.html.contains("bookshelf://res/OPS/Images/pic1.jpg"),
+            "{}",
+            ch.html
+        );
         assert!(ch.html.contains("https://example.com/ok"), "{}", ch.html);
         assert_eq!(ch.refs, vec!["OPS/Images/pic1.jpg".to_string()]);
         let _ = std::fs::remove_file(&path);

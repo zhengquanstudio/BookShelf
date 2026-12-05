@@ -155,7 +155,10 @@ mod tests {
             normalize_isbn("0 306 40615 2").as_deref(),
             Some("9780306406157")
         );
-        assert_eq!(normalize_isbn("（ISBN）978—0306406157").as_deref(), Some("9780306406157"));
+        assert_eq!(
+            normalize_isbn("（ISBN）978—0306406157").as_deref(),
+            Some("9780306406157")
+        );
     }
 
     #[test]

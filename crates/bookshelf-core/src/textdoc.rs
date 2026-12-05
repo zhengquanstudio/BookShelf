@@ -63,9 +63,11 @@ pub fn render(path: &Path, res_prefix: &str) -> Result<RenderedDoc> {
         ));
     }
     if lossy {
-        doc.warnings.push("文本存在无法解码的字节，已替换为占位字符".into());
+        doc.warnings
+            .push("文本存在无法解码的字节，已替换为占位字符".into());
     }
-    doc.chapters.retain(|c| !c.html.trim().is_empty() || !c.title.trim().is_empty());
+    doc.chapters
+        .retain(|c| !c.html.trim().is_empty() || !c.title.trim().is_empty());
     if doc.chapters.is_empty() {
         doc.chapters.push(RenderedChapter {
             href: "text:0".into(),
@@ -88,23 +90,21 @@ pub fn render(path: &Path, res_prefix: &str) -> Result<RenderedDoc> {
 
 /// 格式判定：走文本渲染还是 EPUB/PDF 那条。
 pub fn is_text_format(f: BookFormat) -> bool {
-    matches!(
-        f,
-        BookFormat::Txt | BookFormat::Markdown | BookFormat::Html
-    )
+    matches!(f, BookFormat::Txt | BookFormat::Markdown | BookFormat::Html)
 }
 
 /// 读文件 + 嗅探编码。返回 (正文, 编码名, 是否截断, 是否有坏字节)。
 pub fn read_text(path: &Path) -> Result<(String, &'static str, bool, bool)> {
     use std::io::Read;
-    let mut f = std::fs::File::open(path)
-        .with_context(|| format!("打开文本失败: {}", path.display()))?;
-    let total = f
-        .metadata()
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let mut f =
+        std::fs::File::open(path).with_context(|| format!("打开文本失败: {}", path.display()))?;
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
     let truncated = total > MAX_BYTES;
-    let want = if truncated { MAX_BYTES as usize + 1 } else { total as usize };
+    let want = if truncated {
+        MAX_BYTES as usize + 1
+    } else {
+        total as usize
+    };
     let mut bytes = Vec::with_capacity(want.min(8 * 1024 * 1024));
     f.by_ref().take(want as u64).read_to_end(&mut bytes)?;
     if truncated {
@@ -140,7 +140,11 @@ pub fn decode_bytes(bytes: &[u8]) -> (String, &'static str, bool) {
     if !gerr {
         return (s.into_owned(), "gb18030", false);
     }
-    (String::from_utf8_lossy(bytes).into_owned(), "utf-8(lossy)", true)
+    (
+        String::from_utf8_lossy(bytes).into_owned(),
+        "utf-8(lossy)",
+        true,
+    )
 }
 
 // ---------------------------------------------------------------- TXT
@@ -198,14 +202,15 @@ fn split_txt(text: &str) -> Vec<(String, String)> {
 }
 
 fn looks_like_chapter(head: &str) -> bool {
-    if head.starts_with("第")
-        && (head.contains('章') || head.contains('回') || head.contains('节'))
+    if head.starts_with("第") && (head.contains('章') || head.contains('回') || head.contains('节'))
     {
         return true;
     }
-    ["序章", "楔子", "前言", "自序", "后记", "尾声", "引子", "番外"]
-        .iter()
-        .any(|k| head.starts_with(k))
+    [
+        "序章", "楔子", "前言", "自序", "后记", "尾声", "引子", "番外",
+    ]
+    .iter()
+    .any(|k| head.starts_with(k))
 }
 
 /// TXT → HTML：非空行一段；首行就是章节名时提成小标题。
@@ -357,8 +362,10 @@ fn md_html(md: &str) -> String {
 // ---------------------------------------------------------------- HTML
 
 fn html_doc(text: &str, res_prefix: &str) -> RenderedDoc {
-    let mut doc = RenderedDoc::default();
-    doc.title_hint = tag_text(text, "title");
+    let mut doc = RenderedDoc {
+        title_hint: tag_text(text, "title"),
+        ..Default::default()
+    };
     let body = extract_body(text);
     let html = rewrite_imgs(&sanitize(&body), res_prefix);
     doc.chapters.push(RenderedChapter {
@@ -430,7 +437,9 @@ pub(crate) fn sanitize(html: &str) -> String {
 pub(crate) fn sanitize_keep_styles(html: &str) -> String {
     let s = strip_tag_blocks(
         html,
-        &["script", "iframe", "object", "embed", "form", "meta", "base", "noscript"],
+        &[
+            "script", "iframe", "object", "embed", "form", "meta", "base", "noscript",
+        ],
     );
     strip_event_attrs(&s)
 }
@@ -442,11 +451,15 @@ fn strip_tag_blocks(html: &str, tags: &[&str]) -> String {
         loop {
             let lower = s.to_ascii_lowercase();
             let open = format!("<{tag}");
-            let Some(start) = lower.find(&open) else { break };
+            let Some(start) = lower.find(&open) else {
+                break;
+            };
             // 确认是标签名边界，不是 <scriptfoo>
             let after = lower[start + open.len()..].chars().next();
-            if !matches!(after, Some(' ') | Some('>') | Some('/') | Some('\n') | Some('\r') | Some('\t') | None)
-            {
+            if !matches!(
+                after,
+                Some(' ') | Some('>') | Some('/') | Some('\n') | Some('\r') | Some('\t') | None
+            ) {
                 break;
             }
             let close = format!("</{tag}>");
@@ -529,14 +542,25 @@ fn clean_tag(tag: &str) -> String {
         attrs.push(buf);
     }
     for a in attrs {
-        let key = a.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+        let key = a
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         if key.starts_with("on") {
             continue;
         }
         // javascript: 的 href / src 整条丢掉，光去掉前缀会留下 href="alert(1)" 这种坏链接
-        if matches!(key.as_str(), "href" | "src" | "xlink:href" | "action" | "formaction") {
+        if matches!(
+            key.as_str(),
+            "href" | "src" | "xlink:href" | "action" | "formaction"
+        ) {
             let lower = a.to_ascii_lowercase();
-            if lower.contains("javascript:") || lower.contains("vbscript:") || lower.contains("data:text/html") {
+            if lower.contains("javascript:")
+                || lower.contains("vbscript:")
+                || lower.contains("data:text/html")
+            {
                 continue;
             }
         }
@@ -558,7 +582,9 @@ pub(crate) fn rewrite_imgs(html: &str, res_prefix: &str) -> String {
     let mut i = 0usize;
     while let Some(rel) = lower[i..].find("<img") {
         let start = i + rel;
-        let Some(gt) = lower[start..].find('>') else { break };
+        let Some(gt) = lower[start..].find('>') else {
+            break;
+        };
         let end = start + gt + 1;
         out.push_str(&html[i..start]);
         out.push_str(&rewrite_one_img(&html[start..end], res_prefix));
@@ -698,7 +724,10 @@ mod tests {
     fn md_images_rewritten_to_res_protocol() {
         let text = "![图](img/封面.png)\n\n![外链](https://x.test/a.png)\n";
         let html = &md_doc(text, P).chapters[0].html;
-        assert!(html.contains("bookshelf://localhost/res/k1/img/%E5%B0%81%E9%9D%A2.png"), "{html}");
+        assert!(
+            html.contains("bookshelf://localhost/res/k1/img/%E5%B0%81%E9%9D%A2.png"),
+            "{html}"
+        );
         assert!(html.contains("https://x.test/a.png"));
     }
 

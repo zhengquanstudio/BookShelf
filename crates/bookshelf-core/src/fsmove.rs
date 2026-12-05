@@ -56,8 +56,7 @@ pub fn move_file(from: &Path, to: &Path) -> Result<()> {
     // 复制完了删源；删不掉就把副本撤掉，避免出现「两份一样的书」
     if let Err(e) = fs::remove_file(from) {
         let _ = fs::remove_file(to);
-        return Err(e)
-            .with_context(|| format!("复制成功但删不掉源文件: {}", from.display()));
+        return Err(e).with_context(|| format!("复制成功但删不掉源文件: {}", from.display()));
     }
     Ok(())
 }

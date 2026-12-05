@@ -40,7 +40,10 @@ pub fn load(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Option<Read
         return Ok(None);
     }
     // 重复记录取最近读的那条
-    let placeholders = std::iter::repeat("?").take(ids.len()).collect::<Vec<_>>().join(",");
+    let placeholders = std::iter::repeat("?")
+        .take(ids.len())
+        .collect::<Vec<_>>()
+        .join(",");
     let sql = format!(
         "SELECT locator_json, COALESCE(percent, 0), COALESCE(last_read_at, ''), COALESCE(total_seconds, 0)
          FROM reading_state WHERE book_id IN ({placeholders})
@@ -48,7 +51,12 @@ pub fn load(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Option<Read
     );
     let row = conn
         .query_row(&sql, rusqlite::params_from_iter(ids.iter()), |r| {
-            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
         })
         .optional()?;
     Ok(row.map(|(locator, percent, at, secs)| ReadingState {
@@ -151,9 +159,15 @@ mod tests {
     #[test]
     fn save_creates_state_and_marks_reading() {
         let mut conn = db_with_book();
-        let state = save(&mut conn, "aaa", r#"{"href":"c1.xhtml","ratio":0.3}"#, 0.3, 60)
-            .unwrap()
-            .unwrap();
+        let state = save(
+            &mut conn,
+            "aaa",
+            r#"{"href":"c1.xhtml","ratio":0.3}"#,
+            0.3,
+            60,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(state, "reading");
         let got = load(&conn, "aaa").unwrap().unwrap();
         assert_eq!(got.percent, 0.3);
@@ -174,10 +188,20 @@ mod tests {
     #[test]
     fn near_end_marks_finished_and_never_regresses() {
         let mut conn = db_with_book();
-        assert_eq!(save(&mut conn, "aaa", "L", 0.995, 0).unwrap().unwrap(), "finished");
-        assert_eq!(save(&mut conn, "aaa", "L", 0.1, 0).unwrap().unwrap(), "finished");
+        assert_eq!(
+            save(&mut conn, "aaa", "L", 0.995, 0).unwrap().unwrap(),
+            "finished"
+        );
+        assert_eq!(
+            save(&mut conn, "aaa", "L", 0.1, 0).unwrap().unwrap(),
+            "finished"
+        );
         let st: String = conn
-            .query_row("SELECT read_state FROM books WHERE quick_hash='aaa'", [], |r| r.get(0))
+            .query_row(
+                "SELECT read_state FROM books WHERE quick_hash='aaa'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(st, "finished");
     }

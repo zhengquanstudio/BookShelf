@@ -4,10 +4,10 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.68**（见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.69**（见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 
-## 现在能做什么（v0.1.68）
+## 现在能做什么（v0.1.69）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -34,7 +34,7 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.68.exe
+BookShelf-Setup-Windows-0.1.69.exe
 ```
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。

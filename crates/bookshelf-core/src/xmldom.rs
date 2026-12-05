@@ -25,7 +25,10 @@ pub enum Kid {
 
 pub fn local(name: &[u8]) -> String {
     let full = String::from_utf8_lossy(name);
-    full.rsplit(':').next().unwrap_or(&full).to_ascii_lowercase()
+    full.rsplit(':')
+        .next()
+        .unwrap_or(&full)
+        .to_ascii_lowercase()
 }
 
 impl Node {
@@ -120,8 +123,10 @@ pub fn parse(bytes: &[u8]) -> Result<Node> {
     let mut reader = Reader::from_str(&text);
     reader.config_mut().trim_text(false);
 
-    let mut root = Node::default();
-    root.name = "#root".into();
+    let mut root = Node {
+        name: "#root".into(),
+        ..Default::default()
+    };
     let mut stack: Vec<Node> = Vec::new();
     let mut seen = false;
 
@@ -205,7 +210,10 @@ mod tests {
         let p = body.child("p").unwrap();
         assert_eq!(p.attr("val"), Some("a"));
         assert_eq!(p.text(), "你好");
-        assert_eq!(p.path(&["r", "t"]).map(|n| n.text()).unwrap_or_default(), "你好");
+        assert_eq!(
+            p.path(&["r", "t"]).map(|n| n.text()).unwrap_or_default(),
+            "你好"
+        );
     }
 
     #[test]

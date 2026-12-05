@@ -200,9 +200,11 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
     for b in out.iter_mut() {
         // 书内按「章节 → 章内比例」排，读起来跟书里顺序一致；时间放在 meta 里
         b.items.sort_by(|x, y| {
-            x.href
-                .cmp(&y.href)
-                .then(x.ratio.partial_cmp(&y.ratio).unwrap_or(std::cmp::Ordering::Equal))
+            x.href.cmp(&y.href).then(
+                x.ratio
+                    .partial_cmp(&y.ratio)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
         });
     }
 
@@ -253,10 +255,21 @@ pub fn export_markdown(conn: &Connection, filter: &Filter) -> rusqlite::Result<S
         let mut last_chapter = String::from("\u{0}");
         for it in &b.items {
             if it.chapter != last_chapter {
-                out.push_str(&format!("### {}\n\n", if it.chapter.trim().is_empty() { "（未分章）" } else { it.chapter.trim() }));
+                out.push_str(&format!(
+                    "### {}\n\n",
+                    if it.chapter.trim().is_empty() {
+                        "（未分章）"
+                    } else {
+                        it.chapter.trim()
+                    }
+                ));
                 last_chapter = it.chapter.clone();
             }
-            let text = it.text.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+            let text = it
+                .text
+                .as_deref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
             match text {
                 Some(t) => out.push_str(&format!("- **【{}】** {}\n", kind_tag(&it.kind), t)),
                 None => out.push_str(&format!(
@@ -265,14 +278,23 @@ pub fn export_markdown(conn: &Connection, filter: &Filter) -> rusqlite::Result<S
                     (it.ratio * 100.0).round() as i64
                 )),
             }
-            if let Some(n) = it.note.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(n) = it
+                .note
+                .as_deref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 out.push_str(&format!("  - 备注：{}\n", n.replace('\n', " ")));
             }
             out.push_str(&format!(
                 "  - 位置：{} @ {:.0}%{}\n\n",
                 it.href,
                 it.ratio * 100.0,
-                if it.created_at.len() >= 10 { format!(" · {}", &it.created_at[..10]) } else { String::new() }
+                if it.created_at.len() >= 10 {
+                    format!(" · {}", &it.created_at[..10])
+                } else {
+                    String::new()
+                }
             ));
         }
     }
@@ -318,7 +340,18 @@ mod tests {
         conn
     }
 
-    fn ins(conn: &Connection, book: &str, href: &str, ratio: f64, text: &str, note: &str, kind: &str, at: &str) {
+    /// 测试用插入助手：参数就是 notes 表那一行，拆成结构体反而更啰嗦。
+    #[allow(clippy::too_many_arguments)]
+    fn ins(
+        conn: &Connection,
+        book: &str,
+        href: &str,
+        ratio: f64,
+        text: &str,
+        note: &str,
+        kind: &str,
+        at: &str,
+    ) {
         let loc = serde_json::json!({"href": href, "ratio": ratio}).to_string();
         conn.execute(
             "INSERT INTO bookmarks (book_id, locator_json, chapter, text, note, color, kind, created_at)
@@ -331,9 +364,36 @@ mod tests {
     #[test]
     fn groups_by_book_and_keeps_duplicate_copies_single() {
         let conn = db();
-        ins(&conn, "aaa", "c1.xhtml", 0.3, "第一句", "", "excerpt", "2026-12-01T10:00:00+08:00");
-        ins(&conn, "aaa", "c2.xhtml", 0.5, "", "", "bookmark", "2026-12-02T10:00:00+08:00");
-        ins(&conn, "bbb", "c1.xhtml", 0.1, "另一句", "想法", "excerpt", "2026-12-03T10:00:00+08:00");
+        ins(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一句",
+            "",
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.5,
+            "",
+            "",
+            "bookmark",
+            "2026-12-02T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "bbb",
+            "c1.xhtml",
+            0.1,
+            "另一句",
+            "想法",
+            "excerpt",
+            "2026-12-03T10:00:00+08:00",
+        );
         let o = overview(&conn, &Filter::default()).unwrap();
         assert_eq!(o.books.len(), 2);
         assert_eq!(o.total, 3);
@@ -352,29 +412,71 @@ mod tests {
     #[test]
     fn filters_by_kind_note_and_query() {
         let conn = db();
-        ins(&conn, "aaa", "c1.xhtml", 0.3, "关于创业的判断", "", "excerpt", "2026-12-01T10:00:00+08:00");
-        ins(&conn, "aaa", "c2.xhtml", 0.5, "一句话", "这里要回看", "bookmark", "2026-12-02T10:00:00+08:00");
-        ins(&conn, "bbb", "c1.xhtml", 0.1, "心理学的边界", "", "excerpt", "2026-12-03T10:00:00+08:00");
+        ins(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "关于创业的判断",
+            "",
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.5,
+            "一句话",
+            "这里要回看",
+            "bookmark",
+            "2026-12-02T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "bbb",
+            "c1.xhtml",
+            0.1,
+            "心理学的边界",
+            "",
+            "excerpt",
+            "2026-12-03T10:00:00+08:00",
+        );
 
-        let only_ex = Filter { kind: Some("excerpt".into()), ..Default::default() };
+        let only_ex = Filter {
+            kind: Some("excerpt".into()),
+            ..Default::default()
+        };
         let o = overview(&conn, &only_ex).unwrap();
         assert_eq!(o.total, 2);
         assert!(o.books.iter().all(|b| b.bookmark == 0));
 
-        let notes = Filter { only_note: true, ..Default::default() };
+        let notes = Filter {
+            only_note: true,
+            ..Default::default()
+        };
         let o = overview(&conn, &notes).unwrap();
         assert_eq!(o.total, 1);
         assert_eq!(o.books[0].key, "aaa");
 
-        let q = Filter { query: "心理学".into(), ..Default::default() };
+        let q = Filter {
+            query: "心理学".into(),
+            ..Default::default()
+        };
         let o = overview(&conn, &q).unwrap();
         assert_eq!(o.total, 1);
         assert_eq!(o.books[0].key, "bbb");
 
         // 备注也能被搜到；书名同样能命中
-        let q = Filter { query: "回看".into(), ..Default::default() };
+        let q = Filter {
+            query: "回看".into(),
+            ..Default::default()
+        };
         assert_eq!(overview(&conn, &q).unwrap().total, 1);
-        let q = Filter { query: "乙书".into(), ..Default::default() };
+        let q = Filter {
+            query: "乙书".into(),
+            ..Default::default()
+        };
         assert_eq!(overview(&conn, &q).unwrap().total, 1);
     }
 
@@ -396,8 +498,26 @@ mod tests {
     #[test]
     fn export_markdown_has_books_chapters_and_notes() {
         let conn = db();
-        ins(&conn, "aaa", "c1.xhtml", 0.3, "一句话", "批注", "excerpt", "2026-12-01T10:00:00+08:00");
-        ins(&conn, "aaa", "c2.xhtml", 0.6, "", "", "bookmark", "2026-12-02T10:00:00+08:00");
+        ins(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "一句话",
+            "批注",
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.6,
+            "",
+            "",
+            "bookmark",
+            "2026-12-02T10:00:00+08:00",
+        );
         let md = export_markdown(&conn, &Filter::default()).unwrap();
         assert!(md.contains("# 书格 笔记与高亮"));
         assert!(md.contains("## 《甲书》 — 作者甲"));

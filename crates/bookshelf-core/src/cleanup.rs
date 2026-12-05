@@ -60,7 +60,8 @@ pub fn clean_library(conn: &mut Connection, apply: bool) -> Result<CleanReport> 
     }
 
     // ---- 文件名补齐空字段 ----
-    let rows: Vec<(i64, String, Option<String>, Option<String>, Option<i64>)> = {
+    type FileRow = (i64, String, Option<String>, Option<String>, Option<i64>);
+    let rows: Vec<FileRow> = {
         let mut stmt = tx.prepare(
             "SELECT id, file_path, title, author_raw, volume FROM books
              WHERE COALESCE(status,'') <> 'trash'",
@@ -144,7 +145,13 @@ mod tests {
         conn
     }
 
-    fn book(conn: &Connection, path: &str, isbn: Option<&str>, title: Option<&str>, author: Option<&str>) {
+    fn book(
+        conn: &Connection,
+        path: &str,
+        isbn: Option<&str>,
+        title: Option<&str>,
+        author: Option<&str>,
+    ) {
         conn.execute(
             "INSERT INTO books (file_path, quick_hash, format, isbn, title, author_raw)
              VALUES (?1, ?2, 'epub', ?3, ?4, ?5)",
@@ -156,8 +163,20 @@ mod tests {
     #[test]
     fn dry_run_counts_without_writing() {
         let mut conn = db();
-        book(&conn, "F:\\books\\余华 - 活着 (2012).epub", Some("0-306-40615-2"), None, None);
-        book(&conn, "F:\\books\\x.epub", Some("9780306406158"), Some("已有"), Some("作者"));
+        book(
+            &conn,
+            "F:\\books\\余华 - 活着 (2012).epub",
+            Some("0-306-40615-2"),
+            None,
+            None,
+        );
+        book(
+            &conn,
+            "F:\\books\\x.epub",
+            Some("9780306406158"),
+            Some("已有"),
+            Some("作者"),
+        );
         let rep = clean_library(&mut conn, false).unwrap();
         assert_eq!(rep.isbn_checked, 2);
         assert_eq!(rep.isbn_fixed, 1);
@@ -165,7 +184,11 @@ mod tests {
         assert_eq!(rep.title_filled, 1);
         assert_eq!(rep.author_filled, 1);
         let isbn: String = conn
-            .query_row("SELECT isbn FROM books WHERE file_path LIKE '%余华%'", [], |r| r.get(0))
+            .query_row(
+                "SELECT isbn FROM books WHERE file_path LIKE '%余华%'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(isbn, "0-306-40615-2", "干跑不写");
     }
@@ -173,13 +196,36 @@ mod tests {
     #[test]
     fn apply_fixes_isbn_and_fills_missing_fields() {
         let mut conn = db();
-        book(&conn, "F:\\books\\余华 - 活着 (2012).epub", Some("0-306-40615-2"), None, None);
-        book(&conn, "F:\\books\\三体 第2卷 (刘慈欣).epub", None, Some("三体"), None);
-        book(&conn, "F:\\books\\bad.epub", Some("9780306406158"), Some("t"), Some("a"));
+        book(
+            &conn,
+            "F:\\books\\余华 - 活着 (2012).epub",
+            Some("0-306-40615-2"),
+            None,
+            None,
+        );
+        book(
+            &conn,
+            "F:\\books\\三体 第2卷 (刘慈欣).epub",
+            None,
+            Some("三体"),
+            None,
+        );
+        book(
+            &conn,
+            "F:\\books\\bad.epub",
+            Some("9780306406158"),
+            Some("t"),
+            Some("a"),
+        );
         let rep = clean_library(&mut conn, true).unwrap();
         assert_eq!(rep.isbn_fixed, 1);
         assert_eq!(rep.isbn_invalid, 1);
-        let (isbn, title, author, vol): (Option<String>, Option<String>, Option<String>, Option<i64>) = conn
+        let (isbn, title, author, _vol): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        ) = conn
             .query_row(
                 "SELECT isbn, title, author_raw, volume FROM books WHERE file_path LIKE '%活着%'",
                 [],
@@ -201,12 +247,20 @@ mod tests {
         assert_eq!(author2.as_deref(), Some("刘慈欣"));
         assert_eq!(vol2, Some(2));
         let vraw: Option<String> = conn
-            .query_row("SELECT volume_raw FROM books WHERE file_path LIKE '%三体%'", [], |r| r.get(0))
+            .query_row(
+                "SELECT volume_raw FROM books WHERE file_path LIKE '%三体%'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(vraw.as_deref(), Some("第2卷"));
 
         let bad: String = conn
-            .query_row("SELECT isbn FROM books WHERE file_path = 'F:\\books\\bad.epub'", [], |r| r.get(0))
+            .query_row(
+                "SELECT isbn FROM books WHERE file_path = 'F:\\books\\bad.epub'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(bad, "9780306406158", "非法 ISBN 不猜、不清空");
     }

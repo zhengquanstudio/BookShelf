@@ -50,9 +50,32 @@ pub fn norm_text(s: &str) -> String {
                 && !c.is_ascii_punctuation()
                 && !matches!(
                     c,
-                    '《' | '》' | '〈' | '〉' | '「' | '」' | '『' | '』' | '（' | '）'
-                        | '【' | '】' | '·' | '—' | '－' | '…' | '、' | '，' | '。' | '：' | '；'
-                        | '！' | '？' | '“' | '”' | '‘' | '’'
+                    '《' | '》'
+                        | '〈'
+                        | '〉'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '（'
+                        | '）'
+                        | '【'
+                        | '】'
+                        | '·'
+                        | '—'
+                        | '－'
+                        | '…'
+                        | '、'
+                        | '，'
+                        | '。'
+                        | '：'
+                        | '；'
+                        | '！'
+                        | '？'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
                 )
         })
         .flat_map(|c| c.to_lowercase())
@@ -126,11 +149,7 @@ fn to_group(kind: &str, label: String, list: Vec<Raw>) -> DupGroup {
             id: b.id,
             key: b.key,
             title: if b.title.is_empty() {
-                b.path
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
+                b.path.rsplit(['\\', '/']).next().unwrap_or("").to_string()
             } else {
                 b.title
             },
@@ -221,10 +240,8 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         let a = norm_text(&b.author);
         by_meta.entry((t, a)).or_default().push(i);
     }
-    let mut meta_groups: Vec<((String, String), Vec<usize>)> = by_meta
-        .into_iter()
-        .filter(|(_, v)| v.len() > 1)
-        .collect();
+    let mut meta_groups: Vec<((String, String), Vec<usize>)> =
+        by_meta.into_iter().filter(|(_, v)| v.len() > 1).collect();
     meta_groups.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for ((_, _), idxs) in meta_groups {
         let list: Vec<Raw> = idxs
@@ -262,7 +279,15 @@ mod tests {
     use super::*;
     use crate::db::{init_schema, upsert_books, BookInput};
 
-    fn add(conn: &mut Connection, path: &str, key: &str, full: &str, title: &str, author: &str, size: i64) -> i64 {
+    fn add(
+        conn: &mut Connection,
+        path: &str,
+        key: &str,
+        full: &str,
+        title: &str,
+        author: &str,
+        size: i64,
+    ) -> i64 {
         let input = BookInput {
             file_path: path.to_string(),
             quick_hash: key.to_string(),
@@ -306,10 +331,34 @@ mod tests {
         init_schema(&conn).unwrap();
         // 同一份文件两处放着（指纹同一个 key）
         let a = add(&mut conn, r"D:\b\1.epub", "k1", "F1", "三体", "刘慈欣", 500);
-        let b = add(&mut conn, r"D:\b\1 - 副本.epub", "k1", "F1", "三体", "刘慈欣", 500);
+        let b = add(
+            &mut conn,
+            r"D:\b\1 - 副本.epub",
+            "k1",
+            "F1",
+            "三体",
+            "刘慈欣",
+            500,
+        );
         // 不同文件但同名同作者
-        let c = add(&mut conn, r"D:\b\tt.epub", "k3", "F2", "三体", "刘慈欣", 900);
-        let d = add(&mut conn, r"D:\b\tt.mobi", "k4", "F3", "《三体》", "刘慈欣", 300);
+        let c = add(
+            &mut conn,
+            r"D:\b\tt.epub",
+            "k3",
+            "F2",
+            "三体",
+            "刘慈欣",
+            900,
+        );
+        let d = add(
+            &mut conn,
+            r"D:\b\tt.mobi",
+            "k4",
+            "F3",
+            "《三体》",
+            "刘慈欣",
+            300,
+        );
         // 无关书
         add(&mut conn, r"D:\b\x.epub", "k5", "F4", "活着", "余华", 200);
 
@@ -322,7 +371,10 @@ mod tests {
         let g = groups.iter().find(|g| g.kind == "meta").expect("缺同名组");
         let ids: Vec<i64> = g.books.iter().map(|x| x.id).collect();
         assert!(ids.contains(&c) && ids.contains(&d));
-        assert!(!ids.contains(&a) && !ids.contains(&b), "文件组里的书不再进同名组");
+        assert!(
+            !ids.contains(&a) && !ids.contains(&b),
+            "文件组里的书不再进同名组"
+        );
         // 建议保留体积大的那本
         let keep = g.books.iter().find(|x| x.suggested).unwrap();
         assert_eq!(keep.id, c);
@@ -334,7 +386,15 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         add(&mut conn, r"D:\b\1.epub", "K9", "F9", "三体", "刘慈欣", 700);
-        add(&mut conn, r"D:\b\copy\1.epub", "K9", "F9", "三体", "刘慈欣", 700);
+        add(
+            &mut conn,
+            r"D:\b\copy\1.epub",
+            "K9",
+            "F9",
+            "三体",
+            "刘慈欣",
+            700,
+        );
         let groups = scan(&conn).unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].kind, "file");
@@ -342,4 +402,3 @@ mod tests {
         assert_eq!(groups[0].books.iter().filter(|b| b.suggested).count(), 1);
     }
 }
-

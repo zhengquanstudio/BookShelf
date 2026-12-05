@@ -69,21 +69,27 @@ impl EbookParser for TextParser {
             format,
             path: path.display().to_string(),
             metadata: Metadata {
-                title: hint_title.or_else(|| Some(stem)),
+                title: hint_title.or(Some(stem)),
                 author_raw: hint_author,
                 meta_source: Some(if format == BookFormat::Txt {
                     "filename".into()
                 } else {
                     "embedded".into()
                 }),
-                confidence: if format == BookFormat::Txt { 45.0 } else { 60.0 },
+                confidence: if format == BookFormat::Txt {
+                    45.0
+                } else {
+                    60.0
+                },
                 ..Default::default()
             },
             chapters,
             locator_scheme: LocatorScheme::Offset,
             ..Default::default()
         };
-        manifest.extra.insert("encoding".into(), encoding.to_string());
+        manifest
+            .extra
+            .insert("encoding".into(), encoding.to_string());
         manifest
             .extra
             .insert("chars".into(), text.chars().count().to_string());
@@ -108,7 +114,9 @@ fn frontmatter(text: &str) -> (Option<String>, Option<String>) {
     };
     let (mut title, mut author) = (None, None);
     for line in rest[..end].lines() {
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let v = v.trim().trim_matches(['"', '\'']).to_string();
         if v.is_empty() {
             continue;
@@ -196,7 +204,8 @@ fn split_chapters(text: &str, format: BookFormat) -> Vec<Chapter> {
 
 fn looks_like_chapter(line: &str) -> bool {
     let head: String = line.chars().take(24).collect();
-    if head.starts_with("第") && (head.contains("章") || head.contains("回") || head.contains("节")) {
+    if head.starts_with("第") && (head.contains("章") || head.contains("回") || head.contains("节"))
+    {
         return true;
     }
     ["序章", "楔子", "前言", "后记", "尾声", "引子"]

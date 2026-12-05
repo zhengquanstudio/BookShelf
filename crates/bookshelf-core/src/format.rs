@@ -239,9 +239,7 @@ mod tests {
         // R7 B6-01：FB2 / DOCX / CBZ 也进扫描，避免「双击才入库」的割裂
         assert_eq!(
             scanned,
-            [
-                "epub", "txt", "md", "html", "fb2", "docx", "cbz", "pdf", "mobi", "azw3"
-            ]
+            ["epub", "txt", "md", "html", "fb2", "docx", "cbz", "pdf", "mobi", "azw3"]
         );
         assert!(!spec(BookFormat::Opf).scanner);
         // 还没接解析器的先别收，免得扫进来一堆打不开的

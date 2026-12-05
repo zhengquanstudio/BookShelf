@@ -92,7 +92,11 @@ pub fn create(
             .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
             .unwrap_or(0);
         let schema_version: i64 = conn
-            .query_row("SELECT COALESCE(MAX(ver), 0) FROM schema_version", [], |r| r.get(0))
+            .query_row(
+                "SELECT COALESCE(MAX(ver), 0) FROM schema_version",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         drop(conn);
 
@@ -148,7 +152,9 @@ pub fn create(
 fn read_manifest(zip_path: &Path) -> Result<serde_json::Value> {
     let file = File::open(zip_path)?;
     let mut zip = ZipArchive::new(file)?;
-    let mut m = zip.by_name("manifest.json").context("备份里没有 manifest.json")?;
+    let mut m = zip
+        .by_name("manifest.json")
+        .context("备份里没有 manifest.json")?;
     let mut s = String::new();
     m.read_to_string(&mut s)?;
     Ok(serde_json::from_str(&s)?)
@@ -180,13 +186,16 @@ pub fn list(backup_dir: &Path) -> Result<Vec<BackupMeta>> {
     };
     for it in items.flatten() {
         let p = it.path();
-        if p.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false) {
+        if p.extension()
+            .map(|e| e.eq_ignore_ascii_case("zip"))
+            .unwrap_or(false)
+        {
             if let Ok(meta) = read_meta(&p) {
                 out.push(meta);
             }
         }
     }
-    out.sort_by(|a, b| b.created_at_ts.cmp(&a.created_at_ts));
+    out.sort_by_key(|m| std::cmp::Reverse(m.created_at_ts));
     Ok(out)
 }
 
@@ -230,7 +239,11 @@ fn validate_db(path: &Path) -> Result<(i64, i64)> {
     }
     let books: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
     let ver: i64 = conn
-        .query_row("SELECT COALESCE(MAX(ver), 0) FROM schema_version", [], |r| r.get(0))
+        .query_row(
+            "SELECT COALESCE(MAX(ver), 0) FROM schema_version",
+            [],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     Ok((books, ver))
 }
@@ -338,7 +351,9 @@ mod tests {
         assert_eq!(rep.config_json.as_deref(), Some("{\"x\":1}"));
         assert!(rep.safety_backup.is_some(), "恢复前应自动留底");
         let conn = Connection::open(&db).unwrap();
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0)).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 1);
         let _ = fs::remove_dir_all(&dir);
     }

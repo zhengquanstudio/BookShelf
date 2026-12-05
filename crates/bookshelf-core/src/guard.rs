@@ -146,7 +146,10 @@ mod tests {
 
     #[test]
     fn sanitize_keeps_safe_chars_only() {
-        assert_eq!(sanitize_key("5dc1fbd422c9016d6ae89d624260f46c"), "5dc1fbd422c9016d6ae89d624260f46c");
+        assert_eq!(
+            sanitize_key("5dc1fbd422c9016d6ae89d624260f46c"),
+            "5dc1fbd422c9016d6ae89d624260f46c"
+        );
         assert_eq!(sanitize_key("../../Windows/win.ini"), "Windowswinini");
         assert_eq!(sanitize_key("a b\\c/d"), "abcd");
     }

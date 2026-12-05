@@ -69,7 +69,8 @@ fn keys_of(keys: &[String]) -> Vec<&str> {
 /// 另一行的状态/收藏/标签纹丝不动 —— 界面看着改成功了，实际只改了一半。
 /// 阅读进度、书签、统计三处本来就是「按 key 覆盖所有 id」，批量现在与它们对齐。
 fn rows_of(conn: &Connection, keys: &[String]) -> Result<Vec<(i64, String)>> {
-    let mut stmt = conn.prepare("SELECT id, quick_hash FROM books WHERE quick_hash = ?1 ORDER BY id")?;
+    let mut stmt =
+        conn.prepare("SELECT id, quick_hash FROM books WHERE quick_hash = ?1 ORDER BY id")?;
     let mut out = Vec::new();
     for key in keys_of(keys) {
         let rows = stmt.query_map(rusqlite::params![key], |r| {
@@ -154,7 +155,8 @@ pub fn set_favorite(conn: &mut Connection, keys: &[String], value: bool) -> Resu
     let tx = conn.transaction()?;
     let mut affected = 0usize;
     {
-        let mut stmt = tx.prepare("UPDATE books SET favorite = ?1, updated_at = ?2 WHERE id = ?3")?;
+        let mut stmt =
+            tx.prepare("UPDATE books SET favorite = ?1, updated_at = ?2 WHERE id = ?3")?;
         let now = chrono::Local::now().to_rfc3339();
         let v = if value { 1 } else { 0 };
         for (id, _) in &ids {
@@ -164,7 +166,10 @@ pub fn set_favorite(conn: &mut Connection, keys: &[String], value: bool) -> Resu
     tx.commit()?;
     Ok(BatchOutcome {
         affected,
-        message: format!("已{} {affected} 本", if value { "收藏" } else { "取消收藏" }),
+        message: format!(
+            "已{} {affected} 本",
+            if value { "收藏" } else { "取消收藏" }
+        ),
     })
 }
 
@@ -196,7 +201,10 @@ pub fn set_archived(conn: &mut Connection, keys: &[String], value: bool) -> Resu
     tx.commit()?;
     Ok(BatchOutcome {
         affected,
-        message: format!("已{} {affected} 本", if value { "归档" } else { "取消归档" }),
+        message: format!(
+            "已{} {affected} 本",
+            if value { "归档" } else { "取消归档" }
+        ),
     })
 }
 
@@ -222,7 +230,10 @@ pub fn add_tags(conn: &mut Connection, keys: &[String], raw_tags: &str) -> Resul
             tx.prepare("INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?1, ?2)")?;
 
         for tag in &tags {
-            let tag_id: i64 = match find.query_row(rusqlite::params![tag], |r| r.get(0)).optional()? {
+            let tag_id: i64 = match find
+                .query_row(rusqlite::params![tag], |r| r.get(0))
+                .optional()?
+            {
                 Some(id) => id,
                 None => {
                     insert_tag.execute(rusqlite::params![tag])?;
@@ -302,7 +313,10 @@ pub fn trash_ids(
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| key.clone());
-            let to = dir.join(format!("{id}_{name}")).to_string_lossy().to_string();
+            let to = dir
+                .join(format!("{id}_{name}"))
+                .to_string_lossy()
+                .to_string();
             let tdir = dir.to_string_lossy().to_string();
             let tname = format!("{id}_{name}");
             tx.execute(
@@ -356,7 +370,11 @@ pub fn trash_ids(
                 let _ = conn.execute(
                     "UPDATE books SET status = ?1, updated_at = ?2 WHERE id = ?3",
                     rusqlite::params![
-                        if p.status.is_empty() { "active" } else { p.status.as_str() },
+                        if p.status.is_empty() {
+                            "active"
+                        } else {
+                            p.status.as_str()
+                        },
                         now,
                         p.id
                     ],
@@ -371,7 +389,11 @@ pub fn trash_ids(
         if failed > 0 { "warn" } else { "info" },
         "trash",
         None,
-        &format!("移入回收站 {} 本，失败 {} 本（批次 {batch}）", items.len(), failed),
+        &format!(
+            "移入回收站 {} 本，失败 {} 本（批次 {batch}）",
+            items.len(),
+            failed
+        ),
     );
 
     let affected = items.len();
@@ -533,14 +555,16 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
 
             clear.execute(rusqlite::params![id])?;
             for tag in &s.tags {
-                let tag_id: i64 =
-                    match find_tag.query_row(rusqlite::params![tag], |r| r.get(0)).optional()? {
-                        Some(tid) => tid,
-                        None => {
-                            insert_tag.execute(rusqlite::params![tag])?;
-                            find_tag.query_row(rusqlite::params![tag], |r| r.get(0))?
-                        }
-                    };
+                let tag_id: i64 = match find_tag
+                    .query_row(rusqlite::params![tag], |r| r.get(0))
+                    .optional()?
+                {
+                    Some(tid) => tid,
+                    None => {
+                        insert_tag.execute(rusqlite::params![tag])?;
+                        find_tag.query_row(rusqlite::params![tag], |r| r.get(0))?
+                    }
+                };
                 link.execute(rusqlite::params![id, tag_id])?;
             }
         }
@@ -605,11 +629,22 @@ mod tests {
         let out = set_read_state(&mut conn, &keys, "finished").unwrap();
         assert_eq!(out.affected, 3);
         let rows = crate::db::query_books(&conn, &crate::db::BookFilter::default(), -1).unwrap();
-        assert_eq!(rows.iter().filter(|r| r.read_state == "finished").count(), 3, "同一本的副本一起改");
+        assert_eq!(
+            rows.iter().filter(|r| r.read_state == "finished").count(),
+            3,
+            "同一本的副本一起改"
+        );
         let dup_state: String = conn
-            .query_row("SELECT read_state FROM books WHERE file_path = 'C:/dup.epub'", [], |r| r.get(0))
+            .query_row(
+                "SELECT read_state FROM books WHERE file_path = 'C:/dup.epub'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(dup_state, "finished", "同内容副本要跟着改，否则界面只改一半");
+        assert_eq!(
+            dup_state, "finished",
+            "同内容副本要跟着改，否则界面只改一半"
+        );
 
         let undo = restore(&mut conn, &snaps).unwrap();
         assert_eq!(undo.affected, 3);
@@ -631,7 +666,10 @@ mod tests {
         assert_eq!(again.affected, 0);
 
         let id = locate_id(&conn, "k1").unwrap();
-        assert_eq!(tags_of_id(&conn, id).unwrap(), vec!["古典".to_string(), "小说".to_string()]);
+        assert_eq!(
+            tags_of_id(&conn, id).unwrap(),
+            vec!["古典".to_string(), "小说".to_string()]
+        );
 
         restore(&mut conn, &snaps).unwrap();
         assert!(tags_of_id(&conn, id).unwrap().is_empty());
@@ -642,7 +680,8 @@ mod tests {
         let mut conn = mem_db();
         seed(&mut conn);
         let dir = std::env::temp_dir().join(format!("bookshelf-trash-{}", std::process::id()));
-        let file = std::env::temp_dir().join(format!("bookshelf-trash-{}-a.epub", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("bookshelf-trash-{}-a.epub", std::process::id()));
         std::fs::write(&file, b"x").unwrap();
 
         // 把 k1 首行的路径指到临时文件上
@@ -663,7 +702,11 @@ mod tests {
         assert!(file.exists(), "文件应已搬回");
 
         let status: String = conn
-            .query_row("SELECT status FROM books WHERE id = ?1", rusqlite::params![id], |r| r.get(0))
+            .query_row(
+                "SELECT status FROM books WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(status, "active");
 
@@ -711,7 +754,11 @@ mod tests {
         assert!(out.message.contains("搬不动"), "{}", out.message);
 
         let status: String = conn
-            .query_row("SELECT status FROM books WHERE id = ?1", rusqlite::params![id], |r| r.get(0))
+            .query_row(
+                "SELECT status FROM books WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(status, "active", "搬失败必须把库里改回去");
 

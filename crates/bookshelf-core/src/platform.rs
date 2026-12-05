@@ -79,7 +79,10 @@ pub fn data_dir() -> PathBuf {
             }
         }
         if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(".local").join("share").join(APP_DIR_NAME);
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(APP_DIR_NAME);
         }
     }
 

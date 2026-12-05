@@ -57,9 +57,10 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
-    let f = std::fs::File::open(path)
-        .with_context(|| format!("打开 CBZ 失败: {}", path.display()))?;
-    let zip = zip::ZipArchive::new(f).with_context(|| format!("CBZ 不是合法 ZIP: {}", path.display()))?;
+    let f =
+        std::fs::File::open(path).with_context(|| format!("打开 CBZ 失败: {}", path.display()))?;
+    let zip =
+        zip::ZipArchive::new(f).with_context(|| format!("CBZ 不是合法 ZIP: {}", path.display()))?;
     // R8 A4：条目数上限，挡目录炸弹
     crate::limits::check_entry_count(zip.len())?;
     Ok(zip)
@@ -134,8 +135,8 @@ mod tests {
         {
             let f = std::fs::File::create(&p).unwrap();
             let mut z = zip::ZipWriter::new(f);
-            let opt: zip::write::FileOptions<'_, ()> =
-                zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let opt: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
             for (name, body) in [
                 ("ch1/02.jpg", &b"two"[..]),
                 ("ch1/1.jpg", b"one"),
@@ -160,7 +161,7 @@ mod tests {
         let p = tmp("empty");
         {
             let f = std::fs::File::create(&p).unwrap();
-            let mut z = zip::ZipWriter::new(f);
+            let z = zip::ZipWriter::new(f);
             z.finish().unwrap();
         }
         assert!(list_pages(&p).unwrap().is_empty());

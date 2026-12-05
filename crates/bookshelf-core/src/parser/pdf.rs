@@ -48,7 +48,11 @@ impl EbookParser for PdfParser {
                 publish_date: date,
                 description: subject.clone().or_else(|| keywords.clone()),
                 page_count,
-                meta_source: Some(if has_info { "pdf-info".into() } else { "filename".into() }),
+                meta_source: Some(if has_info {
+                    "pdf-info".into()
+                } else {
+                    "filename".into()
+                }),
                 confidence: if has_info { 60.0 } else { 35.0 },
                 ..Default::default()
             },
@@ -226,7 +230,13 @@ fn decode_pdf_string(raw: &[u8]) -> String {
         }
     }
     raw.iter()
-        .map(|&b| if b.is_ascii() { b as char } else { char::from_u32(b as u32).unwrap_or(' ') })
+        .map(|&b| {
+            if b.is_ascii() {
+                b as char
+            } else {
+                char::from_u32(b as u32).unwrap_or(' ')
+            }
+        })
         .collect()
 }
 
@@ -297,7 +307,10 @@ trailer
 
         let m = PdfParser.parse(&path).unwrap();
         assert_eq!(m.metadata.title.as_deref(), Some("The Tempest"));
-        assert_eq!(m.metadata.author_raw.as_deref(), Some("William Shakespeare"));
+        assert_eq!(
+            m.metadata.author_raw.as_deref(),
+            Some("William Shakespeare")
+        );
         assert_eq!(m.metadata.publish_date.as_deref(), Some("1623-01-01"));
         assert_eq!(m.metadata.page_count, Some(1));
         assert_eq!(m.metadata.meta_source.as_deref(), Some("pdf-info"));

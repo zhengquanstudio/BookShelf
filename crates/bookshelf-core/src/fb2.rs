@@ -17,7 +17,6 @@ use base64::Engine;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-
 /// FB2 正文上限，防超长 XML 把内存吃穿。
 const MAX_XML: u64 = 48 * 1024 * 1024;
 
@@ -61,17 +60,26 @@ fn ext_of_type(ct: &str) -> &'static str {
 
 /// 读 FB2（含 `.fb2.zip`），返回 XML 字节与来源说明。
 pub fn load_bytes(path: &Path) -> Result<(Vec<u8>, String)> {
-    let lower = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let lower = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let is_zip = lower.ends_with(".fb2.zip") || lower.ends_with(".zip");
     if !is_zip {
         let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         if len > MAX_XML {
-            anyhow::bail!("这个 FB2 有 {:.1} MB，超过 {} MB 上限", len as f64 / 1048576.0, MAX_XML / 1048576);
+            anyhow::bail!(
+                "这个 FB2 有 {:.1} MB，超过 {} MB 上限",
+                len as f64 / 1048576.0,
+                MAX_XML / 1048576
+            );
         }
         let bytes = std::fs::read(path).with_context(|| format!("读不了 {}", path.display()))?;
         return Ok((bytes, lower));
     }
-    let f = std::fs::File::open(path).with_context(|| format!("打开压缩包失败: {}", path.display()))?;
+    let f =
+        std::fs::File::open(path).with_context(|| format!("打开压缩包失败: {}", path.display()))?;
     let mut zip = zip::ZipArchive::new(f).context("FB2.ZIP 不是合法 ZIP")?;
     let mut pick: Option<(String, u64)> = None;
     for i in 0..zip.len() {
@@ -92,7 +100,10 @@ pub fn load_bytes(path: &Path) -> Result<(Vec<u8>, String)> {
         anyhow::bail!("这个压缩包里没有 .fb2 文件");
     };
     if size > MAX_XML {
-        anyhow::bail!("解出来的 FB2 有 {:.1} MB，超过上限", size as f64 / 1048576.0);
+        anyhow::bail!(
+            "解出来的 FB2 有 {:.1} MB，超过上限",
+            size as f64 / 1048576.0
+        );
     }
     let mut entry = zip.by_name(&name)?;
     let mut buf = Vec::with_capacity(size as usize);
@@ -124,7 +135,9 @@ fn collect_binaries(root: &Node, out: &mut HashMap<String, (String, String)>) {
 }
 
 fn parse_doc(root: &Node, warnings: &mut Vec<String>) -> Parsed {
-    let desc = root.child("fictionbook").and_then(|fb| fb.child("description"));
+    let desc = root
+        .child("fictionbook")
+        .and_then(|fb| fb.child("description"));
     let title_info = desc.and_then(|d| d.child("title-info"));
 
     let title = title_info
@@ -315,18 +328,20 @@ impl<'a> Render<'a> {
                 self.inline(n, out);
                 out.push_str("</p>\n");
             }
-            "image" => match n.attr("href").map(|h| h.trim_start_matches('#')) {
-                Some(id) => match self.imgs.get(id) {
-                    Some(file) => out.push_str(&format!(
-                        "<div class=\"fb2-img\"><img src=\"{}{}\" alt=\"\" loading=\"lazy\"/></div>\n",
-                        self.res_prefix, file
-                    )),
-                    None => {
-                        self.warnings.push(format!("图片 {id} 在 <binary> 里找不到，已跳过"));
+            "image" => {
+                if let Some(id) = n.attr("href").map(|h| h.trim_start_matches('#')) {
+                    match self.imgs.get(id) {
+                        Some(file) => out.push_str(&format!(
+                            "<div class=\"fb2-img\"><img src=\"{}{}\" alt=\"\" loading=\"lazy\"/></div>\n",
+                            self.res_prefix, file
+                        )),
+                        None => {
+                            self.warnings
+                                .push(format!("图片 {id} 在 <binary> 里找不到，已跳过"));
+                        }
                     }
-                },
-                None => {}
-            },
+                }
+            }
             "table" => {
                 out.push_str("<table class=\"fb2-table\">\n");
                 for tr in n.children("tr") {
@@ -381,7 +396,9 @@ impl<'a> Render<'a> {
                         .collect::<Vec<_>>()
                         .join(" ");
                     if !s.is_empty() {
-                        if out.ends_with(|c: char| c.is_alphanumeric()) && t.starts_with(char::is_whitespace) {
+                        if out.ends_with(|c: char| c.is_alphanumeric())
+                            && t.starts_with(char::is_whitespace)
+                        {
                             out.push(' ');
                         }
                         out.push_str(&esc(&s));
@@ -680,7 +697,12 @@ mod tests {
         assert!(h.contains("/res/k/img_"), "图片要换成协议地址: {h}");
         assert!(h.contains("<table") && h.contains("页数"));
         assert_eq!(doc.images, 2);
-        eprintln!("WARN={:?} imgs={} has_img={}", doc.warnings, doc.images, h.contains("fb2-img"));
+        eprintln!(
+            "WARN={:?} imgs={} has_img={}",
+            doc.warnings,
+            doc.images,
+            h.contains("fb2-img")
+        );
         let _cover = doc.cover.expect("要有封面");
         assert!(cache.join("img_001.png").exists());
         let _ = std::fs::remove_dir_all(&dir);

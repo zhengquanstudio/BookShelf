@@ -18,13 +18,12 @@ const FULL_CHUNK: usize = 1024 * 1024;
 
 /// 增量扫描指纹：文件大小 + 前 64KB。
 pub fn quick_hash(path: &Path) -> Result<String> {
-    let meta = std::fs::metadata(path)
-        .with_context(|| format!("读取文件信息失败: {}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("读取文件信息失败: {}", path.display()))?;
     let mut hasher = Md5::new();
     hasher.update(format!("{}|", meta.len()).as_bytes());
 
-    let mut file = File::open(path)
-        .with_context(|| format!("打开文件失败: {}", path.display()))?;
+    let mut file = File::open(path).with_context(|| format!("打开文件失败: {}", path.display()))?;
     let mut buf = vec![0u8; QUICK_CHUNK];
     let mut read_total = 0usize;
     while read_total < QUICK_CHUNK {
@@ -40,8 +39,7 @@ pub fn quick_hash(path: &Path) -> Result<String> {
 
 /// 完整文件 MD5，用于最终确认重复内容。
 pub fn full_md5(path: &Path) -> Result<String> {
-    let file = File::open(path)
-        .with_context(|| format!("打开文件失败: {}", path.display()))?;
+    let file = File::open(path).with_context(|| format!("打开文件失败: {}", path.display()))?;
     let mut reader = BufReader::with_capacity(FULL_CHUNK, file);
     let mut hasher = Md5::new();
     let mut buf = vec![0u8; FULL_CHUNK];

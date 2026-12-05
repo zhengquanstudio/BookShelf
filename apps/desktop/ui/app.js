@@ -1,23 +1,17 @@
-// R8 A2：withGlobalTauri 关掉后不再有 window.__TAURI__，
-// 直接用 Tauri v2 注入的 internals（它一直都在，是 IPC 的底层）。
-// 不再往 window 上挂任何东西，正文里万一漏了脚本也摸不到命令入口。
-const IPC = window.__TAURI_INTERNALS__;
-const invoke = IPC && IPC.invoke
-  ? IPC.invoke.bind(IPC)
-  : () => Promise.reject(new Error("IPC 不可用"));
-// 事件订阅：plugin:event|listen 归 core:event 的权限管，靠 capabilities/default.json 放行
-function listen(event, cb) {
-  if (!IPC || !IPC.invoke) return Promise.reject(new Error("IPC 不可用"));
-  const handler = IPC.transformCallback((e) => cb({ id: e.id, payload: e.payload ?? e }));
-  return IPC.invoke("plugin:event|listen", { event, target: { kind: "Any" }, handler })
-    .then((id) => () => IPC.invoke("plugin:event|unlisten", { event, eventId: id }));
-}
-const $ = (id) => document.getElementById(id);
-const DEFAULT_ROOT = "F:\\E-book";
+// 书格 BookShelf · 前端入口（0.1.69 工程线拆出 ipc / constants / format 三个 module）
+//
+// 本文件仍是唯一入口，index.html 以 type="module" 加载它。
+// 模块化只搬「不反向依赖本文件」的东西：能拆的判据是——搬出去的代码
+// 不引用 app.js 里的任何全局状态（activeFilter / FORMAT_SPECS / baseBooks …）。
+// 所以 volText、formatSpecFor 这类依赖全局状态的函数仍留在原处。
+import { invoke, listen, $ } from "./js/ipc.js";
+import {
+  DEFAULT_ROOT, UI_THEMES, UI_ACCENTS, CV_DEFAULT,
+  FILTER_LABEL, VIEW_LABEL, SORT_LABEL, STATE_OPTIONS, COVER_OPTIONS,
+} from "./js/constants.js";
+import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
 
 // B0-01：外壳主题/强调色切换入口（控制台或 URL ?ui=night&accent=blue）
-const UI_THEMES = ["paper", "sand", "gray", "eye", "night", "black"];
-const UI_ACCENTS = ["bronze", "blue", "green", "purple", "amber", "rose"];
 function setUITheme(theme, accent) {
   const t = UI_THEMES.includes(theme) ? theme : "paper";
   const a = UI_ACCENTS.includes(accent) ? accent : "bronze";
@@ -41,7 +35,6 @@ window.UI_THEMES = UI_THEMES;
 window.UI_ACCENTS = UI_ACCENTS;
 
 // B2-05：封面显示偏好（裁切/完整 + 书脊/投影），存 localStorage 并落到 <html> 上
-const CV_DEFAULT = { fit: "cover", spine: "off", shadow: "on" };
 function getCvOpt() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem("bookshelf.cover") || "{}") || {}; } catch (e) {}
@@ -86,42 +79,10 @@ let pendingSeek = null;
 // 默认视图：网格；用户切过后记住
 let viewMode = localStorage.getItem("bookshelf.view") || "grid";
 
-function sizeText(n) {
-  if (!n) return "—";
-  if (n < 1048576) return (n / 1024).toFixed(0) + " KB";
-  return (n / 1048576).toFixed(1) + " MB";
-}
-
-function stateText(s) {
-  switch (s) {
-    case "finished": return "已读完";
-    case "reading": return "在读";
-    case "unread": return "未读";
-    default: return s || "未读";
-  }
-}
-
 // ---------- 搜索：内存过滤，输入即筛 ----------
-const FILTER_LABEL = { author: "作者", series: "系列", folder: "文件夹", tag: "标签" };
 // R7 B2：左侧导航的四个专用视图
-const VIEW_LABEL = { favorite: "收藏", pending: "待整理", archived: "已归档", failed: "识别失败" };
-
-function fileNameOf(b) {
-  const p = b.path || "";
-  const parts = p.split(/[\\/]/);
-  return parts[parts.length - 1] || "";
-}
 
 // 空格分词，全部命中才算（书名 / 作者 / 文件名任一字段即可）
-function matchQuery(b, q) {
-  const hay = `${b.title || ""}\n${b.author || ""}\n${fileNameOf(b)}`.toLowerCase();
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((w) => hay.includes(w));
-}
-
 /// 重新按当前的分类 + 搜索词 + 筛选条件筛一遍，排好序再渲染
 function refresh() {
   const q = $("q").value.trim();
@@ -294,19 +255,8 @@ function updateStatus(ms) {
 }
 
 // ---------- 筛选与排序 ----------
-const SORT_LABEL = { recent: "最近更新", title: "书名", author: "作者", size: "大小" };
 // R7 B2-02：格式 / 状态 / 标签是多选数组，封面是单选，排序单独
 let filterState = { fmt: [], state: [], cover: "", tags: [], sort: "recent" };
-const STATE_OPTIONS = [
-  { value: "unread", label: "未读" },
-  { value: "reading", label: "在读" },
-  { value: "finished", label: "已读完" },
-];
-const COVER_OPTIONS = [
-  { value: "yes", label: "有封面" },
-  { value: "no", label: "无封面" },
-];
-
 function hasAnyFilter() {
   return !!(filterState.fmt.length || filterState.state.length || filterState.cover || filterState.tags.length);
 }
@@ -2090,7 +2040,6 @@ async function showDetail(b) {
       goBtn.disabled = false;
     }
   };
-
 
   const hp = document.createElement("div");
   hp.className = "sec-h";
@@ -5426,8 +5375,6 @@ $("autoBtn").onclick = () => {
 $("pages").addEventListener("wheel", resetAutoClock, { passive: true });
 $("pages").addEventListener("touchstart", resetAutoClock, { passive: true });
 document.addEventListener("keydown", () => resetAutoClock());
-
-
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
 let findHits = [];

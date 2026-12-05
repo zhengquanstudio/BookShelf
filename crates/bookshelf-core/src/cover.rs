@@ -25,7 +25,8 @@ impl CoverCache {
 
     /// 缓存文件路径（不保证存在）。
     pub fn file_for(&self, key: &str, ext: &str) -> PathBuf {
-        self.root.join(format!("{}.{}", sanitize_key(key), sanitize_ext(ext)))
+        self.root
+            .join(format!("{}.{}", sanitize_key(key), sanitize_ext(ext)))
     }
 
     pub fn has(&self, key: &str, ext: &str) -> bool {
@@ -44,19 +45,14 @@ impl CoverCache {
             fs::create_dir_all(dir)
                 .with_context(|| format!("创建封面缓存目录失败: {}", dir.display()))?;
         }
-        let tmp = target.with_extension(format!(
-            "{}.tmp{}",
-            sanitize_ext(ext),
-            std::process::id()
-        ));
+        let tmp = target.with_extension(format!("{}.tmp{}", sanitize_ext(ext), std::process::id()));
         {
             let mut f = fs::File::create(&tmp)
                 .with_context(|| format!("创建临时文件失败: {}", tmp.display()))?;
             f.write_all(bytes)?;
             f.flush()?;
         }
-        fs::rename(&tmp, &target)
-            .with_context(|| format!("落盘封面失败: {}", target.display()))?;
+        fs::rename(&tmp, &target).with_context(|| format!("落盘封面失败: {}", target.display()))?;
         Ok((target, false))
     }
 }

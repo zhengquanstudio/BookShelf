@@ -30,7 +30,11 @@ fn midnight_of(ts: i64) -> i64 {
     Local
         .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
         .earliest()
-        .or_else(|| Local.from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap()).latest())
+        .or_else(|| {
+            Local
+                .from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
+                .latest()
+        })
         .map(|d| d.timestamp())
         .unwrap_or(ts - (dt.num_seconds_from_midnight() as i64))
 }
@@ -46,7 +50,11 @@ fn next_midnight(ts: i64) -> i64 {
     Local
         .from_local_datetime(&next.and_hms_opt(0, 0, 0).unwrap())
         .earliest()
-        .or_else(|| Local.from_local_datetime(&next.and_hms_opt(0, 0, 0).unwrap()).latest())
+        .or_else(|| {
+            Local
+                .from_local_datetime(&next.and_hms_opt(0, 0, 0).unwrap())
+                .latest()
+        })
         .map(|d| d.timestamp())
         .unwrap_or(ts + 86_400)
 }
@@ -64,10 +72,18 @@ pub fn split_at_midnight(start: i64, end: i64, seconds: i64) -> Vec<(i64, i64, i
     let mut left = seconds;
     while cursor < end {
         let boundary = midnight_of(cursor).max(cursor);
-        let cut = if boundary > cursor { boundary.min(end) } else { next_midnight(cursor).min(end) };
+        let cut = if boundary > cursor {
+            boundary.min(end)
+        } else {
+            next_midnight(cursor).min(end)
+        };
         let span = cut - cursor;
         let is_last = cut >= end;
-        let seg_secs = if is_last { left } else { (seconds as f64 * span as f64 / total as f64).round() as i64 };
+        let seg_secs = if is_last {
+            left
+        } else {
+            (seconds as f64 * span as f64 / total as f64).round() as i64
+        };
         let seg_secs = seg_secs.clamp(0, left);
         out.push((cursor, cut, seg_secs));
         left -= seg_secs;
@@ -184,9 +200,11 @@ mod tests {
         let n = add(&mut conn, "aaa", start, start + 1800, 1800, 12, false).unwrap();
         assert_eq!(n, 1);
         let (secs, pages, auto): (i64, i64, i64) = conn
-            .query_row("SELECT seconds, pages, auto FROM reading_sessions", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+            .query_row(
+                "SELECT seconds, pages, auto FROM reading_sessions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .unwrap();
         assert_eq!((secs, pages, auto), (1800, 12, 0));
     }
@@ -204,7 +222,11 @@ mod tests {
         assert!(d3 > 0 && d4 > 0, "两天都要有量");
         assert_eq!(d3, 1200, "23:40→24:00 正好一半");
         let pages: i64 = conn
-            .query_row("SELECT COALESCE(SUM(pages), 0) FROM reading_sessions", [], |r| r.get(0))
+            .query_row(
+                "SELECT COALESCE(SUM(pages), 0) FROM reading_sessions",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(pages, 9, "翻页数不能因为拆分翻倍");
     }
@@ -223,9 +245,18 @@ mod tests {
     fn zero_or_backwards_span_writes_nothing() {
         let mut conn = db_with_book();
         let start = at(2026, 12, 3, 21, 0);
-        assert_eq!(add(&mut conn, "aaa", start, start, 100, 1, false).unwrap(), 0);
-        assert_eq!(add(&mut conn, "aaa", start + 10, start, 100, 1, false).unwrap(), 0);
-        assert_eq!(add(&mut conn, "aaa", start, start + 60, 0, 0, false).unwrap(), 0);
+        assert_eq!(
+            add(&mut conn, "aaa", start, start, 100, 1, false).unwrap(),
+            0
+        );
+        assert_eq!(
+            add(&mut conn, "aaa", start + 10, start, 100, 1, false).unwrap(),
+            0
+        );
+        assert_eq!(
+            add(&mut conn, "aaa", start, start + 60, 0, 0, false).unwrap(),
+            0
+        );
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM reading_sessions", [], |r| r.get(0))
             .unwrap();
@@ -236,7 +267,10 @@ mod tests {
     fn unknown_book_is_a_noop() {
         let mut conn = db_with_book();
         let start = at(2026, 12, 3, 21, 0);
-        assert_eq!(add(&mut conn, "nope", start, start + 60, 60, 1, false).unwrap(), 0);
+        assert_eq!(
+            add(&mut conn, "nope", start, start + 60, 60, 1, false).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -249,6 +283,13 @@ mod tests {
         assert_eq!(long.len(), 3, "跨两个午夜拆三段");
         let sum: i64 = long.iter().map(|s| s.2).sum();
         assert_eq!(sum, 999, "拆分不丢秒");
-        assert_eq!(split_at_midnight(start, start + 7200, 999_999).iter().map(|s| s.2).sum::<i64>(), 7200, "秒数不超过墙钟跨度");
+        assert_eq!(
+            split_at_midnight(start, start + 7200, 999_999)
+                .iter()
+                .map(|s| s.2)
+                .sum::<i64>(),
+            7200,
+            "秒数不超过墙钟跨度"
+        );
     }
 }

@@ -68,12 +68,9 @@ impl Palm {
         let mut offs = Vec::with_capacity(n + 1);
         for i in 0..n {
             let o = 78 + i * 8;
-            offs.push(u32::from_be_bytes([
-                bytes[o],
-                bytes[o + 1],
-                bytes[o + 2],
-                bytes[o + 3],
-            ]) as usize);
+            offs.push(
+                u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as usize,
+            );
         }
         offs.push(bytes.len());
         let mut recs = Vec::with_capacity(n);
@@ -233,7 +230,9 @@ fn read_head(palm: &Palm) -> Result<Head> {
     let hlen = be32(rec0, mobi + 4).unwrap_or(0) as usize;
     head.encoding = be32(rec0, mobi + 0x0C).unwrap_or(1252);
     head.version = be32(rec0, mobi + 0x14).unwrap_or(6);
-    head.first_image = be32(rec0, mobi + 0x5C).map(|v| v as usize).filter(|v| *v > 0);
+    head.first_image = be32(rec0, mobi + 0x5C)
+        .map(|v| v as usize)
+        .filter(|v| *v > 0);
     if hlen > 0xF4 {
         head.extra_flags = be16(rec0, mobi + 0xF2).unwrap_or(0) as u32;
     }
@@ -311,7 +310,7 @@ fn image_ext(b: &[u8]) -> Option<&'static str> {
     if b[0..4] == [0x89, b'P', b'N', b'G'] {
         return Some("png");
     }
-    if b[0..3] == [b'G', b'I', b'F'] {
+    if b[0..3] == *b"GIF" {
         return Some("gif");
     }
     if b[0] == b'B' && b[1] == b'M' {
@@ -359,8 +358,7 @@ fn strip_shell(raw: &str) -> String {
     }
     for tag in ["script", "style"] {
         let open = format!("<{tag}");
-        loop {
-            let Some(i) = s.find(&open) else { break };
+        while let Some(i) = s.find(&open) {
             let close = format!("</{tag}>");
             match s[i..].find(&close) {
                 Some(j) => s.replace_range(i..i + j + close.len(), ""),
@@ -373,8 +371,7 @@ fn strip_shell(raw: &str) -> String {
     }
     // guide / reference 自闭合块
     for (a, b) in [("<guide>", "</guide>"), ("<guide ", "</guide>")] {
-        loop {
-            let Some(i) = s.find(a) else { break };
+        while let Some(i) = s.find(a) {
             match s[i..].find(b) {
                 Some(j) => s.replace_range(i..i + j + b.len(), ""),
                 None => {
@@ -386,8 +383,7 @@ fn strip_shell(raw: &str) -> String {
     }
     // 外壳标签
     for tag in ["<html", "</html>", "<body", "</body>"] {
-        loop {
-            let Some(i) = s.find(tag) else { break };
+        while let Some(i) = s.find(tag) {
             let end = if tag.starts_with("</") {
                 i + tag.len()
             } else {
@@ -419,7 +415,10 @@ fn strip_private_tags(s: &str) -> String {
                 out.push_str("<p class=\"mbp-break\"></p>");
             } else if low.starts_with("</mbp:pagebreak") {
                 // 收尾标签直接丢
-            } else if low.starts_with("<link") || low.starts_with("<meta") || low.starts_with("<title") {
+            } else if low.starts_with("<link")
+                || low.starts_with("<meta")
+                || low.starts_with("<title")
+            {
                 // 丢掉
             } else if low.starts_with("<img") {
                 out.push_str(tag);
@@ -474,11 +473,10 @@ fn img_src_for(
     saved: &HashMap<usize, String>,
 ) -> Option<String> {
     let base = first_image?;
-    let rec = if kind == "embed" {
-        base + reg as usize - 1
-    } else {
-        base + reg as usize - 1
-    };
+    // 现阶段 embed 与其它引用都按「首图 + 序号」定位；kind 留着是因为
+    // MOBI 的 embed/其他引用理论上偏移不同，等真遇到样本再分开。
+    let _ = kind;
+    let rec = base + reg as usize - 1;
     saved.get(&rec).cloned()
 }
 
@@ -518,10 +516,9 @@ fn rewrite_imgs(
                 }
             }
         }
-        match src {
-            Some(name) => out.push_str(&format!("<img src=\"{res_prefix}{name}\" alt=\"\">")),
-            None => {} // 图没取到就当没有，别留破图
-        }
+        if let Some(name) = src {
+            out.push_str(&format!("<img src=\"{res_prefix}{name}\" alt=\"\">"));
+        } // 图没取到就当没有，别留破图
         i = j;
     }
     out.push_str(&s[i..]);
@@ -611,7 +608,10 @@ fn lead_text(seg: &str) -> Option<String> {
 
 fn heading_text(seg: &str) -> Option<String> {
     let low = seg.to_ascii_lowercase();
-    let start = low.find("<h1").or_else(|| low.find("<h2")).or_else(|| low.find("<h3"))?;
+    let start = low
+        .find("<h1")
+        .or_else(|| low.find("<h2"))
+        .or_else(|| low.find("<h3"))?;
     let gt = seg[start..].find('>').map(|k| start + k + 1)?;
     let close = low[gt..]
         .find("</h1>")
@@ -629,13 +629,12 @@ fn heading_text(seg: &str) -> Option<String> {
     }
 }
 
-
-
 // ------------------------------------------------------------------ 主入口
 
 pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<MobiDoc> {
     // R8 A4：MOBI 是整份读进内存的，超过 1 GB 直接拒（正常单本远小于此）
-    let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES).with_context(|| format!("读不了 {}", path.display()))?;
+    let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)
+        .with_context(|| format!("读不了 {}", path.display()))?;
     let palm = Palm::open(bytes)?;
     let head = read_head(&palm)?;
 
@@ -790,9 +789,10 @@ mod tests {
         let header_len = 232usize;
         let exth: Vec<u8> = {
             let mut e = Vec::new();
-            let mut items: Vec<(u32, Vec<u8>)> = Vec::new();
-            items.push((503, "山门纪".as_bytes().to_vec()));
-            items.push((100, "阿寅".as_bytes().to_vec()));
+            let items: Vec<(u32, Vec<u8>)> = vec![
+                (503, "山门纪".as_bytes().to_vec()),
+                (100, "阿寅".as_bytes().to_vec()),
+            ];
             e.extend_from_slice(b"EXTH");
             let body_len: usize = items.iter().map(|(_, d)| 8 + d.len()).sum();
             e.extend_from_slice(&((12 + body_len) as u32).to_be_bytes());
@@ -855,11 +855,32 @@ mod tests {
         std::fs::write(&path, build_mobi(html)).unwrap();
 
         let cache = dir.join("cache");
-        { let b = std::fs::read(&path).unwrap(); let palm = Palm::open(b).unwrap(); let h = read_head(&palm).unwrap(); eprintln!("hlen={} firstimg={:?} exth_keys={:?} txtlen={}", palm.rec(0).map(|r| be32(r, 20).unwrap_or(0)).unwrap_or(0), h.first_image, { let mut k: Vec<u32> = h.exth.keys().cloned().collect(); k.sort(); k }, h.text_length); }
+        {
+            let b = std::fs::read(&path).unwrap();
+            let palm = Palm::open(b).unwrap();
+            let h = read_head(&palm).unwrap();
+            eprintln!(
+                "hlen={} firstimg={:?} exth_keys={:?} txtlen={}",
+                palm.rec(0).map(|r| be32(r, 20).unwrap_or(0)).unwrap_or(0),
+                h.first_image,
+                {
+                    let mut k: Vec<u32> = h.exth.keys().cloned().collect();
+                    k.sort();
+                    k
+                },
+                h.text_length
+            );
+        }
         let doc = render(&path, "http://x/res/k/", &cache).unwrap();
         assert_eq!(doc.title, "山门纪");
         assert_eq!(doc.author, "阿寅");
-        for c in &doc.chapters { eprintln!("CH[{}] {}", c.title, c.html.chars().take(60).collect::<String>()); }
+        for c in &doc.chapters {
+            eprintln!(
+                "CH[{}] {}",
+                c.title,
+                c.html.chars().take(60).collect::<String>()
+            );
+        }
         assert_eq!(doc.chapters.len(), 2, "{}", doc.chapters.len());
         assert_eq!(doc.chapters[0].title, "第一章 进山");
         assert!(doc.chapters[1].html.contains("路是人走出来的"));
@@ -905,7 +926,11 @@ mod tests {
             doc.warnings
         );
         for c in doc.chapters.iter().take(6) {
-            println!("  [{}] {}", c.title, c.html.chars().take(120).collect::<String>());
+            println!(
+                "  [{}] {}",
+                c.title,
+                c.html.chars().take(120).collect::<String>()
+            );
         }
     }
 }

@@ -101,7 +101,10 @@ pub fn clean_segment(value: &str, max_len: usize, replacement: &str) -> String {
 pub fn is_reserved_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("");
     let up = stem.trim().to_ascii_uppercase();
-    if matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+    if matches!(
+        up.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return true;
     }
     let b = up.as_bytes();
@@ -308,14 +311,21 @@ fn strip_title_volume(title: &str, volume: Option<i64>) -> String {
     for unit in ["卷", "册", "部", "集"] {
         let tail = format!("第{v}{unit}");
         if let Some(head) = t.strip_suffix(&tail) {
-            return head.trim_end_matches(|c: char| c.is_whitespace() || "-—_·:：".contains(c)).to_string();
+            return head
+                .trim_end_matches(|c: char| c.is_whitespace() || "-—_·:：".contains(c))
+                .to_string();
         }
     }
     let digits = v.to_string();
     if let Some(head) = t.strip_suffix(&digits) {
         let h = head.trim_end_matches(|c: char| c.is_whitespace() || "-—_·:：".contains(c));
         // 只剥“书名+卷号”的尾巴，别把以数字结尾的书名（1984）剥坏
-        if !h.is_empty() && h.chars().last().map(|c| c.is_alphanumeric() || "）)】]".contains(c)).unwrap_or(false) {
+        if !h.is_empty()
+            && h.chars()
+                .last()
+                .map(|c| c.is_alphanumeric() || "）)】]".contains(c))
+                .unwrap_or(false)
+        {
             return h.to_string();
         }
     }
@@ -396,8 +406,14 @@ pub fn preview_names(
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let mut rendered = render_template(template, &vars);
-        rendered = clean_segment(&rendered, rules.max_title_len + 80, &rules.illegal_char_replacement);
-        rendered = rendered.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+        rendered = clean_segment(
+            &rendered,
+            rules.max_title_len + 80,
+            &rules.illegal_char_replacement,
+        );
+        rendered = rendered
+            .trim_matches(|c: char| c == '.' || c == ' ')
+            .to_string();
 
         let mut status = "ready".to_string();
         let mut message = String::new();
@@ -473,8 +489,14 @@ pub fn archive_preview_names(
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let mut rendered = render_template(template, &vars);
-        rendered = clean_segment(&rendered, rules.max_title_len + 80, &rules.illegal_char_replacement);
-        rendered = rendered.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+        rendered = clean_segment(
+            &rendered,
+            rules.max_title_len + 80,
+            &rules.illegal_char_replacement,
+        );
+        rendered = rendered
+            .trim_matches(|c: char| c == '.' || c == ' ')
+            .to_string();
 
         if rendered.is_empty() || (vars.title.is_empty() && vars.author.is_empty()) {
             rows.push(PreviewRow {
@@ -511,7 +533,11 @@ pub fn archive_preview_names(
                     rules.max_title_len,
                     &rules.illegal_char_replacement,
                 );
-                let author = if author.is_empty() { "未分类".to_string() } else { author };
+                let author = if author.is_empty() {
+                    "未分类".to_string()
+                } else {
+                    author
+                };
                 let mut dir = root.join(author);
                 let series = clean_segment(
                     &vars.series,
@@ -621,17 +647,38 @@ pub struct InferredMeta {
     pub volume: Option<i64>,
 }
 
-
-
 fn looks_like_noise(inner: &str) -> bool {
     let low = inner.to_lowercase();
     const NOISE: &[&str] = &[
-        "z-library", "zlibrary", "epub", "mobi", "azw3", "pdf", "txt", "扫描", "精校",
-        "全本", "下载", "电子书", "图书", "高清", "完整版", "珍藏版", "ocr", "未删节",
-        "插图版", "双语版", "英文版", "中文版", "合集", "套装",
+        "z-library",
+        "zlibrary",
+        "epub",
+        "mobi",
+        "azw3",
+        "pdf",
+        "txt",
+        "扫描",
+        "精校",
+        "全本",
+        "下载",
+        "电子书",
+        "图书",
+        "高清",
+        "完整版",
+        "珍藏版",
+        "ocr",
+        "未删节",
+        "插图版",
+        "双语版",
+        "英文版",
+        "中文版",
+        "合集",
+        "套装",
     ];
     NOISE.iter().any(|n| low.contains(n))
-        || inner.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || "-_".contains(c))
+        || inner
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace() || "-_".contains(c))
 }
 
 /// 末尾括号里的噪声标签（`(Z-Library)`、`【epub】`），逐层剥离。
@@ -714,7 +761,10 @@ fn plausible_author(s: &str) -> Option<String> {
     if t.chars().any(|c| "：:，,。；;".contains(c)) {
         return None;
     }
-    if ["第", "卷", "合集", "套装", "全集", "系列"].iter().any(|k| t.contains(k)) {
+    if ["第", "卷", "合集", "套装", "全集", "系列"]
+        .iter()
+        .any(|k| t.contains(k))
+    {
         return None;
     }
     tidy_name(t)
@@ -724,13 +774,27 @@ fn is_country_tag(s: &str) -> bool {
     let t = s.trim();
     matches!(
         t,
-        "美" | "英" | "法" | "德" | "日" | "俄" | "苏" | "意" | "加" | "澳" | "韩" | "印" | "中" | "台" | "港"
+        "美" | "英"
+            | "法"
+            | "德"
+            | "日"
+            | "俄"
+            | "苏"
+            | "意"
+            | "加"
+            | "澳"
+            | "韩"
+            | "印"
+            | "中"
+            | "台"
+            | "港"
     ) || t.ends_with('国')
 }
 
 /// 从文件名推断书名/作者/系列/卷号。只做保守识别，认不出的字段留空。
 pub fn infer_from_filename(file_name: &str) -> InferredMeta {
-    let base = crate::textutil::split_ext(file_name.rsplit(['\\', '/']).next().unwrap_or(file_name)).0;
+    let base =
+        crate::textutil::split_ext(file_name.rsplit(['\\', '/']).next().unwrap_or(file_name)).0;
     let mut stem = strip_trailing_noise(base.replace('_', " ").to_string());
     let mut out = InferredMeta::default();
 
@@ -884,8 +948,14 @@ mod tests {
             "{系列}/{作者} - {书名}{卷号}（{副标题}）({年份})_{出版社}_{ISBN}.{扩展名}",
             &vars,
         );
-        assert_eq!(out, "三体三部曲/刘慈欣 - 三体 第2卷（地球往事）(2008)_重庆出版社_9787536692930.epub");
-        assert_eq!(render_template("{作者}{未知}.{扩展名}", &vars), "刘慈欣.epub");
+        assert_eq!(
+            out,
+            "三体三部曲/刘慈欣 - 三体 第2卷（地球往事）(2008)_重庆出版社_9787536692930.epub"
+        );
+        assert_eq!(
+            render_template("{作者}{未知}.{扩展名}", &vars),
+            "刘慈欣.epub"
+        );
     }
 
     #[test]
@@ -909,7 +979,12 @@ mod tests {
         let reserved: HashSet<String> = [r"d:\books\余华 - 活着 (2012).epub".to_string()]
             .into_iter()
             .collect();
-        let rows = preview_names("{作者} - {书名} ({年份}).{扩展名}", &items, &rules, &reserved);
+        let rows = preview_names(
+            "{作者} - {书名} ({年份}).{扩展名}",
+            &items,
+            &rules,
+            &reserved,
+        );
         assert_eq!(rows[0].status, "conflict");
         assert!(rows[0].proposed_name.contains("(2)"));
         // 同批第二本同名，再往后排 (3)
@@ -946,12 +1021,30 @@ mod tests {
         let root = Path::new(r"F:\归档");
         let base = Path::new(r"D:\books");
         let tpl = "{作者} - {书名} ({年份}).{扩展名}";
-        let author = archive_preview_names(tpl, &[item.clone()], &rules, root, base, "author", &HashSet::new());
+        let author = archive_preview_names(
+            tpl,
+            std::slice::from_ref(&item),
+            &rules,
+            root,
+            base,
+            "author",
+            &HashSet::new(),
+        );
         assert_eq!(
             Path::new(&author[0].proposed_path),
-            root.join("刘慈欣").join("三体三部曲").join("刘慈欣 - 三体 (2008).epub")
+            root.join("刘慈欣")
+                .join("三体三部曲")
+                .join("刘慈欣 - 三体 (2008).epub")
         );
-        let source = archive_preview_names(tpl, &[item.clone()], &rules, root, base, "source", &HashSet::new());
+        let source = archive_preview_names(
+            tpl,
+            std::slice::from_ref(&item),
+            &rules,
+            root,
+            base,
+            "source",
+            &HashSet::new(),
+        );
         assert_eq!(
             Path::new(&source[0].proposed_path),
             root.join(r"科幻\三体").join("刘慈欣 - 三体 (2008).epub")

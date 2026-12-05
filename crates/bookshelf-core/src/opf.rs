@@ -95,8 +95,8 @@ pub struct OpfDoc {
 
 /// 解析 OPF。
 pub fn parse(path: &Path) -> Result<OpfPackage> {
-    let mut reader = Reader::from_file(path)
-        .with_context(|| format!("打开 OPF 失败: {}", path.display()))?;
+    let mut reader =
+        Reader::from_file(path).with_context(|| format!("打开 OPF 失败: {}", path.display()))?;
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
     let mut pkg = OpfPackage::default();
@@ -175,11 +175,11 @@ pub fn parse(path: &Path) -> Result<OpfPackage> {
                         }
                     }
                     "title" | "creator" | "language" | "identifier" | "date" | "publisher"
-                    | "description" => {
-                        if in_metadata {
-                            field = Some(name.clone());
-                            text.clear();
-                        }
+                    | "description"
+                        if in_metadata =>
+                    {
+                        field = Some(name.clone());
+                        text.clear();
                     }
                     _ => {}
                 }
@@ -248,7 +248,8 @@ pub fn parse(path: &Path) -> Result<OpfPackage> {
         }
     }
     if pkg.spine.is_empty() {
-        pkg.warnings.push("spine 是空的，这个 OPF 没有阅读顺序".into());
+        pkg.warnings
+            .push("spine 是空的，这个 OPF 没有阅读顺序".into());
     }
     Ok(pkg)
 }
@@ -281,16 +282,14 @@ pub fn render(opf_path: &Path, res_prefix: &str) -> Result<OpfDoc> {
             doc.chapters.push(SpineChapter {
                 href: rel.clone(),
                 title: title.unwrap_or_else(|| format!("第 {} 节", i + 1)),
-                html: format!(
-                    "<p class=\"broken\">缺少正文文件：{}</p>",
-                    escape(&rel)
-                ),
+                html: format!("<p class=\"broken\">缺少正文文件：{}</p>", escape(&rel)),
                 missing: true,
             });
             continue;
         }
         // R8 A4：单章上限 32 MB，一章超过就是异常包
-        let raw = crate::limits::read_file(&file, crate::limits::MAX_ENTRY_BYTES).with_context(|| format!("读取章节失败: {}", rel))?;
+        let raw = crate::limits::read_file(&file, crate::limits::MAX_ENTRY_BYTES)
+            .with_context(|| format!("读取章节失败: {}", rel))?;
         let (text, _, _) = crate::textdoc::decode_bytes(&raw);
         let body = extract_body(&text);
         let html = resolve_refs(&sanitize(&body), res_prefix, &rel);
@@ -342,7 +341,8 @@ pub fn toc_titles(pkg: &OpfPackage, base: &Path) -> std::collections::HashMap<St
 
 fn read_rel(base: &Path, href: &str) -> Result<String> {
     let p = base.join(decode_percent(href.split('#').next().unwrap_or(href)));
-    let raw = crate::limits::read_file(&p, crate::limits::MAX_ENTRY_BYTES).with_context(|| format!("读取 {} 失败", p.display()))?;
+    let raw = crate::limits::read_file(&p, crate::limits::MAX_ENTRY_BYTES)
+        .with_context(|| format!("读取 {} 失败", p.display()))?;
     let (text, _, _) = crate::textdoc::decode_bytes(&raw);
     Ok(text)
 }
@@ -366,7 +366,11 @@ fn nav_links(html: &str) -> Vec<(String, String)> {
                         .attributes()
                         .filter_map(|a| a.ok())
                         .find(|a| local_name(a.key.as_ref()) == "href")
-                        .and_then(|a| a.decode_and_unescape_value(reader.decoder()).ok().map(|v| v.to_string()))
+                        .and_then(|a| {
+                            a.decode_and_unescape_value(reader.decoder())
+                                .ok()
+                                .map(|v| v.to_string())
+                        })
                         .unwrap_or_default();
                 }
             }
@@ -414,7 +418,11 @@ fn ncx_points(ncx: &str) -> Vec<(String, String)> {
                         .attributes()
                         .filter_map(|a| a.ok())
                         .find(|a| local_name(a.key.as_ref()) == "src")
-                        .and_then(|a| a.decode_and_unescape_value(reader.decoder()).ok().map(|v| v.to_string()));
+                        .and_then(|a| {
+                            a.decode_and_unescape_value(reader.decoder())
+                                .ok()
+                                .map(|v| v.to_string())
+                        });
                 }
             }
             Ok(Event::Text(t)) => {
@@ -465,7 +473,10 @@ fn chapter_title(html: &str) -> Option<String> {
         if let Some(i) = lower.find(tag) {
             if let Some(gt) = lower[i..].find('>') {
                 let start = i + gt + 1;
-                if let Some(end) = lower[start..].find("</h1").or_else(|| lower[start..].find("</h2")) {
+                if let Some(end) = lower[start..]
+                    .find("</h1")
+                    .or_else(|| lower[start..].find("</h2"))
+                {
                     let v = strip_tags(&html[start..start + end]);
                     if !v.trim().is_empty() {
                         return Some(v.trim().to_string());
@@ -476,8 +487,6 @@ fn chapter_title(html: &str) -> Option<String> {
     }
     None
 }
-
-
 
 /// 章节 HTML 里的相对引用（图片 / 内联 SVG）按**章节自己所在目录**解析，
 /// 归一化后挂到资源协议上；外链、data: 原样保留。
@@ -496,7 +505,9 @@ fn resolve_refs(html: &str, res_prefix: &str, chapter_href: &str) -> String {
             (None, None) => None,
         };
         let Some((start, _)) = next else { break };
-        let Some(gt) = lower[start..].find('>') else { break };
+        let Some(gt) = lower[start..].find('>') else {
+            break;
+        };
         let end = start + gt + 1;
         out.push_str(&html[i..start]);
         out.push_str(&rewrite_tag(&html[start..end], res_prefix, dir));
@@ -608,7 +619,9 @@ fn local_name(raw: &[u8]) -> String {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// 只有 `.opf` 走这套。
@@ -624,9 +637,7 @@ pub fn format_of(path: &Path) -> BookFormat {
     if is_opf(path) {
         BookFormat::Opf
     } else {
-        BookFormat::from_extension(
-            path.extension().and_then(|e| e.to_str()).unwrap_or(""),
-        )
+        BookFormat::from_extension(path.extension().and_then(|e| e.to_str()).unwrap_or(""))
     }
 }
 
@@ -720,7 +731,10 @@ mod tests {
         assert_eq!(doc.chapters[0].title, "第一章 山门");
         assert_eq!(doc.chapters[1].title, "第二章 试剑");
         let h = &doc.chapters[0].html;
-        assert!(h.contains("bookshelf://localhost/res/k2/img/cover.png"), "{h}");
+        assert!(
+            h.contains("bookshelf://localhost/res/k2/img/cover.png"),
+            "{h}"
+        );
         assert!(!h.contains("alert(1)"), "{h}");
         assert!(!h.contains("onclick"), "{h}");
         assert!(doc.missing.is_empty(), "{:?}", doc.missing);

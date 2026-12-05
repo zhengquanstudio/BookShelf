@@ -85,7 +85,9 @@ fn print_usage() {
     println!("  bookshelf-cli parse <file>                 解析单本书，输出归一化清单摘要");
     println!("  bookshelf-cli db-check <db>                只读检查现有库（版本/完整性/书籍数）");
     println!("  bookshelf-cli init-db <db>                 按 v5 结构新建空库");
-    println!("  bookshelf-cli cover <file> [--cache D] [--out F]  取封面字节（可落缓存/落指定文件）");
+    println!(
+        "  bookshelf-cli cover <file> [--cache D] [--out F]  取封面字节（可落缓存/落指定文件）"
+    );
     println!("  bookshelf-cli cat <file> <href> [--chars N]       取章节正文，输出摘要与前 N 字");
     println!("  bookshelf-cli res <file> <href> [--out F]         取任意资源字节");
     println!("  bookshelf-cli render <file> <href> [--prefix P] [--out F]  取已改写引用的章节正文");
@@ -93,11 +95,17 @@ fn print_usage() {
     println!("  bookshelf-cli cfi parse|gen|index ...              CFI 解析 / 生成 / 章节对齐");
     println!("  bookshelf-cli thumb <file> [--dir D] [--size 256x384]  单本封面缩略图");
     println!("  bookshelf-cli thumbs <dir> [--out-dir D] [--limit N]    批量缩略图");
-    println!("  bookshelf-cli detail <library.db> [--key H]             单本完整元数据（详情面板同源）");
+    println!(
+        "  bookshelf-cli detail <library.db> [--key H]             单本完整元数据（详情面板同源）"
+    );
     println!("  bookshelf-cli facets <library.db> [--root DIR]          左栏分类聚合（作者/系列/标签/文件夹）");
     println!("  bookshelf-cli query <library.db> [--root DIR] [--author A] [--folder D] [--series S] [--tag T] [--limit N]  按分类筛书");
-    println!("  bookshelf-cli rescan <library.db> <dir> [--apply]        增量重扫（未变的书不重读）");
-    println!("  bookshelf-cli normalize <library.db> [--apply]           作者/系列归一（默认只出报告）");
+    println!(
+        "  bookshelf-cli rescan <library.db> <dir> [--apply]        增量重扫（未变的书不重读）"
+    );
+    println!(
+        "  bookshelf-cli normalize <library.db> [--apply]           作者/系列归一（默认只出报告）"
+    );
     println!("  bookshelf-cli clean <library.db> [--apply]               ISBN 归一 + 文件名补字段（默认只出报告）");
     println!("  bookshelf-cli fetch <title> [--author A] [--isbn X] [--sources douban,crossref] [--apply DB --key H]  在线元数据检索");
 }
@@ -139,7 +147,8 @@ fn cmd_scan(args: &[String]) -> Result<()> {
                 opts.max_depth = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(12);
             }
             "--keep-temp" => opts.skip_temp = false,
-            "--ext" => {                i += 1;
+            "--ext" => {
+                i += 1;
                 if let Some(list) = args.get(i) {
                     opts.extensions = list
                         .split(',')
@@ -233,13 +242,15 @@ fn cmd_query(args: &[String]) -> Result<()> {
         Some(p) => Path::new(p),
         None => bail!("用法: bookshelf-cli query <library.db> [--root DIR] [--author 名字] [--folder DIR] [--series 名] [--tag 名] [--limit N]"),
     };
-    let mut f = db::BookFilter::default();
-    f.root = arg_value(args, "--root");
-    f.author = arg_value(args, "--author");
-    f.folder = arg_value(args, "--folder");
-    f.series = arg_value(args, "--series");
-    f.tag = arg_value(args, "--tag");
-    f.q = arg_value(args, "--q");
+    let f = db::BookFilter {
+        root: arg_value(args, "--root"),
+        author: arg_value(args, "--author"),
+        folder: arg_value(args, "--folder"),
+        series: arg_value(args, "--series"),
+        tag: arg_value(args, "--tag"),
+        q: arg_value(args, "--q"),
+        ..Default::default()
+    };
     let limit = arg_value(args, "--limit")
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(-1);
@@ -282,7 +293,12 @@ fn cmd_batch(args: &[String]) -> Result<()> {
         "state" => {
             let snaps = batch::snapshot(&conn, &keys)?;
             let out = batch::set_read_state(&mut conn, &keys, &value)?;
-            println!("{}（{} ms，快照 {} 本）", out.message, t.elapsed().as_millis(), snaps.len());
+            println!(
+                "{}（{} ms，快照 {} 本）",
+                out.message,
+                t.elapsed().as_millis(),
+                snaps.len()
+            );
             let undo = batch::restore(&mut conn, &snaps)?;
             println!("撤销：{}", undo.message);
         }
@@ -330,10 +346,22 @@ fn cmd_detail(args: &[String]) -> Result<()> {
             println!("  标题      {}", d.title.as_deref().unwrap_or("(无标题)"));
             println!("  副标题    {}", d.subtitle.as_deref().unwrap_or(""));
             println!("  作者      {}", d.author.as_deref().unwrap_or(""));
-            println!("  系列/卷  {} / {}", d.series.as_deref().unwrap_or("-"), d.volume.as_deref().unwrap_or("-"));
-            println!("  出版      {} {}", d.publisher.as_deref().unwrap_or("-"), d.publish_date.as_deref().unwrap_or(""));
+            println!(
+                "  系列/卷  {} / {}",
+                d.series.as_deref().unwrap_or("-"),
+                d.volume.as_deref().unwrap_or("-")
+            );
+            println!(
+                "  出版      {} {}",
+                d.publisher.as_deref().unwrap_or("-"),
+                d.publish_date.as_deref().unwrap_or("")
+            );
             println!("  ISBN      {}", d.isbn.as_deref().unwrap_or("-"));
-            println!("  语言/页数 {} / {:?}", d.language.as_deref().unwrap_or("-"), d.page_count);
+            println!(
+                "  语言/页数 {} / {:?}",
+                d.language.as_deref().unwrap_or("-"),
+                d.page_count
+            );
             println!("  格式/大小 {} / {} KB", d.format, d.file_size / 1024);
             println!("  状态      {} / 收藏 {}", d.read_state, d.favorite);
             println!("  标签      {:?}", d.tags);
@@ -577,7 +605,10 @@ fn cmd_thumb(args: &[String]) -> Result<()> {
     });
     if let Some(d) = &dir {
         let cache = ThumbCache::new(d, size.0, size.1)?;
-        let (path, fresh) = cache.ensure(&key, &book.read_cover()?.map(|c| c.bytes).unwrap_or_default())?;
+        let (path, fresh) = cache.ensure(
+            &key,
+            &book.read_cover()?.map(|c| c.bytes).unwrap_or_default(),
+        )?;
         report["written"] = serde_json::json!(path.display().to_string());
         report["fresh"] = serde_json::json!(fresh);
     }
@@ -593,7 +624,9 @@ fn cmd_thumb(args: &[String]) -> Result<()> {
 fn cmd_thumbs(args: &[String]) -> Result<()> {
     let root = match args.first() {
         Some(d) => Path::new(d),
-        None => bail!("用法: bookshelf-cli thumbs <dir> [--out-dir D] [--size 256x384] [--limit N]"),
+        None => {
+            bail!("用法: bookshelf-cli thumbs <dir> [--out-dir D] [--size 256x384] [--limit N]")
+        }
     };
     let mut out_dir: Option<String> = None;
     let mut size = (DEFAULT_THUMB_W, DEFAULT_THUMB_H);
@@ -635,7 +668,10 @@ fn cmd_thumbs(args: &[String]) -> Result<()> {
     let mut non_epub = 0usize;
     let mut bytes_out = 0usize;
 
-    for entry in walkdir::WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+    for entry in walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -776,11 +812,17 @@ fn cmd_preview(args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&res_root)?;
 
     let mut cards: Vec<(String, String, String, String)> = Vec::new(); // (key, title, author, cover_rel)
-    let mut reader_book: Option<(String, String, Vec<(String, String, String)>)> = None;
+                                                                       // (key, 书名, 作者, 封面相对路径) 与「第一本书的章节目录 + 资源」两团数据，
+                                                                       // 结构太长，就地起别名，免得 clippy 每处都抱怨复杂类型。
+    type ReaderBook = (String, String, Vec<(String, String, String)>);
+    let mut reader_book: Option<ReaderBook> = None;
 
     let mut seen = 0usize;
     let mut failed = 0usize;
-    for entry in walkdir::WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+    for entry in walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         if seen >= limit {
             break;
         }
@@ -812,11 +854,11 @@ fn cmd_preview(args: &[String]) -> Result<()> {
         };
         seen += 1;
 
-        let title = manifest
-            .metadata
-            .title
-            .clone()
-            .unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+        let title = manifest.metadata.title.clone().unwrap_or_else(|| {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        });
         let author = manifest.metadata.author_raw.clone().unwrap_or_default();
 
         // 封面
@@ -837,12 +879,11 @@ fn cmd_preview(args: &[String]) -> Result<()> {
         if reader_book.is_none() && !manifest.chapters.is_empty() {
             if let Ok(mut book) = EpubBook::open(path) {
                 let mut chapters = Vec::new();
-                let mut idx = 0usize;
-                for ch in manifest.chapters.iter() {
+                for (i, ch) in manifest.chapters.iter().enumerate() {
                     if chapters.len() >= 3 {
                         break;
                     }
-                    idx += 1;
+                    let idx = i + 1;
                     let r = match book.read_chapter_for_render(&ch.href, "bookshelf://res/") {
                         Ok(r) => r,
                         Err(_) => continue,
@@ -939,8 +980,10 @@ h1{{font-size:20px;margin:0;letter-spacing:.08em}}
             if idx == 0 {
                 iframe_src = href;
             }
-            nav.push_str(&format!("<li><a href=\"{href}\" target=\"view\">{}</a><span>{note}</span></li>\n",
-                html_escape(t)));
+            nav.push_str(&format!(
+                "<li><a href=\"{href}\" target=\"view\">{}</a><span>{note}</span></li>\n",
+                html_escape(t)
+            ));
         }
         let reader_html = format!(
             r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -1026,10 +1069,8 @@ fn visible_text_len(html: &str) -> usize {
                 }
             }
             _ if in_tag => tag.push(ch),
-            _ if skipping == 0 => {
-                if !ch.is_whitespace() {
-                    out += 1;
-                }
+            _ if skipping == 0 && !ch.is_whitespace() => {
+                out += 1;
             }
             _ => {}
         }
@@ -1037,7 +1078,8 @@ fn visible_text_len(html: &str) -> usize {
     out
 }
 
-fn html_escape(s: &str) -> String {    s.replace('&', "&amp;")
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -1057,8 +1099,10 @@ fn cmd_import(args: &[String]) -> Result<()> {
     let mut db_path: Option<String> = None;
     let mut limit = 0usize;
     let mut dry_run = false;
-    let mut opts = scan::ScanOptions::default();
-    opts.min_size_kb = 0;
+    let mut opts = scan::ScanOptions {
+        min_size_kb: 0,
+        ..Default::default()
+    };
 
     let mut i = 1;
     while i < args.len() {
@@ -1116,7 +1160,11 @@ fn cmd_import(args: &[String]) -> Result<()> {
             description: meta.description.clone(),
             cover_path: None,
             page_count: meta.page_count,
-            meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".to_string())),
+            meta_source: Some(
+                meta.meta_source
+                    .clone()
+                    .unwrap_or_else(|| "embedded".to_string()),
+            ),
             confidence: meta.confidence,
         });
     }
@@ -1225,7 +1273,10 @@ fn cmd_rescan(args: &[String]) -> Result<()> {
         .collect();
     let known_count = known.len();
 
-    let opts = scan::ScanOptions { min_size_kb: 0, ..Default::default() };
+    let opts = scan::ScanOptions {
+        min_size_kb: 0,
+        ..Default::default()
+    };
     let inc = scan::scan_dir_incremental(Path::new(&root), &opts, &known)?;
     let ms_scan = t0.elapsed().as_millis();
 
@@ -1257,7 +1308,11 @@ fn cmd_rescan(args: &[String]) -> Result<()> {
                 description: meta.description.clone(),
                 cover_path: None,
                 page_count: meta.page_count,
-                meta_source: Some(meta.meta_source.clone().unwrap_or_else(|| "embedded".into())),
+                meta_source: Some(
+                    meta.meta_source
+                        .clone()
+                        .unwrap_or_else(|| "embedded".into()),
+                ),
                 confidence: meta.confidence,
             });
         }
@@ -1343,10 +1398,7 @@ fn cmd_cfi(args: &[String]) -> Result<()> {
                     "--steps" => {
                         i += 1;
                         if let Some(v) = args.get(i) {
-                            steps = v
-                                .split(',')
-                                .filter_map(|x| x.trim().parse().ok())
-                                .collect();
+                            steps = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                         }
                     }
                     "--offset" => {
@@ -1574,7 +1626,11 @@ fn cmd_fetch(args: &[String]) -> Result<()> {
         i += 1;
     }
 
-    let q = FetchQuery { title, author, isbn };
+    let q = FetchQuery {
+        title,
+        author,
+        isbn,
+    };
     let report = fetch_all(&q, &sources);
     if let (Some(db), Some(k), Some(best)) = (apply_db, key, report.candidates.first()) {
         let conn = db::open_readwrite(std::path::Path::new(&db))?;

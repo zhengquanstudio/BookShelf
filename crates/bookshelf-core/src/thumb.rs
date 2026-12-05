@@ -163,7 +163,12 @@ pub fn make_thumb(original: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     let rgb = cropped.to_rgb8();
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 82);
     encoder
-        .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
         .map_err(|e| anyhow!("缩略图编码失败: {e}"))?;
     Ok(out)
 }
@@ -192,17 +197,18 @@ pub fn make_fit(original: &[u8], max_w: u32, max_h: u32) -> Result<Vec<u8>> {
     let rgb = resized.to_rgb8();
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 82);
     encoder
-        .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
         .map_err(|e| anyhow!("封面编码失败: {e}"))?;
     Ok(out)
 }
 
 /// 从一本书直接产出缩略图字节（读封面 → 缩放 → 编码）。
-pub fn thumb_for_book(
-    book: &mut EpubBook,
-    w: u32,
-    h: u32,
-) -> Result<Option<(String, Vec<u8>)>> {
+pub fn thumb_for_book(book: &mut EpubBook, w: u32, h: u32) -> Result<Option<(String, Vec<u8>)>> {
     let Some(href) = book.cover_href().map(str::to_string) else {
         return Ok(None);
     };

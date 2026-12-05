@@ -62,7 +62,12 @@ pub struct SkipStats {
 
 impl SkipStats {
     pub fn total(&self) -> usize {
-        self.too_small + self.hidden + self.temp + self.unsupported + self.unreadable + self.hash_error
+        self.too_small
+            + self.hidden
+            + self.temp
+            + self.unsupported
+            + self.unreadable
+            + self.hash_error
     }
 
     /// 一行可读摘要，例如「过小 2 · 隐藏 3 · 临时 1」。
@@ -121,9 +126,15 @@ pub struct ScanSummary {
 pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
     let mut summary = ScanSummary::default();
     let exts: Vec<String> = if opts.extensions.is_empty() {
-        crate::SUPPORTED_EXTENSIONS.iter().map(|s| s.to_string()).collect()
+        crate::SUPPORTED_EXTENSIONS
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     } else {
-        opts.extensions.iter().map(|s| s.to_ascii_lowercase()).collect()
+        opts.extensions
+            .iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
     };
 
     let walker = if opts.recursive {
@@ -149,7 +160,9 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             Err(e) => {
                 summary.skip_stats.unreadable += 1;
                 summary.skipped += 1;
-                summary.entries.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                summary
+                    .entries
+                    .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
                 continue;
             }
         };
@@ -169,7 +182,7 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
                 continue;
             }
         };
-        if !exts.iter().any(|e| *e == ext) {
+        if !exts.contains(&ext) {
             summary.skip_stats.unsupported += 1;
             continue;
         }
@@ -209,7 +222,9 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             Err(e) => {
                 summary.skip_stats.hash_error += 1;
                 summary.skipped += 1;
-                summary.entries.push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                summary
+                    .entries
+                    .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
             }
         }
     }
@@ -252,9 +267,15 @@ pub fn scan_dir_incremental(
     known: &std::collections::HashMap<String, KnownEntry>,
 ) -> Result<IncrementalScan> {
     let exts: Vec<String> = if opts.extensions.is_empty() {
-        crate::SUPPORTED_EXTENSIONS.iter().map(|s| s.to_string()).collect()
+        crate::SUPPORTED_EXTENSIONS
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     } else {
-        opts.extensions.iter().map(|s| s.to_ascii_lowercase()).collect()
+        opts.extensions
+            .iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
     };
 
     let walker = if opts.recursive {
@@ -279,7 +300,8 @@ pub fn scan_dir_incremental(
             Ok(m) => m,
             Err(e) => {
                 out.skip_stats.unreadable += 1;
-                out.skipped.push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                out.skipped
+                    .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
                 continue;
             }
         };
@@ -302,7 +324,7 @@ pub fn scan_dir_incremental(
                 continue;
             }
         };
-        if !exts.iter().any(|e| *e == ext) {
+        if !exts.contains(&ext) {
             out.skip_stats.unsupported += 1;
             continue;
         }
@@ -356,15 +378,14 @@ pub fn scan_dir_incremental(
             }
             Err(e) => {
                 out.skip_stats.hash_error += 1;
-                out.skipped.push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                out.skipped
+                    .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
             }
         }
     }
 
     for path in known.keys() {
-        if !seen.contains(path)
-            && (root_prefix.is_empty() || path.starts_with(&root_prefix))
-        {
+        if !seen.contains(path) && (root_prefix.is_empty() || path.starts_with(&root_prefix)) {
             out.removed.push(path.clone());
         }
     }
@@ -394,13 +415,9 @@ fn skipped_entry(path: &Path, reason: &str) -> ScanEntry {
 
 /// 合并两轮扫描结果，判断哪些文件需要重扫。
 /// 口径与增量扫描一致：路径在 + size/mtime 未变 + quick_hash 未变 → 跳过。
-pub fn diff_incremental(
-    previous: &[ScanEntry],
-    current: &[ScanEntry],
-) -> IncrementalDiff {
+pub fn diff_incremental(previous: &[ScanEntry], current: &[ScanEntry]) -> IncrementalDiff {
     use std::collections::HashMap;
-    let prev: HashMap<&str, &ScanEntry> =
-        previous.iter().map(|e| (e.path.as_str(), e)).collect();
+    let prev: HashMap<&str, &ScanEntry> = previous.iter().map(|e| (e.path.as_str(), e)).collect();
 
     let mut added = Vec::new();
     let mut changed = Vec::new();
@@ -450,6 +467,17 @@ pub fn normalize_root(root: &str) -> PathBuf {
     PathBuf::from(root)
 }
 
+/// 扫目录时认定的扩展名。`xxx.fb2.zip` 也算 fb2（B5 已支持这种打包）。
+fn scan_ext(path: &std::path::Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".fb2.zip") {
+        return Some("fb2".to_string());
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,13 +512,25 @@ mod tests {
         std::fs::write(&a, vec![1u8; 1024]).unwrap();
         std::fs::write(&b, vec![2u8; 1024]).unwrap();
 
-        let opts = ScanOptions { min_size_kb: 0, ..Default::default() };
+        let opts = ScanOptions {
+            min_size_kb: 0,
+            ..Default::default()
+        };
         let first = scan_dir(&dir, &opts).unwrap();
         assert_eq!(first.accepted, 2);
         let known: std::collections::HashMap<String, KnownEntry> = first
             .entries
             .iter()
-            .map(|e| (e.path.clone(), KnownEntry { size: e.size, mtime: e.mtime, quick_hash: e.quick_hash.clone() }))
+            .map(|e| {
+                (
+                    e.path.clone(),
+                    KnownEntry {
+                        size: e.size,
+                        mtime: e.mtime,
+                        quick_hash: e.quick_hash.clone(),
+                    },
+                )
+            })
             .collect();
 
         // 一轮什么都不动：一个指纹都不许算
@@ -520,7 +560,10 @@ mod tests {
         std::fs::write(dir.join("notes.xyz"), b"text").unwrap();
         std::fs::write(dir.join(".hidden").join("b.epub"), vec![7u8; 4096]).unwrap();
 
-        let opts = ScanOptions { min_size_kb: 0, ..Default::default() };
+        let opts = ScanOptions {
+            min_size_kb: 0,
+            ..Default::default()
+        };
         let s = scan_dir(&dir, &opts).unwrap();
         assert_eq!(s.accepted, 1);
         assert_eq!(s.skip_stats.temp, 2);
@@ -550,15 +593,4 @@ mod tests {
         assert_eq!(diff.removed.len(), 1);
         assert!(diff.changed.is_empty());
     }
-}
-
-/// 扫目录时认定的扩展名。`xxx.fb2.zip` 也算 fb2（B5 已支持这种打包）。
-fn scan_ext(path: &std::path::Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if name.ends_with(".fb2.zip") {
-        return Some("fb2".to_string());
-    }
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
 }
