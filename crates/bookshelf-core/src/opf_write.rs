@@ -57,21 +57,65 @@ fn element_end(xml: &str, open: usize, name: &str) -> Option<usize> {
     xml[start..].find(&close).map(|p| start + p + close.len())
 }
 
+/// 开标签的结束位置（`>` 之后）与是否自闭合（`<x/>`）。
+fn open_tag_bounds(xml: &str, open: usize) -> Option<(usize, bool)> {
+    let end = open + xml[open..].find('>')? + 1;
+    let self_closing = xml[open..end].trim_end().ends_with("/>");
+    Some((end, self_closing))
+}
+
+/// 把某个已定位元素的内容换成 `v`；自闭合（`<x/>`）也能处理。返回是否成功。
+fn replace_element_value(xml: &mut String, open: usize, name: &str, v: &str) -> bool {
+    let Some((open_end, self_closing)) = open_tag_bounds(xml, open) else {
+        return false;
+    };
+    if self_closing {
+        // `<dc:title id="x"/>` → `<dc:title id="x">v</dc:title>`，属性保留
+        let head = xml[open..open_end]
+            .trim_end_matches('>')
+            .trim_end_matches('/')
+            .trim_end()
+            .to_string();
+        let new = format!("{head}>{}</{name}>", escape_xml(v));
+        xml.replace_range(open..open_end, &new);
+        return true;
+    }
+    let close = format!("</{name}>");
+    match element_end(xml, open, name) {
+        Some(end) => {
+            xml.replace_range(open_end..end - close.len(), &escape_xml(v));
+            true
+        }
+        None => false,
+    }
+}
+
+/// 删掉某个已定位元素（含自闭合形态）。返回是否成功。
+fn remove_element(xml: &mut String, open: usize, name: &str) -> bool {
+    let Some((open_end, self_closing)) = open_tag_bounds(xml, open) else {
+        return false;
+    };
+    if self_closing {
+        xml.replace_range(open..open_end, "");
+        return true;
+    }
+    match element_end(xml, open, name) {
+        Some(end) => {
+            xml.replace_range(open..end, "");
+            true
+        }
+        None => false,
+    }
+}
+
 /// 有就替换文本，没有就插入；`None` 表示删除该元素。
 fn set_element(xml: &mut String, name: &str, value: &Option<String>) {
     if let Some(open) = find_open(xml, name) {
-        if let Some(end) = element_end(xml, open, name) {
-            match value {
-                Some(v) => {
-                    let close = format!("</{name}>");
-                    let inner_start = xml[open..].find('>').map(|p| open + p + 1).unwrap_or(end);
-                    xml.replace_range(inner_start..end - close.len(), &escape_xml(v));
-                }
-                None => {
-                    let start = open;
-                    xml.replace_range(start..end, "");
-                }
-            }
+        let done = match value {
+            Some(v) => replace_element_value(xml, open, name, v),
+            None => remove_element(xml, open, name),
+        };
+        if done {
             return;
         }
     }
@@ -80,6 +124,31 @@ fn set_element(xml: &mut String, name: &str, value: &Option<String>) {
             let frag = format!("<{name}>{}</{name}>", escape_xml(v));
             xml.insert_str(meta_close, &frag);
         }
+    }
+}
+
+/// 写 ISBN：只动「本来就是 ISBN」的那条 `dc:identifier`。
+/// 没有就新增一条，绝不覆盖 `unique-identifier` 指向的书号/UUID。
+fn set_identifier(xml: &mut String, value: &Option<String>) {
+    let Some(v) = value.as_deref() else { return };
+    let mut from = 0;
+    let mut insert_at: Option<usize> = None;
+    while let Some(p) = xml[from..].find("<dc:identifier") {
+        let abs = from + p;
+        let Some((open_end, _)) = open_tag_bounds(xml, abs) else { return };
+        let tag_lower = xml[abs..open_end].to_ascii_lowercase();
+        if tag_lower.contains("isbn") && replace_element_value(xml, abs, "dc:identifier", v) {
+            return;
+        }
+        insert_at = element_end(xml, abs, "dc:identifier").or(Some(open_end));
+        from = open_end;
+    }
+    let at = insert_at
+        .filter(|e| *e <= xml.len())
+        .or_else(|| xml.find("</metadata>"));
+    if let Some(at) = at {
+        let frag = format!("<dc:identifier>{}</dc:identifier>", escape_xml(v));
+        xml.insert_str(at, &frag);
     }
 }
 
@@ -242,7 +311,7 @@ fn patch_opf(xml: &str, patch: &BookPatch, cover_href: Option<&str>) -> Result<S
     set_element(&mut out, "dc:date", &value_of(&patch.publish_date));
     set_element(&mut out, "dc:language", &value_of(&patch.language));
     set_element(&mut out, "dc:description", &value_of(&patch.description));
-    set_element(&mut out, "dc:identifier", &value_of(&patch.isbn));
+    set_identifier(&mut out, &value_of(&patch.isbn));
 
     // 系列 / 卷：calibre 元数据兼容性最好
     remove_meta(&mut out, "calibre:series");
@@ -585,6 +654,64 @@ mod tests {
         assert!(!xml.contains("旧社"), "{}", xml);
         assert!(xml.contains("<dc:title>旧书名</dc:title>"));
         assert!(xml.contains("</metadata>"));
+    }
+
+    /// 自闭合的 `<dc:xxx/>`：以前 element_end 找不到闭合标签，会「另插一条」留个空壳
+    #[test]
+    fn fills_self_closing_element_instead_of_duplicating() {
+        let mut xml = r#"<metadata xmlns:dc="x"><dc:title/><dc:language>zh</dc:language></metadata>"#
+            .to_string();
+        set_element(&mut xml, "dc:title", &Some("新书名".into()));
+        assert_eq!(xml.matches("<dc:title").count(), 1, "{xml}");
+        assert!(xml.contains("<dc:title>新书名</dc:title>"), "{xml}");
+        assert!(!xml.contains("<dc:title/>"), "{xml}");
+    }
+
+    /// 自闭合 + 带属性：属性要保留
+    #[test]
+    fn fills_self_closing_element_and_keeps_attributes() {
+        let mut xml = r#"<metadata><dc:creator id="creator01"/></metadata>"#.to_string();
+        set_element(&mut xml, "dc:creator", &Some("张三".into()));
+        assert!(xml.contains(r#"<dc:creator id="creator01">张三</dc:creator>"#), "{xml}");
+        assert_eq!(xml.matches("<dc:creator").count(), 1, "{xml}");
+    }
+
+    /// 删除自闭合元素：以前删不掉
+    #[test]
+    fn removes_self_closing_element() {
+        let mut xml = r#"<metadata><dc:publisher/><dc:title>t</dc:title></metadata>"#.to_string();
+        set_element(&mut xml, "dc:publisher", &None);
+        assert!(!xml.contains("dc:publisher"), "{xml}");
+        assert!(xml.contains("<dc:title>t</dc:title>"), "{xml}");
+    }
+
+    /// 写 ISBN 不能覆盖 unique-identifier（那是书自己的 UUID）
+    #[test]
+    fn identifier_write_keeps_unique_id() {
+        let mut xml = r#"<package unique-identifier="BookId"><metadata>
+  <dc:identifier id="BookId">urn:uuid:1234-5678</dc:identifier>
+  <dc:title>t</dc:title>
+</metadata></package>"#
+            .replace('\n', "");
+        let mut xml = xml.to_string();
+        set_identifier(&mut xml, &Some("9780000000000".into()));
+        assert!(xml.contains("urn:uuid:1234-5678"), "UUID 被覆盖了：{xml}");
+        assert!(xml.contains("<dc:identifier>9780000000000</dc:identifier>"), "{xml}");
+        assert_eq!(xml.matches("<dc:identifier").count(), 2, "{xml}");
+    }
+
+    /// 已有 ISBN 那条就替换它，不再新增
+    #[test]
+    fn identifier_write_replaces_isbn_entry() {
+        let mut xml = r#"<metadata>
+  <dc:identifier id="BookId">urn:uuid:abc</dc:identifier>
+  <dc:identifier id="isbn">OLD</dc:identifier>
+</metadata>"#
+            .replace('\n', "");
+        set_identifier(&mut xml, &Some("9780000000001".into()));
+        assert!(xml.contains(r#"<dc:identifier id="isbn">9780000000001</dc:identifier>"#), "{xml}");
+        assert!(xml.contains("urn:uuid:abc"), "{xml}");
+        assert_eq!(xml.matches("<dc:identifier").count(), 2, "{xml}");
     }
 
     #[test]

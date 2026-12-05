@@ -9,6 +9,7 @@
 
 use crate::model::BookFormat;
 use crate::textdoc::{encode_rel, extract_body, sanitize};
+use crate::textutil::strip_tags;
 use anyhow::{Context, Result};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -476,19 +477,7 @@ fn chapter_title(html: &str) -> Option<String> {
     None
 }
 
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for ch in s.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out
-}
+
 
 /// 章节 HTML 里的相对引用（图片 / 内联 SVG）按**章节自己所在目录**解析，
 /// 归一化后挂到资源协议上；外链、data: 原样保留。

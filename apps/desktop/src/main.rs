@@ -369,7 +369,7 @@ fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport,
     if let Ok(mut t) = thumbs().lock() {
         t.clear();
     }
-    *positions().lock().unwrap() = load_positions();
+    *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
     Ok(report)
 }
 
@@ -413,6 +413,7 @@ fn open_library(root: String) -> Result<LibraryView, String> {
     if let Ok(dir) = bookshelf_core::checked_dir(&root, "书库目录") {
         if dir.is_dir() {
             register_root(&dir);
+            remember_root(&root);
         }
     }
     let db_path = library_db();
@@ -472,7 +473,7 @@ fn cards_from_rows(
     tag_map: &std::collections::HashMap<String, Vec<String>>,
 ) -> Vec<BookCard> {
     let mut cards = Vec::with_capacity(rows.len());
-    let mut map = books().lock().unwrap();
+    let mut map = books().lock().unwrap_or_else(|e| e.into_inner());
     for row in rows {
         let path = PathBuf::from(&row.file_path);
         let key = row.quick_hash.clone();
@@ -881,8 +882,8 @@ fn save_cover(key: String, data: String) -> Result<String, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     db::set_cover_path(&conn, &key, &path.display().to_string())
         .map_err(|e| format!("写回封面路径失败: {e:#}"))?;
-    thumbs().lock().unwrap().remove(&key);
-    thumbs().lock().unwrap().remove(&format!("fit:{key}"));
+    thumbs().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    thumbs().lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("fit:{key}"));
     Ok(path.display().to_string())
 }
 
@@ -960,7 +961,7 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
         }
     }
     {
-        let mut cache = thumbs().lock().unwrap();
+        let mut cache = thumbs().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(v) = cache.remove(&key) {
             cache.insert(new_key.clone(), v);
         }
@@ -1047,9 +1048,14 @@ fn library_books(
         Some("series") => f.series = value.clone(),
         Some("tag") => f.tag = value.clone(),
         Some("folder") => {
-            // 文件夹用绝对路径前缀：root\子目录
-            let base = root.trim_end_matches(['\\', '/']);
-            f.folder = value.map(|v| format!("{base}\\{v}"));
+            // 文件夹用绝对路径前缀：root\子目录（走 PathBuf::join，不再手拼反斜杠）
+            f.folder = value.map(|v| {
+                let base = root.trim_end_matches(['\\', '/']);
+                Path::new(base)
+                    .join(v.trim_start_matches(['\\', '/']))
+                    .display()
+                    .to_string()
+            });
         }
         // R7 B2：左侧导航的四个专用视图
         Some("view") => match value.as_deref() {
@@ -1428,30 +1434,30 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
         if filled.len() >= limit {
             break;
         }
-        if cover_tried().lock().unwrap().contains(key) {
+        if cover_tried().lock().unwrap_or_else(|e| e.into_inner()).contains(key) {
             skipped += 1;
             continue;
         }
         let path = Path::new(file);
         if !path.is_file() {
-            cover_tried().lock().unwrap().insert(key.clone());
+            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
             skipped += 1;
             continue;
         }
         let Some(raw) = cover_bytes_of(path, fmt) else {
-            cover_tried().lock().unwrap().insert(key.clone());
+            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
             skipped += 1;
             continue;
         };
         let Ok(jpeg) = make_thumb(&raw, 512, 768) else {
-            cover_tried().lock().unwrap().insert(key.clone());
+            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
             skipped += 1;
             continue;
         };
         // R8 A3：key 参与拼路径，先净化再落盘
         let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(&key)));
         if std::fs::write(&out, &jpeg).is_err() {
-            cover_tried().lock().unwrap().insert(key.clone());
+            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
             skipped += 1;
             continue;
         }
@@ -1459,13 +1465,13 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
         // 否则下一轮还会再解一次同一张图，永远补不完
         if let Err(e) = db::set_cover_path(&conn, key, &out.display().to_string()) {
             let _ = std::fs::remove_file(&out);
-            cover_tried().lock().unwrap().insert(key.clone());
+            cover_tried().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
             skipped += 1;
             eprintln!("补封面写库失败 {key}: {e}");
             continue;
         }
         {
-            let mut cache = thumbs().lock().unwrap();
+            let mut cache = thumbs().lock().unwrap_or_else(|e| e.into_inner());
             cache.insert(key.clone(), jpeg.clone());
             cache.insert(format!("fit:{key}"), jpeg);
         }
@@ -1514,7 +1520,7 @@ fn set_pdf_cover(key: String, data: String) -> Result<(), String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     db::set_cover_path(&conn, &key, &out.display().to_string())
         .map_err(|e| format!("记录封面失败: {e:#}"))?;
-    let mut cache = thumbs().lock().unwrap();
+    let mut cache = thumbs().lock().unwrap_or_else(|e| e.into_inner());
     cache.remove(&key);
     cache.insert(key.clone(), jpeg.clone());
     cache.insert(format!("fit:{key}"), jpeg);
@@ -1969,7 +1975,7 @@ fn store_import(input: &db::BookInput, key: &str, path: &Path) -> Result<(), Str
     let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     db::upsert_books(&mut conn, std::slice::from_ref(input))
         .map_err(|e| format!("写入失败: {e:#}"))?;
-    books().lock().unwrap().insert(
+    books().lock().unwrap_or_else(|e| e.into_inner()).insert(
         key.to_string(),
         Entry {
             path: path.to_path_buf(),
@@ -2068,7 +2074,7 @@ fn pending_open_slot() -> &'static Mutex<Option<ImportedBook>> {
 /// 前端启动时取一次：有就等着直接打开，取完清空。
 #[tauri::command]
 fn pending_open() -> Option<ImportedBook> {
-    pending_open_slot().lock().unwrap().take()
+    pending_open_slot().lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
@@ -2126,7 +2132,7 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
             Err(_) => false,
         };
 
-        books().lock().unwrap().insert(
+        books().lock().unwrap_or_else(|e| e.into_inner()).insert(
             key.clone(),
             Entry {
                 path: path.to_path_buf(),
@@ -2164,7 +2170,7 @@ fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, Stri
 
 /// 已登记优先；归档移动到书库根以外后，从库里按路径把书重新登记回来。
 fn resolve_entry(key: &str) -> Option<Entry> {
-    if let Some(ent) = books().lock().unwrap().get(key).cloned() {
+    if let Some(ent) = books().lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned() {
         return Some(ent);
     }
     let db_path = library_db();
@@ -2182,7 +2188,7 @@ fn resolve_entry(key: &str) -> Option<Entry> {
         .map(PathBuf::from)
         .find(|p| p.is_file())?;
     let ent = Entry { path };
-    books().lock().unwrap().insert(key.to_string(), ent.clone());
+    books().lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), ent.clone());
     Some(ent)
 }
 
@@ -2213,7 +2219,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2241,7 +2247,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2268,7 +2274,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 title: format!("第 {} 页", i + 1),
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2296,7 +2302,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2324,7 +2330,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2352,7 +2358,7 @@ fn open_book(key: String) -> Result<BookView, String> {
                 },
             })
             .collect();
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2363,7 +2369,7 @@ fn open_book(key: String) -> Result<BookView, String> {
     // R7 B6：PDF 交给前端 pdf.js 渲染，Rust 只给字节地址。
     // 页数 / 目录 / 加密标记都由 pdf.js 解出来再回传，这里先给个空目录和上次位置。
     if is_pdf_book(&entry.path) {
-        let position = positions().lock().unwrap().get(&key).cloned();
+        let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         return Ok(BookView {
             start: 0,
             position,
@@ -2392,7 +2398,7 @@ fn open_book(key: String) -> Result<BookView, String> {
     }
     // 起始页 = 第一个不像壳页的章节；全书都是壳页才退回第一篇。
     let start = chapters.iter().position(|c| !c.shell).unwrap_or(0);
-    let position = positions().lock().unwrap().get(&key).cloned();
+    let position = positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
     Ok(BookView {
         start,
         position,
@@ -2639,7 +2645,7 @@ fn save_position(
         ratio,
         updated: now,
     };
-    positions().lock().unwrap().insert(key.clone(), position.clone());
+    positions().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), position.clone());
 
     let pct = match (index, total) {
         (Some(i), Some(t)) if t > 0 => (i as f64 + ratio) / t as f64,
@@ -2658,7 +2664,7 @@ fn save_position(
 
 #[tauri::command]
 fn get_position(key: String) -> Option<Position> {
-    positions().lock().unwrap().get(&key).cloned()
+    positions().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
 }
 
 /// R7 B3-02：统计总览。`goal_minutes` 由前端传（今日目标分钟），后端算出环与里程碑。
@@ -2962,7 +2968,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B3 迁移链与索引",
+        "stage": "R8 B4 一致性速修",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2979,8 +2985,8 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
         "select": std::env::args()
             .find_map(|a| a.strip_prefix("--select=").map(|s| s.parse::<usize>().unwrap_or(0)))
             .unwrap_or(0),
-        "books": books().lock().unwrap().len(),
-        "thumbs": thumbs().lock().unwrap().len(),
+        "books": books().lock().unwrap_or_else(|e| e.into_inner()).len(),
+        "thumbs": thumbs().lock().unwrap_or_else(|e| e.into_inner()).len(),
     })
 }
 
@@ -2998,7 +3004,7 @@ fn base_url() -> &'static str {
 }
 
 fn entry_of(key: &str) -> Option<Entry> {
-    books().lock().unwrap().get(key).cloned()
+    books().lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
 }
 
 // ------------------------------------------------------------ R8 A3 路径围栏
@@ -3014,7 +3020,7 @@ fn authorized_roots() -> &'static std::sync::Mutex<Vec<PathBuf>> {
 
 fn register_root(dir: &Path) {
     let canon = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let mut roots = authorized_roots().lock().unwrap();
+    let mut roots = authorized_roots().lock().unwrap_or_else(|e| e.into_inner());
     if !roots.iter().any(|r| r == &canon) {
         roots.push(canon);
     }
@@ -3034,7 +3040,7 @@ fn accept_root(input: &str, what: &str) -> Result<PathBuf, String> {
 ///
 /// 用在「路径由用户输入参与构造」的写操作上：归档目标、按模板生成的新文件名。
 fn fence_target(target: &Path) -> Result<PathBuf, String> {
-    let mut bases: Vec<PathBuf> = authorized_roots().lock().unwrap().clone();
+    let mut bases: Vec<PathBuf> = authorized_roots().lock().unwrap_or_else(|e| e.into_inner()).clone();
     bases.push(platform::data_dir());
     let mut last = String::new();
     for base in &bases {
@@ -3306,13 +3312,13 @@ fn serve_pdf(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
 }
 
 fn thumb_for(key: &str) -> Option<Vec<u8>> {
-    if let Some(v) = thumbs().lock().unwrap().get(key) {
+    if let Some(v) = thumbs().lock().unwrap_or_else(|e| e.into_inner()).get(key) {
         return Some(v.clone());
     }
     // 手动替换过的封面优先，没有再回书里取
     if let Some(bytes) = stored_cover(key) {
         if let Ok(jpeg) = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H) {
-            thumbs().lock().unwrap().insert(key.to_string(), jpeg.clone());
+            thumbs().lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), jpeg.clone());
             return Some(jpeg);
         }
     }
@@ -3331,7 +3337,7 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
 /// 手动替换的封面优先，解不出来（坏图 / 占位小文件）再回书里取。
 fn fit_for(key: &str) -> Option<Vec<u8>> {
     let ck = format!("fit:{key}");
-    if let Some(v) = thumbs().lock().unwrap().get(&ck) {
+    if let Some(v) = thumbs().lock().unwrap_or_else(|e| e.into_inner()).get(&ck) {
         return Some(v.clone());
     }
     let mut candidates: Vec<Vec<u8>> = Vec::new();
@@ -3347,7 +3353,7 @@ fn fit_for(key: &str) -> Option<Vec<u8>> {
     }
     for bytes in candidates {
         if let Ok(jpeg) = make_fit(&bytes, 512, 768) {
-            thumbs().lock().unwrap().insert(ck, jpeg.clone());
+            thumbs().lock().unwrap_or_else(|e| e.into_inner()).insert(ck, jpeg.clone());
             return Some(jpeg);
         }
     }
@@ -3551,17 +3557,76 @@ mod tests {
 }
 
 fn default_root() -> String {
-    // 先看命令行传入的 --root，否则落到 F:\E-book，没有就退回当前目录。
+    // 优先级：--root= 参数 → 上次打开过的库（<数据目录>/last-root.txt）
+    // → 文档\书格 → 当前目录。不再把某个人的盘符写死在代码里。
     if let Some(arg) = std::env::args().find_map(|a| a.strip_prefix("--root=").map(|s| s.to_string())) {
         return arg;
     }
-    let f = Path::new(r"F:\E-book");
-    if f.exists() {
-        return f.display().to_string();
+    let last = platform::data_dir().join("last-root.txt");
+    if let Ok(saved) = std::fs::read_to_string(&last) {
+        let saved = saved.trim();
+        if !saved.is_empty() && Path::new(saved).is_dir() {
+            return saved.to_string();
+        }
+    }
+    // 老用户升级上来：没有 last-root，但从库里反推（书的父目录出现最多的那个）
+    if let Some(from_db) = root_from_library_db() {
+        return from_db;
+    }
+    if let Some(docs) = dirs_documents().map(|d| d.join("书格")) {
+        if docs.is_dir() || std::fs::create_dir_all(&docs).is_ok() {
+            return docs.display().to_string();
+        }
     }
     std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".to_string())
+}
+
+/// `%USERPROFILE%\Documents`（找不到就用 `%USERPROFILE%`）。
+fn dirs_documents() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)?;
+    let docs = home.join("Documents");
+    Some(if docs.is_dir() { docs } else { home })
+}
+
+/// 记住上次打开的库目录，下次启动直接落在那儿（写失败不影响打开）。
+fn remember_root(root: &str) {
+    let dir = platform::data_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let _ = std::fs::write(dir.join("last-root.txt"), root);
+}
+
+/// 从库里反推书库目录：取书所在父目录里出现次数最多的那个。
+/// 给「升级上来、没有 last-root」的老用户兜底，避免默认目录一变就显示空库。
+fn root_from_library_db() -> Option<String> {
+    let db = library_db();
+    if !db.exists() {
+        return None;
+    }
+    let conn = db::open_readonly(&db).ok()?;
+    let mut st = conn
+        .prepare("SELECT file_path FROM books WHERE file_path IS NOT NULL LIMIT 2000")
+        .ok()?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0)).ok()?;
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for path in rows.flatten() {
+        if let Some(parent) = Path::new(&path).parent() {
+            let key = parent.display().to_string();
+            if !key.is_empty() {
+                *counts.entry(key).or_default() += 1;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .map(|(p, _)| p)
+        .filter(|p| Path::new(p).is_dir())
 }
 
 /// R5-12 沉浸阅读：去掉标题栏并切全屏；退出时恢复窗口装饰
@@ -3921,7 +3986,7 @@ fn main() {
     // R7 B4-03：`--open=<文件>` 或文件关联直接传来的路径，先入库并暂存，前端取走后直接打开
     if let Some(p) = open_from_args() {
         match import_file_inner(Path::new(&p)) {
-            Ok(r) => *pending_open_slot().lock().unwrap() = Some(r),
+            Ok(r) => *pending_open_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(r),
             Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
         }
     }
@@ -4028,6 +4093,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
 }
+
 
 
 

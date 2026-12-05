@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::time::Duration;
 
+use crate::textutil::{percent_decode, strip_tags, unescape_html};
+
 /// 可选的元数据源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -224,32 +226,6 @@ fn enc(s: &str) -> String {
     out
 }
 
-fn unescape_html(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
 
 /// 截取两个标记之间的文本（找不到返回空串），不重叠、索引严格前进。
 fn between<'a>(hay: &'a str, start_mark: &str, end_mark: &str) -> Option<&'a str> {
@@ -257,20 +233,6 @@ fn between<'a>(hay: &'a str, start_mark: &str, end_mark: &str) -> Option<&'a str
     let rest = &hay[s..];
     let e = rest.find(end_mark)?;
     Some(&rest[..e])
-}
-
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for ch in s.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    unescape_html(&out).trim().to_string()
 }
 
 // ---------------------------------------------------------------- 豆瓣

@@ -138,15 +138,42 @@ pub fn split_series_volume(name: &str) -> (String, Option<i64>) {
         }
     }
     // 其次 `Vol.2` / `vol 2` 结尾
+    // 注意：这里的下标全部是「字符下标」，不能混用 rfind 给的字节偏移（含中文的书名上
+    // 字节数 ≠ 字符数，`chars[..byte_pos]` 会 panic）。
     let hit = split_at.or_else(|| {
-        let lower = n.to_lowercase();
-        let pos = lower.rfind("vol.").or_else(|| lower.rfind("vol "))?;
-        let num = n[pos + 4..].trim().trim_start_matches('.').trim();
-        num.parse::<i64>().ok().map(|v| (pos, v))
+        let lower: Vec<char> = n.to_lowercase().chars().collect();
+        if lower.len() != chars.len() {
+            return None;
+        }
+        let mut found: Option<(usize, i64)> = None;
+        for i in 0..chars.len().saturating_sub(3) {
+            if !(lower[i] == 'v' && lower[i + 1] == 'o' && lower[i + 2] == 'l') {
+                continue;
+            }
+            if lower[i + 3] != '.' && lower[i + 3] != ' ' {
+                continue;
+            }
+            let mut j = i + 4;
+            while j < chars.len() && (chars[j] == '.' || chars[j].is_whitespace()) {
+                j += 1;
+            }
+            let ds = j;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j == ds || j != chars.len() {
+                continue;
+            }
+            let num: String = chars[ds..j].iter().collect();
+            if let Ok(v) = num.parse::<i64>() {
+                found = Some((i, v));
+            }
+        }
+        found
     });
     match hit {
-        Some((byte_pos, v)) => {
-            let prefix: String = chars[..byte_pos].iter().collect();
+        Some((char_pos, v)) => {
+            let prefix: String = chars[..char_pos].iter().collect();
             let base = prefix.trim().trim_end_matches(['-', '—', ':']).trim().to_string();
             if base.is_empty() {
                 (n, None)
@@ -448,6 +475,16 @@ mod tests {
         assert_eq!(split_series_volume("Dune Vol.2"), ("Dune".into(), Some(2)));
         assert_eq!(split_series_volume("三体"), ("三体".into(), None));
         assert_eq!(split_series_volume("第2卷"), ("第2卷".into(), None));
+    }
+
+    /// 中文书名带 `Vol.2`：以前拿 rfind 的字节偏移去切字符数组，必 panic
+    #[test]
+    fn series_split_handles_multibyte_vol_suffix() {
+        assert_eq!(split_series_volume("银河帝国Vol.2"), ("银河帝国".into(), Some(2)));
+        assert_eq!(split_series_volume("银河帝国 Vol. 12"), ("银河帝国".into(), Some(12)));
+        assert_eq!(split_series_volume("基地与帝国—vol 3"), ("基地与帝国".into(), Some(3)));
+        assert_eq!(split_series_volume("Vol.2"), ("Vol.2".into(), None));
+        assert_eq!(split_series_volume("Dune Vol.2 外传"), ("Dune Vol.2 外传".into(), None));
     }
 
     #[test]

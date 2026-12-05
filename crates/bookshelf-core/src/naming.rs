@@ -6,6 +6,7 @@
 //! 冲突后缀探测、`max_path_len` 回退策略。
 
 use crate::model::Metadata;
+use crate::textutil::split_ext;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -88,7 +89,26 @@ pub fn clean_segment(value: &str, max_len: usize, replacement: &str) -> String {
         last_was_repl = is_repl;
     }
     let trimmed = squeezed.trim_matches(|c: char| c.is_whitespace() || ".-_·,，。;；".contains(c));
-    truncate_chars(trimmed, max_len)
+    let clean = truncate_chars(trimmed, max_len);
+    if is_reserved_name(&clean) {
+        format!("_{clean}")
+    } else {
+        clean
+    }
+}
+
+/// Windows 保留设备名：即使带扩展名（`CON.epub`）也创建不了。
+pub fn is_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("");
+    let up = stem.trim().to_ascii_uppercase();
+    if matches!(up.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    let b = up.as_bytes();
+    b.len() == 4
+        && (up.starts_with("COM") || up.starts_with("LPT"))
+        && b[3].is_ascii_digit()
+        && b[3] != b'0'
 }
 
 fn truncate_chars(text: &str, max_len: usize) -> String {
@@ -341,21 +361,6 @@ fn vars_from_item(item: &PreviewItem, rules: &NamingRules) -> TemplateVars {
         isbn: item.isbn.trim().to_string(),
         all_authors: author,
         extension: item.extension.trim_start_matches('.').to_lowercase(),
-    }
-}
-
-/// 拆分扩展名：`余华 - 活着.epub` → (`余华 - 活着`, `.epub`)，兼容 `.tar.gz` 不处理。
-fn split_ext(name: &str) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(i) if i > 0 && i + 1 < name.len() => {
-            let ext = &name[i + 1..];
-            if ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-                (&name[..i], &name[i..])
-            } else {
-                (name, "")
-            }
-        }
-        _ => (name, ""),
     }
 }
 
@@ -616,19 +621,7 @@ pub struct InferredMeta {
     pub volume: Option<i64>,
 }
 
-fn strip_ext(name: &str) -> &str {
-    match name.rfind('.') {
-        Some(i) if i > 0 => {
-            let ext = &name[i + 1..];
-            if ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-                &name[..i]
-            } else {
-                name
-            }
-        }
-        _ => name,
-    }
-}
+
 
 fn looks_like_noise(inner: &str) -> bool {
     let low = inner.to_lowercase();
@@ -737,7 +730,7 @@ fn is_country_tag(s: &str) -> bool {
 
 /// 从文件名推断书名/作者/系列/卷号。只做保守识别，认不出的字段留空。
 pub fn infer_from_filename(file_name: &str) -> InferredMeta {
-    let base = strip_ext(file_name.rsplit(['\\', '/']).next().unwrap_or(file_name));
+    let base = crate::textutil::split_ext(file_name.rsplit(['\\', '/']).next().unwrap_or(file_name)).0;
     let mut stem = strip_trailing_noise(base.replace('_', " ").to_string());
     let mut out = InferredMeta::default();
 
@@ -837,6 +830,24 @@ mod tests {
         assert!(!s.contains(':'));
         assert!(!s.contains('"'));
         assert!(!s.contains("  "));
+    }
+
+    /// Windows 保留设备名：CON / NUL / COM1… 即使带扩展名也创建不了
+    #[test]
+    fn reserved_device_names_get_prefixed() {
+        assert_eq!(clean_segment("CON", 60, "_"), "_CON");
+        assert_eq!(clean_segment("con.epub", 60, "_"), "_con.epub");
+        assert_eq!(clean_segment("NUL", 60, "_"), "_NUL");
+        assert_eq!(clean_segment("COM1", 60, "_"), "_COM1");
+        assert_eq!(clean_segment("lpt9.azw3", 60, "_"), "_lpt9.azw3");
+        // 不是保留名的不要乱改
+        assert_eq!(clean_segment("CONAN", 60, "_"), "CONAN");
+        assert_eq!(clean_segment("COM10", 60, "_"), "COM10");
+        assert_eq!(clean_segment("COM0", 60, "_"), "COM0");
+        assert_eq!(clean_segment("我的 CON 笔记", 60, "_"), "我的 CON 笔记");
+        assert!(is_reserved_name("AUX.epub"));
+        assert!(is_reserved_name("conout$"));
+        assert!(!is_reserved_name("CONTEXT"));
     }
 
     #[test]

@@ -10,9 +10,10 @@
 //! 3. 路径全部走包内索引校正（真实库里大小写写错的书不少）。
 
 use crate::parser::epub::{
-    build_name_index, find_rootfile, parse_opf, percent_decode, pick_cover, read_entry,
-    resolve_href, resolve_href_real, split_fragment,
+    build_name_index, find_rootfile, parse_opf, pick_cover, read_entry, resolve_href,
+    resolve_href_real, split_fragment,
 };
+use crate::textutil::percent_decode;
 use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
 use std::fs::File;

@@ -10,6 +10,7 @@
 //!
 //! 不做的：DRM、HUFF/CDIC 压缩、KF8 的 FDST 精确重组、字体与 CSS、索引表。
 
+use crate::textutil::strip_tags;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -319,12 +320,6 @@ fn image_ext(b: &[u8]) -> Option<&'static str> {
     None
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 // ------------------------------------------------------------------ 正文清洗
 
 /// 剥掉 html/head/body 外壳、脚本、样式、kindle 私有标签，留下可以直接塞进
@@ -452,7 +447,6 @@ fn clean_attrs(s: &str) -> String {
         out.push_str(&s[i..start]);
         let rest = &s[start..];
         // 往后吃到引号或空格结尾
-        let mut end = start;
         let rb = rest.as_bytes();
         let mut k = 0usize;
         while k < rb.len() {
@@ -462,7 +456,7 @@ fn clean_attrs(s: &str) -> String {
             }
             k += 1;
         }
-        end = start + k;
+        let end = start + k;
         // 顺手去掉紧邻的空格
         i = end;
         if s[i..].starts_with('/') {
@@ -635,19 +629,7 @@ fn heading_text(seg: &str) -> Option<String> {
     }
 }
 
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut depth = 0usize;
-    for ch in s.chars() {
-        match ch {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
+
 
 // ------------------------------------------------------------------ 主入口
 

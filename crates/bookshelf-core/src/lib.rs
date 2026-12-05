@@ -46,6 +46,7 @@ pub mod scan;
 pub mod sessions;
 pub mod stats;
 pub mod textdoc;
+pub mod textutil;
 pub mod xmldom;
 pub mod thumb;
 pub mod trashbin;

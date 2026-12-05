@@ -11,6 +11,7 @@ use crate::model::{
 };
 use crate::parser::epub_toc::{self, TocKind};
 use crate::parser::EbookParser;
+use crate::textutil::{percent_decode, strip_tags};
 use anyhow::{anyhow, Context, Result};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -391,20 +392,6 @@ fn extract_heading(head: &str, book_title: &str) -> Option<String> {
 }
 
 /// 去掉内联标签并压缩空白（`<span>第一章</span>` → `第一章`）。
-fn strip_tags(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut in_tag = false;
-    for ch in raw.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub(crate) fn read_entry<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
@@ -755,26 +742,6 @@ fn candidate_paths(opf_dir: &Path, href: &str) -> Vec<String> {
     } else {
         vec![decoded, raw_resolved]
     }
-}
-
-pub(crate) fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(v) = u8::from_str_radix(hex, 16) {
-                    out.push(v);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
