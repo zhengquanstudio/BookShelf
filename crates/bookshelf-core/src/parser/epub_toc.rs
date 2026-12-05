@@ -39,8 +39,9 @@ pub fn read_toc<R: Read + Seek>(
     let mut file = zip
         .by_name(toc_path)
         .map_err(|e| anyhow!("打开目录文件失败 {toc_path}: {e}"))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    // R8 A4：目录文档也带上限（NCX 见过被塞进几 MB 的）
+    let declared = file.size();
+    let bytes = crate::limits::read_entry(&mut file, toc_path, declared)?;
     drop(file);
     let xml = String::from_utf8_lossy(&bytes).to_string();
     match kind {

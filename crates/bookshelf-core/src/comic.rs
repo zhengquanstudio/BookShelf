@@ -9,7 +9,6 @@
 
 use anyhow::{Context, Result};
 use std::cmp::Ordering;
-use std::io::Read;
 use std::path::Path;
 
 /// 一册漫画最多认这么多页，防止有人拿几百 GB 的压缩包把界面拖死。
@@ -60,7 +59,10 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let f = std::fs::File::open(path)
         .with_context(|| format!("打开 CBZ 失败: {}", path.display()))?;
-    zip::ZipArchive::new(f).with_context(|| format!("CBZ 不是合法 ZIP: {}", path.display()))
+    let zip = zip::ZipArchive::new(f).with_context(|| format!("CBZ 不是合法 ZIP: {}", path.display()))?;
+    // R8 A4：条目数上限，挡目录炸弹
+    crate::limits::check_entry_count(zip.len())?;
+    Ok(zip)
 }
 
 /// 页列表（自然顺序的 ZIP 条目名）。
@@ -94,8 +96,8 @@ pub fn read_page(path: &Path, name: &str) -> Result<Vec<u8>> {
     let mut entry = zip
         .by_name(name)
         .with_context(|| format!("CBZ 里没有这一页: {name}"))?;
-    let mut buf = Vec::with_capacity(entry.size() as usize);
-    entry.read_to_end(&mut buf)?;
+    let declared = entry.size();
+    let buf = crate::limits::read_entry(&mut entry, name, declared)?;
     Ok(buf)
 }
 

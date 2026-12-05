@@ -652,7 +652,8 @@ fn strip_tags(s: &str) -> String {
 // ------------------------------------------------------------------ 主入口
 
 pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<MobiDoc> {
-    let bytes = std::fs::read(path).with_context(|| format!("读不了 {}", path.display()))?;
+    // R8 A4：MOBI 是整份读进内存的，超过 1 GB 直接拒（正常单本远小于此）
+    let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES).with_context(|| format!("读不了 {}", path.display()))?;
     let palm = Palm::open(bytes)?;
     let head = read_head(&palm)?;
 

@@ -5,7 +5,9 @@
 //! - 不做"自动覆盖"，只产出候选列表，由用户选择后再写库；
 //! - 网络请求统一 15 秒超时，中文检索走豆瓣，ISBN/学术图书走 Crossref。
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::time::Duration;
 
 /// 可选的元数据源。
@@ -189,7 +191,23 @@ fn get(url: &str) -> anyhow::Result<String> {
         .user_agent("BookShelf/0.1.10 (+https://github.com/zhengquanstudio/BookShelf)")
         .build();
     let resp = agent.get(url).call()?;
-    Ok(resp.into_string()?)
+    // R8 A4：以前 `into_string()` 无上限，一个坏接口就能把响应体全灌进内存。
+    // 先看 Content-Length 早退，再用 take 兜底（分块编码时没有长度）。
+    let max = crate::limits::MAX_HTTP_BODY_BYTES;
+    if let Some(len) = resp.header("content-length").and_then(|v| v.parse::<u64>().ok()) {
+        if len > max {
+            anyhow::bail!("响应体 {len} 字节，超过上限 {max}");
+        }
+    }
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(max + 1)
+        .read_to_end(&mut buf)
+        .context("读响应体失败")?;
+    if buf.len() as u64 > max {
+        anyhow::bail!("响应体超过上限 {max} 字节");
+    }
+    Ok(String::from_utf8_lossy(&buf).to_string())
 }
 
 fn enc(s: &str) -> String {

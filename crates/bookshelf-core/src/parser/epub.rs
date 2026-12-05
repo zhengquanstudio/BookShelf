@@ -33,6 +33,8 @@ impl EbookParser for EpubParser {
         let file = File::open(path)
             .with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
+        // R8 A4：条目数上限，挡目录炸弹
+        crate::limits::check_entry_count(zip.len())?;
         // 包内真实文件名表（小写 → 原名）。EPUB 里路径大小写写错非常常见：
         // container.xml 写 `ops/fb.opf`，压缩包内实为 `OPS/fb.opf`。
         let names = build_name_index(&mut zip);
@@ -415,8 +417,9 @@ pub(crate) fn read_entry<R: Read + Seek>(
         Ok(f) => f,
         Err(_) => return Ok(None),
     };
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)?;
+    // R8 A4：单个条目也过上限制门，防「声明很小、实际解压到 4 GB」的炸弹
+    let declared = file.size();
+    let buf = crate::limits::read_entry(&mut file, &resolved, declared)?;
     Ok(Some(String::from_utf8_lossy(&buf).to_string()))
 }
 

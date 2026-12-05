@@ -29,6 +29,14 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
 
+/// R8 A4：壳层读文件的统一上限，与 core 的 `MAX_ENTRY_BYTES` 对齐。
+/// 协议、封面、元数据回填都走 `read_limited`，别再用裸 `fs::read`。
+const MAX_READ_BYTES: u64 = bookshelf_core::limits::MAX_ENTRY_BYTES;
+
+fn read_limited(path: &std::path::Path) -> Option<Vec<u8>> {
+    bookshelf_core::limits::read_file(path, MAX_READ_BYTES).ok()
+}
+
 /// 一本已登记的书的运行期信息。协议回调只能拿到 key，
 /// 所以必须有个全局表把 key 映回磁盘路径。
 #[derive(Clone)]
@@ -835,7 +843,7 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     let cover_bytes = detail
         .cover_path
         .as_deref()
-        .and_then(|p| std::fs::read(p).ok());
+        .and_then(|p| bookshelf_core::limits::read_file(std::path::Path::new(p), MAX_READ_BYTES).ok());
     let out = bookshelf_core::opf_write::write_epub_metadata(
         &path,
         &patch,
@@ -1276,18 +1284,18 @@ fn cover_bytes_of(path: &Path, format: &str) -> Option<Vec<u8>> {
         "fb2" => {
             let key = hash::quick_hash(path).ok()?;
             let doc = bookshelf_core::fb2::render(path, "", &parse_cache_dir(&key)).ok()?;
-            std::fs::read(doc.cover?).ok()
+            read_limited(&doc.cover?)
         }
         "docx" => {
             let key = hash::quick_hash(path).ok()?;
             let doc = bookshelf_core::docx::render(path, "", &parse_cache_dir(&key)).ok()?;
-            std::fs::read(doc.cover?).ok()
+            read_limited(&doc.cover?)
         }
         "cbz" => bookshelf_core::comic::first_page(path).ok().flatten(),
         "mobi" | "azw3" | "azw" | "prc" | "pdb" | "kf8" => {
             let key = hash::quick_hash(path).ok()?;
             let doc = bookshelf_core::mobi::render(path, "", &parse_cache_dir(&key)).ok()?;
-            std::fs::read(doc.cover?).ok()
+            read_limited(&doc.cover?)
         }
         // PDF 的首页要 pdf.js 画，留给前端打开时回填（set_pdf_cover）
         _ => None,
@@ -2853,7 +2861,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 A3 路径围栏",
+        "stage": "R8 A4 资源上限",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3259,7 +3267,7 @@ fn stored_cover(key: &str) -> Option<Vec<u8>> {
         )
         .ok()?;
     let path = path?;
-    std::fs::read(std::path::Path::new(&path)).ok()
+    read_limited(std::path::Path::new(&path))
 }
 
 // ---------------------------------------------------------------- 协议分发
@@ -3328,7 +3336,7 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                 if !canon.starts_with(&canon_base) || !canon.is_file() {
                     return not_found(&format!("res {rest}"));
                 }
-                return match std::fs::read(&canon) {
+                return match bookshelf_core::limits::read_file(&canon, MAX_READ_BYTES) {
                     Ok(bytes) => reply(200, mime_of(&rest), bytes),
                     Err(_) => not_found(&format!("res {rest}")),
                 };
@@ -3344,7 +3352,7 @@ fn handle_protocol(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>>
                 if !canon.starts_with(&canon_base) || !canon.is_file() {
                     return not_found(&format!("fb2 res {rest}"));
                 }
-                return match std::fs::read(&canon) {
+                return match bookshelf_core::limits::read_file(&canon, MAX_READ_BYTES) {
                     Ok(bytes) => reply(200, mime_of(&rest), bytes),
                     Err(_) => not_found(&format!("fb2 res {rest}")),
                 };

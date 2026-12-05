@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_THUMB_W: u32 = 256;
 pub const DEFAULT_THUMB_H: u32 = 384;
 
+/// 存封面时的尺寸上限（R8 A4）：以前只限宽，竖长图能存成 1400×100000。
+pub const MAX_COVER_WIDTH: u32 = 1400;
+pub const MAX_COVER_HEIGHT: u32 = 2400;
+
 /// 缩略图缓存目录。
 #[derive(Debug, Clone)]
 pub struct ThumbCache {
@@ -89,10 +93,17 @@ impl ThumbCache {
 /// 不直接存原图：统一转 JPEG，最长边压到 1400，既保证详情页清晰，
 /// 也不会因为用户选了 10 MB 大图把数据目录撑爆。
 pub fn save_cover_image(dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf> {
+    // R8 A4：先只读文件头问尺寸，超限不解码（一张 20000×20000 的 PNG 解出来是 1.6 GB）
+    crate::limits::check_image_bytes(bytes)?;
     let img = image::load_from_memory(bytes)
         .map_err(|e| anyhow!("封面解码失败（可能是坏图或 CMYK JPEG）: {e}"))?;
-    let img = if img.width() > 1400 {
-        img.resize(1400, u32::MAX, FilterType::Lanczos3)
+    // 以前只限宽，竖长图（1400×100000）照样存进来；现在长边也压到 2400
+    let img = if img.width() > MAX_COVER_WIDTH || img.height() > MAX_COVER_HEIGHT {
+        let scale = (MAX_COVER_WIDTH as f32 / img.width() as f32)
+            .min(MAX_COVER_HEIGHT as f32 / img.height() as f32);
+        let w = ((img.width() as f32 * scale).round() as u32).max(1);
+        let h = ((img.height() as f32 * scale).round() as u32).max(1);
+        img.resize_exact(w, h, FilterType::Lanczos3)
     } else {
         img
     };
@@ -119,6 +130,7 @@ pub fn save_cover_image(dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf> 
 /// 策略：短边贴满、长边居中裁切（`fill`），保持不拉伸；
 /// 原图比目标还小时不放大（放大只会变糊），直接原尺寸居中到目标画布。
 pub fn make_thumb(original: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
+    crate::limits::check_image_bytes(original)?;
     let img = image::load_from_memory(original)
         .map_err(|e| anyhow!("封面解码失败（可能是坏图或 CMYK JPEG）: {e}"))?;
 
@@ -160,6 +172,7 @@ pub fn make_thumb(original: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
 ///
 /// 策略：等比缩放到不超过 `max_w × max_h`，原图更小就不放大；输出尺寸随原图比例变化。
 pub fn make_fit(original: &[u8], max_w: u32, max_h: u32) -> Result<Vec<u8>> {
+    crate::limits::check_image_bytes(original)?;
     let img = image::load_from_memory(original)
         .map_err(|e| anyhow!("封面解码失败（可能是坏图或 CMYK JPEG）: {e}"))?;
     let (src_w, src_h) = (img.width(), img.height());

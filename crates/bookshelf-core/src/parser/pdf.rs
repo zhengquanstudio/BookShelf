@@ -23,7 +23,8 @@ impl EbookParser for PdfParser {
     }
 
     fn parse(&self, path: &Path) -> Result<BookManifest> {
-        let bytes = std::fs::read(path)?;
+        // R8 A4：只取元数据却要整份读，先卡 1 GB，别为了个标题把内存吃光
+        let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)?;
         let title = info_value(&bytes, "/Title");
         let author = info_value(&bytes, "/Author");
         let subject = info_value(&bytes, "/Subject");

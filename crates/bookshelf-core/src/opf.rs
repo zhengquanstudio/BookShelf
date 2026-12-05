@@ -288,7 +288,8 @@ pub fn render(opf_path: &Path, res_prefix: &str) -> Result<OpfDoc> {
             });
             continue;
         }
-        let raw = std::fs::read(&file).with_context(|| format!("读取章节失败: {}", rel))?;
+        // R8 A4：单章上限 32 MB，一章超过就是异常包
+        let raw = crate::limits::read_file(&file, crate::limits::MAX_ENTRY_BYTES).with_context(|| format!("读取章节失败: {}", rel))?;
         let (text, _, _) = crate::textdoc::decode_bytes(&raw);
         let body = extract_body(&text);
         let html = resolve_refs(&sanitize(&body), res_prefix, &rel);
@@ -340,7 +341,7 @@ pub fn toc_titles(pkg: &OpfPackage, base: &Path) -> std::collections::HashMap<St
 
 fn read_rel(base: &Path, href: &str) -> Result<String> {
     let p = base.join(decode_percent(href.split('#').next().unwrap_or(href)));
-    let raw = std::fs::read(&p).with_context(|| format!("读取 {} 失败", p.display()))?;
+    let raw = crate::limits::read_file(&p, crate::limits::MAX_ENTRY_BYTES).with_context(|| format!("读取 {} 失败", p.display()))?;
     let (text, _, _) = crate::textdoc::decode_bytes(&raw);
     Ok(text)
 }

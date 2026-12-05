@@ -16,7 +16,6 @@ use crate::parser::epub::{
 use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// 读到的二进制资源。
@@ -64,6 +63,8 @@ impl EpubBook {
         let file = File::open(path)
             .with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
+        // R8 A4：先卡条目数，再建索引（几百万条目的目录炸弹撑死在遍历阶段）
+        crate::limits::check_entry_count(zip.len())?;
         let names = build_name_index(&mut zip);
 
         let container = read_entry(&mut zip, "META-INF/container.xml")?
@@ -131,8 +132,9 @@ impl EpubBook {
             .zip
             .by_name(&real)
             .map_err(|e| anyhow!("读取资源失败 {real}: {e}"))?;
-        let mut bytes = Vec::with_capacity(file.size() as usize);
-        file.read_to_end(&mut bytes)?;
+        // R8 A4：声明尺寸先查一遍，实际再用 take 兜底，谎报也撑不爆
+        let declared = file.size();
+        let bytes = crate::limits::read_entry(&mut file, &real, declared)?;
         Ok(ResourceBytes {
             media_type: guess_media_type(&real).to_string(),
             href: real,

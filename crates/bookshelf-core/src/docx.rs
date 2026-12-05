@@ -18,7 +18,7 @@
 
 use anyhow::{Context, Result};
 use std::collections::HashMap;
-use std::io::Read;
+
 use std::path::{Path, PathBuf};
 
 use crate::xmldom::{esc, parse, document, Kid, Node};
@@ -46,9 +46,9 @@ pub fn looks_like(name: &str) -> bool {
 
 fn read_entry(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<Vec<u8>> {
     let mut f = zip.by_name(name).ok()?;
-    let mut buf = Vec::with_capacity(f.size() as usize);
-    f.read_to_end(&mut buf).ok()?;
-    Some(buf)
+    // R8 A4：单条目上限，DOCX 里的 media 大文件也不能无限读
+    let declared = f.size();
+    crate::limits::read_entry(&mut f, name, declared).ok()
 }
 
 /// `word/_rels/document.xml.rels`：rId → 包内路径

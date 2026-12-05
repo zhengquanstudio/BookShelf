@@ -113,7 +113,8 @@ pub fn create(
         zw.start_file("manifest.json", opt)?;
         zw.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
         zw.start_file("library.db", opt)?;
-        let bytes = fs::read(&tmp_db)?;
+        // R8 A4：备份时 library.db 整份读进内存，超过 1 GB 直接拒
+        let bytes = crate::limits::read_file(&tmp_db, crate::limits::MAX_FILE_BYTES)?;
         zw.write_all(&bytes)?;
         if let Some(cfg) = settings_json {
             zw.start_file("config.json", opt)?;
