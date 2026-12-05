@@ -25,14 +25,33 @@ pub fn open_readonly(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// 把 SQLite 的常见英文错误翻成人话（R8 B1）。其余错误原样带上。
+///
+/// 为什么要翻译：`attempt to write a readonly database` 出现在界面提示里，
+/// 用户第一反应是「程序坏了」，而实际原因多半是文件属性或权限。
+pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
+    let s = e.to_string();
+    if s.contains("readonly") {
+        return anyhow::anyhow!("数据库是只读的（检查 library.db 的文件属性，或它所在磁盘/目录的权限）");
+    }
+    if s.contains("database is locked") || s.contains("database table is locked") {
+        return anyhow::anyhow!("数据库被别的进程占着（先关掉另一个书格窗口再试）");
+    }
+    if s.contains("disk I/O error") {
+        return anyhow::anyhow!("磁盘读写失败（可能是磁盘满、掉盘或权限不足）");
+    }
+    e.into()
+}
+
 /// 新客户端自有库用可写打开；迁移期只在临时目录/测试里使用。
 pub fn open_readwrite(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)
         .with_context(|| format!("打开数据库失败: {}", path.display()))?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "journal_mode", "WAL").map_err(friendly)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     // 老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，每次可写打开顺手补一次（幂等、开销可忽略）。
-    let _ = migrate(&conn);
+    // R8 B1：以前是 `let _ =`，迁移失败被吞掉，后续命令就在半新半旧的表结构上跑。
+    migrate(&conn).with_context(|| format!("数据库结构迁移失败: {}", path.display()))?;
     Ok(conn)
 }
 
@@ -781,7 +800,7 @@ pub fn mark_missing(conn: &mut Connection, paths: &[String]) -> Result<usize> {
                   WHERE file_path = ?1 AND COALESCE(status, '') <> 'trash'",
                 rusqlite::params![p, now],
             )
-            .unwrap_or(0);
+            .map_err(friendly)?;
     }
     tx.commit()?;
     Ok(n)
@@ -891,10 +910,14 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
             ),
         };
 
-        match res {
-            Ok(_) if exists.is_some() => stats.updated += 1,
-            Ok(_) => stats.inserted += 1,
-            Err(_) => stats.failed += 1,
+        // R8 B1：单行写失败就是真失败（表结构不对、库只读、磁盘满），
+        // 以前只 `stats.failed += 1` 然后照旧 commit，调用方看到的是「成功导入」。
+        res.map_err(friendly)
+            .with_context(|| format!("写入书目失败: {}", b.file_path))?;
+        if exists.is_some() {
+            stats.updated += 1;
+        } else {
+            stats.inserted += 1;
         }
     }
 
@@ -1425,6 +1448,59 @@ mod tests {
         assert!(has_auto, "老库要补上 auto 列");
         // 再跑一次不能报错（幂等）
         init_schema(&conn).unwrap();
+    }
+
+    #[test]
+    fn upsert_surfaces_write_failure_instead_of_counting_it() {
+        // R8 B1：库变成只读后，写入必须冒泡成 Err。
+        // 以前是 `Err(_) => stats.failed += 1` 然后照旧 commit，调用方拿到的是
+        // 「成功 0 本」，用户以为书已经导进去了。
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.pragma_update(None, "query_only", "ON").unwrap();
+        let input = BookInput {
+            file_path: r"D:\lib\ro.epub".to_string(),
+            quick_hash: "ro".to_string(),
+            file_size: 1,
+            format: "epub".to_string(),
+            title: Some("只读".to_string()),
+            ..Default::default()
+        };
+        let err = upsert_books(&mut conn, &[input]).unwrap_err();
+        assert!(format!("{err:#}").contains("写入书目失败"), "{err:#}");
+    }
+
+    #[test]
+    fn mark_missing_surfaces_write_failure() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.pragma_update(None, "query_only", "ON").unwrap();
+        assert!(mark_missing(&mut conn, &[r"D:\lib\gone.epub".to_string()]).is_err());
+    }
+
+    #[test]
+    fn open_readwrite_fails_loudly_on_readonly_file() {
+        // 验收口径：库文件设只读 → 打开可写时明确报错，而不是静默拿到一个只读连接
+        let dir = std::env::temp_dir().join(format!("bs_ro_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("library.db");
+        {
+            let conn = Connection::open(&p).unwrap();
+            init_schema(&conn).unwrap();
+        }
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&p, perms).unwrap();
+
+        let res = open_readwrite(&p);
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&p, perms).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(res.is_err(), "只读库打开可写连接必须报错");
     }
 
     #[test]
