@@ -563,9 +563,35 @@ function bindFilters() {
 }
 
 // 主路径：先读库，库里没有这个目录的书再现场扫描
+// ---------- 0.1.71 书库目录：可多选，跨盘 ----------
+//
+// 以前只能往输入框里粘一个路径，书散在 D 盘和移动硬盘上就得来回改。现在
+// 「浏览…」一次可以选多个目录：选 1 个当作当前书库目录；选多个则记住这组目录，
+// 扫描时逐个入库，书库视图显示"全部书库"（root 传空串 = 不过滤前缀）。
+function libRoots() {
+  try {
+    const v = JSON.parse(localStorage.getItem("bookshelf.roots") || "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : [];
+  } catch (e) {
+    return [];
+  }
+}
+function setLibRoots(list) {
+  localStorage.setItem("bookshelf.roots", JSON.stringify(list || []));
+}
+function allRootsMode() {
+  return libRoots().length > 1;
+}
+// 输入框为空时：多目录模式 = 全部书库（""），否则回落到默认目录
+function curRoot() {
+  const v = $("root").value.trim();
+  if (v) return v;
+  return allRootsMode() ? "" : DEFAULT_ROOT;
+}
+
 async function loadLibrary() {
-  const root = $("root").value.trim() || DEFAULT_ROOT;
-  localStorage.setItem("bookshelf.root", root);
+  const root = curRoot();
+  if (root) localStorage.setItem("bookshelf.root", root);
   const boot = $("boot");
   if (boot) boot.remove();
   renderSkeleton();
@@ -600,11 +626,13 @@ async function loadLibrary() {
 
 // 兜底路径：现场扫描（Rust 侧已放阻塞线程池，窗口不会假死）
 async function scan() {
-  const root = $("root").value.trim() || DEFAULT_ROOT;
-  localStorage.setItem("bookshelf.root", root);
+  const root = curRoot();
+  if (root) localStorage.setItem("bookshelf.root", root);
   const boot = $("boot");
   if (boot) boot.remove();
   renderSkeleton();
+  // 多目录模式（输入框空、记住的目录多于一个）：逐个入库后读回全库
+  if (!root) return scanAllRoots();
   logLine(`开始扫描：${root}`);
   const t0 = performance.now();
   try {
@@ -626,10 +654,83 @@ async function scan() {
   scheduleAutoBackup();
 }
 
+// 多目录扫描：一次把记住的若干目录（可能跨盘）全部入库，再读回整个库
+async function scanAllRoots() {
+  const roots = libRoots();
+  if (!roots.length) return scan();
+  const boot = $("boot");
+  if (boot) boot.remove();
+  renderSkeleton();
+  logLine(`开始扫描 ${roots.length} 个目录：${roots.join("；")}`);
+  const t0 = performance.now();
+  let out;
+  try {
+    out = await invoke("scan_roots", { roots });
+  } catch (e) {
+    logLine("扫描失败：" + e, "err");
+    renderError("扫描失败", e, [
+      { label: "重试", primary: true, fn: () => scanAllRoots() },
+      { label: "打开设置", fn: () => openUiSettings() },
+    ]);
+    return;
+  }
+  baseBooks = out.books || [];
+  libInfo = { kind: "扫描", ms: Math.round(performance.now() - t0) };
+  logLine(`扫描完成：${baseBooks.length} 本 · ${roots.length} 个目录 · ${libInfo.ms} ms`);
+  if (out.errors && out.errors.length) {
+    for (const msg of out.errors) logLine("目录扫描失败：" + msg, "err");
+    toast(`${out.errors.length} 个目录扫不进去，详情见操作日志`);
+  }
+  fillFormats();
+  refresh();
+  refreshTrashCount();
+  loadFacets("");
+  scheduleAutoBackup();
+}
+
+// 「浏览…」：调系统目录选择框（可多选、可跨盘），选完直接入库
+async function browseFolders() {
+  let picked;
+  try {
+    picked = await invoke("pick_folders");
+  } catch (e) {
+    // 用户点"取消"不是错误，不弹提示
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+    return;
+  }
+  if (!picked || !picked.length) return;
+  setLibRoots(picked);
+  if (picked.length === 1) {
+    $("root").value = picked[0];
+    $("root").placeholder = "";
+    await scan();
+    return;
+  }
+  $("root").value = "";
+  $("root").placeholder = `全部书库（${picked.length} 个目录）`;
+  await scanAllRoots();
+}
+
 // 增量重扫：库里已有的书只比 mtime + size，没变的不读内容；消失的标记回收站
 async function rescan() {
-  const root = $("root").value.trim() || DEFAULT_ROOT;
-  localStorage.setItem("bookshelf.root", root);
+  const root = curRoot();
+  if (root) localStorage.setItem("bookshelf.root", root);
+  // 多目录模式：每个目录各跑一次增量扫描，汇总一行提示
+  if (!root && allRootsMode()) {
+    let added = 0, changed = 0, removed = 0, scanned = 0, failed = 0;
+    for (const r of libRoots()) {
+      try {
+        const x = await invoke("rescan_library", { root: r });
+        added += x.added; changed += x.changed; removed += x.removed; scanned += x.scanned;
+      } catch (e) {
+        failed += 1;
+        logLine(`增量扫描失败：${r} · ${e}`, "err");
+      }
+    }
+    toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
+    await loadLibrary();
+    return;
+  }
   let boot = $("boot");
   if (!boot) {
     boot = document.createElement("div");
@@ -667,7 +768,7 @@ function renderSkeleton(n) {
     grid.className = "";
     let rows = "";
     for (let i = 0; i < Math.min(count, 10); i++) rows += '<div class="lskel"><i></i></div>';
-    grid.innerHTML = `<div class="srow">${rows}</div>`;
+    grid.innerHTML = `<div class="lskrow">${rows}</div>`;
     return;
   }
   grid.className = "";
@@ -2259,7 +2360,8 @@ async function openBook(b) {
     return;
   }
   const startHref = saved ? saved.href : chapters[Math.min(startIndex, chapters.length - 1)].href;
-  buildFlow(chapters);
+  // 从第几章开始的，就先只铺到那儿（见 buildFlow 的分批渲染）
+  buildFlow(chapters, Math.max(0, chapters.findIndex((c) => c.href === startHref)));
   loadAnnots();
   refreshSideLists();
   requestAnimationFrame(() => {
@@ -3337,11 +3439,15 @@ function makeSection(c, i, ctx) {
 }
 
 // 连续模式：整书拼成一篇，虚拟滚动
-function buildFlow(list) {
+//
+// 0.1.71 性能：以前一次性把**所有**章节 DOMParser 解析 + importNode 进 DOM，
+// 100 章的书开书要卡 1~3 秒（每章一次 parseFromString）。现在只同步铺「目标章节
+// 之前 + 2 章缓冲」，其余按空闲帧每批 8 章追加 —— 首屏立刻可读，滚动时后续章节
+// 已经接上；IntersectionObserver 对每批新区块单独 observe。
+function buildFlow(list, startIdx = 0) {
   const ctx = prepareShadow(false);
   const flow = document.createElement("div");
   flow.className = "flow";
-  list.forEach((c, i) => flow.appendChild(makeSection(c, i, ctx)));
   ctx.root.appendChild(flow);
 
   const pages = $("pages");
@@ -3355,11 +3461,34 @@ function buildFlow(list) {
     },
     { root: pages, rootMargin: "-30% 0px -55% 0px", threshold: [0, 0.2, 0.6] }
   );
-  flow.querySelectorAll(".chap").forEach((s) => obs.observe(s));
+
+  let built = 0;
+  const append = (n) => {
+    const end = Math.min(list.length, built + n);
+    for (let i = built; i < end; i++) {
+      const sec = makeSection(list[i], i, ctx);
+      flow.appendChild(sec);
+      obs.observe(sec);
+    }
+    built = end;
+  };
+  const schedule = (fn) =>
+    window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 32);
+
+  // 首屏：目标章必须同步铺出来（scrollToHref 要能找到节点），再多给 2 章
+  append(Math.max(4, Math.min(list.length, startIdx + 2)));
   curSection = flow.querySelector(".chap");
   pages.onscroll = onPagesScroll;
   applyAnnotHighlights();
   updateReadingProgress();
+
+  const step = () => {
+    applyAnnotHighlights();
+    if (built >= list.length) return;
+    append(8);
+    if (built < list.length) schedule(step);
+  };
+  if (built < list.length) schedule(step);
 }
 
 // ---------- R5-03 阅读模式：单页 / 双页 ----------
@@ -3644,7 +3773,7 @@ function setMode(mode) {
     $("pages").classList.remove("paged");
     $("bookHost").style.height = "";
     $("pnav").classList.remove("on");
-    buildFlow(chapters);
+    buildFlow(chapters, anchor.idx);
     const href = chapters[anchor.idx].href;
     const seek = () => scrollToHref(href, anchor.ratio);
     requestAnimationFrame(() => {
@@ -5176,6 +5305,8 @@ let immers = false;
 
 function syncImmers() {
   $("reader").classList.toggle("immers", immers);
+  // 进出沉浸都从"隐藏控件"开始，靠鼠标靠近边缘再滑出
+  $("reader").classList.remove("show-chrome");
   $("immersBtn").textContent = immers ? "⛶ 沉浸中" : "⛶ 沉浸";
   $("immersBtn").classList.toggle("on", immers);
   $("immersExit").classList.toggle("on", immers);
@@ -5234,11 +5365,32 @@ function armReaderBars(ms = 2600) {
 document.addEventListener("mousemove", (ev) => {
   const rd = $("reader");
   if (!rd || !rd.classList.contains("on")) return;
+  // 0.1.71 沉浸模式（对标 Readest）：工具栏与底栏都在屏幕外，鼠标移到上/下边缘
+  // 才滑出来，移开就收回。不做"点一下才出现"，看正文时屏幕上没有多余控件。
+  if (immers) {
+    const nearTop = ev.clientY <= 44;
+    const nearBottom = ev.clientY >= window.innerHeight - 44;
+    if (nearTop || nearBottom) {
+      rd.classList.add("show-chrome");
+      clearTimeout(immersChromeTimer);
+    } else if (rd.classList.contains("show-chrome")) {
+      clearTimeout(immersChromeTimer);
+      immersChromeTimer = setTimeout(() => {
+        // 鼠标还在栏里（点按钮、拖进度）就别收回去
+        const overBar =
+          document.querySelector("#reader header:hover") ||
+          document.querySelector("#reader .status:hover");
+        if (!overBar) rd.classList.remove("show-chrome");
+      }, 900);
+    }
+    return;
+  }
   if (ev.clientY <= 12) return showReaderBars();
   const h = rd.querySelector("header");
   if (h && h.matches(":hover")) return showReaderBars();
   armReaderBars();
 });
+let immersChromeTimer = null;
 document.querySelector("#reader header").addEventListener("mouseenter", showReaderBars);
 document.querySelector("#reader header").addEventListener("mouseleave", () => armReaderBars(1800));
 function closeMoreMenu() {
@@ -5959,7 +6111,7 @@ async function applyFilter(kind, value) {
   activeFilter = { kind, value };
   closeAbcPop();
   markActive();
-  const root = $("root").value.trim() || DEFAULT_ROOT;
+  const root = curRoot();
   const t0 = performance.now();
   $("grid").innerHTML = "";
   renderSkeleton(8);
@@ -5984,7 +6136,7 @@ async function applyFilter(kind, value) {
 
 // R7 B2：批量操作 / 撤销之后，回到"当前正在看的那个视图"，而不是一律回全部
 async function reloadCurrent() {
-  const root = $("root").value.trim() || DEFAULT_ROOT;
+  const root = curRoot();
   await loadFacets(root);
   if (activeFilter) await applyFilter(activeFilter.kind, activeFilter.value);
   else await loadLibrary();
@@ -6638,6 +6790,7 @@ $("back").onclick = () => {
   if (homeOpen) loadHome();
 };
 $("rescan").onclick = rescan;
+$("pickBtn").onclick = browseFolders;
 
 $("normalizeBtn").onclick = async () => {
   if (!confirm("合并同名作者与系列？只改书库记录，不动书文件。")) return;
@@ -6896,9 +7049,12 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
-    // 命令行 --root 优先，其次上次输入的目录
+    // 命令行 --root 优先，其次多目录模式，最后上次输入的目录
     if (info && info.root) {
       $("root").value = info.root;
+    } else if (allRootsMode()) {
+      $("root").value = "";
+      $("root").placeholder = `全部书库（${libRoots().length} 个目录）`;
     } else {
       $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
     }
@@ -6915,7 +7071,7 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     if (info && info.selmode) wantSel = Math.max(1, info.select || 1);
   } catch (e) {
     console.warn("app_info 失败", e);
-    $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
+    $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
   await loadLibrary();
   // R7 B4-02：启动参数 --open=<.opf> 带进来的书，入库后直接打开并提示
@@ -7052,11 +7208,19 @@ function renderDup() {
   body.innerHTML = "";
   const total = dupGroups.reduce((n, g) => n + g.books.length, 0);
   const extra = total - dupGroups.length;
+  // B-08：只有「字节级确认相同」的组能一键清；其余（缺指纹、同名同作者）必须人工点。
+  const exactGroups = dupGroups.filter((g) => g.exact);
+  const exactExtra = exactGroups.reduce((n, g) => n + g.books.length - 1, 0);
+  const manual = dupGroups.length - exactGroups.length;
   $("dupSub").textContent = dupGroups.length
-    ? `${dupGroups.length} 组 · ${total} 本，可清掉 ${extra} 本`
+    ? `${dupGroups.length} 组 · ${total} 本｜可一键清 ${exactExtra} 本` +
+      (manual ? `，另 ${manual} 组需逐组确认` : "")
     : "没有发现重复书";
-  $("dupAuto").disabled = !dupGroups.length;
+  $("dupAuto").disabled = !exactGroups.length;
   $("dupAuto").textContent = "全部按建议处理";
+  $("dupAuto").title = exactGroups.length
+    ? `只处理 ${exactGroups.length} 组字节级一模一样的书`
+    : "没有字节级确认相同的书，只能逐组人工确认";
 
   if (!dupGroups.length) {
     body.innerHTML =
@@ -7078,7 +7242,18 @@ function renderDup() {
     const cnt = document.createElement("span");
     cnt.className = "dgcount";
     cnt.textContent = `${g.books.length} 本`;
-    head.append(title, tag, cnt);
+    head.append(title, tag);
+    if (!g.exact) {
+      const guess = document.createElement("span");
+      guess.className = "dgtag guess";
+      guess.textContent = "疑似 · 需人工确认";
+      guess.title =
+        g.kind === "file"
+          ? "这组里有的文件算不出完整指纹（文件不在盘上或超过 1 GB），只能算「前 64KB 相同」，可能内容并不一样"
+          : "同名同作者只是看起来像同一本书（不同版本 / 不同格式），不等于内容相同";
+      head.append(guess);
+    }
+    head.append(cnt);
 
     const rows = document.createElement("div");
     const keepMark = () => {
@@ -7137,7 +7312,10 @@ function renderDup() {
     const foot = document.createElement("div");
     foot.className = "dgf";
     const btn = document.createElement("button");
-    btn.textContent = `保留这本，其余 ${g.books.length - 1} 本移入回收站`;
+    btn.textContent = g.exact
+      ? `保留这本，其余 ${g.books.length - 1} 本移入回收站`
+      : `保留这本，其余 ${g.books.length - 1} 本移入回收站（先确认内容真的一样）`;
+    if (!g.exact) btn.classList.add("warn");
     btn.onclick = () => {
       const keepId = dupKeepId(g, gi);
       const ids = g.books.filter((b) => b.id !== keepId).map((b) => b.id);
@@ -7178,7 +7356,9 @@ $("dupModal").addEventListener("click", (ev) => {
 $("dupAuto").onclick = async () => {
   // 两步确认：第一下换成"确认清掉 N 本"，第二下才真动手
   const ids = [];
+  // B-08：一键只动「字节级确认相同」的组；其它组必须逐组点，避免误删
   dupGroups.forEach((g, gi) => {
+    if (!g.exact) return;
     const keepId = dupKeepId(g, gi);
     for (const b of g.books) if (b.id !== keepId) ids.push(b.id);
   });

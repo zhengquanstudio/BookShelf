@@ -395,7 +395,10 @@
   .status { font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); }
   .rprog { height: 3px; background: var(--line-2); position: relative; overflow: hidden; }
   .rprog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink-3); transition: width .18s ease; }
-  .status .srow { display: flex; align-items: center; gap: 10px; padding: 5px 20px; min-height: 22px; }
+  .status .srow { display: flex; align-items: center; gap: 8px; padding: 2px 14px 3px; min-height: 22px; }
+  /* 底栏走一行：消息在左、页码/百分比/沉浸按钮靠右。以前 .srow 被骨架屏的同名
+     规则改成纵向布局，底栏撑成四行高 —— 现在只有这一处定义，高度约 28px。 */
+  #status #statusText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chapleft { color: var(--muted); white-space: nowrap; }
   .pct { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .immers-btn {
@@ -403,9 +406,20 @@
     color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; padding: 0 8px; cursor: pointer;
   }
   .immers-btn:hover { background: rgba(0,0,0,.05); color: var(--ink); }
-  /* 沉浸模式：隐藏阅读器工具栏、目录、状态栏，只留正文 */
-  .reader.immers header, .reader.immers .toc, .reader.immers .rsb, .reader.immers .status { display: none; }
+  /* 沉浸模式：无边框全屏，只留正文；工具栏与底栏「鼠标靠近上下边缘才滑出」 */
+  .reader.immers .toc, .reader.immers .rsb { display: none; }
   .reader.immers .pages { background: var(--paper); }
+  .reader.immers header,
+  .reader.immers .status {
+    position: fixed; left: 0; right: 0; z-index: 55;
+    transition: transform .22s ease, opacity .2s ease;
+  }
+  .reader.immers header { top: 0; transform: translateY(-102%); opacity: 0; }
+  .reader.immers .status { bottom: 0; transform: translateY(102%); opacity: 0; }
+  .reader.immers.show-chrome header,
+  .reader.immers.show-chrome .status { transform: none; opacity: 1; }
+  /* 沉浸时正文要顶到窗口边，底下给状态条留出滑入的空间（不占布局） */
+  .reader.immers .pages { padding-bottom: 0; }
   .immers-exit {
     display: none; position: fixed; top: 12px; right: 16px; z-index: 60;
     border: 1px solid rgba(255,255,255,.18); border-radius: 16px;

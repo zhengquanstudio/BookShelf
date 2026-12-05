@@ -134,6 +134,14 @@ struct LibraryView {
     books: Vec<BookCard>,
 }
 
+/// 0.1.71 多目录扫描的结果：扫了多少、哪些目录失败、全库卡片
+#[derive(Serialize)]
+struct ScanRootsOut {
+    scanned: usize,
+    errors: Vec<String>,
+    books: Vec<BookCard>,
+}
+
 #[derive(Serialize)]
 struct BookCard {
     key: String,
@@ -470,7 +478,15 @@ fn open_library(root: String) -> Result<LibraryView, String> {
     };
     // 只读打开，库里没有 books 表也不算错（可能是别的库）
     // -1 = 不设上限：万册以上书库也要一次读全，否则界面只显示前 4000 本
-    let rows: Vec<db::BookRow> = db::list_books_in_root(&conn, Some(&root), -1).unwrap_or_default();
+    // B-23：查询失败以前 `.unwrap_or_default()` 吞成"空库"，前端还会因此触发重扫；
+    // 现在如实报错，界面能显示"查书库失败"而不是把库当空的。
+    let rows: Vec<db::BookRow> = match db::list_books_in_root(&conn, Some(&root), -1) {
+        Ok(r) => r,
+        // 这不是"空库"，但也不是用户能处理的错误：库文件是别的程序 / 半成品，
+        // 当空库处理，让前端走"扫描入库"那条正常路径。
+        Err(e) if format!("{e:#}").contains("no such table") => Vec::new(),
+        Err(e) => return Err(format!("查书库失败: {e:#}")),
+    };
     if rows.is_empty() {
         return Ok(LibraryView {
             source: "none".into(),
@@ -2218,6 +2234,65 @@ async fn scan_books(root: String) -> Result<Vec<BookCard>, String> {
         .map_err(|e| format!("扫描线程失败: {e:#}"))?
 }
 
+/// 0.1.71：一次扫描多个目录（各盘各文件夹），全部入库后返回「全库」卡片。
+///
+/// 以前只能粘贴一个路径，书散在 D 盘和移动硬盘上就得来回改输入框、每次只看得见
+/// 一个目录。现在从「浏览…」多选若干目录，逐个走同一条 `scan_books_at` 写库路径，
+/// 最后按 `root = None` 读回整个库。单个目录失败不影响其它目录，失败项单独报。
+#[tauri::command]
+async fn scan_roots(roots: Vec<String>) -> Result<ScanRootsOut, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ScanRootsOut, String> {
+        if roots.is_empty() {
+            return Err("没有选择目录".into());
+        }
+        let db_path = library_db();
+        let mut out = ScanRootsOut {
+            scanned: 0,
+            errors: Vec::new(),
+            books: Vec::new(),
+        };
+        for root in &roots {
+            match scan_books_at(root.clone(), &db_path) {
+                Ok(cards) => out.scanned += cards.len(),
+                Err(e) => out.errors.push(format!("{root}：{e}")),
+            }
+        }
+        let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+        let rows =
+            db::list_books_in_root(&conn, None, -1).map_err(|e| format!("读取书库失败: {e:#}"))?;
+        out.books = cards_from_rows(rows, &load_tag_map(&db_path));
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("扫描线程失败: {e:#}"))?
+}
+
+/// 0.1.71：选目录。给「扫描」旁边的「浏览…」用，支持一次多选（可以跨盘）。
+///
+/// 走 `tauri-plugin-dialog` 的阻塞版，但必须放在阻塞线程里调用——
+/// 直接在主线程弹系统对话框会和事件循环互相等。
+#[tauri::command]
+async fn pick_folders(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folders())
+            .await
+            .map_err(|e| format!("打开目录选择器失败: {e:#}"))?;
+    let list: Vec<String> = picked
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| {
+            let real = p.canonicalize().unwrap_or(p);
+            bookshelf_core::platform::norm_key_path(&real)
+        })
+        .collect();
+    if list.is_empty() {
+        return Err("没有选择目录".into());
+    }
+    Ok(list)
+}
+
 /// 「扫描」= 入库扫描，和「重新扫描」共用同一条写库路径。
 ///
 /// B-01：以前这里是另写的一遍内存扫描——只认 EPUB、最多 400 本、结果只放在内存里
@@ -3104,7 +3179,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B6 工程线",
+        "stage": "R8 B7 写回可靠性与阅读体验",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3939,6 +4014,81 @@ fn move_or_copy(src: &Path, dst: &Path, action: &str) -> Result<(), String> {
     }
 }
 
+// B-07：整批回滚的结果。旧实现 `let _ = fs::rename(to, from)` 把错误全丢掉，
+// 然后无条件告诉用户"已回滚"——文件被占用 / 只读 / 跨卷时实际只退回一部分。
+#[derive(Debug)]
+struct RollbackReport {
+    /// 成功退回原名的路径
+    done: Vec<String>,
+    /// (想退回的路径, 失败原因)
+    failed: Vec<(String, String)>,
+}
+
+impl RollbackReport {
+    /// 拼给用户看的一句话。失败项要列出来，不能只说"已回滚"。
+    fn describe(&self, cause: &str) -> String {
+        if self.failed.is_empty() {
+            return format!("重命名失败，已整批回滚 {} 本：{cause}", self.done.len());
+        }
+        let mut s = format!(
+            "重命名失败；已退回 {} 本，**{} 本没退回去**（这些文件仍是改名后的名字，需手动处理）：{cause}",
+            self.done.len(),
+            self.failed.len()
+        );
+        for (p, why) in self.failed.iter().take(5) {
+            s.push_str(&format!("\n· {p}：{why}"));
+        }
+        if self.failed.len() > 5 {
+            s.push_str(&format!("\n· 其余 {} 本见操作日志", self.failed.len() - 5));
+        }
+        s
+    }
+}
+
+fn rollback_renames(
+    conn: &rusqlite::Connection,
+    batch: &str,
+    done: &[(String, PathBuf, PathBuf)],
+) -> RollbackReport {
+    let mut report = RollbackReport {
+        done: Vec::new(),
+        failed: Vec::new(),
+    };
+    // 逆序退：同名互换这类场景只有反过来走才不会互相覆盖
+    for (key, from, to) in done.iter().rev() {
+        match bookshelf_core::move_file(to, from) {
+            Ok(()) => {
+                report.done.push(from.display().to_string());
+                if let Ok(mut map) = books().lock() {
+                    if let Some(ent) = map.get_mut(key) {
+                        ent.path = from.clone();
+                    }
+                }
+            }
+            Err(e) => report
+                .failed
+                .push((to.display().to_string(), format!("{e:#}"))),
+        }
+    }
+    let level = if report.failed.is_empty() {
+        "warn"
+    } else {
+        "error"
+    };
+    let _ = db::log_task(
+        conn,
+        level,
+        "naming",
+        None,
+        &format!(
+            "回滚（批次 {batch}）：退回 {} 本、没退回 {} 本",
+            report.done.len(),
+            report.failed.len()
+        ),
+    );
+    report
+}
+
 // R8 B2：整理（改名/移动/复制）逐本记一条操作日志，失败也记，消息里带原因。
 fn log_naming(
     conn: &rusqlite::Connection,
@@ -4129,16 +4279,12 @@ fn naming_apply(
             log_naming(&conn, &batch_id, row, action, new, "failed", Some(&e));
             result.errors.push(format!("{}：{e}", row.original_name));
             if action == "rename" {
-                // 原地改名按 1.1.7 语义整批回滚
-                for (key, from, to) in done_ops.iter().rev() {
-                    let _ = std::fs::rename(to, from);
-                    if let Ok(mut map) = books().lock() {
-                        if let Some(ent) = map.get_mut(key) {
-                            ent.path = from.clone();
-                        }
-                    }
-                }
-                return Err(format!("重命名失败，已回滚：{e}"));
+                // 原地改名按 1.1.7 语义整批回滚。
+                // B-07：回滚本身也会失败（文件被占用 / 只读 / 被别处挪走），以前用
+                // `let _ = fs::rename(..)` 丢掉错误再无条件说"已回滚"，用户以为全回去了。
+                // 现在逐条收错误、走跨卷可用的 move_file，并把结果如实报出来。
+                let rb = rollback_renames(&conn, &batch_id, &done_ops);
+                return Err(rb.describe(&e));
             }
             continue;
         }
@@ -4223,6 +4369,8 @@ fn main() {
     positions();
     tauri::Builder::default()
         // 已经在跑的时候双击第二个文件：不再开新窗口，转给已有窗口打开
+        // 0.1.71：选目录用（原生目录选择框，支持多选 / 跨盘）
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             use tauri::{Emitter, Manager};
             if let Some(w) = app.get_webview_window("main") {
@@ -4290,6 +4438,8 @@ fn main() {
             batch_undo,
             batch_undo_available,
             scan_books,
+            scan_roots,
+            pick_folders,
             rescan_library,
             import_file,
             recent_opens,
@@ -4359,6 +4509,46 @@ mod scan_tests {
             .replace('\\', "/");
         let third = scan_books_at(alt, &db_path).unwrap();
         assert_eq!(third.len(), 3, "换个路径写法不该变成 6 本");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // B-07：回滚失败必须报出来，不能只回退一部分却说"已回滚"
+    #[test]
+    fn rollback_reports_failed_items() {
+        let base = std::env::temp_dir().join(format!("bs-rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let conn = db::open_readwrite(&base.join("test.db")).unwrap();
+        // 两本已经"改好名"的文件：旧名1 → 新名1、旧名2 → 新名2
+        // （注意 Windows 文件名不区分大小写，A.epub 与 a.epub 是同一个文件，不能用）
+        let ok_a = base.join("新名1.epub");
+        let ok_b = base.join("新名2.epub");
+        std::fs::write(&ok_a, b"a").unwrap();
+        std::fs::write(&ok_b, b"b").unwrap();
+        let done = vec![
+            ("k1".to_string(), base.join("旧名1.epub"), ok_a.clone()),
+            ("k2".to_string(), base.join("旧名2.epub"), ok_b.clone()),
+        ];
+        // 制造一次注定失败的回滚：第二本的目标文件被人删掉了
+        std::fs::remove_file(&ok_b).unwrap();
+
+        let rb = rollback_renames(&conn, "test-batch", &done);
+        assert_eq!(
+            rb.done.len(),
+            1,
+            "成功退回 1 本：{:?} 失败：{:?}",
+            rb.done,
+            rb.failed
+        );
+        assert_eq!(rb.failed.len(), 1, "失败 1 本必须记下来");
+        assert!(
+            std::fs::read(base.join("旧名1.epub")).is_ok(),
+            "旧名1.epub 应已退回原名"
+        );
+        let msg = rb.describe("改名失败");
+        assert!(msg.contains("1 本没退回去"), "文案要说明没退回去：{msg}");
 
         let _ = std::fs::remove_dir_all(&base);
     }

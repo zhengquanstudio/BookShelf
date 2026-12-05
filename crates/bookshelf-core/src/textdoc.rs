@@ -465,8 +465,10 @@ fn strip_tag_blocks(html: &str, tags: &[&str]) -> String {
             let close = format!("</{tag}>");
             let end = match lower[start..].find(&close) {
                 Some(i) => start + i + close.len(),
-                None => match lower[start..].find('>') {
-                    Some(i) => start + i + 1,
+                // B-21：自闭合 / 没闭合的标签靠「标签结束的 >」收尾。以前用
+                // `find('>')`，属性值里带 `>`（`title="a>b"`）会把标签截断成半截坏 HTML。
+                None => match crate::rewrite::find_tag_end(&lower, start) {
+                    Some(i) => i + 1,
                     None => break,
                 },
             };
@@ -482,11 +484,11 @@ fn strip_event_attrs(html: &str) -> String {
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'<' {
-            // 找标签结束
-            if let Some(rel) = html[i..].find('>') {
-                let tag = &html[i..i + rel + 1];
+            // 找标签结束（同样要跳过引号里的 `>`，见 B-21）
+            if let Some(end) = crate::rewrite::find_tag_end(html, i) {
+                let tag = &html[i..=end];
                 out.push_str(&clean_tag(tag));
-                i += rel + 1;
+                i = end + 1;
                 continue;
             }
         }
@@ -763,5 +765,14 @@ mod tests {
         assert_eq!(encode_rel("a b/c.png"), "a%20b/c.png");
         assert_eq!(encode_rel("img/%E5%9B%BE.png"), "img/%E5%9B%BE.png");
         assert_eq!(encode_rel("图/1.jpg"), "%E5%9B%BE/1.jpg");
+    }
+
+    // B-21：属性值里有 `>` 时，标签不能被截断成半截
+    #[test]
+    fn tag_end_survives_gt_inside_attribute() {
+        let html = r#"<span title="a>b" onclick="x()">正文</span>"#;
+        let out = strip_event_attrs(html);
+        assert_eq!(out, r#"<span title="a>b">正文</span>"#, "{out}");
+        assert!(!out.contains("onclick"));
     }
 }

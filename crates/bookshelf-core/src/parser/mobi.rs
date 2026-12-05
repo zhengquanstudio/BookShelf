@@ -21,7 +21,9 @@ impl EbookParser for MobiParser {
     }
 
     fn parse(&self, path: &Path) -> Result<BookManifest> {
-        let bytes = std::fs::read(path)?;
+        // B-18：以前直接 `std::fs::read` —— 这是唯一绕过 limits 的解析入口，
+        // 一个几百 MB 的假 mobi 就能把内存吃干。和 pdf.rs 一样走限额读取。
+        let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)?;
         let rec0 = record0(&bytes)?;
         let meta = read_meta(rec0)?;
         // 文件名兜底：`作者 - 书名` 拆分，容器里缺字段时用得上

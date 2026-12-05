@@ -143,7 +143,10 @@ pub static FORMAT_SPECS: [FormatSpec; 14] = [
     },
     FormatSpec {
         format: BookFormat::Azw3,
-        ext: &["azw3", "azw", "kf8", "kfx"],
+        // B-17：`kfx` 摘掉了。KF8 与 AZW3 是同一个容器，但 KFX 是另一种格式
+        // （`CONT` 容器 + 自有分片结构），`parser/mobi.rs::supports` 不收它，扫进库
+        // 只会变成「看得见、点开报解析失败」。等真接 KFX 解析器再登记回来。
+        ext: &["azw3", "azw", "kf8"],
         reader: ReaderKind::Reflow,
         scanner: true,
         needs_convert: false,

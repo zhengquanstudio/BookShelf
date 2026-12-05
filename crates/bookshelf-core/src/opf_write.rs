@@ -360,13 +360,11 @@ fn write_zip(
     // mimetype 必须第一，且不压缩
     if let Some(mt) = &mimetype {
         let mut f = zip.by_name(mt)?;
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf)?;
         out.start_file(
             mt,
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
         )?;
-        out.write_all(&buf)?;
+        std::io::copy(&mut f, &mut out)?;
     }
 
     for (i, name) in names.iter().enumerate() {
@@ -396,10 +394,11 @@ fn write_zip(
                 continue;
             }
         }
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf)?;
+        // B-09：以前是 `f.read_to_end(&mut buf)` 把整条读进内存再写 —— 一本 174 MB
+        // 的画册写回时要占同等内存，恶意构造的大条目也绕过了 limits 的防护。
+        // 改成流式复制：内存占用与条目大小无关。
         out.start_file(name, opts)?;
-        out.write_all(&buf)?;
+        std::io::copy(&mut f, &mut out)?;
     }
     // 原本没有封面、这次新增的条目不在 names 里，补写
     if let Some((cover_name, cover_bytes)) = cover_entry {

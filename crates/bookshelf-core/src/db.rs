@@ -856,13 +856,27 @@ fn prefix_of(root: Option<&str>) -> String {
     norm_prefix(root.unwrap_or(""))
 }
 
-/// 根目录 / 文件夹前缀的唯一口径：先按 `norm_key` 统一写法，再转义通配符。
+/// 根目录 / 文件夹前缀的唯一口径：先按 `norm_key` 统一写法，再转义通配符，
+/// **最后补一个分隔符**。
 ///
-/// 两步缺一不可：库里存的是归一化路径（`E:\书库\a.epub`），用户输入可能是
-/// `E:/书库`（正斜杠、小写盘符、带尾斜杠）。不先归一，`LIKE` 一条都匹配不上，
-/// 界面上就是「书在库里但列表是空的」。
+/// 三步缺一不可：
+/// - 库里存的是归一化路径（`E:\书库\a.epub`），用户输入可能是 `E:/书库`（正斜杠、
+///   小写盘符、带尾斜杠），不先归一，`LIKE` 一条都匹配不上；
+/// - 路径里带 `_`（`E:\电子书_备份`）不转义会被当通配符；
+/// - **不补分隔符会把同级目录吃进来**：前缀 `…\local-books` 能匹配
+///   `…\local-books2\a.epub`，于是扫 `local-books` 时把 `local-books2` 的书全判成
+///   「文件已不在」标进回收站（0.1.70 实机验证时踩到的真 bug）。
 fn norm_prefix(p: &str) -> String {
-    like_escape(&crate::platform::norm_key(p))
+    let key = crate::platform::norm_key(p);
+    if key.is_empty() {
+        return String::new();
+    }
+    let key = if key.ends_with('\\') {
+        key
+    } else {
+        format!("{key}\\")
+    };
+    like_escape(&key)
 }
 
 fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
@@ -1135,10 +1149,18 @@ pub struct KnownBook {
 
 /// 取某根目录下未在回收站里的所有书指纹。`root` 为空表示全库。
 pub fn known_books(conn: &Connection, root: Option<&str>) -> Result<Vec<KnownBook>> {
+    // 和 `norm_prefix` 同一口径：非空前缀一定要带尾分隔符，否则
+    // `…\local-books` 会匹配到同级的 `…\local-books2\…`，扫一个目录把另一个目录的书
+    // 判成"文件不在"（0.1.70 实机踩到的真 bug）。
     let prefix = crate::platform::norm_key(root.unwrap_or(""));
     let like = if prefix.is_empty() {
         None
     } else {
+        let prefix = if prefix.ends_with('\\') {
+            prefix
+        } else {
+            format!("{prefix}\\")
+        };
         Some(format!("{}%", like_escape(&prefix)))
     };
     let mut stmt = conn.prepare(
@@ -2815,6 +2837,51 @@ mod tests {
         assert_eq!(book_count(&conn).unwrap(), 1, "同一个文件不该变成两本");
         let rows = list_books(&conn, -1).unwrap();
         assert_eq!(rows[0].file_path, crate::platform::norm_key(b));
+    }
+
+    /// 0.1.70 回归：同级目录名互为前缀（`local-books` / `local-books2`）时，
+    /// 扫其中一个不能把另一个的书当成"文件不在了"。
+    ///
+    /// 根因是 LIKE 前缀少了分隔符：`…\local-books%` 会命中 `…\local-books2\a.epub`。
+    /// 实机表现是：扫描书库后，另一个目录里的书全被标进回收站。
+    #[test]
+    fn sibling_dirs_with_shared_prefix_do_not_leak() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mk = |path: &str, hash: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: hash.to_string(),
+            file_size: 1,
+            format: "epub".to_string(),
+            ..Default::default()
+        };
+        let (root_a, root_b, book_a, book_b) = if cfg!(target_os = "windows") {
+            (
+                r"E:\书库\books",
+                r"E:\书库\books2",
+                r"E:\书库\books\a.epub",
+                r"E:\书库\books2\b.epub",
+            )
+        } else {
+            (
+                "/books/a",
+                "/books/a2",
+                "/books/a/1.epub",
+                "/books/a2/2.epub",
+            )
+        };
+        upsert_books(&mut conn, &[mk(book_a, "ha"), mk(book_b, "hb")]).unwrap();
+
+        let known_a = known_books(&conn, Some(root_a)).unwrap();
+        assert_eq!(known_a.len(), 1, "根目录 A 只该看到自己的书：{known_a:?}");
+        assert_eq!(known_a[0].file_path, crate::platform::norm_key(book_a));
+
+        let rows_a = list_books_in_root(&conn, Some(root_a), -1).unwrap();
+        assert_eq!(rows_a.len(), 1, "列表也不该混进 books2 的书");
+
+        // 前缀本身（不带分隔符）不能当根目录用，否则会把兄弟目录吃进来
+        let known_b = known_books(&conn, Some(root_b)).unwrap();
+        assert_eq!(known_b.len(), 1, "根目录 B 也只该看到自己的书");
     }
 
     /// B-02 回归：v7 迁移要把历史重复行合掉，并把子表挂到留下的那一行上。

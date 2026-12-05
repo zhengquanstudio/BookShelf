@@ -57,7 +57,9 @@ pub fn rewrite_refs(html: &str, chapter_href: &str, prefix: &str) -> RewriteResu
 }
 
 /// 找到标签结束的 `>`，引号内的 `>` 不算。
-fn find_tag_end(html: &str, start: usize) -> Option<usize> {
+/// 找标签结束的 `>`，跳过引号里的内容（`title="a>b"` 不会被截断）。
+/// B-21：textdoc 的 `clean_tag` / `strip_event_attrs` 也用它——两处不能各写一套。
+pub(crate) fn find_tag_end(html: &str, start: usize) -> Option<usize> {
     let mut quote: Option<char> = None;
     for (off, ch) in html[start..].char_indices() {
         match (quote, ch) {

@@ -15,6 +15,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 /// 组内一本书的展示信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +41,13 @@ pub struct DupGroup {
     pub kind: String,
     pub label: String,
     pub books: Vec<DupBook>,
+    /// B-08：这一组是不是「字节级确认相同」。
+    ///
+    /// 只有 `exact = true` 才能走「全部按建议处理」这类一键清理；`false` 表示只是
+    /// 「看起来像同一本」（quick_hash 相同但缺 full_hash，或者只是同名同作者），
+    /// 必须人工逐本确认——否则会把内容其实不同的书删掉。
+    #[serde(default)]
+    pub exact: bool,
 }
 
 /// 书名 / 作者归一化：去空白、去标点、转小写，全角括号书名号一并去掉。
@@ -140,7 +148,7 @@ fn pick_keep(list: &[Raw]) -> usize {
     best
 }
 
-fn to_group(kind: &str, label: String, list: Vec<Raw>) -> DupGroup {
+fn to_group(kind: &str, label: String, list: Vec<Raw>, exact: bool) -> DupGroup {
     let keep = pick_keep(&list);
     let books = list
         .into_iter()
@@ -167,38 +175,59 @@ fn to_group(kind: &str, label: String, list: Vec<Raw>) -> DupGroup {
         kind: kind.to_string(),
         label,
         books,
+        exact,
     }
 }
 
 /// 扫描全库重复书。返回按「本数多 → 标签」排序的组。
 pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
-    let all = load(conn)?;
+    let mut all = load(conn)?;
     let mut groups: Vec<DupGroup> = Vec::new();
     let mut used: HashMap<i64, bool> = HashMap::new();
 
-    // ① 文件相同：先按 quick_hash（大小 + 前 64KB）分桶；桶内若都有 full_hash，
-    //    再按 full_hash 拆开，避免"前 64KB 相同、后面不同"被误判成一模一样。
+    // ① 文件相同：先按 quick_hash（大小 + 前 64KB）分桶。
+    //
+    // B-08：桶内缺 full_hash 时以前直接当"文件相同"，一扫入库的书 full_hash 普遍是
+    // NULL，于是「前 64KB 一样、后面不同」的两本书会被建议保留体积大的那本 —— 一键
+    // 清理就把内容其实不同的书删了。现在缺 full_hash 的**现算一次**，算不出来（文件
+    // 读不到或超过单本上限）就整桶降级成「可能相同」，不允许一键处理。
     let mut by_quick: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, b) in all.iter().enumerate() {
         if !b.key.is_empty() {
             by_quick.entry(b.key.clone()).or_default().push(i);
         }
     }
-    let mut hash_groups: Vec<Vec<usize>> = Vec::new();
+    // (桶成员, 是否字节级确认)
+    let mut hash_groups: Vec<(Vec<usize>, bool)> = Vec::new();
     for bucket in by_quick.into_values().filter(|v| v.len() > 1) {
-        let all_full = bucket.iter().all(|&i| !all[i].full_hash.is_empty());
-        if all_full {
+        let mut exact = true;
+        for &i in &bucket {
+            if !all[i].full_hash.is_empty() {
+                continue;
+            }
+            if all[i].size > 0 && all[i].size as u64 > crate::limits::MAX_FILE_BYTES {
+                exact = false;
+                continue;
+            }
+            match crate::hash::full_md5(Path::new(&all[i].path)) {
+                Ok(h) => all[i].full_hash = h,
+                Err(_) => exact = false,
+            }
+        }
+        if exact {
+            // 全都有 full_hash：按 full_hash 拆开，避免"前 64KB 相同、后面不同"误判
             let mut sub: HashMap<String, Vec<usize>> = HashMap::new();
             for i in bucket {
                 sub.entry(all[i].full_hash.clone()).or_default().push(i);
             }
-            hash_groups.extend(sub.into_values().filter(|v| v.len() > 1));
+            hash_groups.extend(sub.into_values().filter(|v| v.len() > 1).map(|v| (v, true)));
         } else {
-            hash_groups.push(bucket);
+            // 有算不出指纹的成员：这桶只能算「可能相同」，交给人工判断
+            hash_groups.push((bucket, false));
         }
     }
-    hash_groups.sort_by_key(|v| std::cmp::Reverse(v.len()));
-    for idxs in hash_groups {
+    hash_groups.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+    for (idxs, exact) in hash_groups {
         let list: Vec<Raw> = idxs
             .iter()
             .map(|&i| Raw {
@@ -224,7 +253,7 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         } else {
             title
         };
-        groups.push(to_group("file", label, list));
+        groups.push(to_group("file", label, list, exact));
     }
 
     // ② 同名同作者：标题和作者都非空，归一化后相同
@@ -261,7 +290,9 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
             })
             .collect();
         let label = format!("{} · {}", list[0].title, list[0].author);
-        groups.push(to_group("meta", label, list));
+        // 同名同作者只是「看起来是同书的不同版本/格式」，不是字节级同一份，
+        // 永远不给一键处理（exact = false）
+        groups.push(to_group("meta", label, list, false));
     }
 
     groups.sort_by(|a, b| {
@@ -312,6 +343,37 @@ mod tests {
         conn.query_row(
             "SELECT id FROM books WHERE file_path = ?1",
             rusqlite::params![path],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    }
+
+    /// 只给 quick_hash、不给 full_hash —— 正是扫描入库的真实状态。
+    fn add_no_full(conn: &mut Connection, path: &Path, key: &str, size: i64) -> i64 {
+        let input = BookInput {
+            file_path: path.to_string_lossy().to_string(),
+            quick_hash: key.to_string(),
+            full_hash: None,
+            file_size: size,
+            file_mtime: Some(0.0),
+            format: "epub".to_string(),
+            title: Some("同名书".to_string()),
+            subtitle: None,
+            author_raw: Some("同一作者".to_string()),
+            isbn: None,
+            publisher: None,
+            publish_date: None,
+            language: None,
+            description: None,
+            cover_path: None,
+            page_count: None,
+            meta_source: Some("embedded".to_string()),
+            confidence: 0.9,
+        };
+        upsert_books(conn, std::slice::from_ref(&input)).unwrap();
+        conn.query_row(
+            "SELECT id FROM books WHERE file_path = ?1",
+            rusqlite::params![input.file_path],
             |r| r.get::<_, i64>(0),
         )
         .unwrap()
@@ -400,5 +462,62 @@ mod tests {
         assert_eq!(groups[0].kind, "file");
         assert_eq!(groups[0].books.len(), 2);
         assert_eq!(groups[0].books.iter().filter(|b| b.suggested).count(), 1);
+        assert!(groups[0].exact, "两边都有 full_hash，应判定为字节级相同");
+    }
+
+    // ---- B-08：缺 full_hash 时不能再按 quick_hash 直接判同 ----
+
+    /// 造两个「体积相同、前 64KB 相同、尾不同」的文件：quick_hash 会一样，
+    /// 但内容其实不同。这就是旧实现会误删书的场景。
+    fn two_same_head_files(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("bs-dups-{tag}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (a, b) = (dir.join("a.epub"), dir.join("b.epub"));
+        let head = vec![b'A'; 70 * 1024];
+        std::fs::write(&a, [&head[..], b"TAIL-A"].concat()).unwrap();
+        std::fs::write(&b, [&head[..], b"TAIL-B"].concat()).unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn missing_full_hash_is_computed_so_different_files_are_not_grouped() {
+        let (a, b) = two_same_head_files("diff");
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        // 同 quick_hash，但没有 full_hash（扫描入库就是这个状态）
+        add_no_full(&mut conn, &a, "KSAME", 70 * 1024 + 6);
+        add_no_full(&mut conn, &b, "KSAME", 70 * 1024 + 6);
+        let groups = scan(&conn).unwrap();
+        assert!(
+            !groups.iter().any(|g| g.kind == "file"),
+            "前 64KB 相同但整体不同，不该出现在「文件相同」组里：{groups:?}"
+        );
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_full_hash_still_groups_true_copies_and_marks_exact() {
+        let (a, b) = two_same_head_files("same");
+        std::fs::copy(&a, &b).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        add_no_full(&mut conn, &a, "KSAME", 70 * 1024 + 6);
+        add_no_full(&mut conn, &b, "KSAME", 70 * 1024 + 6);
+        let groups = scan(&conn).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].exact, "现算 full_hash 一致，应升级为字节级相同");
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
+    }
+
+    #[test]
+    fn unreadable_members_degrade_to_inexact() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        // 文件不在盘上（外置盘没插、被手动挪走）→ 算不出指纹，只能标「可能相同」
+        add_no_full(&mut conn, Path::new(r"D:\gone\1.epub"), "KMISS", 500);
+        add_no_full(&mut conn, Path::new(r"D:\gone\2.epub"), "KMISS", 500);
+        let groups = scan(&conn).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert!(!groups[0].exact, "算不出指纹的组不能给「一键按建议处理」");
     }
 }
