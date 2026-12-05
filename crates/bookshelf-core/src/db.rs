@@ -971,6 +971,16 @@ pub fn apply_metadata(
 }
 
 /// R6-02 整理后同步磁盘路径。按旧路径精确匹配，避免误改同内容的副本。
+/// 按 key 取行 id（操作日志要 book_id，前端手里只有 key）。
+pub fn id_by_key(conn: &Connection, quick_hash: &str) -> Option<i64> {
+    conn.query_row(
+        "SELECT id FROM books WHERE quick_hash = ?1 ORDER BY id LIMIT 1",
+        [quick_hash],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
 pub fn update_file_path(conn: &Connection, old_path: &str, new_path: &str) -> Result<usize> {
     let n = conn.execute(
         "UPDATE books SET file_path = ?2, updated_at = datetime('now', 'localtime')
@@ -1339,9 +1349,320 @@ CREATE TABLE IF NOT EXISTS recent_opens (
 CREATE INDEX IF NOT EXISTS ix_recent_opened ON recent_opens(opened_at DESC);
 "#;
 
+// ---------------------------------------------------------------- 操作日志（R8 B2）
+
+/// `task_log` 保留条数。再多也没人看，只留最近的。
+pub const MAX_TASK_LOG: i64 = 2000;
+
+/// 一条整理/搬运记录（写进 `library_items`）。
+///
+/// 这张表从建库起就在，但一直到 0.1.65 都没有任何写入——整理完的书
+/// 「谁在什么时候搬去了哪」全靠用户自己记。现在每次搬运都落一行，
+/// 成功失败都记，出问题时能按 batch_id 回溯整批。
+pub struct ItemLog<'a> {
+    pub book_id: i64,
+    pub source_path: &'a str,
+    pub target_dir: &'a str,
+    pub target_name: &'a str,
+    pub target_path: &'a str,
+    /// `rename` / `move` / `copy` / `trash` / `untrash`
+    pub action: &'a str,
+    /// `ok` / `failed` / `skipped` / `pending`
+    pub result: &'a str,
+    pub message: Option<&'a str>,
+    pub batch_id: &'a str,
+}
+
+pub fn log_item(conn: &Connection, e: &ItemLog<'_>) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO library_items
+           (book_id, source_path, target_dir, target_name, target_path,
+            action, result, message, batch_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![
+            e.book_id,
+            e.source_path,
+            e.target_dir,
+            e.target_name,
+            e.target_path,
+            e.action,
+            e.result,
+            e.message,
+            e.batch_id,
+            chrono::Local::now().to_rfc3339(),
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// 搬运结束后回填结果（先登记 pending，落地后改 ok/failed）。
+pub fn set_item_result(conn: &Connection, item_id: i64, result: &str, message: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE library_items SET result = ?2, message = COALESCE(?3, message) WHERE id = ?1",
+        rusqlite::params![item_id, result, message],
+    )?;
+    Ok(())
+}
+
+/// 记一条任务日志。超过 `MAX_TASK_LOG` 条时裁掉最老的。
+pub fn log_task(
+    conn: &Connection,
+    level: &str,
+    action: &str,
+    book_id: Option<i64>,
+    message: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO task_log (ts, level, action, book_id, message) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            chrono::Local::now().to_rfc3339(),
+            level,
+            action,
+            book_id,
+            message
+        ],
+    )?;
+    conn.execute(
+        "DELETE FROM task_log WHERE id <= (SELECT MAX(id) FROM task_log) - ?1",
+        [MAX_TASK_LOG],
+    )?;
+    Ok(())
+}
+
+/// 一条任务日志行（给「活动记录」面板用）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskLogRow {
+    pub id: i64,
+    pub ts: String,
+    pub level: String,
+    pub action: String,
+    pub book_id: Option<i64>,
+    pub message: String,
+}
+
+pub fn recent_tasks(conn: &Connection, limit: usize) -> Result<Vec<TaskLogRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, ts, level, COALESCE(action, ''), book_id, COALESCE(message, '')
+           FROM task_log ORDER BY id DESC LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map([limit as i64], |r| {
+            Ok(TaskLogRow {
+                id: r.get(0)?,
+                ts: r.get(1)?,
+                level: r.get(2)?,
+                action: r.get(3)?,
+                book_id: r.get(4)?,
+                message: r.get(5)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// 一次整理/搬运的批次号（时间戳，前端与日志共用）。
+pub fn new_batch_id() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+/// `library_items` 的一行（撤销时要从表里把整批读回来）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemLogRow {
+    pub id: i64,
+    pub book_id: i64,
+    pub source_path: String,
+    pub target_dir: String,
+    pub target_name: String,
+    pub target_path: String,
+    pub action: String,
+    pub result: String,
+    pub message: Option<String>,
+}
+
+/// 找最近一个「还能撤销」的搬运批次：只认真的搬成了（result='ok'）的
+/// rename / move / trash，撤销过的批次会被标成 'undone' 自动排除。
+pub fn latest_undo_batch(conn: &Connection) -> Result<Option<(String, Vec<ItemLogRow>)>> {
+    let batch: Option<String> = conn
+        .query_row(
+            "SELECT batch_id FROM library_items
+              WHERE action IN ('rename','move','trash') AND result = 'ok'
+                AND batch_id IS NOT NULL AND batch_id <> ''
+              ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(batch) = batch else { return Ok(None) };
+    let mut stmt = conn.prepare(
+        "SELECT id, book_id, COALESCE(source_path,''), COALESCE(target_dir,''),
+                COALESCE(target_name,''), target_path, action, result, message
+           FROM library_items WHERE batch_id = ?1 AND result = 'ok' ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map([&batch], |r| {
+            Ok(ItemLogRow {
+                id: r.get(0)?,
+                book_id: r.get(1)?,
+                source_path: r.get(2)?,
+                target_dir: r.get(3)?,
+                target_name: r.get(4)?,
+                target_path: r.get(5)?,
+                action: r.get(6)?,
+                result: r.get(7)?,
+                message: r.get(8)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((batch, rows)))
+}
+
+/// 撤销完把整批标掉，避免同一批被撤销两次（文件已经搬回去了，再搬一次会报错）。
+pub fn mark_batch_undone(conn: &Connection, batch: &str) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE library_items SET result = 'undone' WHERE batch_id = ?1 AND result = 'ok'",
+        [batch],
+    )?)
+}
+
+/// 按 id 取指纹（撤销要从行 id 还原出前端认的 key）。
+pub fn quick_hash_of(conn: &Connection, id: i64) -> Option<String> {
+    conn.query_row("SELECT quick_hash FROM books WHERE id = ?1", [id], |r| r.get(0))
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_log_records_pending_then_result() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO books (quick_hash, title, file_path, format) VALUES ('k1','书','E:\\a.epub','epub')",
+            [],
+        )
+        .unwrap();
+        let log = ItemLog {
+            book_id: 1,
+            source_path: r"E:\lib\a.epub",
+            target_dir: r"E:\lib\归档",
+            target_name: "三国演义.epub",
+            target_path: r"E:\lib\归档\三国演义.epub",
+            action: "move",
+            result: "pending",
+            message: None,
+            batch_id: "20261205-120000",
+        };
+        let id = log_item(&conn, &log).unwrap();
+        let (result, msg): (String, Option<String>) = conn
+            .query_row(
+                "SELECT result, message FROM library_items WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(result, "pending");
+        assert!(msg.is_none());
+
+        // 搬失败回填原因，整批能按 batch_id 捞回来
+        set_item_result(&conn, id, "failed", Some("目标已存在")).unwrap();
+        let (result, msg): (String, Option<String>) = conn
+            .query_row(
+                "SELECT result, message FROM library_items WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(result, "failed");
+        assert_eq!(msg.as_deref(), Some("目标已存在"));
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM library_items WHERE batch_id = '20261205-120000'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn task_log_trims_old_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        for i in 0..(MAX_TASK_LOG + 5) {
+            log_task(&conn, "info", "scan", None, &format!("第 {i} 次扫描")).unwrap();
+        }
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM task_log", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, MAX_TASK_LOG, "只留最近 {MAX_TASK_LOG} 条");
+        let last = recent_tasks(&conn, 2).unwrap();
+        assert_eq!(last[0].message, format!("第 {} 次扫描", MAX_TASK_LOG + 4));
+        assert_eq!(last[0].action, "scan");
+        assert!(last[0].book_id.is_none());
+    }
+
+    #[test]
+    fn id_by_key_finds_first_row() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO books (quick_hash, title, file_path, format) VALUES ('k1','书','E:\\a.epub','epub')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(id_by_key(&conn, "k1"), Some(1));
+        assert_eq!(id_by_key(&conn, "没有这个"), None);
+    }
+
+    #[test]
+    fn latest_undo_batch_skips_undone_batches() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO books (quick_hash, title, file_path, format) VALUES ('k1','书','E:\\a.epub','epub')",
+            [],
+        )
+        .unwrap();
+        let mk = |batch: &str, action: &str, result: &str| {
+            log_item(
+                &conn,
+                &ItemLog {
+                    book_id: 1,
+                    source_path: "E:\\a.epub",
+                    target_dir: "E:\\归档",
+                    target_name: "a.epub",
+                    target_path: "E:\\归档\\a.epub",
+                    action,
+                    result,
+                    message: None,
+                    batch_id: batch,
+                },
+            )
+            .unwrap();
+        };
+        mk("b1", "move", "ok");
+        mk("b2", "trash", "ok");
+
+        let (batch, rows) = latest_undo_batch(&conn).unwrap().unwrap();
+        assert_eq!(batch, "b2");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].action, "trash");
+        assert_eq!(rows[0].source_path, "E:\\a.epub");
+
+        // 撤销过的批次不许再被捞出来
+        assert_eq!(mark_batch_undone(&conn, "b2").unwrap(), 1);
+        let (batch, _) = latest_undo_batch(&conn).unwrap().unwrap();
+        assert_eq!(batch, "b1");
+        assert_eq!(quick_hash_of(&conn, 1).as_deref(), Some("k1"));
+
+        mark_batch_undone(&conn, "b1").unwrap();
+        assert!(latest_undo_batch(&conn).unwrap().is_none());
+    }
 
     #[test]
     fn recent_opens_touch_list_clear() {

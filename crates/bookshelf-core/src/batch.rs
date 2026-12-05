@@ -15,6 +15,8 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::db;
+
 /// 一行书在批量操作前的可回滚状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookSnapshot {
@@ -248,6 +250,14 @@ pub fn trash(
 
 /// 按**行 id** 移入回收站。重复书面板用这个：同指纹的多行共用一个 key，
 /// 按 key 只会动到第一行，按 id 才能精确搬走指定那一本。
+/// 按**行 id** 移入回收站。重复书面板用这个：同指纹的多行共用一个 key，
+/// 按 key 只会动到第一行，按 id 才能精确搬走指定那一本。
+///
+/// R8 B2：顺序改成**先登记、后搬文件**。以前是先 `fs::rename` 再开事务，
+/// 中途出错会留下「文件已经在回收站、库里还是 active」——用户看不到这本书，
+/// 也没有任何记录能找回。现在先在一个事务里把 status 改成 trash、写一条
+/// `pending` 的操作记录；搬失败的再回滚那一行，记录里标 `failed` 并带上原因。
+/// 最差情况是「库里标了 trash、文件还在原地」，这是看得见、也能再搬一次的。
 pub fn trash_ids(
     conn: &mut Connection,
     ids: &[i64],
@@ -256,94 +266,178 @@ pub fn trash_ids(
     if ids.is_empty() {
         return Ok((BatchOutcome::default(), Vec::new()));
     }
-    let batch = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let batch = db::new_batch_id();
     let dir = trash_root.join(&batch);
     fs::create_dir_all(&dir).context("回收站目录建不出来")?;
 
-    let mut items: Vec<TrashItem> = Vec::new();
-    let mut failed = 0usize;
-    for &id in ids {
-        let (from, status, key) = conn.query_row(
-            "SELECT file_path, COALESCE(status, 'active'), quick_hash FROM books WHERE id = ?1",
-            rusqlite::params![id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            },
-        )?;
-        let src = PathBuf::from(&from);
-        if !src.exists() {
-            failed += 1;
-            continue;
-        }
-        let name = src
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| key.clone());
-        // 同名不同路径的文件加 id 前缀，避免批次目录里撞名
-        let to = dir.join(format!("{id}_{name}"));
-        match fs::rename(&src, &to) {
-            Ok(()) => items.push(TrashItem {
+    // 先按 id 取行，算好每本的目标路径（同名不同路径的加 id 前缀，避免批次目录撞名）
+    struct Plan {
+        id: i64,
+        key: String,
+        from: String,
+        to: String,
+        status: String,
+        item_id: i64,
+    }
+    let now = chrono::Local::now().to_rfc3339();
+    let mut plans: Vec<Plan> = Vec::new();
+    {
+        let tx = conn.transaction()?;
+        for &id in ids {
+            let (from, status, key) = tx.query_row(
+                "SELECT file_path, COALESCE(status, 'active'), quick_hash FROM books WHERE id = ?1",
+                rusqlite::params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
+            )?;
+            let name = Path::new(&from)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| key.clone());
+            let to = dir.join(format!("{id}_{name}")).to_string_lossy().to_string();
+            let tdir = dir.to_string_lossy().to_string();
+            let tname = format!("{id}_{name}");
+            tx.execute(
+                "UPDATE books SET status = 'trash', updated_at = ?1 WHERE id = ?2",
+                rusqlite::params![now, id],
+            )?;
+            let item_id = db::log_item(
+                &tx,
+                &db::ItemLog {
+                    book_id: id,
+                    source_path: &from,
+                    target_dir: &tdir,
+                    target_name: &tname,
+                    target_path: &to,
+                    action: "trash",
+                    result: "pending",
+                    message: None,
+                    batch_id: &batch,
+                },
+            )?;
+            plans.push(Plan {
                 id,
                 key,
                 from,
-                to: to.to_string_lossy().to_string(),
+                to,
                 status,
-            }),
+                item_id,
+            });
+        }
+        tx.commit()?;
+    }
+
+    // 再搬文件。失败的把那行改回去，并在操作记录里写原因。
+    let mut items: Vec<TrashItem> = Vec::new();
+    let mut failed = 0usize;
+    for p in plans {
+        match crate::fsmove::move_file(Path::new(&p.from), Path::new(&p.to)) {
+            Ok(()) => {
+                db::set_item_result(conn, p.item_id, "ok", None)?;
+                items.push(TrashItem {
+                    id: p.id,
+                    key: p.key,
+                    from: p.from,
+                    to: p.to,
+                    status: p.status,
+                });
+            }
             Err(e) => {
-                eprintln!("搬运失败 {src:?}: {e}");
+                let msg = format!("{e:#}");
+                let _ = db::set_item_result(conn, p.item_id, "failed", Some(&msg));
+                let _ = conn.execute(
+                    "UPDATE books SET status = ?1, updated_at = ?2 WHERE id = ?3",
+                    rusqlite::params![
+                        if p.status.is_empty() { "active" } else { p.status.as_str() },
+                        now,
+                        p.id
+                    ],
+                );
                 failed += 1;
             }
         }
     }
 
-    if !items.is_empty() {
-        let tx = conn.transaction()?;
-        {
-            let mut stmt =
-                tx.prepare("UPDATE books SET status = 'trash', updated_at = ?1 WHERE id = ?2")?;
-            let now = chrono::Local::now().to_rfc3339();
-            for it in &items {
-                stmt.execute(rusqlite::params![now, it.id])?;
-            }
-        }
-        tx.commit()?;
-    }
+    let _ = db::log_task(
+        conn,
+        if failed > 0 { "warn" } else { "info" },
+        "trash",
+        None,
+        &format!("移入回收站 {} 本，失败 {} 本（批次 {batch}）", items.len(), failed),
+    );
 
     let affected = items.len();
     let mut message = format!("已移入回收站 {affected} 本");
     if failed > 0 {
-        message.push_str(&format!("，{failed} 本文件找不到跳过"));
+        message.push_str(&format!("，{failed} 本搬不动（已在库里复原）"));
     }
     Ok((BatchOutcome { affected, message }, items))
 }
 
 /// 回收站撤销：文件搬回原位置，库里复原 status。
+///
+/// R8 B2：搬回同样走 `fsmove::move_file`（跨盘也能搬），成功/失败都写一条
+/// `untrash` 操作记录；失败会带原因回到界面上，不再只 `eprintln`。
 pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcome> {
     let mut back = 0usize;
     let mut failed = 0usize;
+    let batch = db::new_batch_id();
+    let mut notes: Vec<String> = Vec::new();
 
     let mut restored: Vec<&TrashItem> = Vec::new();
     for it in items {
         let src = PathBuf::from(&it.to);
         let dst = PathBuf::from(&it.from);
+        let id = if it.id > 0 {
+            it.id
+        } else {
+            locate_id(conn, &it.key)?
+        };
+        let log = |result: &str, msg: Option<&str>| {
+            let _ = db::log_item(
+                conn,
+                &db::ItemLog {
+                    book_id: id,
+                    source_path: &it.to,
+                    target_dir: dst
+                        .parent()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                        .as_str(),
+                    target_name: dst
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                        .as_str(),
+                    target_path: &it.from,
+                    action: "untrash",
+                    result,
+                    message: msg,
+                    batch_id: &batch,
+                },
+            );
+        };
         if !src.exists() {
+            log("failed", Some("回收站里已经找不到这个文件"));
+            notes.push(format!("{}：回收站里没有这个文件", it.key));
             failed += 1;
             continue;
         }
-        if let Some(parent) = dst.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        match fs::rename(&src, &dst) {
+        match crate::fsmove::move_file(&src, &dst) {
             Ok(()) => {
+                log("ok", None);
                 restored.push(it);
                 back += 1;
             }
             Err(e) => {
-                eprintln!("搬回失败 {src:?}: {e}");
+                let msg = format!("{e:#}");
+                log("failed", Some(&msg));
+                notes.push(format!("{}：{msg}", it.key));
                 failed += 1;
             }
         }
@@ -374,8 +468,18 @@ pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcom
 
     let mut message = format!("已从回收站恢复 {back} 本");
     if failed > 0 {
-        message.push_str(&format!("，{failed} 本文件已不在回收站"));
+        message.push_str(&format!("，{failed} 本没搬回来"));
+        if let Some(first) = notes.first() {
+            message.push_str(&format!("（例：{first}）"));
+        }
     }
+    let _ = db::log_task(
+        conn,
+        if failed > 0 { "warn" } else { "info" },
+        "untrash",
+        None,
+        &format!("从回收站恢复 {back} 本，失败 {failed} 本（批次 {batch}）"),
+    );
     Ok(BatchOutcome {
         affected: back,
         message,
@@ -560,7 +664,64 @@ mod tests {
             .unwrap();
         assert_eq!(status, "active");
 
+        // R8 B2：两次搬运都要落操作日志，且能按批次读回来做撤销
+        let trash_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM library_items WHERE action = 'trash' AND result = 'ok'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(trash_rows, 1, "进回收站要记一行 ok");
+        let untrash_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM library_items WHERE action = 'untrash' AND result = 'ok'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(untrash_rows, 1, "搬回来也要记一行");
+        let tasks: i64 = conn
+            .query_row("SELECT COUNT(*) FROM task_log", [], |r| r.get(0))
+            .unwrap();
+        assert!(tasks >= 2, "任务日志要写下 trash/untrash，实际 {tasks}");
+
         let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_failure_rolls_status_back_and_logs_reason() {
+        let mut conn = mem_db();
+        seed(&mut conn);
+        let dir = std::env::temp_dir().join(format!("bookshelf-trash-miss-{}", std::process::id()));
+        let id = locate_id(&conn, "k1").unwrap();
+        // 库里指向一个不存在的文件：以前会静静跳过，库里还留着 active，什么都没记
+        conn.execute(
+            "UPDATE books SET file_path = 'C:/definitely-missing.epub' WHERE id = ?1",
+            rusqlite::params![id],
+        )
+        .unwrap();
+        let (out, items) = trash(&mut conn, &["k1".to_string()], &dir).unwrap();
+        assert_eq!(out.affected, 0);
+        assert!(items.is_empty());
+        assert!(out.message.contains("搬不动"), "{}", out.message);
+
+        let status: String = conn
+            .query_row("SELECT status FROM books WHERE id = ?1", rusqlite::params![id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "active", "搬失败必须把库里改回去");
+
+        let (result, msg): (String, Option<String>) = conn
+            .query_row(
+                "SELECT result, message FROM library_items WHERE action = 'trash'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(result, "failed");
+        assert!(msg.unwrap().contains("missing"), "失败原因要留在表里");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

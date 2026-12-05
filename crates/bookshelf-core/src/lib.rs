@@ -23,6 +23,7 @@ pub mod cover;
 pub mod db;
 pub mod docx;
 pub mod format;
+pub mod fsmove;
 pub mod hash;
 pub mod maintenance;
 pub mod meta_fetch;
@@ -55,6 +56,7 @@ pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
 pub use cfi::Cfi;
 pub use cover::CoverCache;
 pub use format::{all as format_specs, detect as detect_format, spec as format_spec, FormatSpec, ReaderKind};
+pub use fsmove::{copy_file, move_file};
 pub use guard::{checked_dir, checked_key, ensure_within, has_parent_escape, is_within, sanitize_key};
 pub use limits::{
     check_entry_count, check_image_bytes, check_image_size, read_entry, read_file, Budget, MAX_EDGE, MAX_ENTRY_BYTES,

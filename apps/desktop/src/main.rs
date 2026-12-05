@@ -708,21 +708,105 @@ fn trash_empty() -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
 }
 
 /// 撤销上一次批量动作（只保留一步）。
+///
+/// R8 B2：优先用 `batch-undo.json`（字段快照最全）；文件丢了/坏了就回落到
+/// `library_items` 表里的最近一批搬运记录——所以杀进程、清缓存之后仍能撤销。
 #[tauri::command]
 fn batch_undo() -> Result<batch::BatchOutcome, String> {
-    let Some(action) = take_undo() else {
+    let mut conn = rw_conn()?;
+    if let Some(action) = take_undo() {
+        return match action {
+            UndoAction::Db(snaps) => {
+                batch::restore(&mut conn, &snaps).map_err(|e| e.to_string())
+            }
+            UndoAction::Trash(items) => {
+                batch::untrash(&mut conn, &items).map_err(|e| e.to_string())
+            }
+        };
+    }
+    undo_from_db(&mut conn)
+}
+
+/// 从操作日志回放上一批：trash 批次搬回去；rename/move 批次倒着搬回原路径。
+fn undo_from_db(conn: &mut rusqlite::Connection) -> Result<batch::BatchOutcome, String> {
+    let Some((batch_id, rows)) = db::latest_undo_batch(conn).map_err(|e| format!("{e:#}"))? else {
         return Err("没有可撤销的批量操作".into());
     };
-    let mut conn = rw_conn()?;
-    match action {
-        UndoAction::Db(snaps) => batch::restore(&mut conn, &snaps).map_err(|e| e.to_string()),
-        UndoAction::Trash(items) => batch::untrash(&mut conn, &items).map_err(|e| e.to_string()),
+    let is_trash = rows.iter().any(|r| r.action == "trash");
+    let mut out = if is_trash {
+        let mut items: Vec<batch::TrashItem> = Vec::new();
+        for r in &rows {
+            let key = db::quick_hash_of(conn, r.book_id).unwrap_or_default();
+            items.push(batch::TrashItem {
+                id: r.book_id,
+                key,
+                from: r.source_path.clone(),
+                to: r.target_path.clone(),
+                status: "active".into(),
+            });
+        }
+        batch::untrash(conn, &items).map_err(|e| format!("{e:#}"))?
+    } else {
+        // 倒序回滚：后搬的先回来，同名占位才不会互相挡
+        let mut back = 0usize;
+        let mut failed: Vec<String> = Vec::new();
+        for r in rows.iter().rev() {
+            let from = Path::new(&r.target_path);
+            let to = Path::new(&r.source_path);
+            match bookshelf_core::move_file(from, to) {
+                Ok(()) => {
+                    let _ = db::update_file_path(
+                        conn,
+                        &r.target_path,
+                        &r.source_path,
+                    );
+                    if let Ok(mut map) = books().lock() {
+                        if let Some(ent) = map.get_mut(&db::quick_hash_of(conn, r.book_id).unwrap_or_default()) {
+                            ent.path = to.to_path_buf();
+                        }
+                    }
+                    back += 1;
+                }
+                Err(e) => failed.push(format!("{}：{e:#}", r.target_name)),
+            }
+        }
+        let mut msg = format!("已撤销上一批整理，还原 {back} 本");
+        if !failed.is_empty() {
+            msg.push_str(&format!("，{} 本没搬回去（{}）", failed.len(), failed[0]));
+        }
+        batch::BatchOutcome {
+            affected: back,
+            message: msg,
+        }
+    };
+    let _ = db::mark_batch_undone(conn, &batch_id);
+    let _ = db::log_task(
+        conn,
+        "info",
+        "undo",
+        None,
+        &format!("撤销批次 {batch_id}：{}", out.message),
+    );
+    if out.message.is_empty() {
+        out.message = format!("已撤销批次 {batch_id}");
     }
+    Ok(out)
 }
 
 #[tauri::command]
 fn batch_undo_available() -> bool {
-    undo_file().exists()
+    if undo_file().exists() {
+        return true;
+    }
+    // 文件没了也可能还有表里的批次可以撤销
+    let db_path = library_db();
+    if !db_path.exists() {
+        return false;
+    }
+    match db::open_readonly(&db_path) {
+        Ok(conn) => db::latest_undo_batch(&conn).ok().flatten().is_some(),
+        Err(_) => false,
+    }
 }
 
 /// 详情面板：按 key 取一本书的完整元数据。
@@ -2878,7 +2962,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B1 静默失败止血",
+        "stage": "R8 B2 oplog 与搬运",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3594,25 +3678,52 @@ struct NamingApplyResult {
 }
 
 /// 移动失败常见于跨盘：rename 不行就复制后删源。
-fn move_or_copy(src: &Path, dst: &Path, action: &str) -> std::io::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+/// R8 B2：搬/复制统一走 core 的 `fsmove`——跨卷自动 copy+remove，
+/// 目标已存在就报错不覆盖（以前 `fs::copy` 会静默覆盖同名书）。
+fn move_or_copy(src: &Path, dst: &Path, action: &str) -> Result<(), String> {
     if action == "copy" {
-        std::fs::copy(src, dst)?;
-        return Ok(());
+        bookshelf_core::copy_file(src, dst).map(|_| ()).map_err(|e| format!("{e:#}"))
+    } else {
+        bookshelf_core::move_file(src, dst).map_err(|e| format!("{e:#}"))
     }
-    if !src.exists() {
-        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "源文件不存在"));
-    }
-    match std::fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            std::fs::copy(src, dst)?;
-            std::fs::remove_file(src)?;
-            Ok(())
-        }
-    }
+}
+
+// R8 B2：整理（改名/移动/复制）逐本记一条操作日志，失败也记，消息里带原因。
+fn log_naming(
+    conn: &rusqlite::Connection,
+    batch: &str,
+    row: &PreviewRow,
+    action: &str,
+    target: &Path,
+    result: &str,
+    message: Option<&str>,
+) {
+    // book_id 是外键，查不到这条书就不记（复制副本本来也不一定在库里）
+    let Some(book_id) = db::id_by_key(conn, &row.key) else {
+        return;
+    };
+    let tdir = target
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let tname = target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let _ = db::log_item(
+        conn,
+        &db::ItemLog {
+            book_id,
+            source_path: &row.original_path,
+            target_dir: &tdir,
+            target_name: &tname,
+            target_path: &target.to_string_lossy(),
+            action,
+            result,
+            message,
+            batch_id: batch,
+        },
+    );
 }
 
 /// R6-02 执行整理：rename 原地改、move 归档、copy 归档。
@@ -3698,15 +3809,19 @@ fn naming_apply(
         batch: action == "rename",
     };
     let mut done_ops: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    let batch_id = db::new_batch_id();
     for row in &rows {
         let old = Path::new(&row.original_path);
         if row.status == "blocked" || row.proposed_path.is_empty() {
             result.failed += 1;
-            result.errors.push(format!("{}：{}", row.original_name, row.message));
+            let msg = format!("{}：{}", row.original_name, row.message);
+            log_naming(&conn, &batch_id, row, action, old, "failed", Some(&row.message));
+            result.errors.push(msg);
             continue;
         }
         if action == "rename" && row.proposed_path.eq_ignore_ascii_case(&row.original_path) {
             result.skipped += 1;
+            log_naming(&conn, &batch_id, row, action, old, "skipped", Some("名字没变"));
             continue;
         }
         // R8 A3：新路径由模板 + 用户输入的根目录拼出来，落地前必须确认没跑出授权目录。
@@ -3720,6 +3835,7 @@ fn naming_apply(
             Ok(p) => p,
             Err(e) => {
                 result.failed += 1;
+                log_naming(&conn, &batch_id, row, action, old, "failed", Some(&e));
                 result.errors.push(format!("{}：{e}", row.original_name));
                 continue;
             }
@@ -3727,6 +3843,7 @@ fn naming_apply(
         let new = new.as_path();
         if let Err(e) = move_or_copy(old, new, action) {
             result.failed += 1;
+            log_naming(&conn, &batch_id, row, action, new, "failed", Some(&e));
             result.errors.push(format!("{}：{e}", row.original_name));
             if action == "rename" {
                 // 原地改名按 1.1.7 语义整批回滚
@@ -3744,6 +3861,7 @@ fn naming_apply(
         }
         done_ops.push((row.key.clone(), old.to_path_buf(), new.to_path_buf()));
         result.done += 1;
+        log_naming(&conn, &batch_id, row, action, new, "ok", None);
     }
 
     for (key, old, new) in &done_ops {
@@ -3762,6 +3880,23 @@ fn naming_apply(
             }
         }
     }
+    let _ = db::log_task(
+        &conn,
+        if result.failed > 0 { "warn" } else { "info" },
+        "naming",
+        None,
+        &format!(
+            "{}：成功 {}、跳过 {}、失败 {}（批次 {batch_id}）",
+            match action {
+                "rename" => "原地改名",
+                "move" => "移动到归档",
+                _ => "复制到归档",
+            },
+            result.done,
+            result.skipped,
+            result.failed
+        ),
+    );
     Ok(result)
 }
 

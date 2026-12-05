@@ -9,6 +9,7 @@ apps/desktop/gen/
 # releases/  本地留档安装包
 # references/ 只读参考代码（9 个开源项目）
 /archive/
+/_archive/
 /audit/
 /releases/
 /references/
