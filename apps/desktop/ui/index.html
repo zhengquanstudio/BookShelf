@@ -12,28 +12,53 @@
   <link rel="stylesheet" href="styles/panels.css">
 </head>
 <body>
-<header>
+<header class="topbar">
   <div class="brand">书格<small>本地书库</small></div>
-  <input id="root" type="text" spellcheck="false">
-  <button id="pickBtn" title="打开系统目录选择器，可一次多选（支持跨盘），选完直接扫描入库">浏览…</button>
-  <button id="rescan" class="primary">扫描</button>
-  <div class="tools" id="tools">
-    <button id="toolsBtn" title="整理与维护工具" aria-haspopup="true" aria-expanded="false">工具 ▾</button>
-    <div class="tmenu" id="toolsMenu" hidden>
-      <button id="normalizeBtn"><span class="ti">归一</span><small>合并同名作者与系列</small></button>
-      <button id="cleanBtn"><span class="ti">清洗</span><small>ISBN 校验、文件名补空字段</small></button>
-      <button id="dupBtn"><span class="ti">重复</span><small>同名同作者 / 同文件分组清理</small></button>
-      <button id="namingBtn"><span class="ti">命名</span><small>按模板生成新文件名</small></button>
-      <div class="tsep"></div>
-      <button id="trashBtn"><span class="ti">回收站<span id="trashCount"></span></span><small>恢复误删的书或彻底删除</small></button>
-      <button id="backupBtn"><span class="ti">备份</span><small>备份书库数据库与界面设置</small></button>
-      <button id="maintBtn"><span class="ti">维护</span><small>书库体检、重建索引与缓存清理</small></button>
+  <div class="tb-acts" id="tbActs">
+    <button class="bigbtn" id="pickBtn" title="选择书库目录，可一次多选（支持跨盘）">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.6A1.6 1.6 0 0 1 5.6 4H9l2 2.4h7.4A1.6 1.6 0 0 1 20 8v10.4A1.6 1.6 0 0 1 18.4 20H5.6A1.6 1.6 0 0 1 4 18.4V5.6Z"/><path d="M12 10.6v5.2M9.4 13.2h5.2"/></svg>
+      <span>添加书籍</span>
+    </button>
+    <button class="bigbtn accent" id="rescan" title="扫描当前书库目录，把新书入库">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V6.4A2.4 2.4 0 0 1 6.4 4H9M20 9V6.4A2.4 2.4 0 0 0 17.6 4H15M4 15v2.6A2.4 2.4 0 0 0 6.4 20H9M20 15v2.6A2.4 2.4 0 0 1 17.6 20H15"/><path d="M3.4 12h17.2"/></svg>
+      <span>扫描</span>
+    </button>
+    <span class="tbsep"></span>
+    <button class="bigbtn" id="dupBtn" title="同名同作者 / 同文件分组清理">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2"/><path d="M16 5.4H6.2A1.8 1.8 0 0 0 4.4 7.2V16"/></svg>
+      <span>重复</span>
+    </button>
+    <button class="bigbtn" id="namingBtn" title="按模板批量重命名或归档">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.4 12.4 20a2 2 0 0 1-2.8 0L4 14.4V4h10.4l5.6 5.6a2 2 0 0 1 0 2.8Z"/><circle cx="8.6" cy="8.6" r="1.4"/></svg>
+      <span>命名</span>
+    </button>
+    <button class="bigbtn" id="trashBtn" title="恢复误删的书或彻底删除">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.2 7V5h5.6v2M6.4 7l.9 11.6A1.8 1.8 0 0 0 9.1 20h5.8a1.8 1.8 0 0 0 1.8-1.4L17.6 7"/><path d="M10.4 11v5.4M13.6 11v5.4"/></svg>
+      <span>回收站<span class="badge" id="trashCount"></span></span>
+    </button>
+    <button class="bigbtn" id="backupBtn" title="备份书库数据库与界面设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.6 12 4.2l8 4.4v6.8L12 19.8 4 15.4V8.6Z"/><path d="M4 8.6 12 13l8-4.4M12 13v6.8"/></svg>
+      <span>备份</span>
+    </button>
+    <button class="bigbtn" id="maintBtn" title="书库体检、重建索引与缓存清理">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M12 3v2.6M12 18.4V21M3 12h2.6M18.4 12H21M5.6 5.6l1.9 1.9M16.5 16.5l1.9 1.9M18.4 5.6l-1.9 1.9M7.5 16.5l-1.9 1.9"/></svg>
+      <span>维护</span>
+    </button>
+    <div class="tools" id="tools">
+      <button class="bigbtn" id="toolsBtn" title="归一 / 清洗等整理动作" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h9M18.5 7.5H20M4 16.5h4.5M13.5 16.5H20"/><circle cx="15.8" cy="7.5" r="2.1"/><circle cx="10.4" cy="16.5" r="2.1"/></svg>
+        <span>整理 ▾</span>
+      </button>
+      <div class="tmenu" id="toolsMenu" hidden>
+        <button id="normalizeBtn"><span class="ti">归一</span><small>合并同名作者与系列</small></button>
+        <button id="cleanBtn"><span class="ti">清洗</span><small>ISBN 校验、文件名补空字段</small></button>
+      </div>
     </div>
   </div>
-  <button id="settingsBtn" title="界面与书库设置">设置</button>
+  <div class="grow"></div>
   <div class="search" id="searchBox">
     <span class="ic">⌕</span>
-    <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者 / 文件名">
+    <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者">
     <button class="clr" id="qclear" title="清空">✕</button>
   </div>
   <div class="viewsw" id="viewsw">
@@ -41,9 +66,16 @@
     <button data-view="list">列表</button>
   </div>
   <button id="selmode" title="批量选择（Ctrl 点选 / Shift 连选）">批量</button>
-  <div class="grow"></div>
+  <button id="settingsBtn" title="界面与书库设置">设置</button>
   <div class="stat" id="stat">—</div>
 </header>
+
+<div class="rootbar">
+  <span class="rb-lab">书库目录</span>
+  <input id="root" type="text" spellcheck="false" placeholder="选择或粘贴书库目录">
+  <button class="rb-go" id="rootGo" title="按这个路径重新读取书库">读取</button>
+  <span class="rb-tip">多个目录用「添加书籍」一次选（可跨盘）</span>
+</div>
 
 <div class="filters" id="filters">
   <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
@@ -61,6 +93,7 @@
     <option value="size">文件大小（大→小）</option>
   </select>
   <div class="cnt" id="fCount"></div>
+  <button class="chip clrall" id="detailToggle" title="显示 / 收起右侧详情栏">详情 ▸</button>
 </div>
 <div class="fpop" id="fPop" hidden></div>
 <div class="colpop" id="colPop" hidden></div>
@@ -73,7 +106,7 @@
   <button id="contGo">继续 →</button>
 </div>
 
-<div class="shell">
+<div class="shell" id="shell">
 <aside class="nav" id="nav">
   <div class="side-h">书库</div>
   <button class="row statrow" id="navHome"><span class="nm">首页</span><span class="c" id="homeBadge">—</span></button>
@@ -84,17 +117,38 @@
   <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
   <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
   <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
-  <div class="grp" id="grp-recent">
-    <div class="grp-h">最近打开<button class="abcbtn" id="recentClear" title="清空最近打开">清空</button></div>
+  <div class="grp" id="grp-recent" data-grp="recent">
+    <div class="grp-h">
+      <button class="grp-t" data-grp="recent" aria-expanded="false"><i class="caret"></i><span>最近打开</span><span class="gnum" id="cnt-recent"></span></button>
+      <button class="abcbtn" id="recentClear" title="清空最近打开">清空</button>
+    </div>
     <div class="grp-b empty" id="list-recent"></div>
   </div>
-  <div class="grp" id="grp-authors">
-    <div class="grp-h">作者<button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button></div>
+  <div class="grp" id="grp-authors" data-grp="authors">
+    <div class="grp-h">
+      <button class="grp-t" data-grp="authors" aria-expanded="false"><i class="caret"></i><span>作者</span><span class="gnum" id="cnt-authors"></span></button>
+      <button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button>
+    </div>
     <div class="grp-b empty" id="list-authors"></div>
   </div>
-  <div class="grp" id="grp-series"><div class="grp-h">系列</div><div class="grp-b empty" id="list-series"></div></div>
-  <div class="grp" id="grp-folders"><div class="grp-h">文件夹</div><div class="grp-b empty" id="list-folders"></div></div>
-  <div class="grp" id="grp-tags"><div class="grp-h">标签</div><div class="grp-b empty" id="list-tags"></div></div>
+  <div class="grp" id="grp-series" data-grp="series">
+    <div class="grp-h">
+      <button class="grp-t" data-grp="series" aria-expanded="false"><i class="caret"></i><span>系列</span><span class="gnum" id="cnt-series"></span></button>
+    </div>
+    <div class="grp-b empty" id="list-series"></div>
+  </div>
+  <div class="grp" id="grp-folders" data-grp="folders">
+    <div class="grp-h">
+      <button class="grp-t" data-grp="folders" aria-expanded="false"><i class="caret"></i><span>文件夹</span><span class="gnum" id="cnt-folders"></span></button>
+    </div>
+    <div class="grp-b empty" id="list-folders"></div>
+  </div>
+  <div class="grp" id="grp-tags" data-grp="tags">
+    <div class="grp-h">
+      <button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button>
+    </div>
+    <div class="grp-b empty" id="list-tags"></div>
+  </div>
 </aside>
 
 <main>
@@ -173,6 +227,18 @@
     <div class="np2-books" id="np2Books"></div>
   </section>
 </main>
+<aside class="detail" id="detail" aria-label="书籍详情">
+  <div class="dh">
+    <div class="dt" id="dTitle">未选择书籍</div>
+    <button class="x" id="dClose" title="收起详情栏（点任意书可再打开）">»</button>
+  </div>
+  <div class="db" id="dBody"><div class="dempty">点书架上的书，这里显示封面、作者、出版信息与简介。</div></div>
+  <div class="df">
+    <button class="primary" id="dRead">开始阅读</button>
+    <button id="dEdit">编辑元数据</button>
+    <button id="dPath">复制路径</button>
+  </div>
+</aside>
 </div>
 
 <div class="statusbar" id="statusbar">
@@ -203,19 +269,6 @@
   <button id="bClear">取消选择</button>
 </div>
 <div class="toast" id="toast"></div>
-
-<aside class="detail" id="detail">
-  <div class="dh">
-    <div class="dt" id="dTitle">—</div>
-    <button class="x" id="dClose" title="关闭">✕</button>
-  </div>
-  <div class="db" id="dBody"></div>
-  <div class="df">
-    <button class="primary" id="dRead">开始阅读</button>
-    <button id="dEdit">编辑元数据</button>
-    <button id="dPath">复制路径</button>
-  </div>
-</aside>
 
 <div class="modal" id="uiModal">
   <div class="modalbox uibox">

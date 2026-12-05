@@ -131,6 +131,8 @@ function refresh() {
   renderChips();
   updateStatus(ms);
   render(books);
+  // 0.1.71：右栏常驻后，列表变化要让右栏跟着走（默认展示第一本）
+  syncDetailToList();
   // R7 B7-02：扫描进来的书没有封面，后台按格式现抽，抽到就换图
   clearTimeout(coverFillTimer);
   coverFillTimer = setTimeout(fillMissingCovers, 400);
@@ -1949,16 +1951,47 @@ function rowOf(dl, k, v) {
   dl.append(dt, dd);
 }
 
+// 0.1.71：详情栏从抽屉改成 Calibre 式常驻第三栏 —— 显示/收起只切 shell 的 class，
+// 不再用 transform 把面板滑到书架上面去。
+function showDetailPane() {
+  $("shell").classList.remove("no-detail");
+  $("shell").classList.add("force-detail");
+  $("detailToggle").classList.add("on");
+}
+
 function closeDetail() {
-  $("detail").classList.remove("on");
-  detailBook = null;
+  $("shell").classList.add("no-detail");
+  $("shell").classList.remove("force-detail");
+  $("detailToggle").classList.remove("on");
+}
+
+// 列表变了以后，保证右栏那本还在当前列表里；不在就跟到第一本，列表空了就留空态
+function syncDetailToList() {
+  if ($("shell").classList.contains("no-detail")) return;
+  if (detailBook && books.some((x) => x.key === detailBook.key)) return;
+  if (books.length) showDetail(books[0]);
+  else {
+    detailBook = null;
+    detailData = null;
+    $("dTitle").textContent = "未选择书籍";
+    $("dBody").innerHTML = '<div class="dempty">当前筛选下没有书。换个条件，或者点顶栏「添加书籍」把文件收进来。</div>';
+    setDetailActions(false);
+  }
+}
+
+function setDetailActions(on) {
+  for (const id of ["dRead", "dEdit", "dPath"]) {
+    const el = $(id);
+    if (el) el.disabled = !on;
+  }
 }
 
 async function showDetail(b) {
   detailBook = b;
+  setDetailActions(true);
   $("dTitle").textContent = b.title || "(无标题)";
   $("dBody").innerHTML = '<div class="sub">正在读取详情…</div>';
-  $("detail").classList.add("on");
+  showDetailPane();
 
   let d = null;
   try {
@@ -1992,6 +2025,16 @@ async function showDetail(b) {
   sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
   box.appendChild(sub);
 
+  // 0.1.71：顺序对齐 Calibre —— 封面 → 一句话信息 → 简介 → 元数据表 → 标签 → 文件
+  const hs = document.createElement("div");
+  hs.className = "sec-h";
+  hs.textContent = "简介";
+  box.appendChild(hs);
+  const desc = document.createElement("div");
+  desc.className = "desc";
+  desc.textContent = (d && d.description) || "库里没有记简介（R4 抓取元数据时补）";
+  box.appendChild(desc);
+
   const dl = document.createElement("dl");
   rowOf(dl, "作者", (d && d.author) || b.author);
   rowOf(dl, "副标题", d && d.subtitle);
@@ -2024,15 +2067,6 @@ async function showDetail(b) {
     }
     box.append(h, tags);
   }
-
-  const hs = document.createElement("div");
-  hs.className = "sec-h";
-  hs.textContent = "简介";
-  box.appendChild(hs);
-  const desc = document.createElement("div");
-  desc.className = "desc";
-  desc.textContent = (d && d.description) || "库里没有记简介（R4 抓取元数据时补）";
-  box.appendChild(desc);
 
   // R4-04 在线补全：勾选数据源 → 检索 → 候选列表 → 应用写回
   const hf = document.createElement("div");
@@ -2167,11 +2201,24 @@ async function showDetail(b) {
 }
 
 $("dClose").onclick = closeDetail;
+$("detailToggle").onclick = () => {
+  // 用实际渲染宽度判断，而不是 class —— 窄窗（<1040px）第三栏被媒体查询隐藏，
+  // 此时 shell 没有 no-detail，但面板其实不可见，第一次点应该「展开」。
+  const el = $("detail");
+  const visible = el.offsetWidth > 0 && getComputedStyle(el).display !== "none";
+  if (!visible) {
+    if (detailBook) showDetailPane();
+    else if (books.length) showDetail(books[0]);
+    else toast("书架上还没有书");
+  } else {
+    closeDetail();
+  }
+};
 window.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
   if ($("metaModal").classList.contains("on")) {
     closeMetaEditor();
-  } else if ($("detail").classList.contains("on") && !$("reader").classList.contains("on")) {
+  } else if (!$("shell").classList.contains("no-detail") && !$("reader").classList.contains("on")) {
     closeDetail();
   } else if (selMode) {
     setSelMode(false);
@@ -5938,8 +5985,14 @@ async function renderRecent() {
     recentItems = [];
   }
   box.innerHTML = "";
+  const rc = $("cnt-recent");
+  if (rc) rc.textContent = recentItems.length ? String(recentItems.length) : "";
   if (!recentItems.length) {
-    box.classList.add("empty");
+    box.classList.remove("empty");
+    const d = document.createElement("div");
+    d.className = "grp-empty";
+    d.textContent = "还没有打开记录";
+    box.appendChild(d);
     return;
   }
   box.classList.remove("empty");
@@ -6088,8 +6141,55 @@ function renderSide() {
   fillSide("list-series", facetsData.series, "series");
   fillSide("list-folders", facetsData.folders, "folder");
   fillSide("list-tags", facetsData.tags, "tag");
+  // 0.1.71：折叠状态下也要看得到每组有多少项
+  const setCnt = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
+  setCnt("cnt-authors", (facetsData.authors || []).length);
+  setCnt("cnt-series", (facetsData.series || []).length);
+  setCnt("cnt-folders", (facetsData.folders || []).length);
+  setCnt("cnt-tags", (facetsData.tags || []).length);
   markActive();
 }
+
+// ---------- 0.1.71 左栏分组折叠（对标 Calibre 的标签浏览器） ----------
+const NAV_OPEN_KEY = "bookshelf.navOpen";
+const NAV_GROUPS = ["recent", "authors", "series", "folders", "tags"];
+
+function loadNavOpen() {
+  try {
+    const o = JSON.parse(localStorage.getItem(NAV_OPEN_KEY) || "{}");
+    return o && typeof o === "object" ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+function applyGrpOpen(name, open, remember) {
+  const grp = $(`grp-${name}`);
+  if (!grp) return;
+  grp.classList.toggle("collapsed", !open);
+  const t = grp.querySelector(".grp-t");
+  if (t) t.setAttribute("aria-expanded", open ? "true" : "false");
+  if (remember) {
+    const st = loadNavOpen();
+    st[name] = open;
+    localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(st));
+  }
+}
+
+function initNavGroups() {
+  const st = loadNavOpen();
+  // 首次启动只开「最近打开」，作者/系列/文件夹/标签收起来，左栏一屏放得下
+  for (const name of NAV_GROUPS) applyGrpOpen(name, name in st ? !!st[name] : name === "recent", false);
+  for (const t of document.querySelectorAll("#nav .grp-t")) {
+    t.onclick = () => {
+      const name = t.dataset.grp;
+      const grp = $(`grp-${name}`);
+      if (!grp) return;
+      applyGrpOpen(name, grp.classList.contains("collapsed"), true);
+    };
+  }
+}
+initNavGroups();
 
 function markActive() {
   $("navAll").classList.toggle("on", !activeFilter);
@@ -6791,6 +6891,11 @@ $("back").onclick = () => {
 };
 $("rescan").onclick = rescan;
 $("pickBtn").onclick = browseFolders;
+// 0.1.71：路径行独立出来，回车/「读取」都能按当前输入重新读书库
+$("rootGo").onclick = () => loadLibrary();
+$("root").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") loadLibrary();
+});
 
 $("normalizeBtn").onclick = async () => {
   if (!confirm("合并同名作者与系列？只改书库记录，不动书文件。")) return;
@@ -7107,7 +7212,8 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
     refreshSelClasses();
     updateBar();
   }
-  if (wantDetail && books.length) showDetail(books[0]);
+  // 0.1.71：详情栏默认常驻并展示第一本书，不再需要 --detail 参数
+  if (wantDetail && !$("shell").classList.contains("no-detail") && books.length) showDetail(books[0]);
 })();
 
 // ======================================================================

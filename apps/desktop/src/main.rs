@@ -961,7 +961,7 @@ fn save_metadata(key: String, patch: db::BookPatch) -> Result<usize, String> {
 /// R4-05：替换封面。前端传 `data:` URL 或纯 base64，落盘为 JPEG 并写回 cover_path。
 #[tauri::command]
 fn save_cover(key: String, data: String) -> Result<String, String> {
-    let raw = data.split(',').last().unwrap_or(&data);
+    let raw = data.split(',').next_back().unwrap_or(&data);
     let bytes = B64
         .decode(raw.trim())
         .map_err(|e| format!("图片数据解码失败: {e:#}"))?;
@@ -1012,7 +1012,7 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     let detail = db::book_detail(&conn, &key)
         .map_err(|e| format!("详情读取失败: {e:#}"))?
         .ok_or_else(|| "库里没有这本书".to_string())?;
-    if detail.format.to_ascii_lowercase() != "epub" {
+    if !detail.format.eq_ignore_ascii_case("epub") {
         return Err("只有 EPUB 支持写回内嵌元数据".into());
     }
     let path = PathBuf::from(&detail.file_path);
@@ -1232,7 +1232,7 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
     }
     // B-01：库文件不存在就建 —— 首次打开一个空目录也要能直接入库，
     // 不再要求用户「先扫描一次把库建出来」。
-    let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut conn = db::open_readwrite(db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let known_rows = db::known_books(&conn, Some(&root)).map_err(|e| e.to_string())?;
     let known: HashMap<String, scan::KnownEntry> = known_rows
         .into_iter()
@@ -1579,7 +1579,7 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
             continue;
         };
         // R8 A3：key 参与拼路径，先净化再落盘
-        let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(&key)));
+        let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(key)));
         if std::fs::write(&out, &jpeg).is_err() {
             cover_tried()
                 .lock()
@@ -2919,6 +2919,8 @@ fn log_reading_session(
 }
 
 /// R5-06：加书签。`chapter` 是章标题，`text` 是加的时候看到的那句话。
+// 参数由前端 invoke 的 payload 决定（8 个），拆成 struct 会改 IPC 协议，这里保持平铺。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn add_bookmark(
     key: String,

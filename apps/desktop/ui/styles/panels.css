@@ -570,3 +570,10 @@
     font-size: 12px; border: 1px solid #453b2d; border-radius: 6px; background: #241f18;
     color: #e9e1d2; }
   .px-hint { color: #8c7f6b; }
+
+  /* 0.1.71：详情栏开关（往右展开时高亮）*/
+  .filters #detailToggle { color: var(--ink-2); background: var(--card); border-color: var(--line); }
+  .filters #detailToggle:hover { border-color: var(--line-strong); color: var(--ink); }
+  .filters #detailToggle.on {
+    background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
+  }
