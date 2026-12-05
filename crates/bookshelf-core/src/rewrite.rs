@@ -7,7 +7,7 @@
 //! 协议形如 `bookshelf://res/OPS/Images/x.jpg`。为什么不用 `file://`：
 //! 书是压缩包内的虚拟路径，不是磁盘路径；用自定义协议才能在前端拦截并转给 Rust 核心。
 //!
-//! 边界：只改 URL 属性，不动正文文本，不动 CSS 里的 `url()`（单独记在缺口里）。
+//! 边界：只改 URL 属性与 CSS 里的 `url()`，不动正文文本。
 
 use crate::parser::epub::resolve_href;
 use std::path::Path;
@@ -112,11 +112,16 @@ struct AttrSpan {
 
 /// 扫描一个标签内部的 `src= / href= / xlink:href= / poster= / data=` 值区间。
 fn attribute_value_spans(tag: &str) -> Vec<AttrSpan> {
+    attr_value_spans(tag, URL_ATTRS)
+}
+
+/// 扫描标签里指定属性名的值区间（引号可选）。
+fn attr_value_spans(tag: &str, names: &[&str]) -> Vec<AttrSpan> {
     let lower = tag.to_ascii_lowercase();
     let bytes = tag.as_bytes();
     let mut spans = Vec::new();
 
-    for name in URL_ATTRS {
+    for name in names {
         let mut from = 0usize;
         while let Some(rel) = lower[from..].find(name) {
             let idx = from + rel;
@@ -244,6 +249,156 @@ fn strip_query(path: &str) -> String {
     }
 }
 
+/// 把 `<style>…</style>` 与内联 `style="…"` 里的相对 `url()` 改写成协议地址。
+///
+/// 为什么必须重写：章节 HTML 是从 `bookshelf://chapter/<key>/<href>` 给出的，
+/// 里面的 `url(../Images/bg.jpg)` 会按**文档地址**解析，正好落到 `chapter` 通道上（404）；
+/// 资源其实在 `bookshelf://res/<key>/…` 上。
+/// 外链样式表（`<link rel=stylesheet>`）里的 `url()` 不用管：浏览器按 CSS 文件
+/// 自己的地址解析，那时已经是 `res` 路径了。
+pub fn rewrite_css_urls(html: &str, chapter_href: &str, prefix: &str) -> String {
+    let base_dir = base_dir_of(chapter_href);
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel) = lower[cursor..].find("<style") {
+        let start = cursor + rel;
+        out.push_str(&html[cursor..start]);
+        let Some(gt) = html[start..].find('>').map(|i| start + i) else {
+            out.push_str(&html[start..]);
+            return rewrite_inline_style(&out, &base_dir, prefix);
+        };
+        out.push_str(&html[start..=gt]);
+        let end = match lower[gt..].find("</style>") {
+            Some(i) => gt + i,
+            None => html.len(),
+        };
+        out.push_str(&rewrite_css_text(&html[gt + 1..end], &base_dir, prefix));
+        cursor = end;
+    }
+    out.push_str(&html[cursor..]);
+    rewrite_inline_style(&out, &base_dir, prefix)
+}
+
+/// 逐个标签扫 `style="…"`，把里面的 `url()` 换掉。
+fn rewrite_inline_style(html: &str, base_dir: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = html[cursor..].find('<') {
+        let start = cursor + rel;
+        out.push_str(&html[cursor..start]);
+        let Some(end) = find_tag_end(html, start) else {
+            out.push_str(&html[start..]);
+            return out;
+        };
+        let tag = &html[start..=end];
+        let spans = attr_value_spans(tag, &["style"]);
+        if spans.is_empty() {
+            out.push_str(tag);
+        } else {
+            let mut result = String::with_capacity(tag.len());
+            let mut c = 0usize;
+            for sp in spans {
+                result.push_str(&tag[c..sp.start]);
+                result.push_str(&rewrite_css_text(&tag[sp.start..sp.end], base_dir, prefix));
+                c = sp.end;
+            }
+            result.push_str(&tag[c..]);
+            out.push_str(&result);
+        }
+        cursor = end + 1;
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+/// CSS 文本里的相对 `url()` → 协议地址；`@import` 直接删掉（离线应用不需要外部样式表）。
+fn rewrite_css_text(css: &str, base_dir: &str, prefix: &str) -> String {
+    let css = strip_css_imports(css);
+    let lower = css.to_ascii_lowercase();
+    let mut out = String::with_capacity(css.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel) = lower[cursor..].find("url(") {
+        let start = cursor + rel;
+        let mut i = start + 4;
+        let bytes = css.as_bytes();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let Some(close_rel) = css[i..].find(')') else { break };
+        let close = i + close_rel;
+        let raw = css[i..close].trim();
+        let inner = raw.trim_matches(|c| c == '"' || c == '\'');
+
+        out.push_str(&css[cursor..start]);
+        match make_url(base_dir, inner, prefix) {
+            Some((url, _)) if needs_rewrite(inner) => {
+                // 不加引号：`url("…")` 写进 `style="…"` 会嵌套双引号把属性截断。
+                // 路径部分已经整体百分号编码，不用引号也是合法 CSS。
+                out.push_str("url(");
+                out.push_str(&css_safe_url(&url));
+                out.push(')');
+            }
+            _ => out.push_str(&css[start..=close]),
+        }
+        cursor = close + 1;
+    }
+    out.push_str(&css[cursor..]);
+    out
+}
+
+/// CSS `url()` 里不加引号时要挡住的字符：空白、引号、括号、反斜杠。
+/// 协议前缀里的中文/盘符不用动，原样保留即可。
+fn css_safe_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len() + 8);
+    for ch in url.chars() {
+        match ch {
+            '"' => out.push_str("%22"),
+            '\'' => out.push_str("%27"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            '\\' => out.push_str("%5C"),
+            c if c.is_whitespace() => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn strip_css_imports(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    let mut out = String::with_capacity(css.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("@import") {
+        let start = cursor + rel;
+        out.push_str(&css[cursor..start]);
+        let mut i = start + 7;
+        let mut quote: Option<char> = None;
+        let mut depth = 0i32;
+        let mut end = css.len();
+        while i < css.len() {
+            let ch = css[i..].chars().next().unwrap();
+            match (quote, ch) {
+                (None, '"') | (None, '\'') => quote = Some(ch),
+                (Some(q), c) if c == q => quote = None,
+                (None, '(') => depth += 1,
+                (None, ')') => depth -= 1,
+                (None, ';') if depth <= 0 => {
+                    end = i + 1;
+                    break;
+                }
+                _ => {}
+            }
+            i += ch.len_utf8();
+        }
+        cursor = end;
+    }
+    out.push_str(&css[cursor..]);
+    out
+}
+
 /// 保留 `/` 与常见安全字符，其余按 UTF-8 逐字节转义。
 fn percent_encode_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len() + 16);
@@ -364,5 +519,41 @@ mod tests {
         let res = rewrite_refs(html, "OPS/Text/c.xhtml", DEFAULT_RES_PREFIX);
         // &#9; 是实体，不是真制表符，走不到 danger 分支；关键是别被重写成包内路径
         assert!(!res.html.contains("bookshelf://res/java"), "{}", res.html);
+    }
+
+    #[test]
+    fn css_urls_in_style_block_are_rewritten() {
+        let html = r#"<style>
+        body { background-image: url("../Images/bg.jpg"); }
+        @import url(http://x/y.css);
+        h1 { font-family: "My Font"; }
+        .f { background: url('Fonts/f.ttf'); }
+    </style><p style="background:url(../Images/inline.png)">x</p>"#;
+        let out = rewrite_css_urls(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
+        assert!(out.contains("bookshelf://res/OPS/Images/bg.jpg"), "{out}");
+        assert!(out.contains("bookshelf://res/OPS/Text/Fonts/f.ttf"), "{out}");
+        assert!(out.contains("bookshelf://res/OPS/Images/inline.png"), "{out}");
+        assert!(!out.contains("@import"), "远程样式表要清掉：{out}");
+        assert!(out.contains("font-family"), "正文 CSS 不能被删：{out}");
+    }
+
+    #[test]
+    fn css_keeps_absolute_and_data_urls() {
+        let html = r#"<style>a{background:url(http://x/y.png)}b{background:url(data:image/png;base64,AA)}</style>"#;
+        let out = rewrite_css_urls(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
+        assert!(out.contains("url(http://x/y.png)"), "{out}");
+        assert!(out.contains("url(data:image/png;base64,AA)"), "{out}");
+    }
+
+    /// 内联样式写在 `style="…"` 里，改写后不能再插双引号，否则属性被截断。
+    #[test]
+    fn inline_style_rewrite_does_not_nest_quotes() {
+        let html = r#"<p style="background:url('Images/bg.png') no-repeat">x</p>"#;
+        let out = rewrite_css_urls(html, "OPS/Text/ch1.xhtml", DEFAULT_RES_PREFIX);
+        assert!(out.contains("bookshelf://res/OPS/Text/Images/bg.png"), "{out}");
+        assert!(!out.contains("url(\""), "不能出现双引号包裹：{out}");
+        // 属性仍是完整一段，标签结构没被拆开
+        assert!(out.starts_with("<p style=\""), "{out}");
+        assert!(out.ends_with("\">x</p>"), "{out}");
     }
 }

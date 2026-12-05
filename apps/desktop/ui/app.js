@@ -658,7 +658,7 @@ async function scan() {
   logLine(`开始扫描：${root}`);
   const t0 = performance.now();
   try {
-    baseBooks = await invoke("scan_books", { root, limit: 400 });
+    baseBooks = await invoke("scan_books", { root });
   } catch (e) {
     logLine("扫描失败：" + e, "err");
     renderError("扫描失败", e, [
@@ -7344,7 +7344,13 @@ async function runBm() {
           try {
             await applyRemote(key, best);
             ok += 1;
-            bmLogRow(name, `${best.source_label} · 匹配 ${Math.round(best.score)}`, "ok");
+            // B-06：写回带快照，可撤销；顺便把「凭什么这个分」写在日志里
+            const why = (best.why || []).slice(0, 2).join("·");
+            bmLogRow(
+              name,
+              `${best.source_label} · 匹配 ${Math.round(best.score)}${why ? `（${why}）` : ""}`,
+              "ok",
+            );
           } catch (e) {
             fail += 1;
             bmLogRow(name, "写回失败：" + e, "fail");
@@ -7371,6 +7377,13 @@ async function runBm() {
   logLine(msg);
   toast(msg);
   if (ok) {
+    // B-06：这批写回已经存了元数据快照，「撤销」按钮这时候要亮起来
+    try {
+      undoAvail = await invoke("batch_undo_available");
+    } catch (e) {
+      console.warn("撤销状态查询失败", e);
+    }
+    updateBar();
     await loadLibrary();
     refreshTrashCount();
   }

@@ -539,6 +539,8 @@ fn trash_root() -> PathBuf {
 enum UndoAction {
     Db(Vec<batch::BookSnapshot>),
     Trash(Vec<batch::TrashItem>),
+    /// B-06：批量识别写回的元数据快照
+    Meta(Vec<db::MetaSnapshot>),
 }
 
 fn save_undo(action: &UndoAction) -> Result<(), String> {
@@ -723,6 +725,13 @@ fn batch_undo() -> Result<batch::BatchOutcome, String> {
             UndoAction::Trash(items) => {
                 batch::untrash(&mut conn, &items).map_err(|e| e.to_string())
             }
+            UndoAction::Meta(snaps) => {
+                let n = db::restore_meta(&mut conn, &snaps).map_err(|e| format!("撤销失败: {e:#}"))?;
+                Ok(batch::BatchOutcome {
+                    affected: n,
+                    message: format!("已撤销 {n} 本的元数据写回"),
+                })
+            }
         };
     }
     undo_from_db(&mut conn)
@@ -862,7 +871,22 @@ async fn fetch_metadata(key: String, sources: Vec<String>) -> Result<bookshelf_c
 #[tauri::command]
 fn apply_fetched_metadata(key: String, candidate: bookshelf_core::meta_fetch::Candidate) -> Result<usize, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    // B-06：先把写回之前的元数据存一份，界面上的「撤销」能退回原样。
+    // 批量识别是逐本调这个命令的，快照会累积在同一个撤销记录里。
+    if let Some(snap) = db::snapshot_meta(&conn, &key).map_err(|e| format!("快照失败: {e:#}"))? {
+        append_meta_undo(snap)?;
+    }
     db::apply_metadata(&conn, &key, &candidate).map_err(|e| format!("写回失败: {e:#}"))
+}
+
+/// 把一条元数据快照追加进撤销记录（保留同一轮批量里已有的那些）。
+fn append_meta_undo(snap: db::MetaSnapshot) -> Result<(), String> {
+    let mut snaps = match take_undo() {
+        Some(UndoAction::Meta(v)) => v,
+        _ => Vec::new(),
+    };
+    snaps.push(snap);
+    save_undo(&UndoAction::Meta(snaps))
 }
 
 /// R4-05：元数据编辑对话框保存（整行覆盖，空值即清空）。
@@ -1049,12 +1073,12 @@ fn library_books(
         Some("tag") => f.tag = value.clone(),
         Some("folder") => {
             // 文件夹用绝对路径前缀：root\子目录（走 PathBuf::join，不再手拼反斜杠）
+            // 拼完也要归一化，否则 `E:/书库` 与库里存的 `E:\书库` 前缀匹配不上
             f.folder = value.map(|v| {
                 let base = root.trim_end_matches(['\\', '/']);
-                Path::new(base)
-                    .join(v.trim_start_matches(['\\', '/']))
-                    .display()
-                    .to_string()
+                bookshelf_core::platform::norm_key_path(
+                    &Path::new(base).join(v.trim_start_matches(['\\', '/'])),
+                )
             });
         }
         // R7 B2：左侧导航的四个专用视图
@@ -1120,15 +1144,21 @@ async fn rescan_library(root: String) -> Result<RescanReport, String> {
 }
 
 fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
+    rescan_library_at(root, &library_db())
+}
+
+/// 增量扫描 + 写库。`db_path` 由调用方给，测试与首次建库都走这一条。
+fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanReport, String> {
     let t0 = std::time::Instant::now();
     // R8 A3：扫描会往库里写记录、也会读全目录，目录必须是真实存在的绝对路径
-    let root = accept_root(&root, "书库目录")?
-        .to_string_lossy()
-        .to_string();
-    let db_path = library_db();
-    if !db_path.exists() {
-        return Err("还没有书库，先扫描".into());
+    // B-02：归一化后再当「库里的前缀」用，`E:/书库` 与 `E:\书库` 必须指向同一批书
+    let root_path = accept_root(&root, "书库目录")?;
+    let root = bookshelf_core::platform::norm_key_path(&root_path);
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("数据目录建不出来: {e:#}"))?;
     }
+    // B-01：库文件不存在就建 —— 首次打开一个空目录也要能直接入库，
+    // 不再要求用户「先扫描一次把库建出来」。
     let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let known_rows = db::known_books(&conn, Some(&root)).map_err(|e| e.to_string())?;
     let known: HashMap<String, scan::KnownEntry> = known_rows
@@ -1231,14 +1261,10 @@ fn import_file(path: String) -> Result<ImportedBook, String> {
 /// `canonicalize()` 在 Windows 会给 `\\?\` 前缀，而扫描目录拿到的路径没有。
 /// 两边写法不一样，书库就会把同一个文件当成两本，所以统一剥掉。
 fn norm_path(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{rest}"));
-    }
-    if let Some(rest) = s.strip_prefix(r"\\?\") {
-        return PathBuf::from(rest.to_string());
-    }
-    p.to_path_buf()
+    // B-02：路径归一化的唯一实现在 core（`platform::norm_key`）。
+    // 除了剥 `\\?\` 前缀，还统一分隔符、盘符大小写、结尾分隔符，
+    // 否则同一个文件会被当成两本写进库。
+    PathBuf::from(bookshelf_core::platform::norm_key_path(p))
 }
 
 fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
@@ -2079,93 +2105,36 @@ fn pending_open() -> Option<ImportedBook> {
 
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
 #[tauri::command]
-async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan_books_blocking(root, limit))
+async fn scan_books(root: String) -> Result<Vec<BookCard>, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_books_blocking(root))
         .await
         .map_err(|e| format!("扫描线程失败: {e:#}"))?
 }
 
-/// 真正的扫描实现，同步、会长时间占 CPU/IO。
-fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
-    // R8 A3：目录入口统一过围栏（绝对路径、无 `..`），并登记为授权根
-    let root = accept_root(&root, "扫描目录")?;
-    if !root.exists() {
-        return Err(format!("目录不存在: {}", root.display()));
-    }
-    let mut out = Vec::new();
-    for entry in walkdir::WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
-        if out.len() >= limit {
-            break;
-        }
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let is_epub = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("epub"))
-            .unwrap_or(false);
-        if !is_epub {
-            continue;
-        }
-        let key = match hash::quick_hash(path) {
-            Ok(k) => k,
-            Err(_) => continue,
-        };
-        let manifest = parser::default_registry().parse(path).ok();
-        let title = manifest
-            .as_ref()
-            .and_then(|m| m.metadata.title.clone())
-            .unwrap_or_else(|| {
-                path.file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            });
-        let author = manifest
-            .as_ref()
-            .and_then(|m| m.metadata.author_raw.clone())
-            .unwrap_or_default();
+/// 「扫描」= 入库扫描，和「重新扫描」共用同一条写库路径。
+///
+/// B-01：以前这里是另写的一遍内存扫描——只认 EPUB、最多 400 本、结果只放在内存里
+/// 不进 `library.db`。后果是新用户第一次打开能看到书、关掉重开就是空库；
+/// PDF/MOBI/TXT 这些格式第一次根本看不到，得自己找到「重新扫描」才出现。
+/// 现在：走 `rescan_library_blocking`（同一套增量扫描 + 写库 + 缺失标记），
+/// 再从库里按根目录读回卡片，前端拿到的就是「已经入库的那批书」。
+fn scan_books_blocking(root: String) -> Result<Vec<BookCard>, String> {
+    scan_books_at(root, &library_db())
+}
 
-        let cover = match EpubBook::open(path) {
-            Ok(b) => b.cover_href().is_some(),
-            Err(_) => false,
-        };
+/// 同上，但库路径由调用方给 —— 测试不去碰用户真实的数据目录。
+fn scan_books_at(root: String, db_path: &std::path::Path) -> Result<Vec<BookCard>, String> {
+    let root_path = accept_root(&root, "扫描目录")?;
+    let root_key = bookshelf_core::platform::norm_key_path(&root_path);
+    rescan_library_at(root_key.clone(), db_path)?;
 
-        books().lock().unwrap_or_else(|e| e.into_inner()).insert(
-            key.clone(),
-            Entry {
-                path: path.to_path_buf(),
-            },
-        );
-        let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
-        out.push(BookCard {
-            key,
-            title,
-            author,
-            cover,
-            fmt: "epub".to_string(),
-            size,
-            state: "unread".to_string(),
-            path: path.display().to_string(),
-            updated: std::fs::metadata(path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0),
-            cover_meta: cover,
-            // 现场扫描不查进度，进度以库里的记录为准
-            percent: 0.0,
-            last_read: 0,
-            favorite: false,
-            status: "pending".to_string(),
-            confidence: 0.0,
-            tags: Vec::new(),
-            volume: 0.0,
-        });
+    if !db_path.exists() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let conn = db::open_readonly(db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let rows = db::list_books_in_root(&conn, Some(&root_key), -1)
+        .map_err(|e| format!("读取书库失败: {e:#}"))?;
+    Ok(cards_from_rows(rows, &load_tag_map(db_path)))
 }
 
 /// 已登记优先；归档移动到书库根以外后，从库里按路径把书重新登记回来。
@@ -2968,7 +2937,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B4 一致性速修",
+        "stage": "R8 B5 首扫与路径",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3032,6 +3001,9 @@ fn accept_root(input: &str, what: &str) -> Result<PathBuf, String> {
     if !dir.is_dir() {
         return Err(format!("{what}不存在或不是目录：{}", dir.display()));
     }
+    // B-02：拿到磁盘上的真实写法（大小写、短名、链接都按实际来）。
+    // 用户把小写盘符或正斜杠的路径粘进来时，扫描结果才不会和库里已有的行对不上。
+    let dir = norm_path(&dir.canonicalize().unwrap_or(dir));
     register_root(&dir);
     Ok(dir)
 }
@@ -4092,19 +4064,41 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
+
 }
 
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
 
+// B-01：首次扫描必须落库，且覆盖所有支持格式（以前只认 epub、结果只放内存）
+    #[test]
+    fn first_scan_persists_all_formats() {
+        let base = std::env::temp_dir().join(format!("bs-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let lib = base.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("a.epub"), vec![0x50u8; 4096]).unwrap();
+        std::fs::write(lib.join("b.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+        std::fs::write(lib.join("c.txt"), "正文".as_bytes()).unwrap();
+        let db_path = base.join("library.db");
 
+        let cards = scan_books_at(lib.display().to_string(), &db_path).unwrap();
+        assert_eq!(cards.len(), 3, "epub / pdf / txt 三种格式都要入库");
+        assert!(db_path.exists(), "扫描必须把库建出来");
+        let conn = db::open_readonly(&db_path).unwrap();
+        assert_eq!(db::book_count(&conn).unwrap(), 3, "首次扫描要写进 library.db");
 
+        // 再扫一次：没变的书不该被重复插入
+        let again = scan_books_at(lib.display().to_string(), &db_path).unwrap();
+        assert_eq!(again.len(), 3, "重复扫描不该让书翻倍");
 
+        // 换一种写法（正斜杠 + 小写盘符）再扫：还是 3 本（B-02）
+        let alt = bookshelf_core::platform::norm_key(&lib.display().to_string())
+            .to_lowercase()
+            .replace('\\', "/");
+        let third = scan_books_at(alt, &db_path).unwrap();
+        assert_eq!(third.len(), 3, "换个路径写法不该变成 6 本");
 
-
-
-
-
-
-
-
-
-
+        let _ = std::fs::remove_dir_all(&base);
+    }}

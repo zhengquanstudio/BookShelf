@@ -21,6 +21,7 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+/.workbuddy/
 
 # ---------- 日志与临时 ----------
 *.log

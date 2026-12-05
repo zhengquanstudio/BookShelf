@@ -197,7 +197,10 @@ impl EpubBook {
         prefix: &str,
     ) -> Result<RewrittenChapter> {
         let source = self.read_chapter(href)?;
-        let clean = crate::textdoc::sanitize(&source.text);
+        let clean = crate::textdoc::sanitize_keep_styles(&source.text);
+        // B-10：`<style>` 与内联 `style="…"` 里的相对 `url()` 必须改写到 res 通道，
+        // 否则会按 `bookshelf://chapter/…` 解析成 404（背景图、字体全丢）
+        let clean = crate::rewrite::rewrite_css_urls(&clean, &source.href, prefix);
         let rewritten = crate::rewrite::rewrite_refs(&clean, &source.href, prefix);
         let missing = rewritten
             .refs

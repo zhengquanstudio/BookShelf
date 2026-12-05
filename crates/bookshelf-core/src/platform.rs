@@ -118,9 +118,81 @@ pub fn is_hidden(path: &Path, root: &Path, meta: Option<&std::fs::Metadata>) -> 
     false
 }
 
+/// 把路径归一成「同一个文件只有一种写法」的字符串，入库存的就是它。
+///
+/// 为什么必须归一：`books.file_path` 是唯一键，但 `E:/Books/a.epub`、
+/// `E:\Books\a.epub`、`e:\Books\a.epub` 在 SQLite 眼里是三个不同字符串。
+/// 同一个目录换个写法扫一遍，书就翻倍（实测 34 本变 68 本），
+/// 左栏的作者/系列/文件夹计数跟着翻倍，批量操作只作用于其中一行。
+///
+/// 规则：
+/// - 剥掉 Win32 长路径前缀 `\\?\` / `\\?\UNC\`；
+/// - Windows：`/` 统一成 `\`、盘符大写、连续分隔符压一个；
+/// - 去掉结尾分隔符（`C:\` 这种盘根保留一个）；
+/// - 非 Windows：只压 `/` 和去尾部 `/`，不动大小写（区分大小写的文件系统）。
+pub fn norm_key(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    if s.is_empty() {
+        return s;
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        s = format!(r"\\{rest}");
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
+
+    if cfg!(target_os = "windows") {
+        s = s.replace('/', "\\");
+        // UNC 开头那两个反斜杠要留住，只压缩后面出现的连续分隔符
+        let unc = s.starts_with(r"\\");
+        let body = if unc { &s[2..] } else { s.as_str() };
+        let mut out = String::with_capacity(s.len());
+        let mut prev_sep = false;
+        for ch in body.chars() {
+            if ch == '\\' {
+                if !prev_sep {
+                    out.push(ch);
+                }
+                prev_sep = true;
+            } else {
+                out.push(ch);
+                prev_sep = false;
+            }
+        }
+        s = if unc { format!(r"\\{out}") } else { out };
+
+        // 盘符统一大写：`e:\books` 与 `E:\books` 是同一个目录
+        let bytes = s.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let upper = (bytes[0] as char).to_ascii_uppercase().to_string();
+            s.replace_range(0..1, &upper);
+        }
+        // 结尾分隔符去掉，但 `C:\` 保留
+        while s.len() > 1 && s.ends_with('\\') {
+            if s.len() == 3 && s.as_bytes()[1] == b':' {
+                break;
+            }
+            s.pop();
+        }
+    } else {
+        while s.contains("//") {
+            s = s.replace("//", "/");
+        }
+        if s.len() > 1 {
+            s = s.trim_end_matches('/').to_string();
+        }
+    }
+    s
+}
+
+/// `Path` 版本的 `norm_key`：扫描结果、命令层拼出来的路径都用它。
+pub fn norm_key_path(p: &Path) -> String {
+    norm_key(&p.to_string_lossy())
+}
+
 /// 归一化根目录字符串，供 `LIKE '前缀%'` 之类使用（去掉结尾分隔符）。
 pub fn root_prefix(root: &str) -> String {
-    root.trim_end_matches(['\\', '/']).to_string()
+    norm_key(root)
 }
 
 #[cfg(test)]
@@ -142,7 +214,37 @@ mod tests {
 
     #[test]
     fn root_prefix_trims_separators() {
-        assert_eq!(root_prefix("F:\\E-book\\"), "F:\\E-book");
-        assert_eq!(root_prefix("/home/me/books/"), "/home/me/books");
+        if cfg!(target_os = "windows") {
+            assert_eq!(root_prefix("F:\\E-book\\"), "F:\\E-book");
+            assert_eq!(root_prefix("F:/E-book/"), "F:\\E-book");
+        } else {
+            assert_eq!(root_prefix("/home/me/books/"), "/home/me/books");
+            assert_eq!(root_prefix("F:\\E-book\\"), "F:\\E-book");
+        }
+    }
+
+    #[test]
+    fn norm_key_unifies_path_spellings() {
+        assert_eq!(norm_key(""), "");
+        assert_eq!(norm_key("   "), "");
+        if cfg!(target_os = "windows") {
+            let want = r"E:\Books\a.epub";
+            assert_eq!(norm_key(r"E:\Books\a.epub"), want);
+            assert_eq!(norm_key("E:/Books/a.epub"), want);
+            assert_eq!(norm_key(r"e:\Books\a.epub"), want);
+            assert_eq!(norm_key(r"E:\\Books\\a.epub"), want);
+            assert_eq!(norm_key(r"\\?\E:\Books\a.epub"), want);
+            assert_eq!(norm_key(r"E:\Books\a.epub  "), want);
+            assert_eq!(norm_key(r"E:\Books\"), r"E:\Books");
+            assert_eq!(norm_key(r"E:\"), r"E:\");
+            assert_eq!(norm_key(r"\\srv\share\"), r"\\srv\share");
+            assert_eq!(norm_key(r"\\?\UNC\srv\share\b.epub"), r"\\srv\share\b.epub");
+        } else {
+            assert_eq!(norm_key("/home/me/books//a.epub"), "/home/me/books/a.epub");
+            assert_eq!(norm_key("/home/me/books/a.epub/"), "/home/me/books/a.epub");
+            assert_eq!(norm_key("/home/me/books/"), "/home/me/books");
+            // 反斜杠在 Unix 上是文件名字符，不能被当分隔符
+            assert_eq!(norm_key(r"/books/a\b.epub"), r"/books/a\b.epub");
+        }
     }
 }

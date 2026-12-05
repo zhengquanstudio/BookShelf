@@ -93,6 +93,9 @@ pub struct Candidate {
     pub detail_url: Option<String>,
     /// 与本地记录的匹配度，0–100
     pub score: f64,
+    /// 「凭什么给这个分」：ISBN 一致 / 书名完全一致 / 作者相近 …（前端直接展示）
+    #[serde(default)]
+    pub why: Vec<String>,
 }
 
 impl Candidate {
@@ -624,42 +627,126 @@ fn author_overlap(a: &str, b: &str) -> f64 {
     (hits as f64 / a_chars.len().max(1) as f64).min(1.0)
 }
 
+/// 只要分值、不看理由（测试与内部比较用；对外一律走 `score_and_why`）。
+#[cfg(test)]
 fn score_candidate(c: &Candidate, q: &FetchQuery) -> f64 {
-    let mut score = 5.0;
-    if let (Some(local), Some(remote)) = (
-        q.isbn.as_deref().map(digits_only),
-        c.isbn.as_deref().map(digits_only),
-    ) {
-        if !local.is_empty() && local == remote {
-            score += 60.0;
+    score_and_why(c, q).0
+}
+
+/// 字符二元组 Dice 相似度（0–1）。没有引入模糊匹配库，够用且稳定。
+fn title_ratio(a: &str, b: &str) -> f64 {
+    let a = norm(a);
+    let b = norm(b);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    if a == b {
+        return 1.0;
+    }
+    let grams = |s: &str| -> std::collections::HashMap<(char, char), usize> {
+        let cs: Vec<char> = s.chars().collect();
+        let mut m = std::collections::HashMap::new();
+        if cs.len() < 2 {
+            m.insert((cs[0], cs[0]), 1);
+            return m;
         }
+        for w in cs.windows(2) {
+            *m.entry((w[0], w[1])).or_insert(0) += 1;
+        }
+        m
+    };
+    let (ga, gb) = (grams(&a), grams(&b));
+    let inter: usize = ga
+        .iter()
+        .map(|(k, v)| v.min(gb.get(k).unwrap_or(&0)))
+        .sum();
+    let total: usize = ga.values().sum::<usize>() + gb.values().sum::<usize>();
+    if total == 0 {
+        return 0.0;
+    }
+    (2.0 * inter as f64 / total as f64).min(1.0)
+}
+
+/// 候选打分 + 给出「凭什么这个分」。
+///
+/// B-05：上一版把参考实现（`legacy/python/app/net/scoring.py`）的否决规则和来源权重
+/// 丢了，而且分值上限只有 53，低于前端默认阈值 60 —— 结果是**书名和作者都完全一致
+/// 的正确候选也过不了线**，只有带了 ISBN 的才可能命中。这里按原实现补回：
+///
+/// 三条硬否决（不否决就会串书）：
+/// 1. 双方都有 ISBN 且不等 → 0 分；
+/// 2. 候选 ISBN 有值但校验不过 → 0 分；
+/// 3. 本地有 ISBN、候选没有，且书名相似度 < 85% → 0 分。
+///
+/// 分值构成（满分 100）：基础 5；ISBN 命中 +60；书名 40 / 30 / 按相似度最多 20；
+/// 作者 20；有简介 +2；有封面 +1；来源权重 3 / 2（豆瓣 3，孔夫子、Crossref 2）。
+/// **书名 + 作者全对、没有 ISBN = 5+40+20+2+1+3 = 71**，能过默认阈值 60。
+fn score_and_why(c: &Candidate, q: &FetchQuery) -> (f64, Vec<String>) {
+    let local = q.isbn.as_deref().map(digits_only).unwrap_or_default();
+    let remote = c.isbn.as_deref().map(digits_only).unwrap_or_default();
+    let mut why: Vec<String> = Vec::new();
+
+    // 否决 2：候选给的 ISBN 本身不合法（多一位、校验位错）
+    if !remote.is_empty() && crate::isbn::normalize_isbn(&remote).is_none() {
+        return (0.0, vec![format!("ISBN 非法（{remote}）")]);
+    }
+    // 否决 1：两边都有、但不是同一个书号
+    if !local.is_empty() && !remote.is_empty() && local != remote {
+        return (0.0, vec!["ISBN 冲突".to_string()]);
     }
 
+    let ratio = title_ratio(&q.title, c.title.as_deref().unwrap_or(""));
+    // 否决 3：本地知道书号、候选却给不出，而书名又不像 —— 多半是另一本书
+    if !local.is_empty() && remote.is_empty() && ratio < 0.85 {
+        return (0.0, vec![format!("书名相似度不足（{:.0}%）", ratio * 100.0)]);
+    }
+
+    let mut score = 5.0;
+    if !local.is_empty() && local == remote {
+        score += 60.0;
+        why.push("ISBN 一致".to_string());
+    }
     if !q.title.trim().is_empty() {
-        if let Some(t) = c.title.as_deref() {
-            let a = norm(&q.title);
-            let b = norm(t);
-            if a == b {
-                score += 30.0;
-            } else if b.contains(&a) || a.contains(&b) {
-                score += 22.0;
-            } else {
-                let hit = a.chars().filter(|ch| b.contains(*ch)).count();
-                score += 15.0 * (hit as f64 / a.chars().count().max(1) as f64).min(1.0);
+        if ratio >= 0.999 {
+            score += 40.0;
+            why.push("书名完全一致".to_string());
+        } else if ratio >= 0.8 {
+            score += 30.0;
+            why.push(format!("书名相近（{:.0}%）", ratio * 100.0));
+        } else {
+            score += 20.0 * ratio;
+            if ratio > 0.0 {
+                why.push(format!("书名部分相同（{:.0}%）", ratio * 100.0));
             }
         }
     }
     if let (Some(qa), Some(ca)) = (q.author.as_deref(), c.author.as_deref()) {
-        score += 15.0 * author_overlap(qa, ca);
+        let ov = author_overlap(qa, ca);
+        if ov >= 0.999 {
+            score += 20.0;
+            why.push("作者一致".to_string());
+        } else if ov > 0.0 {
+            score += 20.0 * ov;
+            why.push(format!("作者相近（{:.0}%）", ov * 100.0));
+        }
     }
-    // 有简介/封面的略加权，方便前端排序
     if c.description.is_some() {
         score += 2.0;
     }
     if c.cover_url.is_some() {
         score += 1.0;
     }
-    score.min(100.0)
+    let weight = match c.source.to_ascii_lowercase().as_str() {
+        "douban" => 3.0,
+        "kongfz" | "crossref" => 2.0,
+        _ => 0.0,
+    };
+    if weight > 0.0 {
+        score += weight;
+        why.push(format!("来源 {}", c.source_label));
+    }
+
+    (score.clamp(0.0, 100.0), why)
 }
 
 fn digits_only(s: &str) -> String {
@@ -672,7 +759,9 @@ pub fn rank_and_merge(list: Vec<Candidate>, q: &FetchQuery) -> Vec<Candidate> {
         .into_iter()
         .filter(|c| !c.is_empty())
         .map(|mut c| {
-            c.score = score_candidate(&c, q);
+            let (score, why) = score_and_why(&c, q);
+            c.score = score;
+            c.why = why;
             c
         })
         .collect();
@@ -698,6 +787,9 @@ pub fn rank_and_merge(list: Vec<Candidate>, q: &FetchQuery) -> Vec<Candidate> {
                 merged[i].isbn = isbn;
                 if cand.score > merged[i].score {
                     merged[i].score = cand.score;
+                    merged[i].why = cand.why.clone();
+                    merged[i].source = cand.source.clone();
+                    merged[i].source_label = cand.source_label.clone();
                 }
             }
             None => merged.push(cand),
@@ -790,5 +882,64 @@ mod tests {
         let merged = rank_and_merge(vec![a, b], &q);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].publisher.as_deref(), Some("作家出版社"));
+    }
+
+    /// B-05：书名 + 作者都对、但没有 ISBN 的正确候选必须能过默认阈值 60。
+    #[test]
+    fn correct_match_without_isbn_passes_threshold() {
+        let q = FetchQuery {
+            title: "三体".into(),
+            author: Some("刘慈欣".into()),
+            isbn: None,
+        };
+        let c = Candidate {
+            source: "douban".into(),
+            source_label: "豆瓣".into(),
+            title: Some("三体".into()),
+            author: Some("刘慈欣".into()),
+            description: Some("科幻".into()),
+            cover_url: Some("http://x/c.jpg".into()),
+            ..Default::default()
+        };
+        let (s, why) = score_and_why(&c, &q);
+        assert!(s >= 60.0, "正确匹配必须过阈值 60，实际 {s}");
+        assert!(why.iter().any(|w| w.contains("书名完全一致")), "{why:?}");
+        assert!(why.iter().any(|w| w.contains("作者一致")), "{why:?}");
+    }
+
+    /// B-05：ISBN 冲突是硬否决，不能靠书名凑分。
+    #[test]
+    fn isbn_conflict_is_hard_rejected() {
+        let q = FetchQuery {
+            title: "活着".into(),
+            author: Some("余华".into()),
+            isbn: Some("9787530215593".into()),
+        };
+        let c = Candidate {
+            title: Some("活着".into()),
+            author: Some("余华".into()),
+            isbn: Some("9787020002207".into()),
+            ..Default::default()
+        };
+        let (s, why) = score_and_why(&c, &q);
+        assert_eq!(s, 0.0, "ISBN 不同就是不同的书");
+        assert!(why[0].contains("冲突"), "{why:?}");
+    }
+
+    /// B-05：书名只是部分重合、作者不同的候选不该过阈值。
+    #[test]
+    fn weak_match_stays_below_threshold() {
+        let q = FetchQuery {
+            title: "三体".into(),
+            author: Some("刘慈欣".into()),
+            isbn: None,
+        };
+        let c = Candidate {
+            source: "douban".into(),
+            title: Some("三体艺术插画集".into()),
+            author: Some("某某".into()),
+            ..Default::default()
+        };
+        assert!(score_candidate(&c, &q) < 60.0);
     }
 }

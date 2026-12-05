@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// 数据库结构版本。v6 = 补 `quick_hash` / 排序表达式索引（0.1.66）。
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -91,6 +91,7 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (4, m_v4_noop),
     (5, m_v5_noop),
     (6, m_v6_indexes),
+    (7, m_v7_norm_paths),
 ];
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
@@ -126,9 +127,156 @@ fn m_v6_indexes(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v7：路径归一 + 合并「同一个文件被存成两行」的历史重复。
+///
+/// 老库里同一个目录的两种写法（`E:/书库` 与 `E:\书库`、`e:` 与 `E:`、
+/// 带 `\\?\` 前缀与不带）会各占一行。归一之后这些行会撞上 `file_path` 的
+/// UNIQUE 约束，所以顺序必须是：先把子表挂到留下的那一行上 → 删掉多余行 →
+/// 最后改留下的那行的路径。
+///
+/// 留哪一行：置信度高 > 文件大小非零 > id 小（先入库的）。子表按「有就合、没有就搬」处理，
+/// 阅读进度取较大值（只进不退）。
+fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
+    // Python 时代的老库和测试里手搓的库不一定有 `confidence` / `file_size`，
+    // 先问表里有什么列，再拼 SELECT —— 不能假设列齐全。
+    let mut cols: Vec<String> = Vec::new();
+    {
+        let mut st = conn.prepare("PRAGMA table_info(books)")?;
+        for c in st.query_map([], |r| r.get::<_, String>(1))?.flatten() {
+            cols.push(c);
+        }
+    }
+    let has_col = |name: &str| cols.iter().any(|c| c == name);
+    let (conf, size) = (
+        if has_col("confidence") {
+            "COALESCE(confidence, 0)"
+        } else {
+            "0"
+        },
+        if has_col("file_size") {
+            "COALESCE(file_size, 0)"
+        } else {
+            "0"
+        },
+    );
+
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, file_path, {conf}, {size} FROM books ORDER BY id"
+    ))?;
+    let rows: Vec<(i64, String, f64, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    drop(stmt);
+
+    let mut groups: std::collections::BTreeMap<String, Vec<(i64, f64, i64)>> = Default::default();
+    for (id, path, conf, size) in rows {
+        groups
+            .entry(crate::platform::norm_key(&path))
+            .or_default()
+            .push((id, conf, size));
+    }
+
+    let has_table = |name: &str| -> bool {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+            > 0
+    };
+
+    for (path, mut group) in groups {
+        group.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| (b.2 > 0).cmp(&(a.2 > 0)))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let keep = group[0].0;
+
+        for dup in group.iter().skip(1).map(|r| r.0) {
+            // 阅读进度：保留两条里更靠后的那一份
+            if has_table("reading_state") {
+                let has_keep: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM reading_state WHERE book_id = ?1",
+                    [keep],
+                    |r| r.get(0),
+                )?;
+                if has_keep > 0 {
+                    conn.execute(
+                        "UPDATE reading_state SET
+                             percent       = MAX(COALESCE(percent, 0),
+                                                COALESCE((SELECT percent FROM reading_state WHERE book_id = ?2), 0)),
+                             total_seconds = MAX(COALESCE(total_seconds, 0),
+                                                COALESCE((SELECT total_seconds FROM reading_state WHERE book_id = ?2), 0)),
+                             locator_json  = COALESCE(locator_json,
+                                                (SELECT locator_json FROM reading_state WHERE book_id = ?2)),
+                             last_read_at  = COALESCE(last_read_at,
+                                                (SELECT last_read_at FROM reading_state WHERE book_id = ?2))
+                           WHERE book_id = ?1",
+                        [keep, dup],
+                    )?;
+                    conn.execute("DELETE FROM reading_state WHERE book_id = ?1", [dup])?;
+                } else {
+                    conn.execute(
+                        "UPDATE reading_state SET book_id = ?1 WHERE book_id = ?2",
+                        [keep, dup],
+                    )?;
+                }
+            }
+            for table in ["reading_sessions", "bookmarks", "library_items"] {
+                if has_table(table) {
+                    conn.execute(
+                        &format!("UPDATE {table} SET book_id = ?1 WHERE book_id = ?2"),
+                        [keep, dup],
+                    )?;
+                }
+            }
+            if has_table("book_tags") {
+                conn.execute(
+                    "INSERT OR IGNORE INTO book_tags(book_id, tag_id)
+                     SELECT ?1, tag_id FROM book_tags WHERE book_id = ?2",
+                    [keep, dup],
+                )?;
+                conn.execute("DELETE FROM book_tags WHERE book_id = ?1", [dup])?;
+            }
+            if has_table("task_log") {
+                conn.execute("UPDATE task_log SET book_id = ?1 WHERE book_id = ?2", [keep, dup])?;
+            }
+            conn.execute("DELETE FROM books WHERE id = ?1", [dup])?;
+        }
+
+        conn.execute(
+            "UPDATE books SET file_path = ?1 WHERE id = ?2",
+            (&path, keep),
+        )?;
+    }
+
+    // 最近打开表自带路径列，顺手统一写法
+    if has_table("recent_opens") {
+        let mut stmt =
+            conn.prepare("SELECT quick_hash, file_path FROM recent_opens")?;
+        let pairs: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        drop(stmt);
+        for (key, p) in pairs {
+            let n = crate::platform::norm_key(&p);
+            if n != p {
+                conn.execute(
+                    "UPDATE recent_opens SET file_path = ?1 WHERE quick_hash = ?2",
+                    (&n, &key),
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// 增量结构迁移：按版本链把库补到 `SCHEMA_VERSION`，真升级前先备份。
-pub fn migrate(conn: &Connection) -> Result<()> {
-    let cur = schema_version(conn)?;
+pub fn migrate(conn: &Connection) -> Result<()> {    let cur = schema_version(conn)?;
     if cur >= SCHEMA_VERSION {
         return Ok(());
     }
@@ -381,7 +529,7 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
            AND COALESCE(b.status, '') NOT IN ('trash', 'archived')
          ORDER BY COALESCE(b.updated_at, b.added_at) DESC LIMIT ?2",
     )?;
-    let prefix = like_escape(root.unwrap_or("").trim_end_matches(['\\', '/']));
+    let prefix = norm_prefix(root.unwrap_or(""));
     let rows = stmt.query_map(rusqlite::params![prefix, limit], |row| {
         Ok(BookRow {
             id: row.get(0)?,
@@ -464,7 +612,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
     };
 
     if let Some(root) = f.root.as_deref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", like_escape(root.trim_end_matches(['\\', '/'])));
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", norm_prefix(root));
     }
     if let Some(a) = f.author.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         vals.push(a.to_string());
@@ -476,7 +624,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         ));
     }
     if let Some(fd) = f.folder.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", like_escape(fd.trim_end_matches(['\\', '/'])));
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", norm_prefix(fd));
     }
     if let Some(s) = f.series.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         push(
@@ -641,11 +789,16 @@ pub struct Facets {
 
 fn prefix_of(root: Option<&str>) -> String {
     // 用户给的根目录要转义：路径里带 `_`（`E:\电子书_备份`）不转义会被当通配符
-    like_escape(
-        &root
-            .map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
-            .unwrap_or_default(),
-    )
+    norm_prefix(root.unwrap_or(""))
+}
+
+/// 根目录 / 文件夹前缀的唯一口径：先按 `norm_key` 统一写法，再转义通配符。
+///
+/// 两步缺一不可：库里存的是归一化路径（`E:\书库\a.epub`），用户输入可能是
+/// `E:/书库`（正斜杠、小写盘符、带尾斜杠）。不先归一，`LIKE` 一条都匹配不上，
+/// 界面上就是「书在库里但列表是空的」。
+fn norm_prefix(p: &str) -> String {
+    like_escape(&crate::platform::norm_key(p))
 }
 
 fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
@@ -852,7 +1005,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     // 切路径要用**没转义**的原前缀，否则带 `_` 的根目录会从中间切断
     let raw_prefix = root
-        .map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
+        .map(|r| crate::platform::norm_key(r))
         .unwrap_or_default();
     let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for p in paths {
@@ -918,11 +1071,11 @@ pub struct KnownBook {
 
 /// 取某根目录下未在回收站里的所有书指纹。`root` 为空表示全库。
 pub fn known_books(conn: &Connection, root: Option<&str>) -> Result<Vec<KnownBook>> {
-    let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']);
+    let prefix = crate::platform::norm_key(root.unwrap_or(""));
     let like = if prefix.is_empty() {
         None
     } else {
-        Some(format!("{}%", like_escape(prefix)))
+        Some(format!("{}%", like_escape(&prefix)))
     };
     let mut stmt = conn.prepare(
         "SELECT file_path, file_size, COALESCE(file_mtime, 0), quick_hash
@@ -975,23 +1128,34 @@ pub struct UpsertStats {
 /// 写入规则：**新书全量插，老书只补不改。**
 /// 已经存在的行只更新指纹 / 大小 / 时间 / 格式，元数据一律 `COALESCE(旧值, 新值)`——
 /// 用户在老客户端里手工改过的书名、作者、封面，绝不能被一次重扫覆盖掉。
+/// 路径相等的比较口径：Windows 文件系统不区分大小写，
+/// 同一本书写成 `C://Books//a.epub` 与 `c://books//a.epub` 必须算同一行。
+#[cfg(target_os = "windows")]
+const PATH_EQ: &str = "file_path = ?1 COLLATE NOCASE";
+#[cfg(not(target_os = "windows"))]
+const PATH_EQ: &str = "file_path = ?1";
+
 pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<UpsertStats> {
     let now = chrono::Local::now().to_rfc3339();
     let tx = conn.transaction()?;
     let mut stats = UpsertStats::default();
 
     for b in books {
+        // 唯一键写库前归一：调用方给 `E:/Books/x.epub` 还是 `E:\Books\x.epub`
+        // 都落到同一行（见 `platform::norm_key`）。
+        let file_path = crate::platform::norm_key(&b.file_path);
         let exists: Option<i64> = tx
             .query_row(
-                "SELECT id FROM books WHERE file_path = ?1",
-                [&b.file_path],
+                &format!("SELECT id FROM books WHERE {PATH_EQ}"),
+                [&file_path],
                 |r| r.get(0),
             )
             .ok();
 
         let res = match exists {
             Some(_) => tx.execute(
-                "UPDATE books SET
+                &format!(
+                    "UPDATE books SET
                     quick_hash  = ?2,
                     full_hash   = COALESCE(full_hash, ?3),
                     file_size   = ?4,
@@ -1010,9 +1174,10 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     meta_source = COALESCE(meta_source, ?17),
                     confidence  = MAX(COALESCE(confidence, 0), ?18),
                     updated_at  = ?19
-                 WHERE file_path = ?1",
+                 WHERE {PATH_EQ}"
+                ),
                 rusqlite::params![
-                    b.file_path,
+                    file_path.as_str(),
                     b.quick_hash,
                     b.full_hash,
                     b.file_size,
@@ -1046,7 +1211,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     'pending', 0, 'unread', ?19, ?19
                  )",
                 rusqlite::params![
-                    b.file_path,
+                    file_path.as_str(),
                     b.quick_hash,
                     b.full_hash,
                     b.file_size,
@@ -1072,7 +1237,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
         // R8 B1：单行写失败就是真失败（表结构不对、库只读、磁盘满），
         // 以前只 `stats.failed += 1` 然后照旧 commit，调用方看到的是「成功导入」。
         res.map_err(friendly)
-            .with_context(|| format!("写入书目失败: {}", b.file_path))?;
+            .with_context(|| format!("写入书目失败: {file_path}"))?;
         if exists.is_some() {
             stats.updated += 1;
         } else {
@@ -1105,6 +1270,7 @@ pub fn apply_metadata(
         "UPDATE books SET
             title = COALESCE(?2, title),
             author_raw = COALESCE(?3, author_raw),
+            author_id = COALESCE(?10, author_id),
             publisher = COALESCE(?4, publisher),
             publish_date = COALESCE(?5, publish_date),
             isbn = COALESCE(?6, isbn),
@@ -1115,6 +1281,11 @@ pub fn apply_metadata(
             updated_at = datetime('now', 'localtime')
          WHERE quick_hash = ?1",
     )?;
+    // B-04：写回作者的同时把 `author_id` 一起换掉，否则左栏还是旧作者
+    let author_id = match cand.author.as_deref() {
+        Some(n) => resolve_author(conn, n)?,
+        None => None,
+    };
     let n = stmt.execute(rusqlite::params![
         quick_hash,
         cand.title,
@@ -1125,14 +1296,50 @@ pub fn apply_metadata(
         cand.language,
         cand.description,
         cand.score,
+        author_id,
     ])?;
     Ok(n)
 }
 
+/// 按名字找作者，没有就建一条 —— 返回 `author_id`。
+///
+/// B-04：手工改作者 / 网络写回只改了 `author_raw`，`author_id` 一直指向旧作者。
+/// 而左栏作者列表、作者筛选、点作者进筛选走的都是
+/// `COALESCE(authors.name_zh, books.author_raw)`，所以界面永远显示改之前的名字。
+pub fn resolve_author(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let hit = conn
+        .query_row(
+            "SELECT id FROM authors
+              WHERE name_zh = ?1 OR name_orig = ?1
+                 OR alias_json LIKE '%\"' || ?1 || '\"%'
+              LIMIT 1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    if let Some(id) = hit {
+        return Ok(Some(id));
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO authors (name_zh, created_at, updated_at)
+         VALUES (?1, datetime('now', 'localtime'), datetime('now', 'localtime'))",
+        [name],
+    )?;
+    let id = conn
+        .query_row("SELECT id FROM authors WHERE name_zh = ?1 LIMIT 1", [name], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()?;
+    Ok(id)
+}
+
 /// R6-02 整理后同步磁盘路径。按旧路径精确匹配，避免误改同内容的副本。
 /// 按 key 取行 id（操作日志要 book_id，前端手里只有 key）。
-pub fn id_by_key(conn: &Connection, quick_hash: &str) -> Option<i64> {
-    conn.query_row(
+pub fn id_by_key(conn: &Connection, quick_hash: &str) -> Option<i64> {    conn.query_row(
         "SELECT id FROM books WHERE quick_hash = ?1 ORDER BY id LIMIT 1",
         [quick_hash],
         |r| r.get(0),
@@ -1180,6 +1387,111 @@ fn volume_number(raw: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
+/// 元数据写回前的快照（B-06）。
+///
+/// 批量识别会把候选的 `title/author/publisher/isbn/language/description` 直接覆盖上去，
+/// 却没有留退路：一次误识别只能靠「备份恢复」回到从前。
+/// 这里把整行元数据在写回前存一份，撤销时原样写回。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetaSnapshot {
+    pub key: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author_raw: Option<String>,
+    pub author_id: Option<i64>,
+    pub isbn: Option<String>,
+    pub publisher: Option<String>,
+    pub publish_date: Option<String>,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub series_id: Option<i64>,
+    pub volume: Option<i64>,
+    pub volume_raw: Option<String>,
+    pub cover_path: Option<String>,
+    pub meta_source: Option<String>,
+    pub confidence: Option<f64>,
+    pub status: Option<String>,
+}
+
+/// 取一本书写回之前的元数据快照；书不存在返回 `None`。
+pub fn snapshot_meta(conn: &Connection, quick_hash: &str) -> Result<Option<MetaSnapshot>> {
+    let snap = conn
+        .query_row(
+            "SELECT title, subtitle, author_raw, author_id, isbn, publisher, publish_date,
+                    language, description, series_id, volume, volume_raw, cover_path,
+                    meta_source, confidence, status
+               FROM books WHERE quick_hash = ?1 ORDER BY id LIMIT 1",
+            [quick_hash],
+            |r| {
+                Ok(MetaSnapshot {
+                    key: quick_hash.to_string(),
+                    title: r.get(0)?,
+                    subtitle: r.get(1)?,
+                    author_raw: r.get(2)?,
+                    author_id: r.get(3)?,
+                    isbn: r.get(4)?,
+                    publisher: r.get(5)?,
+                    publish_date: r.get(6)?,
+                    language: r.get(7)?,
+                    description: r.get(8)?,
+                    series_id: r.get(9)?,
+                    volume: r.get(10)?,
+                    volume_raw: r.get(11)?,
+                    cover_path: r.get(12)?,
+                    meta_source: r.get(13)?,
+                    confidence: r.get(14)?,
+                    status: r.get(15)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(snap)
+}
+
+/// 撤销：把快照里的元数据写回（按 key 覆盖所有同内容行）。
+pub fn restore_meta(conn: &mut Connection, snaps: &[MetaSnapshot]) -> Result<usize> {
+    if snaps.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction()?;
+    let mut n = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "UPDATE books SET
+                title = ?2, subtitle = ?3, author_raw = ?4, author_id = ?5, isbn = ?6,
+                publisher = ?7, publish_date = ?8, language = ?9, description = ?10,
+                series_id = ?11, volume = ?12, volume_raw = ?13, cover_path = ?14,
+                meta_source = ?15, confidence = ?16, status = COALESCE(?17, status),
+                updated_at = datetime('now', 'localtime')
+              WHERE quick_hash = ?1",
+        )?;
+        for s in snaps {
+            n += stmt.execute(rusqlite::params![
+                s.key,
+                s.title,
+                s.subtitle,
+                s.author_raw,
+                s.author_id,
+                s.isbn,
+                s.publisher,
+                s.publish_date,
+                s.language,
+                s.description,
+                s.series_id,
+                s.volume,
+                s.volume_raw,
+                s.cover_path,
+                s.meta_source,
+                s.confidence,
+                s.status,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
 /// 手动编辑后整行覆盖元数据（R4-05）。与 `apply_metadata` 不同：
 /// 这里以表单为准，空值就是清空，并标记 `meta_source='manual'`。
 pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPatch) -> Result<usize> {
@@ -1214,12 +1526,18 @@ pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPat
         }
     };
     let volume = volume_raw.as_deref().and_then(volume_number);
+    // B-04：作者改名要把 `author_id` 一起换（左栏走的是 authors.name_zh）
+    let author_id = match author.as_deref() {
+        Some(n) => resolve_author(conn, n)?,
+        None => None,
+    };
 
     let mut stmt = conn.prepare(
         "UPDATE books SET
             title = ?2,
             subtitle = ?3,
             author_raw = ?4,
+            author_id = COALESCE(?13, author_id),
             isbn = ?5,
             publisher = ?6,
             publish_date = ?7,
@@ -1248,6 +1566,7 @@ pub fn update_book_metadata(conn: &Connection, quick_hash: &str, patch: &BookPat
         series_id,
         volume,
         volume_raw,
+        author_id,
     ])?;
     Ok(n)
 }
@@ -1888,13 +2207,14 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(vers, vec![1, 2, 3, 4, 5, 6], "每一步都要落一行版本记录");
+        let want: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
+        assert_eq!(vers, want, "每一步都要落一行版本记录");
         // 幂等：再跑一次什么都不做
         migrate(&conn).unwrap();
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(n, 6);
+        assert_eq!(n, MIGRATIONS.len() as i64);
     }
 
     #[test]
@@ -1915,7 +2235,7 @@ mod tests {
         )
         .unwrap();
         migrate(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 6);
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
         let names: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='books'")
             .unwrap()
@@ -2365,6 +2685,176 @@ mod tests {
         // 排序键：汉字走拼音，英文原样
         assert!(sort_key("阿来") < sort_key("巴金"));
         assert!(sort_key("Alice") < sort_key("Bob"));
+    }
+
+    /// B-02 回归：同一本书的两种写法只能落一行。
+    #[test]
+    fn upsert_same_file_two_spellings_keeps_one_row() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let (a, b) = if cfg!(target_os = "windows") {
+            (r"E:/书库/a.epub", r"E:\书库\a.epub")
+        } else {
+            ("/books//a.epub", "/books/a.epub")
+        };
+        let mk = |path: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: "h1".to_string(),
+            file_size: 1,
+            format: "epub".to_string(),
+            ..Default::default()
+        };
+        upsert_books(&mut conn, &[mk(a)]).unwrap();
+        upsert_books(&mut conn, &[mk(b)]).unwrap();
+        assert_eq!(book_count(&conn).unwrap(), 1, "同一个文件不该变成两本");
+        let rows = list_books(&conn, -1).unwrap();
+        assert_eq!(rows[0].file_path, crate::platform::norm_key(b));
+    }
+
+    /// B-02 回归：v7 迁移要把历史重复行合掉，并把子表挂到留下的那一行上。
+    #[test]
+    fn v7_merges_duplicate_rows_and_keeps_progress() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let (raw, canon) = if cfg!(target_os = "windows") {
+            (r"E:/书库/a.epub", r"E:\书库\a.epub")
+        } else {
+            ("/books//a.epub", "/books/a.epub")
+        };
+        // 造一个 v6 库：两行同文件、置信度不同，各自带进度和标签
+        conn.execute_batch("DELETE FROM schema_version;").unwrap();
+        conn.execute(
+            "INSERT INTO schema_version(ver, applied_at) VALUES (6, '2026-12-05')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(id, file_path, quick_hash, format, confidence, file_size)
+             VALUES (11, ?1, 'h1', 'epub', 0.2, 100), (12, ?2, 'h1', 'epub', 0.9, 100)",
+            rusqlite::params![raw, canon],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reading_state(book_id, percent, total_seconds) VALUES (11, 0.7, 600), (12, 0.3, 60)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO tags(id, name) VALUES (1, '科幻')", []).unwrap();
+        conn.execute_batch(
+            "INSERT INTO book_tags(book_id, tag_id) VALUES (11, 1), (12, 1);
+             INSERT INTO bookmarks(book_id, locator_json, text) VALUES (11, '{}', '笔记');",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        assert_eq!(book_count(&conn).unwrap(), 1, "重复行要合掉");
+        let (id, path): (i64, String) = conn
+            .query_row("SELECT id, file_path FROM books", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(id, 12, "留置信度高的那行");
+        assert_eq!(path, crate::platform::norm_key(canon));
+        let (pct, secs): (f64, i64) = conn
+            .query_row("SELECT percent, total_seconds FROM reading_state", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!((pct - 0.7).abs() < 1e-9, "进度取更靠后的一份");
+        assert_eq!(secs, 600);
+        let bm: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bookmarks WHERE book_id = 12", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bm, 1, "书签要搬到留下的那本书上");
+        let tags: i64 = conn
+            .query_row("SELECT COUNT(*) FROM book_tags WHERE book_id = 12", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tags, 1, "标签合并后不该重复");
+        // 幂等：再跑一次不动数据
+        migrate(&conn).unwrap();
+        assert_eq!(book_count(&conn).unwrap(), 1);
+    }
+
+    /// B-04：改作者要把 `author_id` 一起换，否则左栏还是旧名字。
+    #[test]
+    fn update_metadata_repoints_author_id() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D://lib//a.epub".to_string(),
+                quick_hash: "h9".to_string(),
+                file_size: 1,
+                format: "epub".to_string(),
+                title: Some("三体".to_string()),
+                author_raw: Some("刘慈欣".to_string()),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let old = resolve_author(&conn, "刘慈欣").unwrap().unwrap();
+        conn.execute("UPDATE books SET author_id = ?1", [old]).unwrap();
+
+        update_book_metadata(
+            &conn,
+            "h9",
+            &BookPatch {
+                author: Some("刘宇昆".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let (raw, aid): (String, i64) = conn
+            .query_row("SELECT author_raw, author_id FROM books WHERE quick_hash = 'h9'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(raw, "刘宇昆");
+        assert_ne!(aid, old, "作者换了，author_id 不能还是旧的");
+        let f = facets(&conn, None).unwrap();
+        assert!(f.authors.iter().any(|a| a.name == "刘宇昆"), "左栏要出现新作者");
+        assert!(!f.authors.iter().any(|a| a.name == "刘慈欣"), "旧作者不该还在");
+    }
+
+    /// B-06：元数据写回前的快照能原样恢复。
+    #[test]
+    fn meta_snapshot_roundtrip() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D://lib//b.epub".to_string(),
+                quick_hash: "hm".to_string(),
+                file_size: 1,
+                format: "epub".to_string(),
+                title: Some("原名".to_string()),
+                author_raw: Some("原作家".to_string()),
+                publisher: Some("原出版社".to_string()),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let snap = snapshot_meta(&conn, "hm").unwrap().unwrap();
+
+        conn.execute(
+            "UPDATE books SET title = '网络名', author_raw = '他人', publisher = '别家',
+                    meta_source = 'network', confidence = 88 WHERE quick_hash = 'hm'",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(restore_meta(&mut conn, &[snap]).unwrap(), 1);
+        let (t, a, p, src): (String, String, String, Option<String>) = conn
+            .query_row(
+                "SELECT title, author_raw, publisher, meta_source FROM books WHERE quick_hash = 'hm'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((t.as_str(), a.as_str(), p.as_str()), ("原名", "原作家", "原出版社"));
+        assert_ne!(src.as_deref(), Some("network"), "来源标记也要退回原样");
     }
 }
 

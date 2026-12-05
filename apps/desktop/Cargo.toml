@@ -9,6 +9,14 @@ description = "书格桌面端（Tauri v2 壳：书库网格 + 阅读页）"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# Tauri v2 的 `custom-protocol` 决定「前端资源是否打进 exe」：
+# `tauri/build.rs` 里 `dev = !custom_protocol`，没有这个特性时即使 `--release`
+# 也按开发模式处理 —— 不嵌入 `ui/`，窗口一片空白（0.1.67 及以前用官方 CLI 构建，
+# CLI 会自动带上这个特性；纯 `cargo build` 不会）。
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"

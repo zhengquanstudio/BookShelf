@@ -63,17 +63,20 @@ fn keys_of(keys: &[String]) -> Vec<&str> {
 
 /// 把前端给的 key 解析成行 id：每个 key 只取一行（同指纹的重复本视为同一本书，
 /// 界面上也只显示一张卡片，避免"选 200 本改了 277 本"的虚高计数）。
+/// key → 库里所有同内容的行。
+///
+/// B-03：这里原来带 `LIMIT 1`，于是「同一本书存了两行」时批量操作只改到第一行，
+/// 另一行的状态/收藏/标签纹丝不动 —— 界面看着改成功了，实际只改了一半。
+/// 阅读进度、书签、统计三处本来就是「按 key 覆盖所有 id」，批量现在与它们对齐。
 fn rows_of(conn: &Connection, keys: &[String]) -> Result<Vec<(i64, String)>> {
-    let mut stmt = conn.prepare("SELECT id, quick_hash FROM books WHERE quick_hash = ?1 ORDER BY id LIMIT 1")?;
+    let mut stmt = conn.prepare("SELECT id, quick_hash FROM books WHERE quick_hash = ?1 ORDER BY id")?;
     let mut out = Vec::new();
     for key in keys_of(keys) {
-        if let Some(row) = stmt
-            .query_row(rusqlite::params![key], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })
-            .optional()?
-        {
-            out.push(row);
+        let rows = stmt.query_map(rusqlite::params![key], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            out.push(row?);
         }
     }
     Ok(out)
@@ -579,7 +582,7 @@ mod tests {
             )
             .unwrap();
         }
-        // 同一本的两个重复行（共用 quick_hash）——按 key 只取一行，计数才对得上界面
+        // 同一本的两个重复行（共用 quick_hash）：批量要一起改（B-03）
         tx.execute(
             "INSERT INTO books (file_path, quick_hash, file_size, format, title, read_state, favorite,
                                 status, added_at, updated_at)
@@ -596,20 +599,20 @@ mod tests {
         seed(&mut conn);
         let keys = vec!["k1".to_string(), "k2".to_string()];
         let snaps = snapshot(&conn, &keys).unwrap();
-        assert_eq!(snaps.len(), 2, "同 key 的重复本只算一本");
+        assert_eq!(snaps.len(), 3, "同 key 的两行都要进快照，撤销才彻底");
         assert_eq!(snaps.len(), rows_of(&conn, &keys).unwrap().len());
 
         let out = set_read_state(&mut conn, &keys, "finished").unwrap();
-        assert_eq!(out.affected, 2);
+        assert_eq!(out.affected, 3);
         let rows = crate::db::query_books(&conn, &crate::db::BookFilter::default(), -1).unwrap();
-        assert_eq!(rows.iter().filter(|r| r.read_state == "finished").count(), 2);
+        assert_eq!(rows.iter().filter(|r| r.read_state == "finished").count(), 3, "同一本的副本一起改");
         let dup_state: String = conn
             .query_row("SELECT read_state FROM books WHERE file_path = 'C:/dup.epub'", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(dup_state, "unread", "没被选中的重复本不该被连带改");
+        assert_eq!(dup_state, "finished", "同内容副本要跟着改，否则界面只改一半");
 
         let undo = restore(&mut conn, &snaps).unwrap();
-        assert_eq!(undo.affected, 2);
+        assert_eq!(undo.affected, 3);
         let rows = crate::db::query_books(&conn, &crate::db::BookFilter::default(), -1).unwrap();
         assert!(rows.iter().all(|r| r.read_state == "unread"));
     }
@@ -622,7 +625,7 @@ mod tests {
         let snaps = snapshot(&conn, &keys).unwrap();
 
         let out = add_tags(&mut conn, &keys, "古典, 小说").unwrap();
-        assert_eq!(out.affected, 2, "2 个标签 × 1 本");
+        assert_eq!(out.affected, 4, "2 个标签 × 2 行（同本副本一起打）");
         // 重复加同一个标签不应重复计数
         let again = add_tags(&mut conn, &keys, "古典").unwrap();
         assert_eq!(again.affected, 0);

@@ -197,7 +197,7 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             Ok(hash) => {
                 summary.accepted += 1;
                 summary.entries.push(ScanEntry {
-                    path: path.display().to_string(),
+                    path: crate::platform::norm_key_path(path),
                     file_name: entry.file_name().to_string_lossy().to_string(),
                     format: BookFormat::from_extension(&ext).as_str().to_string(),
                     size,
@@ -265,7 +265,8 @@ pub fn scan_dir_incremental(
 
     let mut out = IncrementalScan::default();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let root_prefix = root.display().to_string();
+    // 前缀比较也走归一化：库里存的是归一化路径，`E:/x` 与 `E://x` 必须对得上
+    let root_prefix = crate::platform::norm_key_path(root);
 
     for item in walker.into_iter() {
         let Ok(entry) = item else { continue };
@@ -282,7 +283,7 @@ pub fn scan_dir_incremental(
                 continue;
             }
         };
-        let path_str = path.display().to_string();
+        let path_str = crate::platform::norm_key_path(path);
         // 走到了就算还在：跳过原因再多，也不能把一本书判成"消失"
         seen.insert(path_str.clone());
 
@@ -374,7 +375,7 @@ pub fn scan_dir_incremental(
 
 fn skipped_entry(path: &Path, reason: &str) -> ScanEntry {
     ScanEntry {
-        path: path.display().to_string(),
+        path: crate::platform::norm_key_path(path),
         file_name: path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())

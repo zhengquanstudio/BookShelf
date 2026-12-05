@@ -406,6 +406,10 @@ pub(crate) fn extract_body(html: &str) -> String {
 // ---------------------------------------------------------------- 公共清理
 
 /// 清脚本 + 去事件属性 + 丢掉 javascript: 的链接。
+///
+/// `style` / `link` 也一并删：导入的 HTML/Markdown 里样式往往是针对原网页写的
+/// （`body{...}`、固定宽度），留着会把阅读器自己的排版顶掉。
+/// EPUB 章节走 `sanitize_keep_styles`，那边需要保留原书版式。
 pub(crate) fn sanitize(html: &str) -> String {
     let s = strip_tag_blocks(
         html,
@@ -413,6 +417,20 @@ pub(crate) fn sanitize(html: &str) -> String {
             "script", "style", "iframe", "object", "embed", "form", "link", "meta", "base",
             "noscript",
         ],
+    );
+    strip_event_attrs(&s)
+}
+
+/// 保留 `<style>` 与 `<link rel=stylesheet>` 的清理，只给 EPUB 章节渲染用。
+///
+/// B-10：原来 EPUB 章节也走 `sanitize`，等于把原书的版式、字体、首字下沉、
+/// 背景图全部丢掉，只剩阅读器自己的 CSS。保留这两种标签后，由
+/// `rewrite::rewrite_css_urls` 把里面的 `href` / `url()` 改写到 `bookshelf://res/…`
+/// 再喂给 WebView；远程样式表仍被 CSP 的 `style-src 'self'` 挡住。
+pub(crate) fn sanitize_keep_styles(html: &str) -> String {
+    let s = strip_tag_blocks(
+        html,
+        &["script", "iframe", "object", "embed", "form", "meta", "base", "noscript"],
     );
     strip_event_attrs(&s)
 }
