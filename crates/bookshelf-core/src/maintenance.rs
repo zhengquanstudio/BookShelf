@@ -458,6 +458,9 @@ mod tests {
         let db = dir.join("library.db");
         let conn = Connection::open(&db).unwrap();
         crate::db::init_schema(&conn).unwrap();
+        // 0.1.66 起 quick_hash 索引进了建库 DDL，这里模拟老库：先删掉
+        conn.execute_batch("DROP INDEX IF EXISTS ix_books_quick_hash")
+            .unwrap();
         drop(conn);
         let rep = reindex(&db).unwrap();
         assert!(rep.added_index);
@@ -470,6 +473,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 1);
+        drop(conn);
+        // 再跑一次：索引已在，不该重复报"补了索引"
+        let again = reindex(&db).unwrap();
+        assert!(!again.added_index);
         let _ = fs::remove_dir_all(&dir);
     }
 }

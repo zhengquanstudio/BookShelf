@@ -12,8 +12,22 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本 v5。
-pub const SCHEMA_VERSION: i64 = 5;
+/// 数据库结构版本。v6 = 补 `quick_hash` / 排序表达式索引（0.1.66）。
+pub const SCHEMA_VERSION: i64 = 6;
+
+/// 打开后立刻要设的连接参数。读写库与只读库都要一致——
+/// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
+/// 明明等 5 秒就能读出来。
+fn apply_pragmas(conn: &Connection, writable: bool) -> Result<()> {
+    conn.pragma_update(None, "busy_timeout", 5000_i64)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    if writable {
+        conn.pragma_update(None, "journal_mode", "WAL").map_err(friendly)?;
+        // 崩溃时最多丢最后一个事务，换来每次写少一次磁盘同步
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+    }
+    Ok(())
+}
 
 /// 迁移期默认：只读打开。
 pub fn open_readonly(path: &Path) -> Result<Connection> {
@@ -22,6 +36,7 @@ pub fn open_readonly(path: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
     .with_context(|| format!("只读打开数据库失败: {}", path.display()))?;
+    apply_pragmas(&conn, false)?;
     Ok(conn)
 }
 
@@ -47,36 +62,154 @@ pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
 pub fn open_readwrite(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)
         .with_context(|| format!("打开数据库失败: {}", path.display()))?;
-    conn.pragma_update(None, "journal_mode", "WAL").map_err(friendly)?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
+    apply_pragmas(&conn, true)?;
     // 老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，每次可写打开顺手补一次（幂等、开销可忽略）。
     // R8 B1：以前是 `let _ =`，迁移失败被吞掉，后续命令就在半新半旧的表结构上跑。
+    // R8 B3：改走 MIGRATIONS 版本链，升级前先备份一份库文件。
     migrate(&conn).with_context(|| format!("数据库结构迁移失败: {}", path.display()))?;
     Ok(conn)
 }
 
-/// 增量结构迁移：只补列、不动数据。新表由 `init_schema` 的 DDL 负责。
-pub fn migrate(conn: &Connection) -> Result<()> {
+/// 一次结构迁移：版本号 + 该版本的升级动作。
+///
+/// 以前只有「`SCHEMA_VERSION` 常量 + `INSERT OR REPLACE`」，等于没有版本概念：
+/// 老库打开时无法知道它是从哪一版升上来的，只能靠一堆 `ensure_column` 硬补；
+/// 升到一半失败也没有回退点。
+///
+/// 现在的约定：
+/// - 每一步**必须幂等**（`CREATE ... IF NOT EXISTS` / `ensure_column`），重跑不会出错；
+/// - 每步包在 `SAVEPOINT` 里，失败回滚该步并报出「升级到结构 vN 失败」；
+/// - 版本只增不降，`schema_version` 记下走过的每一版。
+type MigrationStep = (i64, fn(&Connection) -> Result<()>);
+
+/// 从 v1 到 v6 的升级链。历史 v2–v5 的实际差异只有 `reading_sessions.auto` 一列，
+/// 其余靠 v1 的全量 DDL 幂等补齐，所以中间几版是空步骤（占位，保持版本号连续）。
+pub const MIGRATIONS: &[MigrationStep] = &[
+    (1, m_v1_base_schema),
+    (2, m_v2_reading_session_auto),
+    (3, m_v3_noop),
+    (4, m_v4_noop),
+    (5, m_v5_noop),
+    (6, m_v6_indexes),
+];
+
+fn m_v1_base_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(DDL).map_err(|e| friendly(e))
+}
+
+fn m_v2_reading_session_auto(conn: &Connection) -> Result<()> {
     ensure_column(conn, "reading_sessions", "auto", "INTEGER NOT NULL DEFAULT 0")?;
-    // B3-04 新表：老库打开时不会走 init_schema，所以在这里幂等建一次
+    Ok(())
+}
+
+fn m_v3_noop(_conn: &Connection) -> Result<()> {
+    Ok(())
+}
+
+fn m_v4_noop(_conn: &Connection) -> Result<()> {
+    Ok(())
+}
+
+fn m_v5_noop(_conn: &Connection) -> Result<()> {
+    Ok(())
+}
+
+/// v6：补索引。`quick_hash` 是几乎所有单本查询的入口却一直没索引；
+/// 首页固定的 `ORDER BY COALESCE(updated_at, added_at) DESC` 也没法用普通索引。
+fn m_v6_indexes(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS book_prefs (
-           quick_hash TEXT PRIMARY KEY,
-           prefs_json TEXT NOT NULL,
-           updated_at TEXT
-         );
-         CREATE TABLE IF NOT EXISTS recent_opens (
-           quick_hash TEXT PRIMARY KEY,
-           file_path  TEXT NOT NULL,
-           title      TEXT,
-           author     TEXT,
-           format     TEXT,
-           opened_at  TEXT,
-           opens      INTEGER NOT NULL DEFAULT 1
-         );
-         CREATE INDEX IF NOT EXISTS ix_recent_opened ON recent_opens(opened_at DESC);",
+        "CREATE INDEX IF NOT EXISTS ix_books_quick_hash ON books(quick_hash);
+         CREATE INDEX IF NOT EXISTS ix_books_sort
+           ON books(COALESCE(updated_at, added_at) DESC);
+         CREATE INDEX IF NOT EXISTS ix_books_favorite ON books(favorite);",
     )?;
     Ok(())
+}
+
+/// 增量结构迁移：按版本链把库补到 `SCHEMA_VERSION`，真升级前先备份。
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let cur = schema_version(conn)?;
+    if cur >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    // cur == 0 表示这张库连 schema_version 都没有（Python 时代的库）：
+    // 没有「原来那一版」可回退，备份也没意义，直接按链补。
+    if cur > 0 {
+        backup_before_migrate(conn, cur)?;
+    }
+    for (ver, step) in MIGRATIONS {
+        if *ver <= cur {
+            continue;
+        }
+        conn.execute_batch("SAVEPOINT bs_migrate")?;
+        let done = step(conn).and_then(|()| {
+            conn.execute(
+                "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
+                (*ver, chrono::Utc::now().to_rfc3339()),
+            )?;
+            Ok(())
+        });
+        match done {
+            Ok(()) => conn.execute_batch("RELEASE bs_migrate")?,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK TO bs_migrate; RELEASE bs_migrate");
+                return Err(e).with_context(|| format!("升级到结构 v{ver} 失败"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 升级前把库文件复制一份：`library.db.bak-v5-20261205-231500`，只留最近 3 份。
+///
+/// 为什么必须先 checkpoint：WAL 模式下最近的写入还在 `-wal` 文件里，
+/// 只复制主库会拿到一个「数据停在半小时前」的备份。
+fn backup_before_migrate(conn: &Connection, from_ver: i64) -> Result<()> {
+    let Some(raw) = conn.path() else { return Ok(()) };
+    // 内存库（测试）没有文件可备份
+    if raw.trim().is_empty() {
+        return Ok(());
+    }
+    let path = Path::new(raw);
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    let Some(name) = path.file_name().map(|s| s.to_string_lossy().to_string()) else {
+        return Ok(());
+    };
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let dest = dir.join(format!("{name}.bak-v{from_ver}-{stamp}"));
+    std::fs::copy(path, &dest)
+        .with_context(|| format!("升级前备份数据库失败（{}）", dest.display()))?;
+    prune_migration_backups(dir, &name, 3);
+    Ok(())
+}
+
+fn prune_migration_backups(dir: &Path, base_name: &str, keep: usize) {
+    let prefix = format!("{base_name}.bak-v");
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut found: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    for ent in rd.flatten() {
+        let fname = ent.file_name().to_string_lossy().to_string();
+        if !fname.starts_with(&prefix) {
+            continue;
+        }
+        let t = ent
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        found.push((t, ent.path()));
+    }
+    if found.len() <= keep {
+        return;
+    }
+    found.sort_by_key(|(t, _)| *t);
+    let extra = found.len() - keep;
+    for (_, p) in found.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 /// R7 B4-03：一条「最近打开」记录。
@@ -244,11 +377,11 @@ pub fn list_books_in_root(conn: &Connection, root: Option<&str>, limit: i64) -> 
                 COALESCE(b.volume, 0)
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')
            AND COALESCE(b.status, '') NOT IN ('trash', 'archived')
          ORDER BY COALESCE(b.updated_at, b.added_at) DESC LIMIT ?2",
     )?;
-    let prefix = root.unwrap_or("").trim_end_matches(['\\', '/']).to_string();
+    let prefix = like_escape(root.unwrap_or("").trim_end_matches(['\\', '/']));
     let rows = stmt.query_map(rusqlite::params![prefix, limit], |row| {
         Ok(BookRow {
             id: row.get(0)?,
@@ -302,6 +435,24 @@ pub struct BookFilter {
     pub include_archived: bool,
 }
 
+/// 把用户输入里的 `%` `_` `\` 转义成字面量。
+///
+/// 以前直接拼进 `LIKE ?1 || '%'`：书名里带下划线的（`银河帝国_基地`）会被 `_` 当通配符匹配到
+/// 一堆无关的书，带 `%` 的更容易把整库拉出来。SQL 侧统一配 `ESCAPE '\'`。
+pub fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for c in s.chars() {
+        match c {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// 按筛选条件读书架。`limit < 0` 表示不限。
 pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<BookRow>> {
     let mut conds: Vec<String> = Vec::new();
@@ -313,7 +464,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
     };
 
     if let Some(root) = f.root.as_deref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", root.trim_end_matches(['\\', '/']).to_string());
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", like_escape(root.trim_end_matches(['\\', '/'])));
     }
     if let Some(a) = f.author.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         vals.push(a.to_string());
@@ -325,7 +476,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         ));
     }
     if let Some(fd) = f.folder.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%'", fd.trim_end_matches(['\\', '/']).to_string());
+        push(&mut conds, &mut vals, "file_path LIKE ?{} || '%' ESCAPE '\\'", like_escape(fd.trim_end_matches(['\\', '/'])));
     }
     if let Some(s) = f.series.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         push(
@@ -344,12 +495,12 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         );
     }
     if let Some(q) = f.q.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let like = format!("%{q}%");
+        let like = format!("%{}%", like_escape(q));
         let n1 = vals.len() + 1;
         let n2 = n1 + 1;
         let n3 = n1 + 2;
         conds.push(format!(
-            "(COALESCE(title, '') LIKE ?{n1} OR COALESCE(author_raw, '') LIKE ?{n2} OR file_path LIKE ?{n3})"
+            "(COALESCE(title, '') LIKE ?{n1} ESCAPE '\\' OR COALESCE(author_raw, '') LIKE ?{n2} ESCAPE '\\' OR file_path LIKE ?{n3} ESCAPE '\\')"
         ));
         vals.push(like.clone());
         vals.push(like.clone());
@@ -489,8 +640,12 @@ pub struct Facets {
 }
 
 fn prefix_of(root: Option<&str>) -> String {
-    root.map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
-        .unwrap_or_default()
+    // 用户给的根目录要转义：路径里带 `_`（`E:\电子书_备份`）不转义会被当通配符
+    like_escape(
+        &root
+            .map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
+            .unwrap_or_default(),
+    )
 }
 
 fn top_list(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<Facet>> {
@@ -611,7 +766,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     out.total = conn
         .query_row(
-            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') NOT IN ('trash','archived')",
+            "SELECT COUNT(*) FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(status, '') NOT IN ('trash','archived')",
             rusqlite::params![prefix],
             |row| row.get(0),
         )
@@ -622,7 +777,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         conn.query_row(
             &format!(
                 "SELECT COUNT(*) FROM books
-                  WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') <> 'trash' {extra}"
+                  WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(status, '') <> 'trash' {extra}"
             ),
             rusqlite::params![prefix],
             |row| row.get(0),
@@ -642,7 +797,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         conn,
         "SELECT COALESCE(a.name_zh, b.author_raw) AS name, COUNT(*) AS c
          FROM books b LEFT JOIN authors a ON a.id = b.author_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(b.status, '') NOT IN ('trash','archived')
            AND COALESCE(a.name_zh, b.author_raw) IS NOT NULL
            AND TRIM(COALESCE(a.name_zh, b.author_raw)) <> ''
          GROUP BY COALESCE(a.name_zh, b.author_raw) ORDER BY c DESC, name ASC LIMIT 800",
@@ -672,7 +827,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     out.series = top_list(
         conn,
         "SELECT se.name AS name, COUNT(*) AS c FROM books b JOIN series se ON se.id = b.series_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(b.status, '') NOT IN ('trash','archived')
          GROUP BY se.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -682,7 +837,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         conn,
         "SELECT tg.name AS name, COUNT(*) AS c FROM book_tags bt
          JOIN tags tg ON tg.id = bt.tag_id JOIN books b ON b.id = bt.book_id
-         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%') AND COALESCE(b.status, '') NOT IN ('trash','archived')
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(b.status, '') NOT IN ('trash','archived')
          GROUP BY tg.name ORDER BY c DESC, name ASC LIMIT 300",
         &prefix,
     )
@@ -690,17 +845,21 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
 
     // 文件夹：按根目录后的第一段路径聚类
     let mut stmt = conn.prepare(
-        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%') AND COALESCE(status, '') NOT IN ('trash','archived')",
+        "SELECT file_path FROM books WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') AND COALESCE(status, '') NOT IN ('trash','archived')",
     )?;
     let paths: Vec<String> = stmt
         .query_map(rusqlite::params![prefix], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    // 切路径要用**没转义**的原前缀，否则带 `_` 的根目录会从中间切断
+    let raw_prefix = root
+        .map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
+        .unwrap_or_default();
     let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for p in paths {
-        let rest = if prefix.is_empty() {
+        let rest = if raw_prefix.is_empty() {
             p.as_str()
         } else {
-            p.get(prefix.len()..).unwrap_or("")
+            p.get(raw_prefix.len()..).unwrap_or("")
         };
         let rest = rest.trim_start_matches(['\\', '/']);
         let seg = rest.split(['\\', '/']).next().unwrap_or("");
@@ -763,13 +922,13 @@ pub fn known_books(conn: &Connection, root: Option<&str>) -> Result<Vec<KnownBoo
     let like = if prefix.is_empty() {
         None
     } else {
-        Some(format!("{prefix}%"))
+        Some(format!("{}%", like_escape(prefix)))
     };
     let mut stmt = conn.prepare(
         "SELECT file_path, file_size, COALESCE(file_mtime, 0), quick_hash
            FROM books
           WHERE COALESCE(status, '') <> 'trash'
-            AND (?1 IS NULL OR file_path LIKE ?1)",
+            AND (?1 IS NULL OR file_path LIKE ?1 ESCAPE '\\')",
     )?;
     let rows = stmt
         .query_map(rusqlite::params![like], |r| {
@@ -1245,6 +1404,9 @@ CREATE INDEX IF NOT EXISTS ix_books_status ON books(status);
 CREATE INDEX IF NOT EXISTS ix_books_author ON books(author_id);
 CREATE INDEX IF NOT EXISTS ix_books_series ON books(series_id, volume);
 CREATE INDEX IF NOT EXISTS ix_books_isbn ON books(isbn);
+CREATE INDEX IF NOT EXISTS ix_books_quick_hash ON books(quick_hash);
+CREATE INDEX IF NOT EXISTS ix_books_sort ON books(COALESCE(updated_at, added_at) DESC);
+CREATE INDEX IF NOT EXISTS ix_books_favorite ON books(favorite);
 
 CREATE TABLE IF NOT EXISTS library_items (
   id            INTEGER PRIMARY KEY,
@@ -1685,7 +1847,14 @@ mod tests {
     #[test]
     fn migrate_creates_recent_opens_on_old_db() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE books (id INTEGER PRIMARY KEY);").unwrap();
+        // Python 时代的老库：books 表在，但没有 schema_version、没有 recent_opens
+        conn.execute_batch(
+            "CREATE TABLE books (id INTEGER PRIMARY KEY, file_path TEXT, quick_hash TEXT,
+                                 format TEXT, status TEXT, author_id INTEGER, series_id INTEGER,
+                                 volume INTEGER, isbn TEXT, favorite INTEGER,
+                                 added_at TEXT, updated_at TEXT);",
+        )
+        .unwrap();
         migrate(&conn).unwrap();
         let n: i64 = conn
             .query_row(
@@ -1695,7 +1864,147 @@ mod tests {
             )
             .unwrap();
         assert_eq!(n, 1);
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION, "补完要记到最新版本");
     }
+
+    #[test]
+    fn migrate_chain_records_every_step() {
+        let conn = Connection::open_in_memory().unwrap();
+        // 没有 schema_version 表 = Python 时代的老库
+        conn.execute_batch(
+            "CREATE TABLE books (id INTEGER PRIMARY KEY, file_path TEXT, quick_hash TEXT,
+                                 format TEXT, status TEXT, author_id INTEGER, series_id INTEGER,
+                                 volume INTEGER, isbn TEXT, favorite INTEGER,
+                                 added_at TEXT, updated_at TEXT);",
+        )
+        .unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 0);
+        migrate(&conn).unwrap();
+
+        let vers: Vec<i64> = conn
+            .prepare("SELECT ver FROM schema_version ORDER BY ver")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(vers, vec![1, 2, 3, 4, 5, 6], "每一步都要落一行版本记录");
+        // 幂等：再跑一次什么都不做
+        migrate(&conn).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 6);
+    }
+
+    #[test]
+    fn migrate_adds_v6_indexes_on_v5_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        // 假装是 v5 库：删掉新索引、版本退回 5
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS ix_books_quick_hash;
+             DROP INDEX IF EXISTS ix_books_sort;
+             DROP INDEX IF EXISTS ix_books_favorite;
+             DELETE FROM schema_version;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO schema_version(ver, applied_at) VALUES (5, '2026-12-01')",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 6);
+        let names: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='books'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        for want in ["ix_books_quick_hash", "ix_books_sort", "ix_books_favorite"] {
+            assert!(names.iter().any(|n| n == want), "缺索引 {want}：{names:?}");
+        }
+        // 数据不受影响
+        conn.execute(
+            "INSERT INTO books (quick_hash, title, file_path, format) VALUES ('k1','书','E:\\a.epub','epub')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(book_count(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn migrate_backs_up_the_file_before_upgrading() {
+        let dir = std::env::temp_dir().join(format!("bookshelf-migbak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.db");
+
+        // 造一个 v5 库：有数据、有版本记录、缺 v6 索引
+        {
+            let conn = Connection::open(&path).unwrap();
+            init_schema(&conn).unwrap();
+            conn.execute(
+                "INSERT INTO books (quick_hash, title, file_path, format) VALUES ('k1','老书','E:\\a.epub','epub')",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS ix_books_quick_hash; DELETE FROM schema_version;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO schema_version(ver, applied_at) VALUES (5, '2026-12-01')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let conn = open_readwrite(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        drop(conn);
+        let books: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("library.db.bak-v5-"))
+            .collect();
+        assert_eq!(books.len(), 1, "升级前要留一份 v5 备份：{books:?}");
+        assert!(path.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn like_escape_trims_wildcards() {
+        assert_eq!(like_escape("a%b"), "a\\%b");
+        assert_eq!(like_escape("a_b"), "a\\_b");
+        assert_eq!(like_escape(r"E:\书_库"), "E:\\\\书\\_库");
+        assert_eq!(like_escape("正常书名"), "正常书名");
+    }
+
+    #[test]
+    fn search_treats_percent_and_underscore_literally() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        for (k, title) in [("k1", "银河帝国_基地"), ("k2", "银河帝国X基地"), ("k3", "一百%满意")] {
+            conn.execute(
+                "INSERT INTO books (quick_hash, title, file_path, format, status)
+                 VALUES (?1, ?2, ?3, 'epub', 'active')",
+                rusqlite::params![k, title, format!("E:\\{k}.epub")],
+            )
+            .unwrap();
+        }
+        let q = |s: &str| {
+            let f = BookFilter { q: Some(s.to_string()), ..Default::default() };
+            query_books(&conn, &f, -1).unwrap().len()
+        };
+        assert_eq!(q("银河帝国_基地"), 1, "下划线要当字面量");
+        assert_eq!(q("一百%"), 1, "% 要当字面量");
+        assert_eq!(q("银河帝国"), 2);
+    }
+
     #[test]
     fn fresh_db_reaches_version_5_with_full_schema() {
         let conn = Connection::open_in_memory().unwrap();
@@ -2058,6 +2367,7 @@ mod tests {
         assert!(sort_key("Alice") < sort_key("Bob"));
     }
 }
+
 
 
 
