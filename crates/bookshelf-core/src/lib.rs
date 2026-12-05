@@ -48,11 +48,13 @@ pub mod textdoc;
 pub mod xmldom;
 pub mod thumb;
 pub mod trashbin;
+pub mod guard;
 
 pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
 pub use cfi::Cfi;
 pub use cover::CoverCache;
 pub use format::{all as format_specs, detect as detect_format, spec as format_spec, FormatSpec, ReaderKind};
+pub use guard::{checked_dir, checked_key, ensure_within, has_parent_escape, is_within, sanitize_key};
 pub use model::{BookFormat, BookManifest, Chapter, Metadata, ResourceEntry};
 pub use parser::{default_registry, EbookParser, ParserRegistry};
 pub use rewrite::DEFAULT_RES_PREFIX;

@@ -400,6 +400,13 @@ fn maintenance_cache_clean(include_converted: bool) -> Result<bookshelf_core::ma
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
 #[tauri::command]
 fn open_library(root: String) -> Result<LibraryView, String> {
+    // R8 A3：这里只是"看某个目录里有什么"，不写盘，所以不强制存在——
+    // 但目录一旦合法就登记成授权根，后续整理/归档才有依据。
+    if let Ok(dir) = bookshelf_core::checked_dir(&root, "书库目录") {
+        if dir.is_dir() {
+            register_root(&dir);
+        }
+    }
     let db_path = library_db();
     if !db_path.exists() {
         return Ok(LibraryView {
@@ -1016,6 +1023,10 @@ async fn rescan_library(root: String) -> Result<RescanReport, String> {
 
 fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
     let t0 = std::time::Instant::now();
+    // R8 A3：扫描会往库里写记录、也会读全目录，目录必须是真实存在的绝对路径
+    let root = accept_root(&root, "书库目录")?
+        .to_string_lossy()
+        .to_string();
     let db_path = library_db();
     if !db_path.exists() {
         return Err("还没有书库，先扫描".into());
@@ -1140,6 +1151,11 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     );
     if !path.is_file() {
         return Err("文件不存在".into());
+    }
+    // R8 A3：应用数据目录里的东西（封面缓存、解析缓存、库文件本身）不许当书导进来，
+    // 否则会自我复制、也会让 reports/日志 这类内部文件出现在书架上。
+    if bookshelf_core::is_within(&platform::data_dir(), &path) {
+        return Err("不能导入应用数据目录里的文件".into());
     }
     ensure_library_schema();
     if is_opf_book(&path) {
@@ -1331,7 +1347,8 @@ fn fill_covers(limit: usize) -> Result<CoverFill, String> {
             skipped += 1;
             continue;
         };
-        let out = covers.join(format!("{key}.jpg"));
+        // R8 A3：key 参与拼路径，先净化再落盘
+        let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(&key)));
         if std::fs::write(&out, &jpeg).is_err() {
             cover_tried().lock().unwrap().insert(key.clone());
             skipped += 1;
@@ -1375,6 +1392,7 @@ fn save_pdf_pages(key: String, pages: i64) -> Result<(), String> {
 /// R7 B6：拿 PDF 首页当封面。前端给 base64 的 JPEG/PNG，这里统一压成 jpg 落 covers/。
 #[tauri::command]
 fn set_pdf_cover(key: String, data: String) -> Result<(), String> {
+    bookshelf_core::checked_key(&key)?;
     use base64::Engine as _;
     let raw = base64::engine::general_purpose::STANDARD
         .decode(data.trim())
@@ -1382,7 +1400,7 @@ fn set_pdf_cover(key: String, data: String) -> Result<(), String> {
     let jpeg = make_thumb(&raw, 512, 768).map_err(|e| format!("封面转换失败: {e:#}"))?;
     let covers = platform::data_dir().join("covers");
     std::fs::create_dir_all(&covers).map_err(|e| format!("建封面目录失败: {e}"))?;
-    let out = covers.join(format!("{key}.jpg"));
+    let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(&key)));
     std::fs::write(&out, &jpeg).map_err(|e| format!("写封面失败: {e}"))?;
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e}"))?;
     db::set_cover_path(&conn, &key, &out.display().to_string())
@@ -1954,7 +1972,8 @@ async fn scan_books(root: String, limit: usize) -> Result<Vec<BookCard>, String>
 
 /// 真正的扫描实现，同步、会长时间占 CPU/IO。
 fn scan_books_blocking(root: String, limit: usize) -> Result<Vec<BookCard>, String> {
-    let root = PathBuf::from(root);
+    // R8 A3：目录入口统一过围栏（绝对路径、无 `..`），并登记为授权根
+    let root = accept_root(&root, "扫描目录")?;
     if !root.exists() {
         return Err(format!("目录不存在: {}", root.display()));
     }
@@ -2834,7 +2853,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 A2 隔离与权限",
+        "stage": "R8 A3 路径围栏",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -2871,6 +2890,55 @@ fn base_url() -> &'static str {
 
 fn entry_of(key: &str) -> Option<Entry> {
     books().lock().unwrap().get(key).cloned()
+}
+
+// ------------------------------------------------------------ R8 A3 路径围栏
+
+/// 授权根：用户显式指定过的书库目录（已规范化）。
+///
+/// 只在进程内维护，重启后由用户重新选目录时补回——不做持久化，避免「上次授权的
+/// 目录在你不知情时继续有效」这种更糟的情况。
+fn authorized_roots() -> &'static std::sync::Mutex<Vec<PathBuf>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<Vec<PathBuf>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn register_root(dir: &Path) {
+    let canon = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut roots = authorized_roots().lock().unwrap();
+    if !roots.iter().any(|r| r == &canon) {
+        roots.push(canon);
+    }
+}
+
+/// 用户传进来的目录参数：绝对路径、无 `..`，然后登记成授权根。
+fn accept_root(input: &str, what: &str) -> Result<PathBuf, String> {
+    let dir = bookshelf_core::checked_dir(input, what)?;
+    if !dir.is_dir() {
+        return Err(format!("{what}不存在或不是目录：{}", dir.display()));
+    }
+    register_root(&dir);
+    Ok(dir)
+}
+
+/// 目标路径必须落在某个授权根（或应用数据目录）里。
+///
+/// 用在「路径由用户输入参与构造」的写操作上：归档目标、按模板生成的新文件名。
+fn fence_target(target: &Path) -> Result<PathBuf, String> {
+    let mut bases: Vec<PathBuf> = authorized_roots().lock().unwrap().clone();
+    bases.push(platform::data_dir());
+    let mut last = String::new();
+    for base in &bases {
+        match bookshelf_core::ensure_within(base, target) {
+            Ok(p) => return Ok(p),
+            Err(e) => last = e,
+        }
+    }
+    Err(if last.is_empty() {
+        format!("目标路径不在授权目录内：{}", target.display())
+    } else {
+        last
+    })
 }
 
 /// 新库兜底：库文件不存在、或存在但没有 `books` 表时补一次完整建表。
@@ -2930,7 +2998,11 @@ fn is_opf_book(path: &std::path::Path) -> bool {
 /// R7 B5：FB2 / DOCX 这类「包里套 base64 或媒体文件」的格式，解析时落一份到缓存。
 /// 按 quick_hash 分目录，删库重扫也不会串。
 fn parse_cache_dir(key: &str) -> PathBuf {
-    platform::data_dir().join("cache").join("book").join(key)
+    // R8 A3：key 参与拼路径，净化后再拼，防止 `..\..` 穿出 cache 目录
+    platform::data_dir()
+        .join("cache")
+        .join("book")
+        .join(bookshelf_core::sanitize_key(key))
 }
 
 /// R7 B5：FB2（含 `.fb2.zip`）
@@ -3338,6 +3410,35 @@ mod tests {
         assert!(!is_shell_page("七星鲁王 第一章 血尸", "OEBPS/Text/part0001.xhtml"));
         assert!(!is_shell_page("序言", "OEBPS/Text/preface.xhtml"));
     }
+
+    // R8 A3：路径围栏在命令层的表现
+    #[test]
+    fn cache_dir_never_escapes_on_junk_key() {
+        let dir = parse_cache_dir("../../Windows/System32");
+        let cache_root = platform::data_dir().join("cache").join("book");
+        assert!(
+            dir.starts_with(&cache_root),
+            "净化后仍应落在缓存根内：{}",
+            dir.display()
+        );
+        assert!(!dir.to_string_lossy().contains(".."), "{}", dir.display());
+    }
+
+    #[test]
+    fn fence_target_rejects_parent_escape() {
+        // 含 `..` 的路径无论登记过哪些根都必须被拒
+        let evil = platform::data_dir().join("..").join("evil.epub");
+        assert!(fence_target(&evil).is_err());
+        assert!(fence_target(Path::new("relative/x.epub")).is_err());
+    }
+
+    #[test]
+    fn accept_root_requires_existing_absolute_dir() {
+        assert!(accept_root("", "书库目录").is_err());
+        assert!(accept_root("somewhere/relative", "书库目录").is_err());
+        let tmp = std::env::temp_dir();
+        assert!(accept_root(&tmp.to_string_lossy(), "书库目录").is_ok());
+    }
 }
 
 fn default_root() -> String {
@@ -3509,7 +3610,24 @@ fn naming_apply(
     if items.is_empty() {
         return Err("没有可处理的书籍".into());
     }
-    let base_path = Path::new(base.trim());
+    // R8 A3：归档根是用户手输的路径——先规范化成一棵明确的目录树，再登记为授权根。
+    // 不存在就建出来（用户既然输入了就是想要这个目录）。
+    let archive_root: Option<PathBuf> = if action == "rename" {
+        None
+    } else {
+        let r = bookshelf_core::checked_dir(&root, "归档根目录")?;
+        std::fs::create_dir_all(&r)
+            .map_err(|e| format!("归档根目录建不出来（{}）：{e}", r.display()))?;
+        register_root(&r);
+        Some(r)
+    };
+    // 基准目录只参与算相对结构，同样是用户输入，必须绝对且在授权范围内
+    let base_path: PathBuf = if base.trim().is_empty() {
+        PathBuf::new()
+    } else {
+        bookshelf_core::checked_dir(&base, "基准目录")?
+    };
+    let base_path = base_path.as_path();
     let reserved = if action == "rename" {
         disk_names(
             items
@@ -3518,11 +3636,7 @@ fn naming_apply(
                 .collect::<HashSet<_>>(),
         )
     } else {
-        let root = root.trim();
-        if root.is_empty() {
-            return Err("请先填写归档根目录".into());
-        }
-        let root_path = Path::new(root);
+        let root_path = archive_root.as_deref().unwrap_or(Path::new(""));
         let first = archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &HashSet::new());
         let dirs: HashSet<PathBuf> = first
             .iter()
@@ -3540,7 +3654,7 @@ fn naming_apply(
         }
         preview_names(&template, &items, &rules, &cleaned)
     } else {
-        let root_path = Path::new(root.trim());
+        let root_path = archive_root.as_deref().unwrap_or(Path::new(""));
         archive_preview_names(&template, &items, &rules, root_path, base_path, &layout, &reserved)
     };
 
@@ -3561,7 +3675,6 @@ fn naming_apply(
     let mut done_ops: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     for row in &rows {
         let old = Path::new(&row.original_path);
-        let new = Path::new(&row.proposed_path);
         if row.status == "blocked" || row.proposed_path.is_empty() {
             result.failed += 1;
             result.errors.push(format!("{}：{}", row.original_name, row.message));
@@ -3571,6 +3684,22 @@ fn naming_apply(
             result.skipped += 1;
             continue;
         }
+        // R8 A3：新路径由模板 + 用户输入的根目录拼出来，落地前必须确认没跑出授权目录。
+        // 改名只允许在同一目录内；移动/复制允许跑到归档根。
+        let fenced = match action {
+            "rename" => old.parent().ok_or_else(|| "源文件没有父目录".to_string())
+                .and_then(|p| bookshelf_core::ensure_within(p, Path::new(&row.proposed_path))),
+            _ => fence_target(Path::new(&row.proposed_path)),
+        };
+        let new = match fenced {
+            Ok(p) => p,
+            Err(e) => {
+                result.failed += 1;
+                result.errors.push(format!("{}：{e}", row.original_name));
+                continue;
+            }
+        };
+        let new = new.as_path();
         if let Err(e) = move_or_copy(old, new, action) {
             result.failed += 1;
             result.errors.push(format!("{}：{e}", row.original_name));

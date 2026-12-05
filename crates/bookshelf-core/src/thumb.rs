@@ -98,7 +98,8 @@ pub fn save_cover_image(dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf> 
     };
     let covers = dir.join("covers");
     fs::create_dir_all(&covers).with_context(|| format!("建封面目录失败: {}", covers.display()))?;
-    let target = covers.join(format!("{key}.jpg"));
+    // R8 A3：key 参与拼路径，必须净化，否则 `..\..\x` 能写穿 covers 目录
+    let target = covers.join(format!("{}.jpg", sanitize_key(key)));
     let rgb = img.to_rgb8();
     let mut buf = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 88)
@@ -201,11 +202,8 @@ pub fn thumb_for_book(
     Ok(Some((href, bytes)))
 }
 
-fn sanitize_key(key: &str) -> String {
-    key.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .collect()
-}
+/// 键的净化统一走 `guard::sanitize_key`，避免这里和命令层各写一份、规则漂移。
+use crate::guard::sanitize_key;
 
 fn store_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = target.with_extension("tmp");
