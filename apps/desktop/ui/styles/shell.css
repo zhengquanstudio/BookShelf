@@ -558,3 +558,28 @@
   }
   aside.nav .libbtn:hover { background: var(--hover); color: var(--ink); }
   aside.nav .libempty { padding: 4px 10px 8px; font-size: 11px; color: var(--muted-2); line-height: 1.5; }
+
+  /* ---------- 0.1.77：左栏四段折叠（书库 / 分类 / 视图 / 工具） ----------
+     段头是独立的 .seg-h，不复用 .grp-t；折叠态由 .nav-seg.collapsed 控制，
+     段状态存 bookshelf.navSeg（会被 settings 同步层镜像进 app_settings）。 */
+  aside.nav .nav-seg { margin: 0; }
+  aside.nav .nav-seg + .nav-seg {
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-2);
+  }
+  aside.nav .seg-h {
+    display: flex; align-items: center; gap: 7px; width: 100%;
+    padding: 5px 8px; border: 0; border-radius: 6px; background: transparent;
+    color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .1em;
+    text-align: left; cursor: pointer; white-space: nowrap;
+  }
+  aside.nav .seg-h:hover { background: var(--hover); color: var(--ink-2); }
+  aside.nav .seg-h .caret { opacity: .85; }
+  /* 展开时 caret 转 90°；.grp 内那条规则管不到 .seg-h，这里单独写 */
+  aside.nav .nav-seg:not(.collapsed) .seg-h .caret { transform: rotate(90deg); }
+  aside.nav .seg-b { padding: 2px 0 4px; }
+  aside.nav .nav-seg.collapsed .seg-b { display: none; }
+  /* 段头右侧留个展开项数的小标记位，和 .grp-t .gnum 视觉对齐 */
+  aside.nav .seg-h .gnum {
+    margin-left: auto; font-size: 10.5px; font-weight: 400; letter-spacing: 0;
+    color: var(--muted-2); font-variant-numeric: tabular-nums;
+  }

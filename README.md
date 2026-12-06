@@ -4,11 +4,11 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.76**（[Release 471325544](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.76)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.77**（待发布，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.76）
+## 现在能做什么（v0.1.77）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -29,6 +29,9 @@
 | 顶栏「添加书籍▾ / 书库▾」下拉、设置入左栏、封面三档自适应 | ✅ 0.1.76 |
 | 主题 / 命名模板点击即生效、语言下拉、出版日期只留年月日 | ✅ 0.1.76 |
 | 本地文件多选 / 粘贴文本导入 | ✅ 0.1.76 |
+| 左栏四段折叠 + 6 类分面（丛书 / 语言 / 格式 / 出版方 / 大小 / 页数） | ✅ 0.1.77 |
+| 列表扩 5 列、书籍 / 分面右键菜单、从行起拖连选 | ✅ 0.1.77 |
+| 分面重命名合并、批量编辑只改一列、新建书库文件夹 | ✅ 0.1.77 |
 | Windows NSIS 安装包 | ✅ |
 | 列表视图 / 分类 / 搜索 / 筛选 / 排序 | 🚧 |
 | 元数据抓取与编辑、OPF 写回 | 🚧 |
@@ -42,10 +45,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.76.exe
+BookShelf-Setup-Windows-0.1.77.exe
 ```
 
-> 0.1.76 已发布（[Release 471325544](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.76)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。
+> 0.1.77 待发布，安装包与便携包将随 Release 上传；本机 `audit/_audit/` 留有同 SHA 的副本。历史版本 0.1.76 见 [Release 471325544](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.76)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
 

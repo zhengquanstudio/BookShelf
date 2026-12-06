@@ -140,58 +140,100 @@
 
 <div class="shell" id="shell">
 <aside class="nav" id="nav">
-  <div class="side-h">书库</div>
-  <div class="grp" id="grp-libraries" data-grp="libraries">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="libraries" aria-expanded="true"><i class="caret"></i><span>书库目录</span><span class="gnum" id="cnt-libraries"></span></button>
-      <button class="abcbtn" id="libAdd" title="添加书库目录（可多选、跨盘）">＋</button>
+  <!-- 0.1.77：四段折叠（书库 / 分类 / 视图 / 工具），段头点击折叠整段，
+       展开态存 app_settings（bookshelf.navSeg）。所有旧 id 保持不动，回归面最小。 -->
+  <div class="nav-seg" data-seg="libraries">
+    <button class="seg-h" data-seg="libraries" aria-expanded="true"><i class="caret"></i><span>书库</span></button>
+    <div class="seg-b">
+      <div class="grp" id="grp-libraries" data-grp="libraries">
+        <div class="grp-h">
+          <button class="grp-t" data-grp="libraries" aria-expanded="true"><i class="caret"></i><span>书库目录</span><span class="gnum" id="cnt-libraries"></span></button>
+          <button class="abcbtn" id="libAdd" title="添加书库目录（可多选、跨盘）">＋</button>
+          <button class="abcbtn" id="libNew" title="新建一个独立书库文件夹">新建</button>
+        </div>
+        <div class="grp-b empty" id="list-libraries"></div>
+      </div>
     </div>
-    <div class="grp-b empty" id="list-libraries"></div>
   </div>
-  <button class="row statrow" id="navHome"><span class="nm">首页</span><span class="c" id="homeBadge">—</span></button>
-  <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
-  <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
-  <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
-  <button class="row view" id="navArchived" data-view="archived"><span class="nm">已归档</span><span class="c" id="archivedCount">—</span></button>
-  <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
-  <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
-  <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
-  <div class="grp" id="grp-recent" data-grp="recent">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="recent" aria-expanded="false"><i class="caret"></i><span>最近打开</span><span class="gnum" id="cnt-recent"></span></button>
-      <button class="abcbtn" id="recentClear" title="清空最近打开">清空</button>
+
+  <div class="nav-seg" data-seg="cats">
+    <button class="seg-h" data-seg="cats" aria-expanded="true"><i class="caret"></i><span>分类</span></button>
+    <div class="seg-b">
+      <div class="grp" id="grp-authors" data-grp="authors">
+        <div class="grp-h">
+          <button class="grp-t" data-grp="authors" aria-expanded="false"><i class="caret"></i><span>作者</span><span class="gnum" id="cnt-authors"></span></button>
+          <button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button>
+        </div>
+        <div class="grp-b empty" id="list-authors"></div>
+      </div>
+      <div class="grp" id="grp-series" data-grp="series">
+        <div class="grp-h"><button class="grp-t" data-grp="series" aria-expanded="false"><i class="caret"></i><span>系列</span><span class="gnum" id="cnt-series"></span></button></div>
+        <div class="grp-b empty" id="list-series"></div>
+      </div>
+      <div class="grp" id="grp-seriesSets" data-grp="seriesSets">
+        <div class="grp-h"><button class="grp-t" data-grp="seriesSets" aria-expanded="false"><i class="caret"></i><span>丛书</span><span class="gnum" id="cnt-seriesSets"></span></button></div>
+        <div class="grp-b empty" id="list-seriesSets"></div>
+      </div>
+      <div class="grp" id="grp-folders" data-grp="folders">
+        <div class="grp-h"><button class="grp-t" data-grp="folders" aria-expanded="false"><i class="caret"></i><span>文件夹</span><span class="gnum" id="cnt-folders"></span></button></div>
+        <div class="grp-b empty" id="list-folders"></div>
+      </div>
+      <div class="grp" id="grp-languages" data-grp="languages">
+        <div class="grp-h"><button class="grp-t" data-grp="languages" aria-expanded="false"><i class="caret"></i><span>语言</span><span class="gnum" id="cnt-languages"></span></button></div>
+        <div class="grp-b empty" id="list-languages"></div>
+      </div>
+      <div class="grp" id="grp-formats" data-grp="formats">
+        <div class="grp-h"><button class="grp-t" data-grp="formats" aria-expanded="false"><i class="caret"></i><span>格式</span><span class="gnum" id="cnt-formats"></span></button></div>
+        <div class="grp-b empty" id="list-formats"></div>
+      </div>
+      <div class="grp" id="grp-publishers" data-grp="publishers">
+        <div class="grp-h"><button class="grp-t" data-grp="publishers" aria-expanded="false"><i class="caret"></i><span>出版方</span><span class="gnum" id="cnt-publishers"></span></button></div>
+        <div class="grp-b empty" id="list-publishers"></div>
+      </div>
+      <div class="grp" id="grp-tags" data-grp="tags">
+        <div class="grp-h"><button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button></div>
+        <div class="grp-b empty" id="list-tags"></div>
+      </div>
+      <div class="grp" id="grp-sizes" data-grp="sizes">
+        <div class="grp-h"><button class="grp-t" data-grp="sizes" aria-expanded="false"><i class="caret"></i><span>大小</span><span class="gnum" id="cnt-sizes"></span></button></div>
+        <div class="grp-b empty" id="list-sizes"></div>
+      </div>
+      <div class="grp" id="grp-pages" data-grp="pages">
+        <div class="grp-h"><button class="grp-t" data-grp="pages" aria-expanded="false"><i class="caret"></i><span>页数</span><span class="gnum" id="cnt-pages"></span></button></div>
+        <div class="grp-b empty" id="list-pages"></div>
+      </div>
     </div>
-    <div class="grp-b empty" id="list-recent"></div>
   </div>
-  <div class="grp" id="grp-authors" data-grp="authors">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="authors" aria-expanded="false"><i class="caret"></i><span>作者</span><span class="gnum" id="cnt-authors"></span></button>
-      <button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button>
+
+  <div class="nav-seg" data-seg="views">
+    <button class="seg-h" data-seg="views" aria-expanded="true"><i class="caret"></i><span>视图</span></button>
+    <div class="seg-b">
+      <button class="row statrow" id="navHome"><span class="nm">首页</span><span class="c" id="homeBadge">—</span></button>
+      <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
+      <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
+      <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
+      <button class="row view" id="navArchived" data-view="archived"><span class="nm">已归档</span><span class="c" id="archivedCount">—</span></button>
+      <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
     </div>
-    <div class="grp-b empty" id="list-authors"></div>
   </div>
-  <div class="grp" id="grp-series" data-grp="series">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="series" aria-expanded="false"><i class="caret"></i><span>系列</span><span class="gnum" id="cnt-series"></span></button>
+
+  <div class="nav-seg" data-seg="tools">
+    <button class="seg-h" data-seg="tools" aria-expanded="true"><i class="caret"></i><span>工具</span></button>
+    <div class="seg-b">
+      <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
+      <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
+      <div class="grp" id="grp-recent" data-grp="recent">
+        <div class="grp-h">
+          <button class="grp-t" data-grp="recent" aria-expanded="false"><i class="caret"></i><span>最近打开</span><span class="gnum" id="cnt-recent"></span></button>
+          <button class="abcbtn" id="recentClear" title="清空最近打开">清空</button>
+        </div>
+        <div class="grp-b empty" id="list-recent"></div>
+      </div>
+      <div class="nav-tools">
+        <button class="row" id="maintNav"><span class="nm">维护</span></button>
+        <button class="row" id="settingsBtn"><span class="nm">设置</span></button>
+      </div>
     </div>
-    <div class="grp-b empty" id="list-series"></div>
-  </div>
-  <div class="grp" id="grp-folders" data-grp="folders">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="folders" aria-expanded="false"><i class="caret"></i><span>文件夹</span><span class="gnum" id="cnt-folders"></span></button>
-    </div>
-    <div class="grp-b empty" id="list-folders"></div>
-  </div>
-  <div class="grp" id="grp-tags" data-grp="tags">
-    <div class="grp-h">
-      <button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button>
-    </div>
-    <div class="grp-b empty" id="list-tags"></div>
-  </div>
-  <!-- 0.1.76：设置从顶栏移入左栏底部工具段 -->
-  <div class="nav-tools">
-    <button class="row" id="maintNav"><span class="nm">维护</span></button>
-    <button class="row" id="settingsBtn"><span class="nm">设置</span></button>
   </div>
 </aside>
 
@@ -331,6 +373,69 @@
     </div>
   </div>
 </div>
+
+<!-- 0.1.77：新建书库文件夹 -->
+<div class="modal" id="newlibModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b>新建书库</b><button class="x" id="newlibClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <label class="paste-lbl" for="newlibName">书库名</label>
+      <input id="newlibName" type="text" placeholder="例如：科幻小说（会建一个同名独立文件夹）">
+      <label class="paste-lbl" for="newlibParent">父目录</label>
+      <div class="uirootrow"><input id="newlibParent" type="text" spellcheck="false" placeholder="点「浏览…」选择存放位置"><button id="newlibBrowse">浏览…</button></div>
+      <div class="uihint">只创建空文件夹并登记为书库根；导入书籍归档到 0.1.78 提供。</div>
+    </div>
+    <div class="mf">
+      <button id="newlibCancel">取消</button>
+      <button class="primary" id="newlibOk">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.77：分面重命名 / 合并 -->
+<div class="modal" id="renameModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b>重命名 / 合并</b><button class="x" id="renameClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uihint" id="renameHint"></div>
+      <label class="paste-lbl" for="renameNew">新名称</label>
+      <input id="renameNew" type="text" placeholder="输入新名称（若已存在则合并）">
+      <div class="uihint">全库同步；作者 / 标签 / 系列若目标名已存在会合并，避免重复项。</div>
+    </div>
+    <div class="mf">
+      <button id="renameCancel">取消</button>
+      <button class="primary" id="renameOk">应用</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.77：批量编辑元数据（对选中书统一改一个字段） -->
+<div class="modal" id="bulkEditModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b>批量编辑元数据</b><button class="x" id="bulkEditClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uihint" id="bulkEditHint"></div>
+      <label class="paste-lbl" for="bulkEditField">字段</label>
+      <select id="bulkEditField">
+        <option value="author">作者</option>
+        <option value="publisher">出版方</option>
+        <option value="language">语言</option>
+        <option value="series">系列</option>
+        <option value="publish_date">出版日期</option>
+      </select>
+      <label class="paste-lbl" for="bulkEditValue">统一设为</label>
+      <input id="bulkEditValue" type="text" placeholder="留空表示不改">
+      <div class="uihint">只改这一个字段，其余元数据保持不变。</div>
+    </div>
+    <div class="mf">
+      <button id="bulkEditCancel">取消</button>
+      <button class="primary" id="bulkEditOk">应用</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.77：书籍右键菜单（网格卡片 / 列表行共用） -->
+<div class="ctxmenu" id="ctxMenu" hidden></div>
 
 <div class="modal" id="uiModal">
   <div class="modalbox uibox">

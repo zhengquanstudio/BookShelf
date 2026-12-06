@@ -599,3 +599,47 @@
   .filters #detailToggle.on {
     background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
   }
+
+  /* ---------- 0.1.77：右键菜单（书籍 / 分面共用） ----------
+     定位由 ctxPlace() 先显示量尺寸再翻转；[hidden] 必须显式压过 display:flex，
+     否则菜单会一直挂在左上角。 */
+  .ctxmenu {
+    position: fixed; z-index: 98; min-width: 214px; max-width: 290px;
+    padding: 5px; display: flex; flex-direction: column; gap: 1px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: var(--shadow-pop);
+  }
+  .ctxmenu[hidden] { display: none; }
+  .ctxmenu .ctx-h {
+    padding: 5px 9px 7px; margin-bottom: 3px; border-bottom: 1px solid var(--line-2);
+    font-size: 11px; font-weight: 600; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ctxmenu .ctx-i {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; padding: 7px 10px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--ink); font: inherit; font-size: 12.5px;
+    text-align: left; cursor: pointer;
+  }
+  .ctxmenu .ctx-i:hover { background: var(--hover); }
+  .ctxmenu .ctx-i small { flex: none; font-size: 10px; color: var(--muted-2); white-space: nowrap; }
+  .ctxmenu .ctx-i.off { opacity: .42; cursor: not-allowed; }
+  .ctxmenu .ctx-i.off:hover { background: transparent; }
+  .ctxmenu .ctx-sep { height: 1px; background: var(--line); margin: 4px 8px; }
+
+  /* ---------- 0.1.77：新建书库 / 重命名 / 批量编辑三个弹窗的表单 ----------
+     .uirootrow 原本只在 .uibox（设置弹窗）内有 flex 规则，这里要补一份；
+     全局也没有 select 样式，深色主题下浏览器默认控件会很突兀。 */
+  .modalbox.pastebox .uihint { font-size: 11px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+  .modalbox.pastebox .uirootrow { display: flex; gap: 6px; align-items: center; }
+  .modalbox.pastebox .uirootrow input { flex: 1; min-width: 0; width: auto; }
+  .modalbox.pastebox .uirootrow button { flex: none; }
+  .modalbox.pastebox input[type=text],
+  .modalbox.pastebox select {
+    box-sizing: border-box; width: 100%; padding: 7px 10px;
+    border: 1px solid var(--line); border-radius: 7px;
+    background: var(--card); color: var(--ink); font: inherit; font-size: 12.5px;
+  }
+  .modalbox.pastebox input[type=text]:focus,
+  .modalbox.pastebox select:focus { outline: none; border-color: var(--accent); }
+  .modalbox.pastebox select { cursor: pointer; }

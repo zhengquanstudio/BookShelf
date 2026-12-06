@@ -537,6 +537,11 @@ pub struct BookRow {
     pub meta_source: Option<String>,
     /// R7 B2-04：系列卷号（series_index），没记就是 0
     pub volume: f64,
+    /// 0.1.77：列表列扩充（出版方 / 出版日期 / 页数 / 语言），都是可空的现有列
+    pub publisher: Option<String>,
+    pub publish_date: Option<String>,
+    pub page_count: Option<i64>,
+    pub language: Option<String>,
 }
 
 /// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
@@ -575,7 +580,8 @@ pub fn list_books_in_root(
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
-                COALESCE(b.volume, 0)
+                COALESCE(b.volume, 0),
+                b.publisher, b.publish_date, b.page_count, b.language
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')
@@ -602,6 +608,10 @@ pub fn list_books_in_root(
             confidence: row.get::<_, f64>(14).unwrap_or(0.0),
             meta_source: row.get(15)?,
             volume: row.get::<_, f64>(16).unwrap_or(0.0),
+            publisher: row.get(17)?,
+            publish_date: row.get(18)?,
+            page_count: row.get(19)?,
+            language: row.get(20)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -634,6 +644,37 @@ pub struct BookFilter {
     pub failed_only: bool,
     /// R7 B2：是否把已归档的书也算进来（默认 false）
     pub include_archived: bool,
+    /// 0.1.77：分类段新分面的筛选条件（全部对齐现有列，零迁移）
+    pub language: Option<String>,
+    pub format: Option<String>,
+    pub publisher: Option<String>,
+    /// 区间分面：档位名 → query_books 里映射成数值范围
+    pub size_range: Option<String>,
+    pub page_range: Option<String>,
+}
+
+/// 大小档位名 → SQL 数值范围片段（常量，非用户输入，无注入风险）。
+fn size_bucket_cond(bucket: &str) -> Option<&'static str> {
+    match bucket {
+        "< 1 MB" => Some("COALESCE(file_size, 0) >= 1 AND file_size < 1048576"),
+        "1–10 MB" => Some("file_size >= 1048576 AND file_size < 10485760"),
+        "10–50 MB" => Some("file_size >= 10485760 AND file_size < 52428800"),
+        "≥ 50 MB" => Some("file_size >= 52428800"),
+        "未知大小" => Some("COALESCE(file_size, 0) <= 0"),
+        _ => None,
+    }
+}
+
+/// 页数档位名 → SQL 数值范围片段。
+fn page_bucket_cond(bucket: &str) -> Option<&'static str> {
+    match bucket {
+        "< 100 页" => Some("page_count >= 1 AND page_count < 100"),
+        "100–299 页" => Some("page_count >= 100 AND page_count < 300"),
+        "300–599 页" => Some("page_count >= 300 AND page_count < 600"),
+        "≥ 600 页" => Some("page_count >= 600"),
+        "未知页数" => Some("COALESCE(page_count, 0) <= 0"),
+        _ => None,
+    }
 }
 
 /// 把用户输入里的 `%` `_` `\` 转义成字面量。
@@ -771,6 +812,32 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         );
     }
 
+    // 0.1.77：分类段新分面的筛选
+    if let Some(v) = f.language.as_deref().filter(|s| !s.trim().is_empty()) {
+        push(&mut conds, &mut vals, "language = ?{}", v.to_string());
+    }
+    if let Some(v) = f.format.as_deref().filter(|s| !s.trim().is_empty()) {
+        push(
+            &mut conds,
+            &mut vals,
+            "LOWER(format) = ?{}",
+            v.to_lowercase(),
+        );
+    }
+    if let Some(v) = f.publisher.as_deref().filter(|s| !s.trim().is_empty()) {
+        push(&mut conds, &mut vals, "publisher = ?{}", v.to_string());
+    }
+    if let Some(v) = f.size_range.as_deref() {
+        if let Some(cond) = size_bucket_cond(v) {
+            conds.push(cond.to_string());
+        }
+    }
+    if let Some(v) = f.page_range.as_deref() {
+        if let Some(cond) = page_bucket_cond(v) {
+            conds.push(cond.to_string());
+        }
+    }
+
     let where_sql = if conds.is_empty() {
         "1=1".to_string()
     } else {
@@ -786,7 +853,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
                 b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
-                COALESCE(b.volume, 0)
+                COALESCE(b.volume, 0),
+                b.publisher, b.publish_date, b.page_count, b.language
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE {where_sql}
@@ -813,6 +881,10 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             confidence: row.get::<_, f64>(14).unwrap_or(0.0),
             meta_source: row.get(15)?,
             volume: row.get::<_, f64>(16).unwrap_or(0.0),
+            publisher: row.get(17)?,
+            publish_date: row.get(18)?,
+            page_count: row.get(19)?,
+            language: row.get(20)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -879,6 +951,15 @@ pub struct Facets {
     pub pending: i64,
     pub archived: i64,
     pub failed: i64,
+    /// 0.1.77 分类段新增的 6 个分面（全部从现有列聚合，零 DB 迁移）。
+    /// 丛书 = 含 ≥2 本的系列（成套书），与「系列」（全部）区分开。
+    pub series_sets: Vec<Facet>,
+    pub languages: Vec<Facet>,
+    pub formats: Vec<Facet>,
+    pub publishers: Vec<Facet>,
+    /// 大小 / 页数用区间分档（Booklore 思路），不穷举每个值。
+    pub size_ranges: Vec<Facet>,
+    pub page_ranges: Vec<Facet>,
 }
 
 fn prefix_of(root: Option<&str>) -> String {
@@ -1137,6 +1218,95 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
             letter: String::new(),
         })
         .collect();
+
+    // ---- 0.1.77：分类段 6 个新分面，全部从现有列聚合，零 DB 迁移 ----
+    let base_where = "(?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\') \
+                      AND COALESCE(status, '') NOT IN ('trash','archived')";
+
+    // 丛书：含 ≥2 本的系列（成套书），与「系列」（全部）区分
+    out.series_sets = top_list(
+        conn,
+        "SELECT se.name AS name, COUNT(*) AS c FROM books b \
+         JOIN series se ON se.id = b.series_id \
+         WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\') \
+           AND COALESCE(b.status, '') NOT IN ('trash','archived') \
+         GROUP BY se.name HAVING COUNT(*) >= 2 \
+         ORDER BY c DESC, name ASC LIMIT 300",
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    out.languages = top_list(
+        conn,
+        &format!(
+            "SELECT language AS name, COUNT(*) AS c FROM books \
+             WHERE {base_where} AND TRIM(COALESCE(language, '')) <> '' \
+             GROUP BY language ORDER BY c DESC, name ASC LIMIT 60"
+        ),
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    out.formats = top_list(
+        conn,
+        &format!(
+            "SELECT LOWER(format) AS name, COUNT(*) AS c FROM books \
+             WHERE {base_where} AND TRIM(COALESCE(format, '')) <> '' \
+             GROUP BY LOWER(format) ORDER BY c DESC, name ASC LIMIT 60"
+        ),
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    out.publishers = top_list(
+        conn,
+        &format!(
+            "SELECT publisher AS name, COUNT(*) AS c FROM books \
+             WHERE {base_where} AND TRIM(COALESCE(publisher, '')) <> '' \
+             GROUP BY publisher ORDER BY c DESC, name ASC LIMIT 300"
+        ),
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    // 大小 / 页数用区间分档，档位固定顺序（不按计数排，否则档位会乱跳）
+    out.size_ranges = top_list(
+        conn,
+        &format!(
+            "SELECT bucket AS name, COUNT(*) AS c FROM ( \
+               SELECT CASE \
+                 WHEN COALESCE(file_size, 0) <= 0 THEN '未知大小' \
+                 WHEN file_size < 1048576 THEN '< 1 MB' \
+                 WHEN file_size < 10485760 THEN '1–10 MB' \
+                 WHEN file_size < 52428800 THEN '10–50 MB' \
+                 ELSE '≥ 50 MB' END AS bucket \
+               FROM books WHERE {base_where}) \
+             GROUP BY bucket \
+             ORDER BY CASE bucket WHEN '< 1 MB' THEN 1 WHEN '1–10 MB' THEN 2 \
+               WHEN '10–50 MB' THEN 3 WHEN '≥ 50 MB' THEN 4 ELSE 5 END"
+        ),
+        &prefix,
+    )
+    .unwrap_or_default();
+
+    out.page_ranges = top_list(
+        conn,
+        &format!(
+            "SELECT bucket AS name, COUNT(*) AS c FROM ( \
+               SELECT CASE \
+                 WHEN COALESCE(page_count, 0) <= 0 THEN '未知页数' \
+                 WHEN page_count < 100 THEN '< 100 页' \
+                 WHEN page_count < 300 THEN '100–299 页' \
+                 WHEN page_count < 600 THEN '300–599 页' \
+                 ELSE '≥ 600 页' END AS bucket \
+               FROM books WHERE {base_where}) \
+             GROUP BY bucket \
+             ORDER BY CASE bucket WHEN '< 100 页' THEN 1 WHEN '100–299 页' THEN 2 \
+               WHEN '300–599 页' THEN 3 WHEN '≥ 600 页' THEN 4 ELSE 5 END"
+        ),
+        &prefix,
+    )
+    .unwrap_or_default();
 
     Ok(out)
 }
@@ -1455,6 +1625,217 @@ pub fn resolve_author(conn: &Connection, name: &str) -> Result<Option<i64>> {
         )
         .optional()?;
     Ok(id)
+}
+
+/// 0.1.77：左栏分面项「重命名 / 合并」。把一个分面值全库同步成新值。
+///
+/// - `author` / `tag` / `series`：目标名可能已存在，走**合并**（把旧的关联搬到
+///   目标行，再删旧行），避免撞 UNIQUE 约束；`author` 还要同步 `author_id`
+///   （B-04：左栏与筛选走 `COALESCE(authors.name_zh, books.author_raw)`）。
+/// - `publisher` / `language`：直接 `UPDATE books` 对应列。
+///
+/// 返回受影响的书数。全程一个事务，任一步失败整体回滚。
+pub fn rename_facet(conn: &mut Connection, kind: &str, old: &str, new: &str) -> Result<usize> {
+    let old = old.trim();
+    let new = new.trim();
+    if old.is_empty() || new.is_empty() {
+        anyhow::bail!("旧名 / 新名都不能为空");
+    }
+    if old == new {
+        anyhow::bail!("新名与旧名相同");
+    }
+    let tx = conn.transaction()?;
+    let touched: usize = match kind {
+        "author" => {
+            // 目标作者若已存在，把旧作者的 author_id 全部并过去，避免重复作者项
+            let target_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM authors WHERE name_zh = ?1 LIMIT 1",
+                    [new],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let old_ids: Vec<i64> = tx
+                .prepare("SELECT id FROM authors WHERE name_zh = ?1")?
+                .query_map([old], |r| r.get::<_, i64>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let n = tx.execute(
+                "UPDATE books SET author_raw = ?1, updated_at = datetime('now','localtime')
+                 WHERE author_raw = ?2",
+                rusqlite::params![new, old],
+            )?;
+            match (target_id, old_ids.as_slice()) {
+                (Some(tid), ids) if !ids.is_empty() => {
+                    for oid in ids {
+                        if *oid != tid {
+                            tx.execute(
+                                "UPDATE books SET author_id = ?1 WHERE author_id = ?2",
+                                rusqlite::params![tid, oid],
+                            )?;
+                            tx.execute("DELETE FROM authors WHERE id = ?1", [oid])?;
+                        }
+                    }
+                }
+                (None, [oid, ..]) => {
+                    tx.execute(
+                        "UPDATE authors SET name_zh = ?1, updated_at = datetime('now','localtime') WHERE id = ?2",
+                        rusqlite::params![new, oid],
+                    )?;
+                }
+                _ => {}
+            }
+            n
+        }
+        "tag" => {
+            let target_id: Option<i64> = tx
+                .query_row("SELECT id FROM tags WHERE name = ?1", [new], |r| r.get(0))
+                .optional()?;
+            let old_id: Option<i64> = tx
+                .query_row("SELECT id FROM tags WHERE name = ?1", [old], |r| r.get(0))
+                .optional()?;
+            match old_id {
+                None => 0,
+                Some(oid) => {
+                    let cnt: i64 = tx.query_row(
+                        "SELECT COUNT(*) FROM book_tags WHERE tag_id = ?1",
+                        [oid],
+                        |r| r.get(0),
+                    )?;
+                    match target_id {
+                        Some(tid) if tid != oid => {
+                            // 合并：同书已有目标标签就忽略，否则搬过去
+                            tx.execute(
+                                "INSERT OR IGNORE INTO book_tags (book_id, tag_id)
+                                 SELECT book_id, ?1 FROM book_tags WHERE tag_id = ?2",
+                                rusqlite::params![tid, oid],
+                            )?;
+                            tx.execute("DELETE FROM book_tags WHERE tag_id = ?1", [oid])?;
+                            tx.execute("DELETE FROM tags WHERE id = ?1", [oid])?;
+                        }
+                        _ => {
+                            tx.execute("UPDATE tags SET name = ?1 WHERE id = ?2", rusqlite::params![new, oid])?;
+                        }
+                    }
+                    cnt as usize
+                }
+            }
+        }
+        "series" => {
+            let target_id: Option<i64> = tx
+                .query_row("SELECT id FROM series WHERE name = ?1", [new], |r| r.get(0))
+                .optional()?;
+            let old_id: Option<i64> = tx
+                .query_row("SELECT id FROM series WHERE name = ?1", [old], |r| r.get(0))
+                .optional()?;
+            match old_id {
+                None => 0,
+                Some(oid) => {
+                    let cnt: i64 = tx
+                        .query_row("SELECT COUNT(*) FROM books WHERE series_id = ?1", [oid], |r| r.get(0))?;
+                    match target_id {
+                        Some(tid) if tid != oid => {
+                            tx.execute("UPDATE books SET series_id = ?1 WHERE series_id = ?2", rusqlite::params![tid, oid])?;
+                            tx.execute("DELETE FROM series WHERE id = ?1", [oid])?;
+                        }
+                        _ => {
+                            tx.execute("UPDATE series SET name = ?1 WHERE id = ?2", rusqlite::params![new, oid])?;
+                        }
+                    }
+                    cnt as usize
+                }
+            }
+        }
+        "publisher" => tx.execute(
+            "UPDATE books SET publisher = ?1, updated_at = datetime('now','localtime') WHERE publisher = ?2",
+            rusqlite::params![new, old],
+        )?,
+        "language" => tx.execute(
+            "UPDATE books SET language = ?1, updated_at = datetime('now','localtime') WHERE language = ?2",
+            rusqlite::params![new, old],
+        )?,
+        _ => anyhow::bail!("不支持的分面类型: {kind}"),
+    };
+    tx.commit()?;
+    Ok(touched)
+}
+
+/// 0.1.77 批量编辑：对选中的一批书只改**一个**字段。
+///
+/// 不能复用 `update_book_metadata`——那是「整行覆盖、空值即清空」，只传一个字段
+/// 会把它余元数据全清掉。这里用白名单列名，且作者 / 系列同步外键
+/// （author_id / series_id），保持与单本编辑一致。
+pub fn set_field_for_keys(
+    conn: &mut Connection,
+    keys: &[String],
+    field: &str,
+    value: &str,
+) -> Result<usize> {
+    let value = value.trim();
+    if value.is_empty() {
+        anyhow::bail!("新值不能为空");
+    }
+    // 列名来自白名单，杜绝注入
+    let simple_col = match field {
+        "publisher" => "publisher",
+        "language" => "language",
+        "publish_date" => "publish_date",
+        _ => "",
+    };
+    if simple_col.is_empty() && !matches!(field, "author" | "series") {
+        anyhow::bail!("不支持批量编辑该字段: {field}");
+    }
+    let tx = conn.transaction()?;
+    let mut n = 0usize;
+    if !simple_col.is_empty() {
+        let v: Option<String> = if field == "publish_date" {
+            normalize_publish_date(Some(value.to_string()))
+        } else {
+            clean(Some(value.to_string()))
+        };
+        let sql = format!(
+            "UPDATE books SET {simple_col} = ?1, updated_at = datetime('now','localtime')
+             WHERE quick_hash = ?2"
+        );
+        for k in keys {
+            n += tx.execute(&sql, rusqlite::params![v, k])?;
+        }
+    } else if field == "author" {
+        let aid = resolve_author(&tx, value)?;
+        let sql = "UPDATE books SET author_raw = ?1, author_id = ?2, \
+                   updated_at = datetime('now','localtime') WHERE quick_hash = ?3";
+        for k in keys {
+            n += tx.execute(sql, rusqlite::params![value, aid, k])?;
+        }
+    } else {
+        // series：名字 → id（没有就建），再统一改 series_id
+        let sid: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM series WHERE name = ?1 LIMIT 1",
+                [value],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let sid = match sid {
+            Some(id) => id,
+            None => {
+                tx.execute(
+                    "INSERT INTO series (name, created_at, updated_at)
+                     VALUES (?1, datetime('now','localtime'), datetime('now','localtime'))",
+                    [value],
+                )?;
+                tx.query_row("SELECT id FROM series WHERE name = ?1", [value], |r| {
+                    r.get(0)
+                })?
+            }
+        };
+        let sql = "UPDATE books SET series_id = ?1, updated_at = datetime('now','localtime') \
+                   WHERE quick_hash = ?2";
+        for k in keys {
+            n += tx.execute(sql, rusqlite::params![sid, k])?;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
 }
 
 /// R6-02 整理后同步磁盘路径。按旧路径精确匹配，避免误改同内容的副本。
@@ -3135,5 +3516,203 @@ mod tests {
             ("原名", "原作家", "原出版社")
         );
         assert_ne!(src.as_deref(), Some("network"), "来源标记也要退回原样");
+    }
+
+    // ---------------------------------------------------------- 0.1.77 新分面
+    fn seed_facets(conn: &mut Connection) {
+        init_schema(conn).unwrap();
+        let mk = |path: &str, fmt: &str, size: i64, pages: i64, pub_: &str, lang: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: path.to_string(),
+            file_size: size,
+            format: fmt.to_string(),
+            title: Some(path.to_string()),
+            author_raw: Some("作者甲".to_string()),
+            publisher: Some(pub_.to_string()),
+            language: Some(lang.to_string()),
+            page_count: Some(pages),
+            meta_source: Some("embedded".to_string()),
+            ..Default::default()
+        };
+        upsert_books(
+            conn,
+            &[
+                mk(r"D:\lib\a.epub", "epub", 500_000, 80, "甲社", "zh"),
+                mk(r"D:\lib\b.epub", "epub", 2_000_000, 220, "甲社", "zh"),
+                mk(r"D:\lib\c.pdf", "PDF", 60_000_000, 700, "乙社", "en"),
+                mk(r"D:\lib\d.txt", "txt", 0, 0, "乙社", "ja"),
+            ],
+        )
+        .unwrap();
+        // BookInput 不带 series：丛书分面靠 series 表 + books.series_id，手动关联
+        conn.execute_batch(
+            "INSERT INTO series (id, name) VALUES (1, '丛书A'), (2, '丛书B'), (3, '丛书C');
+             UPDATE books SET series_id = 1 WHERE file_path LIKE '%a.epub' OR file_path LIKE '%b.epub';
+             UPDATE books SET series_id = 2 WHERE file_path LIKE '%c.pdf';
+             UPDATE books SET series_id = 3 WHERE file_path LIKE '%d.txt';",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn facets_new_groups_aggregate_from_existing_columns() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        seed_facets(&mut conn);
+        let f = facets(&conn, Some(r"D:\lib")).unwrap();
+        assert_eq!(f.total, 4);
+        // 语言 / 格式 / 出版方
+        assert_eq!(f.languages.iter().map(|x| x.count).sum::<i64>(), 4);
+        assert_eq!(f.formats.iter().map(|x| x.count).sum::<i64>(), 4);
+        assert!(
+            f.formats.iter().any(|x| x.name == "pdf"),
+            "PDF 大小写要归一"
+        );
+        assert_eq!(f.publishers.iter().map(|x| x.count).sum::<i64>(), 4);
+        // 丛书只收 ≥2 本的系列：只有「丛书A」符合
+        assert_eq!(f.series_sets.len(), 1, "只有含 2 本的系列算丛书");
+        assert_eq!(f.series_sets[0].name, "丛书A");
+        assert_eq!(f.series_sets[0].count, 2);
+        // 区间分档
+        assert!(f.size_ranges.iter().any(|x| x.name == "< 1 MB"));
+        assert!(f.size_ranges.iter().any(|x| x.name == "≥ 50 MB"));
+        assert!(f.page_ranges.iter().any(|x| x.name == "≥ 600 页"));
+        assert_eq!(f.size_ranges.iter().map(|x| x.count).sum::<i64>(), 4);
+        assert_eq!(f.page_ranges.iter().map(|x| x.count).sum::<i64>(), 4);
+    }
+
+    #[test]
+    fn query_books_filters_new_facets_and_buckets() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        seed_facets(&mut conn);
+        let n = |f: &BookFilter| query_books(&conn, f, -1).unwrap().len();
+        assert_eq!(
+            n(&BookFilter {
+                language: Some("zh".into()),
+                ..Default::default()
+            }),
+            2
+        );
+        assert_eq!(
+            n(&BookFilter {
+                format: Some("pdf".into()),
+                ..Default::default()
+            }),
+            1
+        );
+        assert_eq!(
+            n(&BookFilter {
+                publisher: Some("乙社".into()),
+                ..Default::default()
+            }),
+            2
+        );
+        assert_eq!(
+            n(&BookFilter {
+                size_range: Some("< 1 MB".into()),
+                ..Default::default()
+            }),
+            1
+        );
+        assert_eq!(
+            n(&BookFilter {
+                size_range: Some("≥ 50 MB".into()),
+                ..Default::default()
+            }),
+            1
+        );
+        assert_eq!(
+            n(&BookFilter {
+                page_range: Some("≥ 600 页".into()),
+                ..Default::default()
+            }),
+            1
+        );
+        assert_eq!(
+            n(&BookFilter {
+                page_range: Some("未知页数".into()),
+                ..Default::default()
+            }),
+            1
+        );
+        // 未知档位不能误伤：当成没有这个条件
+        assert_eq!(
+            n(&BookFilter {
+                size_range: Some("乱填".into()),
+                ..Default::default()
+            }),
+            4
+        );
+    }
+
+    #[test]
+    fn rename_facet_merges_and_updates_all_books() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        seed_facets(&mut conn);
+        // 出版方改名：全库 2 本「甲社」→「丙社」
+        let n = rename_facet(&mut conn, "publisher", "甲社", "丙社").unwrap();
+        assert_eq!(n, 2);
+        let f = facets(&conn, Some(r"D:\lib")).unwrap();
+        assert!(f
+            .publishers
+            .iter()
+            .any(|x| x.name == "丙社" && x.count == 2));
+        assert!(!f.publishers.iter().any(|x| x.name == "甲社"));
+        // 语言改名
+        rename_facet(&mut conn, "language", "en", "fr").unwrap();
+        let f = facets(&conn, Some(r"D:\lib")).unwrap();
+        assert!(f.languages.iter().any(|x| x.name == "fr" && x.count == 1));
+        // 作者改名为已存在的目标 → 合并，不产生重复作者项
+        conn.execute(
+            "UPDATE books SET author_raw = '作者乙' WHERE file_path LIKE '%d.txt'",
+            [],
+        )
+        .unwrap();
+        let n = rename_facet(&mut conn, "author", "作者乙", "作者甲").unwrap();
+        assert_eq!(n, 1);
+        let f = facets(&conn, Some(r"D:\lib")).unwrap();
+        let jia = f.authors.iter().filter(|x| x.name == "作者甲").count();
+        assert_eq!(jia, 1, "合并后作者甲只应出现一次");
+    }
+
+    #[test]
+    fn rename_facet_rejects_empty_or_same() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        assert!(rename_facet(&mut conn, "publisher", "", "X").is_err());
+        assert!(rename_facet(&mut conn, "publisher", "X", "X").is_err());
+        assert!(rename_facet(&mut conn, "bogus", "A", "B").is_err());
+    }
+
+    #[test]
+    fn set_field_for_keys_only_touches_one_column() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        seed_facets(&mut conn);
+        let keys = vec![r"D:\lib\a.epub".to_string(), r"D:\lib\b.epub".to_string()];
+        // 只改出版方，语言 / 页数 / 大小不能被清掉
+        let n = set_field_for_keys(&mut conn, &keys, "publisher", "丙社").unwrap();
+        assert_eq!(n, 2);
+        let (pub_, lang, pages, size): (Option<String>, Option<String>, Option<i64>, Option<i64>) =
+            conn.query_row(
+                "SELECT publisher, language, page_count, file_size FROM books WHERE quick_hash = ?1",
+                [r"D:\lib\a.epub"],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(pub_.as_deref(), Some("丙社"));
+        assert_eq!(lang.as_deref(), Some("zh"), "语言不能被清空");
+        assert_eq!(pages, Some(80), "页数不能被清空");
+        assert_eq!(size, Some(500_000), "大小不能被清空");
+        // 作者改值要同步 author_id（左栏走 authors.name_zh）
+        set_field_for_keys(&mut conn, &keys, "author", "新作者").unwrap();
+        let aid: Option<i64> = conn
+            .query_row(
+                "SELECT author_id FROM books WHERE quick_hash = ?1",
+                [r"D:\lib\a.epub"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(aid.is_some(), "批量改作者要重绑 author_id");
+        assert!(set_field_for_keys(&mut conn, &keys, "bogus", "x").is_err());
+        assert!(set_field_for_keys(&mut conn, &keys, "publisher", "  ").is_err());
     }
 }

@@ -243,6 +243,11 @@ struct BookCard {
     tags: Vec<String>,
     /// R7 B2-04：系列卷号，0 表示没记
     volume: f64,
+    /// 0.1.77：列表列扩充
+    publisher: Option<String>,
+    publish_date: Option<String>,
+    page_count: Option<i64>,
+    language: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -723,6 +728,10 @@ fn cards_from_rows(
             confidence: row.confidence,
             tags: tag_list,
             volume: row.volume,
+            publisher: row.publisher,
+            publish_date: row.publish_date,
+            page_count: row.page_count,
+            language: row.language,
         });
     }
     cards
@@ -1285,8 +1294,14 @@ fn library_books(
     };
     match kind.as_deref() {
         Some("author") => f.author = value.clone(),
-        Some("series") => f.series = value.clone(),
+        Some("series") | Some("series_set") => f.series = value.clone(),
         Some("tag") => f.tag = value.clone(),
+        // 0.1.77：分类段 6 个新分面的筛选（丛书复用 series）
+        Some("language") => f.language = value.clone(),
+        Some("format") => f.format = value.clone(),
+        Some("publisher") => f.publisher = value.clone(),
+        Some("size") => f.size_range = value.clone(),
+        Some("pages") => f.page_range = value.clone(),
         Some("folder") => {
             // 文件夹用绝对路径前缀：root\子目录（走 PathBuf::join，不再手拼反斜杠）
             // 拼完也要归一化，否则 `E:/书库` 与库里存的 `E:\书库` 前缀匹配不上
@@ -2570,6 +2585,45 @@ fn roots_remove(path: String) -> Result<Vec<bookshelf_core::roots::LibraryRoot>,
     bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
 }
 
+/// 0.1.77「＋新建书库」：在父目录下建一个独立文件夹，并登记为一个书库根。
+/// 只是建空目录 + 登记，不含扫描 / 归档（归档向导属 0.1.78）。
+#[tauri::command]
+fn create_library_root(
+    parent: String,
+    name: String,
+) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("书库名不能为空".into());
+    }
+    if name.contains(['/', '\\', ':']) || name == "." || name == ".." {
+        return Err("书库名不能包含路径分隔符".into());
+    }
+    let dir = Path::new(parent.trim()).join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建文件夹失败: {e:#}"))?;
+    let real = dir.canonicalize().unwrap_or(dir);
+    let normalized = bookshelf_core::platform::norm_key_path(&real);
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::add(&conn, &normalized, name)
+        .map_err(|e| format!("登记书库失败: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+/// 0.1.77 左栏分面「重命名 / 合并」：全库同步，返回受影响书数。
+#[tauri::command]
+fn facet_rename(kind: String, old: String, new: String) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::rename_facet(&mut conn, &kind, &old, &new).map_err(|e| format!("重命名失败: {e:#}"))
+}
+
+/// 0.1.77 批量编辑：对选中的书只改一个字段（白名单），返回受影响书数。
+#[tauri::command]
+fn batch_set_field(keys: Vec<String>, field: String, value: String) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::set_field_for_keys(&mut conn, &keys, &field, &value)
+        .map_err(|e| format!("批量编辑失败: {e:#}"))
+}
+
 /// 启动预热：只给首屏前 60 张卡片生成磁盘缩略图，命中就跳过。
 /// 前端 fire-and-forget 调用，不阻塞书库首屏；二次启动这 60 次全是读小文件。
 #[tauri::command]
@@ -3512,7 +3566,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.76 界面与设置打磨",
+        "stage": "P1 0.1.77 左栏分类与列表交互",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -5083,6 +5137,9 @@ fn main() {
             roots_add_many,
             roots_rename,
             roots_remove,
+            create_library_root,
+            facet_rename,
+            batch_set_field,
             warm_thumbs,
             rescan_library,
             import_file,
