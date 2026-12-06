@@ -651,3 +651,11 @@ body.win-reader .filters { display: none !important; }
 
 /* 书库的批量操作条在阅读窗口里没有意义，连占位一起去掉 */
 body.win-reader #batchbar { display: none !important; }
+
+/* 0.1.72 补全：顶栏浮层是 fixed，正文常驻预留一条 62px 顶带，
+   落下时不会压住章节标题。必须放在文件末尾并提高特异性 —— 前面的
+   .reader[data-sheet="sheet|book"] .pages { padding: ... } 是同级选择器，
+   写在它前面会被 padding 简写把 padding-top 覆盖成 16/20px。
+   分页模式也直接设 padding-top，不再依赖 --r-pt（同样会被简写吃掉）。 */
+.reader.windows-mode .pages,
+.reader.windows-mode[data-sheet] .pages { padding-top: 62px; }

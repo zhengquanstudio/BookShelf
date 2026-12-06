@@ -89,6 +89,11 @@ let pendingSeek = null;
 // 默认视图：网格；用户切过后记住
 let viewMode = localStorage.getItem("bookshelf.view") || "grid";
 
+// 0.1.72 补全：自动阅读 rAF 状态。必须放在模块最前面 —— 初始化时
+// applyRset() 会走 syncAutoState() → stopAuto()，晚声明会踩 TDZ 让整个 app 起不来。
+let autoRaf = 0, autoLast = 0, autoSpeed = 0, autoTarget = 0;
+let autoRemainder = 0, autoScrollAcc = 0, autoUiTick = 0;
+
 // ---------- 搜索：内存过滤，输入即筛 ----------
 // R7 B2：左侧导航的四个专用视图
 
@@ -2362,6 +2367,10 @@ async function openBookInPlace(b) {
   $("pages").scrollLeft = 0;
 
   curKey = b.key;
+  // 0.1.72 补全：拉一次这本书的阅读节奏，底栏把「约剩 N 页」换算成分钟
+  invoke("reading_pace", { key: curKey })
+    .then((p) => { paceSec = p && p.sec_per_page > 0 ? p.sec_per_page : 0; })
+    .catch(() => { paceSec = 0; });
   sessStart();
   // R7 B3-04：这本书有自己的阅读设置就先用它
   await loadBookPrefs(b.key);
@@ -3704,9 +3713,12 @@ function updateReadingProgress() {
     if (isPaged()) {
       const per = Math.max(1, paged.total);
       const left = paged.total - paged.page - 1 + Math.max(0, chapters.length - paged.idx - 1) * per;
-      ft.textContent = `约剩 ${left} 页`;
+      const eta = etaText(left);
+      ft.textContent = `约剩 ${left} 页${eta ? " · " + eta : ""}`;
     } else {
-      ft.textContent = "";
+      const pg = $("pages");
+      const screens = Math.max(1, pg.scrollHeight / Math.max(1, pg.clientHeight));
+      ft.textContent = etaText((1 - pct) * screens);
     }
   }
   const pane = document.querySelector("#rsb .rsb-pane.on");
@@ -3715,6 +3727,17 @@ function updateReadingProgress() {
 }
 
 let pagedSaveTimer = null;
+/// 每页耗时中位数（秒），reading_pace 拉的；0 表示没样本，底栏只显示页数
+let paceSec = 0;
+
+function etaText(pages) {
+  if (!paceSec || pages <= 0) return "";
+  const mins = Math.round((pages * paceSec) / 60);
+  if (mins < 1) return "不到 1 分钟";
+  if (mins < 60) return `约 ${mins} 分钟`;
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return `约 ${h} 小时${m ? ` ${m} 分` : ""}`;
+}
 // 阅读秒数：阅读器开着且页面可见时每秒累加，随下一次保存上报
 let readSeconds = 0;
 
@@ -3831,6 +3854,20 @@ function turnPage(dir) {
     return;
   }
   goPage(paged.page + dir, false);
+}
+
+// 0.1.72 补全：临时锚点书签 —— 只存内存、不写库，适合「回头看一眼」。
+let tempAnchor = null;
+function markTempAnchor() {
+  if (!curKey || !chapters.length) return;
+  const a = currentAnchor();
+  tempAnchor = { key: curKey, idx: a.idx, ratio: a.ratio };
+  toast("已打临时锚点 · Shift+R 回跳");
+}
+function backTempAnchor() {
+  if (!tempAnchor || tempAnchor.key !== curKey) { toast("还没有临时锚点（Shift+B 打点）"); return; }
+  gotoChapter(tempAnchor.idx, tempAnchor.ratio);
+  toast("已回到临时锚点");
 }
 
 function currentAnchor() {
@@ -5573,10 +5610,16 @@ window.addEventListener("keydown", (ev) => {
   } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "w" && READER_MODE) {
     ev.preventDefault();
     closeReaderWindow();
-  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === "b" || ev.key === "B")) {
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.shiftKey && (ev.key === "b" || ev.key === "B")) {
+    ev.preventDefault();
+    markTempAnchor();
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.shiftKey && (ev.key === "r" || ev.key === "R")) {
+    ev.preventDefault();
+    backTempAnchor();
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "b" || ev.key === "B")) {
     ev.preventDefault();
     addBmHere();
-  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === "a" || ev.key === "A")) {
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "a" || ev.key === "A")) {
     ev.preventDefault();
     rset.auto = !rset.auto;
     applyRset();
@@ -5588,7 +5631,7 @@ window.addEventListener("keydown", (ev) => {
 function syncAutoBtn() {
   const b = $("autoBtn");
   if (!b) return;
-  const running = !!rset.auto && !!autoTimer;
+  const running = !!rset.auto && (!!autoTimer || !!autoRaf);
   b.classList.toggle("on", !!rset.auto);
   b.textContent = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动");
 }
@@ -5598,7 +5641,15 @@ function stopAuto() {
     clearTimeout(autoTimer);
     autoTimer = null;
   }
+  if (autoRaf) {
+    cancelAnimationFrame(autoRaf);
+    autoRaf = 0;
+  }
   autoLeft = 0;
+  autoSpeed = 0;
+  autoLast = 0;
+  autoScrollAcc = 0;
+  autoUiTick = 0;
   syncAutoBtn();
 }
 
@@ -5650,11 +5701,81 @@ function autoTick() {
   syncAutoBtn();
 }
 
+// ---------- 0.1.72 补全：连续模式的平滑自动滚动（LightRead 方案） ----------
+
+function autoPxPerSec() {
+  const pg = $("pages");
+  const step = Math.max(160, Math.round(pg.clientHeight * 0.82));
+  return step / Math.max(1, rset.autoSec);
+}
+
+function autoFrame(ts) {
+  autoRaf = 0;
+  if (!rset.auto || !$("reader").classList.contains("on") || !curKey || isPaged()) {
+    stopAuto();
+    return;
+  }
+  if (!autoLast) {
+    autoLast = ts;
+    autoRaf = requestAnimationFrame(autoFrame);
+    return;
+  }
+  // 一帧最多推进 1/30 秒：卡帧 / 切回标签页都不补「时间债」
+  const dt = Math.min((ts - autoLast) / 1000, 1 / 30);
+  autoLast = ts;
+  // 速度用 120ms 时间常数指数过渡，调速不会突然跳一截
+  autoSpeed += (autoTarget - autoSpeed) * (1 - Math.exp(-dt / 0.12));
+  const pg = $("pages");
+  const max = Math.max(0, pg.scrollHeight - pg.clientHeight);
+  autoRemainder += autoSpeed * dt;
+  const whole = Math.trunc(autoRemainder);
+  autoRemainder -= whole; // 保留有符号残差，低速时也不抖
+  if (whole) {
+    const before = pg.scrollTop;
+    pg.scrollTop = Math.min(max, before + whole);
+    autoScrollAcc += Math.abs(pg.scrollTop - before);
+    if (autoScrollAcc >= Math.max(1, pg.clientHeight)) {
+      autoScrollAcc = 0;
+      sessPage();
+      sessMarkAuto();
+    }
+    // 进度条不必每帧刷：DOM 文本 + 侧栏命中检查放慢到 4 帧一次
+    if (++autoUiTick % 4 === 0) updateReadingProgress();
+  }
+  if (pg.scrollTop >= max - 2) {
+    rset.auto = false;
+    stopAuto();
+    applyRset();
+    toast("已到全书末尾，自动阅读已停止");
+    return;
+  }
+  autoRaf = requestAnimationFrame(autoFrame);
+}
+
+/// [ / ] 实时调速：改「每屏秒数」，速度按指数过渡跟上
+function autoNudge(faster) {
+  if (!rset.auto || isPaged()) return;
+  rset.autoSec = Math.min(90, Math.max(2, rset.autoSec + (faster ? -1 : 1)));
+  autoTarget = autoPxPerSec();
+  toast(`自动阅读：约 ${rset.autoSec} 秒/屏`);
+}
+
 function startAuto() {
   stopAuto();
   if (!rset.auto || !curKey) return syncAutoBtn();
-  autoLeft = rset.autoSec;
-  autoTimer = setTimeout(autoTick, 1000);
+  if (isPaged()) {
+    // 分页是「每 N 秒翻一页」，保持原来的离散定时器
+    autoLeft = rset.autoSec;
+    autoTimer = setTimeout(autoTick, 1000);
+  } else {
+    // 连续模式改 rAF 时间戳积分，不再一秒跳一大截
+    autoLast = 0;
+    autoSpeed = 0;
+    autoTarget = autoPxPerSec();
+    autoScrollAcc = 0;
+    autoRemainder = 0;
+    autoRaf = requestAnimationFrame(autoFrame);
+  }
   syncAutoBtn();
 }
 
@@ -5669,9 +5790,15 @@ function syncAutoState() {
 
 // 手动滚动 / 翻页 / 按键后把倒计时重置，别刚动完就被自动翻走
 function resetAutoClock() {
-  if (!autoTimer) return;
-  autoLeft = rset.autoSec;
-  syncAutoBtn();
+  if (autoTimer) {
+    autoLeft = rset.autoSec;
+    syncAutoBtn();
+  }
+  if (autoRaf) {
+    // 只清翻页累计，不动 autoLast：rAF 每帧都在更新时钟，切标签页的
+    // 跳变由 visibilitychange 单独处理，这里清零反而会白卡一帧
+    autoScrollAcc = 0;
+  }
 }
 
 $("autoBtn").onclick = () => {
@@ -5682,6 +5809,12 @@ $("autoBtn").onclick = () => {
 $("pages").addEventListener("wheel", resetAutoClock, { passive: true });
 $("pages").addEventListener("touchstart", resetAutoClock, { passive: true });
 document.addEventListener("keydown", () => resetAutoClock());
+document.addEventListener("visibilitychange", () => { if (autoRaf) autoLast = 0; });
+document.addEventListener("keydown", (ev) => {
+  if (ev.target && ev.target.closest && ev.target.closest("input,textarea,select")) return;
+  if (ev.key === "[") autoNudge(true);
+  else if (ev.key === "]") autoNudge(false);
+});
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
 let findHits = [];
@@ -6995,6 +7128,41 @@ function flushPosition() {
   clearTimeout(pagedSaveTimer);
 }
 
+/// 0.1.72 补全：独立阅读窗口写进度后，书库卡片立刻跟着走（不整页重排，
+/// 免得打断正在进行的搜索 / 多选 / 滚动）。列表与统计等下一次 refresh 自然更新。
+function applyReaderProgress(p) {
+  if (READER_MODE || !p || !p.key) return;
+  const pct = Math.min(1, Math.max(0, Number(p.percent) || 0));
+  const done = pct >= 0.99;
+  let hit = false;
+  for (const b of baseBooks) {
+    if (b.key !== p.key) continue;
+    if (pct > b.percent) b.percent = pct;
+    b.last_read = p.last_read || Math.floor(Date.now() / 1000);
+    if (b.state !== "finished") b.state = b.percent >= 0.99 ? "finished" : "reading";
+    hit = true;
+  }
+  if (!hit) return;
+  for (const card of document.querySelectorAll(`.card[data-key="${CSS.escape(p.key)}"]`)) {
+    let prog = card.querySelector(".prog");
+    let pctEl = card.querySelector(".pct");
+    if (!prog) {
+      prog = document.createElement("div");
+      prog.className = "prog";
+      prog.appendChild(document.createElement("i"));
+      pctEl = document.createElement("div");
+      pctEl.className = "pct";
+      card.append(prog, pctEl);
+    }
+    const fill = prog.querySelector("i");
+    if (fill) fill.style.width = `${done ? 100 : Math.round(pct * 100)}%`;
+    if (pctEl) {
+      pctEl.classList.toggle("done", done);
+      pctEl.textContent = done ? "✓ 已读完" : (pct >= 0.01 ? `已读 ${Math.round(pct * 100)}%` : "在读");
+    }
+  }
+}
+
 $("back").onclick = () => {
   // 独立阅读窗口：返回书库 = 把书库窗口提上来，自己留着（一窗一书，可并排读）
   if (READER_MODE) {
@@ -7276,8 +7444,8 @@ async function bootReaderWindow() {
   // 全屏阅读默认不摆一条常驻侧栏：点顶栏「≡ 侧栏」才浮出来，正文始终居中
   rd.classList.add("sb-off");
   autoChrome = true;
-  // 窗口本身是 Rust 建的（无边框 + 全屏），这里把状态记下来，F11 / ⛶ 才知道往哪切
-  winFull = true;
+  // 0.1.72 补全：Rust 恢复成「带标题栏窗口」时通过 URL 告知，F11 才知道往哪切
+  winFull = URL_Q.get("windowed") !== "1";
   const back = $("back");
   if (back) back.textContent = "← 书库";
   let b = { key: READER_KEY, title: "", author: "", fmt: "", size: 0 };
@@ -7313,7 +7481,12 @@ async function closeReaderWindow() {
   try {
     stopAuto();
   } catch (e) {}
-  // 给 save_position 一点时间落到 SQLite，再关窗
+  // 0.1.72 补全：窗口化退出时把尺寸位置记下来，下次开书恢复；全屏则保持默认
+  invoke("save_window_geom", {
+    w: window.innerWidth, h: window.innerHeight,
+    x: window.screenX, y: window.screenY, windowed: !winFull,
+  }).catch(() => {});
+  // 给 save_position / 窗口几何一点时间落盘，再关窗
   setTimeout(() => {
     invoke("close_window").catch(() => window.close());
   }, 120);
@@ -7674,6 +7847,12 @@ $("pages").addEventListener("click", (ev) => {
     $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
   }
   await loadLibrary();
+  // 0.1.72 补全：阅读窗口在另一个 WebView 里写进度，这里订阅后局部改进度条
+  try {
+    await listen("reader-progress", (e) => applyReaderProgress(e.payload));
+  } catch (e) {
+    console.warn("阅读进度订阅失败", e);
+  }
   // R7 B4-02：启动参数 --open=<.opf> 带进来的书，入库后直接打开并提示
   try {
     const po = await invoke("pending_open");

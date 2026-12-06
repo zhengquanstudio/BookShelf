@@ -2830,6 +2830,7 @@ fn book_body(key: String) -> Result<FullBook, String> {
 /// `total` 是总章数，用 `(index + ratio) / total` 算整本进度；`seconds` 是本次新增阅读秒数。
 #[tauri::command]
 fn save_position(
+    app: tauri::AppHandle,
     key: String,
     href: String,
     ratio: f64,
@@ -2860,6 +2861,15 @@ fn save_position(
             bookshelf_core::reading::save(&mut conn, &key, &loc, pct, seconds.unwrap_or(0))
                 .map_err(|e| format!("写进度失败: {e:#}"))?;
         }
+    }
+    // 0.1.72 补全：独立阅读窗口写完进度就广播，书库那边的卡片进度条
+    // 不用等刷新/重启就能跟着走（前端 listen("reader-progress")）。
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "reader-progress",
+            serde_json::json!({ "key": key, "percent": pct, "last_read": now }),
+        );
     }
     Ok(())
 }
@@ -3915,20 +3925,37 @@ async fn open_reader_window(
         let _ = w.set_focus();
         return Ok(label);
     }
-    let url = WebviewUrl::App(format!("index.html?mode=reader&key={key}").into());
+    // 0.1.72 补全：上次是「带标题栏窗口」退出的，就把尺寸和位置还回去；
+    // 全屏退出（默认）仍保持 Readest 式无边框全屏。windowed 通过 URL 告诉前端，
+    // 这样 F11 才知道该往哪边切。
+    let geom = load_geom();
+    let windowed = geom.windowed && geom.w > 300.0 && geom.h > 200.0;
+    let url = WebviewUrl::App(
+        format!(
+            "index.html?mode=reader&key={key}&windowed={}",
+            if windowed { 1 } else { 0 }
+        )
+        .into(),
+    );
     let name = title.unwrap_or_default();
-    let win = WebviewWindowBuilder::new(&app, &label, url)
+    let mut builder = WebviewWindowBuilder::new(&app, &label, url)
         .title(if name.trim().is_empty() {
             "书格 · 阅读"
         } else {
             &name
         })
-        .inner_size(1180.0, 820.0)
+        .inner_size(
+            if windowed { geom.w } else { 1180.0 },
+            if windowed { geom.h } else { 820.0 },
+        )
         .min_inner_size(680.0, 460.0)
-        // Readest 式：默认无边框全屏，正文占满；按 Esc 可退回带标题栏的窗口
-        .decorations(false)
-        .fullscreen(true)
-        .resizable(true)
+        .decorations(windowed)
+        .fullscreen(!windowed)
+        .resizable(true);
+    if windowed {
+        builder = builder.position(geom.x, geom.y);
+    }
+    let win = builder
         .build()
         .map_err(|e| format!("阅读窗口打不开: {e}"))?;
     let _ = win.set_focus();
@@ -3964,6 +3991,106 @@ fn focus_main(app: tauri::AppHandle) -> Result<(), String> {
     let _ = w.unminimize();
     w.show().map_err(|e| e.to_string())?;
     w.set_focus().map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- 阅读窗口几何 / 阅读节奏（0.1.72 补全）
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+struct WinGeom {
+    w: f64,
+    h: f64,
+    x: f64,
+    y: f64,
+    /// 上次退出时是不是「带标题栏的窗口」；true 才恢复，否则仍默认全屏。
+    windowed: bool,
+}
+
+fn geom_file() -> std::path::PathBuf {
+    platform::data_dir().join("reader-window.json")
+}
+
+fn load_geom() -> WinGeom {
+    std::fs::read_to_string(geom_file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 关窗前由前端把当前窗口尺寸位置存下来（用 JS 的 innerWidth / screenX，
+/// 不必给 WebView 开窗口管理权限）。全屏时只把 windowed 置 false，尺寸沿用历史值。
+#[tauri::command]
+fn save_window_geom(w: f64, h: f64, x: f64, y: f64, windowed: bool) -> Result<(), String> {
+    let dir = platform::data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建数据目录失败: {e:#}"))?;
+    let old = load_geom();
+    let g = WinGeom {
+        w: if w > 300.0 { w } else { old.w },
+        h: if h > 200.0 { h } else { old.h },
+        x: if windowed { x } else { old.x },
+        y: if windowed { y } else { old.y },
+        windowed,
+    };
+    std::fs::write(geom_file(), serde_json::to_string(&g).unwrap_or_default())
+        .map_err(|e| format!("保存窗口位置失败: {e:#}"))
+}
+
+#[derive(serde::Serialize)]
+struct PaceOut {
+    sec_per_page: f64,
+    samples: usize,
+}
+
+/// 这本书最近的阅读节奏：每页耗时中位数（秒）。样本太少就借全库的，
+/// 没有任何样本时返回 0，前端降级成只显示页数不显示分钟。
+#[tauri::command]
+fn reading_pace(key: String) -> Result<PaceOut, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(PaceOut {
+            sec_per_page: 0.0,
+            samples: 0,
+        });
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut vals: Vec<f64> = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT CAST(seconds AS REAL) / pages FROM reading_sessions
+          WHERE pages > 0 AND seconds > 0
+            AND book_id IN (SELECT id FROM books WHERE quick_hash = ?1)
+          ORDER BY id DESC LIMIT 40",
+    ) {
+        if let Ok(rows) = st.query_map([&key], |r| r.get::<_, f64>(0)) {
+            vals.extend(rows.flatten());
+        }
+    }
+    if vals.len() < 3 {
+        if let Ok(mut st) = conn.prepare(
+            "SELECT CAST(seconds AS REAL) / pages FROM reading_sessions
+              WHERE pages > 0 AND seconds > 0 ORDER BY id DESC LIMIT 60",
+        ) {
+            if let Ok(rows) = st.query_map([], |r| r.get::<_, f64>(0)) {
+                vals.extend(rows.flatten());
+            }
+        }
+    }
+    vals.retain(|v| v.is_finite() && (1.0..=300.0).contains(v));
+    if vals.is_empty() {
+        return Ok(PaceOut {
+            sec_per_page: 0.0,
+            samples: 0,
+        });
+    }
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = vals.len() / 2;
+    let sec = if vals.len() % 2 == 0 {
+        (vals[mid - 1] + vals[mid]) / 2.0
+    } else {
+        vals[mid]
+    };
+    Ok(PaceOut {
+        sec_per_page: sec,
+        samples: vals.len(),
+    })
 }
 
 /// R6-01/R6-02 共用：按 key 从库读预览输入。
@@ -4582,7 +4709,9 @@ fn main() {
             set_fullscreen,
             open_reader_window,
             close_window,
-            focus_main
+            focus_main,
+            save_window_geom,
+            reading_pace
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");
