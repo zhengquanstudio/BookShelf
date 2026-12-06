@@ -44,6 +44,7 @@ pub mod platform;
 pub mod prefs;
 pub mod reading;
 pub mod rewrite;
+pub mod roots;
 pub mod scan;
 pub mod sessions;
 pub mod settings;

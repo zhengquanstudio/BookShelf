@@ -521,3 +521,19 @@
 
   /* 分组展开但内容为空时给一行说明，不然看不出这组是开着的 */
   aside.nav .grp-empty { padding: 3px 10px 8px; font-size: 11px; color: var(--muted-2); }
+
+  /* ---------- 0.1.74 左栏「书库目录」分组 ---------- */
+  aside.nav .librow { position: relative; padding-right: 48px; }
+  aside.nav .librow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  aside.nav .libops {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    display: none; gap: 3px;
+  }
+  aside.nav .librow:hover .libops { display: flex; }
+  aside.nav .libbtn {
+    font-style: normal; font-size: 11px; width: 17px; height: 17px;
+    line-height: 17px; text-align: center; border-radius: 4px;
+    color: var(--muted); cursor: pointer;
+  }
+  aside.nav .libbtn:hover { background: var(--hover); color: var(--ink); }
+  aside.nav .libempty { padding: 4px 10px 8px; font-size: 11px; color: var(--muted-2); line-height: 1.5; }

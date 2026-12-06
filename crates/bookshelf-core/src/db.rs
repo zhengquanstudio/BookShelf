@@ -12,8 +12,9 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 8;
+/// 数据库结构版本。v9 = 书库目录落库 `library_roots`（0.1.74）；
+/// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -96,10 +97,14 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (6, m_v6_indexes),
     (7, m_v7_norm_paths),
     (8, m_v8_settings),
+    (9, m_v9_library_roots),
 ];
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(DDL).map_err(friendly)
+    conn.execute_batch(DDL).map_err(friendly)?;
+    // 0.1.74：书库目录表的 DDL 只在 roots::DDL 里写一份，全新库顺手建好，
+    // 老库由 m_v9_library_roots 补。两处共用同一个 ensure_table，不会漂移。
+    crate::roots::ensure_table(conn)
 }
 
 fn m_v2_reading_session_auto(conn: &Connection) -> Result<()> {
@@ -295,6 +300,18 @@ fn m_v8_settings(conn: &Connection) -> Result<()> {
     crate::settings::ensure_table(conn)?;
     ensure_column(conn, "app_settings", "updated_at", "TEXT")?;
     let _ = crate::settings::device_id(conn)?;
+    Ok(())
+}
+
+/// v9（0.1.74）：书库目录落库。新库在 m_v1 已经建表，这里补老库；
+/// 顺手把 0.1.73 镜像进 `app_settings` 的 `bookshelf.roots` / `bookshelf.root`
+/// 一次性灌进来——只在表为空时灌，不覆盖用户后来做的命名。
+fn m_v9_library_roots(conn: &Connection) -> Result<()> {
+    crate::roots::ensure_table(conn)?;
+    let paths = crate::roots::legacy_paths_from_settings(conn);
+    if !paths.is_empty() {
+        let _ = crate::roots::import_legacy(conn, &paths)?;
+    }
     Ok(())
 }
 
@@ -1735,6 +1752,10 @@ pub fn inspect(path: &Path) -> Result<DbReport> {
 /// 迁移期这套建表只在新客户端自己的数据目录生效，不写旧库。
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(DDL)?;
+    // 0.1.74：本函数直接把 schema_version 写成 SCHEMA_VERSION，不走 MIGRATIONS，
+    // 所以 library_roots 必须在这里也建一次，否则 CLI 新建的库会永久缺表
+    //（之后 open_readwrite 见 cur >= 9 会直接跳过迁移，补不回来）。
+    crate::roots::ensure_table(conn)?;
     // v5 之前建的老库不会因为 CREATE TABLE IF NOT EXISTS 长出新列，这里逐列补齐。
     ensure_column(
         conn,

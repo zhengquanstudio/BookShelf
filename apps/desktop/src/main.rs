@@ -28,7 +28,8 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use bookshelf_core::parser;
 use bookshelf_core::{batch, db, format as book_format, platform, scan};
 use bookshelf_core::{
-    book::EpubBook, hash, make_fit, make_thumb, save_cover_image, DEFAULT_THUMB_H, DEFAULT_THUMB_W,
+    book::EpubBook, hash, make_fit, make_thumb, save_cover_image, ThumbCache, DEFAULT_THUMB_H,
+    DEFAULT_THUMB_W,
 };
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
@@ -57,6 +58,73 @@ fn books() -> &'static Mutex<HashMap<String, Entry>> {
 fn thumbs() -> &'static Mutex<HashMap<String, Vec<u8>>> {
     static T: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
     T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+// ---------------------------------------------------------------- 0.1.74 封面磁盘缓存
+//
+// core 的 ThumbCache 早就有（原子写 + 尺寸写进文件名 + 7 个单测），但桌面端
+// 一直只用进程内 HashMap：每次启动都要重新解析 EPUB 封面，书库一大首屏就卡。
+// 这里把它接进 /thumb、/fit 两条协议：
+//   内存命中 → 磁盘命中（不碰源文件，拔盘也显示）→ 解析封面 → 落盘 + 进内存
+// 数据目录不可写时 ThumbCache::new 返回 None，自动降级成原来的纯内存路径。
+
+fn thumb_cache() -> Option<&'static ThumbCache> {
+    static C: OnceLock<Option<ThumbCache>> = OnceLock::new();
+    C.get_or_init(|| {
+        ThumbCache::new(
+            platform::data_dir().join("thumbs"),
+            DEFAULT_THUMB_W,
+            DEFAULT_THUMB_H,
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+fn fit_cache() -> Option<&'static ThumbCache> {
+    static C: OnceLock<Option<ThumbCache>> = OnceLock::new();
+    C.get_or_init(|| ThumbCache::new(platform::data_dir().join("thumbs-fit"), 512, 768).ok())
+        .as_ref()
+}
+
+fn cached_bytes(cache: Option<&ThumbCache>, key: &str) -> Option<Vec<u8>> {
+    let c = cache?;
+    let p = c.file_for(key);
+    if !p.is_file() {
+        return None;
+    }
+    bookshelf_core::limits::read_file(&p, MAX_READ_BYTES).ok()
+}
+
+fn store_cached(cache: Option<&ThumbCache>, key: &str, jpeg: &[u8]) {
+    if let Some(c) = cache {
+        let _ = c.store(key, jpeg);
+    }
+}
+
+/// 封面变了（替换 / 补抽 / 写回换 key）就让这一个 key 的两种缓存一起失效。
+fn invalidate_thumb(key: &str) {
+    if let Ok(mut m) = thumbs().lock() {
+        m.remove(key);
+        m.remove(&format!("fit:{key}"));
+    }
+    for c in [thumb_cache(), fit_cache()].into_iter().flatten() {
+        let _ = std::fs::remove_file(c.file_for(key));
+    }
+}
+
+/// 恢复备份 / 清理缓存后，磁盘上的缩略图可能属于另一份库，整目录清掉重生成。
+fn clear_thumb_disk() {
+    for c in [thumb_cache(), fit_cache()].into_iter().flatten() {
+        if let Ok(items) = std::fs::read_dir(c.root()) {
+            for e in items.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("jpg") {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
 }
 
 /// 阅读位置表：key → 上次读到的章节与滚动比例。
@@ -496,6 +564,8 @@ fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport,
     if let Ok(mut t) = thumbs().lock() {
         t.clear();
     }
+    // 0.1.74：恢复的是另一份库，磁盘缩略图按旧 quick_hash 存的，整目录清掉
+    clear_thumb_disk();
     *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
     Ok(report)
 }
@@ -531,6 +601,8 @@ fn maintenance_cache_clean(
     if let Ok(mut t) = thumbs().lock() {
         t.clear();
     }
+    // 0.1.74：可再生的磁盘缩略图一起清，下次访问重新生成
+    clear_thumb_disk();
     Ok(rep)
 }
 
@@ -543,6 +615,10 @@ fn open_library(root: String) -> Result<LibraryView, String> {
         if dir.is_dir() {
             register_root(&dir);
             remember_root(&root);
+            // 0.1.74：按单目录读书库时也登记进表（多目录走 scan_roots 那条）
+            if let Ok(rconn) = db::open_readwrite(&library_db()) {
+                let _ = bookshelf_core::roots::add(&rconn, &root, "");
+            }
         }
     }
     let db_path = library_db();
@@ -1051,14 +1127,8 @@ fn save_cover(key: String, data: String) -> Result<String, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     db::set_cover_path(&conn, &key, &path.display().to_string())
         .map_err(|e| format!("写回封面路径失败: {e:#}"))?;
-    thumbs()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&key);
-    thumbs()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&format!("fit:{key}"));
+    // 0.1.74：内存 + 两份磁盘缩略图一起失效，否则替换封面后下次启动还是旧图
+    invalidate_thumb(&key);
     Ok(path.display().to_string())
 }
 
@@ -1131,12 +1201,9 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
             }
         }
     }
-    {
-        let mut cache = thumbs().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(v) = cache.remove(&key) {
-            cache.insert(new_key.clone(), v);
-        }
-    }
+    // 0.1.74：写回后 quick_hash 变了，旧 key 的内存/磁盘缩略图都作废；
+    // 新 key 等下次 /thumb 时按新内容重新生成（可能还换了嵌入封面）。
+    invalidate_thumb(&key);
     rekey_position(&key, &new_key);
 
     Ok(OpfWriteResult {
@@ -1681,11 +1748,12 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
             eprintln!("补封面写库失败 {key}: {e}");
             continue;
         }
-        {
-            let mut cache = thumbs().lock().unwrap_or_else(|e| e.into_inner());
-            cache.insert(key.clone(), jpeg.clone());
-            cache.insert(format!("fit:{key}"), jpeg);
-        }
+        // 0.1.74：cover_path 刚写进库，按旧封面生成的缩略图已过期。
+        // 关键：这里**不要**再把 512×768 的 jpeg 塞进 thumbs() 内存 ——
+        // /thumb 用的是 256×384，塞进去会让 thumb_for 永远内存命中、
+        // 磁盘缓存永远不生成（首轮 CDP 验收实测 0 个缓存文件）。
+        // 让 swapCoverImg 的 /thumb 请求自己走一遍，顺便按正确尺寸落盘。
+        invalidate_thumb(key);
         filled.push(key.clone());
     }
 
@@ -2338,6 +2406,11 @@ async fn scan_roots(roots: Vec<String>) -> Result<ScanRootsOut, String> {
                 Err(e) => out.errors.push(format!("{root}：{e}")),
             }
         }
+        // 0.1.74：扫过的目录登记进 library_roots，左栏「书库」分组才有内容。
+        // 单独开可写连接，失败不影响扫描结果本身。
+        if let Ok(wconn) = db::open_readwrite(&db_path) {
+            let _ = bookshelf_core::roots::add_many(&wconn, &roots);
+        }
         let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
         let rows =
             db::list_books_in_root(&conn, None, -1).map_err(|e| format!("读取书库失败: {e:#}"))?;
@@ -2372,6 +2445,98 @@ async fn pick_folders(app: tauri::AppHandle) -> Result<Vec<String>, String> {
         return Err("没有选择目录".into());
     }
     Ok(list)
+}
+
+// ---------------------------------------------------------------- 0.1.74 书库目录（library_roots）
+//
+// localStorage 仍是前端的同步工作副本；SQLite 这张表是持久权威副本。
+// 所有写命令都返回**最新列表**，前端一次往返就能重绘左栏，不用再调一次 list。
+
+#[tauri::command]
+fn roots_list() -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+#[tauri::command]
+fn roots_add(
+    path: String,
+    name: String,
+) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::add(&conn, &path, &name)
+        .map_err(|e| format!("添加书库目录失败: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+#[tauri::command]
+fn roots_add_many(paths: Vec<String>) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::add_many(&conn, &paths)
+        .map_err(|e| format!("批量添加书库目录失败: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+#[tauri::command]
+fn roots_rename(
+    path: String,
+    name: String,
+) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::rename(&conn, &path, &name)
+        .map_err(|e| format!("重命名书库目录失败: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+#[tauri::command]
+fn roots_remove(path: String) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::remove(&conn, &path).map_err(|e| format!("移除书库目录失败: {e:#}"))?;
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+/// 启动预热：只给首屏前 60 张卡片生成磁盘缩略图，命中就跳过。
+/// 前端 fire-and-forget 调用，不阻塞书库首屏；二次启动这 60 次全是读小文件。
+#[tauri::command]
+async fn warm_thumbs(keys: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut n = 0usize;
+        for key in keys.iter().take(60) {
+            if thumb_for(key).is_some() {
+                // 预热只把**磁盘**缓存备好，不留内存副本：之后（尤其二次
+                // 启动）的首屏 /thumb 会真的走磁盘命中；也让验收能用
+                //「拔掉源书仍出图」证明是磁盘缓存生效，而非进程内 HashMap。
+                if let Ok(mut m) = thumbs().lock() {
+                    m.remove(key);
+                    m.remove(&format!("fit:{key}"));
+                }
+                n += 1;
+            }
+        }
+        n
+    })
+    .await
+    .map_err(|e| format!("预热线程失败: {e:#}"))
+}
+
+/// 启动兜底：v9 迁移已从 `app_settings` 灌过一次（0.1.73 的镜像），这里再补
+/// `last-root.txt`（0.1.72 之前的老用户只有这个文件）与 `--root=` 显式指定的目录。
+/// `import_legacy` 只在表为空时生效，不会覆盖用户后来做的命名。
+fn bootstrap_roots(root: &str) {
+    let Ok(conn) = db::open_readwrite(&library_db()) else {
+        return;
+    };
+    let mut paths: Vec<String> = Vec::new();
+    if let Ok(s) = std::fs::read_to_string(platform::data_dir().join("last-root.txt")) {
+        let s = s.trim().to_string();
+        if !s.is_empty() && Path::new(&s).is_dir() {
+            paths.push(s);
+        }
+    }
+    if std::env::args().any(|a| a.starts_with("--root=")) && Path::new(root).is_dir() {
+        paths.push(root.to_string());
+    }
+    let _ = bookshelf_core::roots::import_legacy(&conn, &paths);
 }
 
 /// 「扫描」= 入库扫描，和「重新扫描」共用同一条写库路径。
@@ -3272,7 +3437,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.73 数据可同步化",
+        "stage": "P1 0.1.74 书库性能与目录",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3633,26 +3798,38 @@ fn serve_pdf(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
 }
 
 fn thumb_for(key: &str) -> Option<Vec<u8>> {
+    // ① 进程内内存缓存（本次会话最快）
     if let Some(v) = thumbs().lock().unwrap_or_else(|e| e.into_inner()).get(key) {
         return Some(v.clone());
     }
-    // 手动替换过的封面优先，没有再回书里取
-    if let Some(bytes) = stored_cover(key) {
-        if let Ok(jpeg) = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H) {
-            thumbs()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.to_string(), jpeg.clone());
-            return Some(jpeg);
-        }
+    // ② 磁盘缓存：二次启动直接读 8–30 KB 的 jpg，不解析 EPUB；
+    //    源文件所在盘拔掉了也能显示，这是本版最要紧的一条。
+    let disk = thumb_cache();
+    if let Some(bytes) = cached_bytes(disk, key) {
+        thumbs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string(), bytes.clone());
+        return Some(bytes);
     }
-    let entry = entry_of(key)?;
-    let mut book = EpubBook::open(&entry.path).ok()?;
-    let cover = book.read_cover().ok().flatten()?;
-    let jpeg = make_thumb(&cover.bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H).ok()?;
+    // ③ 手动替换过的封面优先，解不出来（坏图）再回书里取
+    let mut jpeg = None;
+    if let Some(bytes) = stored_cover(key) {
+        jpeg = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H).ok();
+    }
+    let jpeg = match jpeg {
+        Some(j) => j,
+        None => {
+            let entry = entry_of(key)?;
+            let mut book = EpubBook::open(&entry.path).ok()?;
+            let cover = book.read_cover().ok().flatten()?;
+            make_thumb(&cover.bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H).ok()?
+        }
+    };
+    store_cached(disk, key, &jpeg);
     thumbs()
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert(key.to_string(), jpeg.clone());
     Some(jpeg)
 }
@@ -3663,6 +3840,14 @@ fn fit_for(key: &str) -> Option<Vec<u8>> {
     let ck = format!("fit:{key}");
     if let Some(v) = thumbs().lock().unwrap_or_else(|e| e.into_inner()).get(&ck) {
         return Some(v.clone());
+    }
+    let disk = fit_cache();
+    if let Some(bytes) = cached_bytes(disk, key) {
+        thumbs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ck, bytes.clone());
+        return Some(bytes);
     }
     let mut candidates: Vec<Vec<u8>> = Vec::new();
     if let Some(b) = stored_cover(key) {
@@ -3677,6 +3862,7 @@ fn fit_for(key: &str) -> Option<Vec<u8>> {
     }
     for bytes in candidates {
         if let Ok(jpeg) = make_fit(&bytes, 512, 768) {
+            store_cached(disk, key, &jpeg);
             thumbs()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -4690,6 +4876,9 @@ fn main() {
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
+    // 0.1.74：v9 迁移已把 app_settings 里的旧目录灌进 library_roots，
+    // 这里再补 last-root.txt / --root= 的兜底（表非空时不覆盖用户命名）。
+    bootstrap_roots(&root);
     // 0.1.73：v8 迁移在这里就跑掉（补 app_settings.updated_at + 播种 device_id），
     // 保证注入脚本与随后所有命令都看到同一版结构。
     let init_script = settings_init_script();
@@ -4814,6 +5003,12 @@ fn main() {
             scan_books,
             scan_roots,
             pick_folders,
+            roots_list,
+            roots_add,
+            roots_add_many,
+            roots_rename,
+            roots_remove,
+            warm_thumbs,
             rescan_library,
             import_file,
             recent_opens,

@@ -13,6 +13,14 @@ import {
   FILTER_LABEL, VIEW_LABEL, SORT_LABEL, STATE_OPTIONS, COVER_OPTIONS,
 } from "./js/constants.js";
 import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
+import {
+  currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, warmThumbs,
+} from "./js/roots.js";
+
+// 0.1.74：模块级 let 必须放文件头 —— 启动 IIFE / initNavGroups 可能在
+// 定义之前就触发渲染，放后面会踩 TDZ（0.1.72 第二轮真实踩过）。
+let rootsView = [];
+let warmedOnce = false;
 
 // 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
 // 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
@@ -595,6 +603,10 @@ function bindFilters() {
 // 「浏览…」一次可以选多个目录：选 1 个当作当前书库目录；选多个则记住这组目录，
 // 扫描时逐个入库，书库视图显示"全部书库"（root 传空串 = 不过滤前缀）。
 function libRoots() {
+  // 0.1.74：以 SQLite library_roots 为准（roots.js 启动时 hydrate 过）。
+  // 表为空时才回落到旧的 localStorage 工作副本。
+  const fromDb = rootPaths();
+  if (fromDb.length) return fromDb;
   try {
     const v = JSON.parse(localStorage.getItem("bookshelf.roots") || "[]");
     return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : [];
@@ -603,6 +615,7 @@ function libRoots() {
   }
 }
 function setLibRoots(list) {
+  // 仅同步本地工作副本；权威写入走 roots.js 的 addRoots/renameRoot/removeRoot。
   localStorage.setItem("bookshelf.roots", JSON.stringify(list || []));
 }
 function allRootsMode() {
@@ -635,6 +648,7 @@ async function loadLibrary() {
       loadFacets(root);
       refreshTrashCount();
       scheduleAutoBackup();
+      warmFirstScreen(); // 0.1.74：首屏 60 张封面后台预热
       return;
     }
   } catch (e) {
@@ -678,6 +692,7 @@ async function scan() {
   refreshTrashCount();
   loadFacets(root);
   scheduleAutoBackup();
+  warmFirstScreen(); // 0.1.74
 }
 
 // 多目录扫描：一次把记住的若干目录（可能跨盘）全部入库，再读回整个库
@@ -712,6 +727,7 @@ async function scanAllRoots() {
   refreshTrashCount();
   loadFacets("");
   scheduleAutoBackup();
+  warmFirstScreen(); // 0.1.74
 }
 
 // 「浏览…」：调系统目录选择框（可多选、可跨盘），选完直接入库
@@ -725,7 +741,15 @@ async function browseFolders() {
     return;
   }
   if (!picked || !picked.length) return;
-  setLibRoots(picked);
+  // 0.1.74：先写 SQLite（权威副本），再重绘左栏；失败才回落到旧本地清单
+  try {
+    await addRoots(picked);
+    rootsView = currentRoots();
+    renderLibraries();
+  } catch (e) {
+    console.warn("书库目录写库失败，回落到本地清单", e);
+    setLibRoots(picked);
+  }
   if (picked.length === 1) {
     $("root").value = picked[0];
     $("root").placeholder = "";
@@ -1857,6 +1881,7 @@ async function loadCacheStats() {
       `解析缓存（FB2/DOCX 内嵌图）：${s.parsed.files} 个 / ${fmtSize(s.parsed.bytes)}\n` +
       `其中书已不在库：${s.parsed_orphan.files} 个 / ${fmtSize(s.parsed_orphan.bytes)}（${parsedOrphanPct}%）\n` +
       `备份临时文件：${s.backup_temp.files} 个 / ${fmtSize(s.backup_temp.bytes)}\n` +
+      `磁盘缩略图缓存：${(s.thumbs && s.thumbs.files) || 0} 个 / ${fmtSize((s.thumbs && s.thumbs.bytes) || 0)}（可再生成）\n` +
       `书库引用：${s.referenced} 条 cover_path　quick_hash：${s.hashes} 个`
     );
   } catch (e) {
@@ -6456,12 +6481,110 @@ function renderSide() {
   setCnt("cnt-series", (facetsData.series || []).length);
   setCnt("cnt-folders", (facetsData.folders || []).length);
   setCnt("cnt-tags", (facetsData.tags || []).length);
+  renderLibraries(); // 0.1.74：书库目录分组跟着书库刷新（每库计数会变）
   markActive();
+}
+
+// ---------- 0.1.74 左栏「书库目录」分组 ----------
+//
+// 每个根目录是一个可点的小书架：点它就把 root 输入框设成该目录并重新读库，
+// 右侧计数是库里属于这个目录的书本数。✎ 改名、✕ 只移除目录登记（不删书文件）。
+function renderLibraries() {
+  const box = $("list-libraries");
+  if (!box) return;
+  const list = currentRoots();
+  rootsView = list;
+  const cnt = $("cnt-libraries");
+  if (cnt) cnt.textContent = list.length ? String(list.length) : "";
+  const addBtn = $("libAdd");
+  if (addBtn && !addBtn.dataset.bound) {
+    addBtn.dataset.bound = "1";
+    addBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      browseFolders();
+    };
+  }
+  box.replaceChildren();
+  box.classList.remove("empty");
+  if (!list.length) {
+    const tip = document.createElement("div");
+    tip.className = "libempty";
+    tip.textContent = "还没有书库目录，点「＋」或顶栏「浏览…」添加";
+    box.appendChild(tip);
+    return;
+  }
+  for (const r of list) {
+    const short = r.path.split(/[\\/]/).filter(Boolean).pop() || r.path;
+    const label = r.name || short;
+    const row = document.createElement("button");
+    row.className = "row librow";
+    row.dataset.path = r.path;
+    row.title = r.path;
+
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = label;
+    const c = document.createElement("span");
+    c.className = "c";
+    c.textContent = r.book_count != null ? String(r.book_count) : "—";
+
+    const ops = document.createElement("span");
+    ops.className = "libops";
+    const ren = document.createElement("i");
+    ren.className = "libbtn";
+    ren.textContent = "✎";
+    ren.title = "重命名";
+    ren.onclick = async (ev) => {
+      ev.stopPropagation();
+      const name = window.prompt("给这个书库起个名字", label);
+      if (name == null) return;
+      try {
+        await renameRoot(r.path, name.trim());
+        renderLibraries();
+      } catch (e) {
+        toast("重命名失败：" + e);
+      }
+    };
+    const del = document.createElement("i");
+    del.className = "libbtn";
+    del.textContent = "✕";
+    del.title = "移除目录登记（不删书文件）";
+    del.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!window.confirm(`从书库列表移除「${label}」？\n只移除目录登记，不会删除磁盘上的书文件。`)) return;
+      try {
+        await removeRoot(r.path);
+        renderLibraries();
+        if ($("root").value.trim() === r.path) {
+          $("root").value = "";
+          await loadLibrary();
+        }
+      } catch (e) {
+        toast("移除失败：" + e);
+      }
+    };
+    ops.append(ren, del);
+    row.append(nm, c, ops);
+    row.onclick = () => {
+      $("root").value = r.path;
+      $("root").placeholder = "";
+      loadLibrary();
+    };
+    box.appendChild(row);
+  }
+}
+
+/// 首屏预热：只把前 60 张卡片的 key 交给后端生成磁盘缩略图，命中即跳过。
+/// 每次启动只跑一次，fire-and-forget，不阻塞书库首屏。
+function warmFirstScreen() {
+  if (warmedOnce) return;
+  warmedOnce = true;
+  warmThumbs(baseBooks.slice(0, 60).map((b) => b.key));
 }
 
 // ---------- 0.1.71 左栏分组折叠（对标 Calibre 的标签浏览器） ----------
 const NAV_OPEN_KEY = "bookshelf.navOpen";
-const NAV_GROUPS = ["recent", "authors", "series", "folders", "tags"];
+const NAV_GROUPS = ["libraries", "recent", "authors", "series", "folders", "tags"];
 
 function loadNavOpen() {
   try {
@@ -6487,8 +6610,10 @@ function applyGrpOpen(name, open, remember) {
 
 function initNavGroups() {
   const st = loadNavOpen();
-  // 首次启动只开「最近打开」，作者/系列/文件夹/标签收起来，左栏一屏放得下
-  for (const name of NAV_GROUPS) applyGrpOpen(name, name in st ? !!st[name] : name === "recent", false);
+  // 首次启动开「书库目录」和「最近打开」，作者/系列/文件夹/标签收起来，
+  // 左栏一屏放得下；之后按用户自己折过的状态来。
+  for (const name of NAV_GROUPS)
+    applyGrpOpen(name, name in st ? !!st[name] : (name === "recent" || name === "libraries"), false);
   for (const t of document.querySelectorAll("#nav .grp-t")) {
     t.onclick = () => {
       const name = t.dataset.grp;
@@ -7958,6 +8083,10 @@ $("pages").addEventListener("click", (ev) => {
   // 阅读窗口也要跑（它是独立 WebView，有自己的 localStorage 实例）。
   await hydrateSettings();
   await pushAllSettings();
+  // 0.1.74：书库目录以 SQLite 为权威，启动时 hydrate 覆盖 localStorage
+  await hydrateRoots();
+  rootsView = currentRoots();
+  renderLibraries();
   if (READER_MODE) {
     await bootReaderWindow();
     return;

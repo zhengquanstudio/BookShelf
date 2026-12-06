@@ -159,6 +159,9 @@ pub struct CacheStats {
     pub parsed: CacheKind,
     #[serde(default)]
     pub parsed_orphan: CacheKind,
+    /// 0.1.74：`<数据目录>/thumbs/` + `thumbs-fit/` 的磁盘缩略图（完全可再生）
+    #[serde(default)]
+    pub thumbs: CacheKind,
     pub referenced: usize,
     pub hashes: usize,
 }
@@ -249,6 +252,13 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
     }
     let converted_dir = cache_root(data_dir).join("converted");
     let backup_temp = scan_backup_temp(&backup_root(data_dir));
+    // 0.1.74：磁盘缩略图不在 cache/ 下，单独统计（两个尺寸目录合并展示）
+    let mut thumbs = CacheKind::default();
+    for sub in ["thumbs", "thumbs-fit"] {
+        let k = scan_dir(&data_dir.join(sub));
+        thumbs.files += k.files;
+        thumbs.bytes += k.bytes;
+    }
     // R7 B5：解析缓存按 quick_hash 分目录，库里有这本书就留着，没有就是孤儿
     let mut parsed = CacheKind::default();
     let mut parsed_orphan = CacheKind::default();
@@ -278,6 +288,7 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
         backup_temp,
         parsed,
         parsed_orphan,
+        thumbs,
         referenced: names.len(),
         hashes: hashes.len(),
     })
@@ -317,6 +328,11 @@ pub struct CleanReport {
     pub removed_parsed: usize,
     #[serde(default)]
     pub freed_parsed_bytes: i64,
+    /// 0.1.74：清掉的磁盘缩略图（可再生成，不算数据丢失）
+    #[serde(default)]
+    pub removed_thumbs: usize,
+    #[serde(default)]
+    pub freed_thumb_bytes: i64,
     pub kept_covers: usize,
     pub errors: Vec<String>,
 }
@@ -352,6 +368,27 @@ pub fn cache_clean(
         }
     }
     if include_converted {
+        // 0.1.74：磁盘缩略图完全可再生，和转换缓存一起清。桌面端随后会清
+        // 内存缓存，下次 /thumb 会按新的 covers 大图重新落盘。
+        for sub in ["thumbs", "thumbs-fit"] {
+            let dir = data_dir.join(sub);
+            if let Ok(items) = fs::read_dir(&dir) {
+                for it in items.flatten() {
+                    let p = it.path();
+                    if !p.is_file() || p.extension().and_then(|s| s.to_str()) != Some("jpg") {
+                        continue;
+                    }
+                    let size = file_size(&p);
+                    match fs::remove_file(&p) {
+                        Ok(()) => {
+                            rep.removed_thumbs += 1;
+                            rep.freed_thumb_bytes += size;
+                        }
+                        Err(e) => rep.errors.push(format!("{}: {e}", p.display())),
+                    }
+                }
+            }
+        }
         let dir = cache_root(data_dir).join("converted");
         if let Ok(items) = fs::read_dir(&dir) {
             for it in items.flatten() {
