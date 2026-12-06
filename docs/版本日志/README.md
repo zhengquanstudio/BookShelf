@@ -11,7 +11,7 @@
 | 0.1.70 | [写回可靠性与阅读体验](v0.1.70.md) | 回滚失败可报、重复书判定、EPUB 写回流式化、兄弟目录误删、底栏 28px、开书分批渲染、目录多选 | `83a7e6f` | 470583882 |
 | 0.1.71 | [Calibre 式三栏外壳](v0.1.71.md) | 三栏常驻详情、左栏分组折叠、8 个大图标按钮、路径行独立、desktop 纳入 clippy | `6bb2493` | 470614344 |
 | 0.1.72 | [独立阅读窗口 + 阅读器补全](v0.1.72.md) | 一窗一书 / 触边浮层 / 书页效果 / 章节刻度 / 快速跳转；**第二轮**：跨窗口进度同步、顶栏预留带、窗口记忆、剩余时间、rAF 平滑滚动、临时锚点；**第三轮**：默认窗口化+单页+目录栏、封面信息条、ⓘ 元数据详情、移除返回按钮、书页间距、选区菜单扩展、顶栏下拉精修 | `7566500` | [471066385](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.72) |
-| 0.1.73 | [数据可同步化](v0.1.73.md) | P1 前置：`rset` / 18 个偏好迁 SQLite `app_settings`（v8 迁移 + 启动时动态 hydrate + setItem 防抖镜像）；备份包新增 `settings.json` / `device_id` / `schema_version` / `exported_at`，恢复不回默认、老包兼容、本机 ID 不被覆盖；修掉 `allPrefs` 漏 import 与静态注入脚本不刷新两个断点 | 待回写 | **未发布（待测试）** |
+| 0.1.73 | [数据可同步化](v0.1.73.md) | P1 前置：`rset` / 18 个偏好迁 SQLite `app_settings`（v8 迁移 + 启动时动态 hydrate + setItem 防抖镜像）；备份包新增 `settings.json` / `device_id` / `schema_version` / `exported_at`，恢复不回默认、老包兼容、本机 ID 不被覆盖；修掉 `allPrefs` 漏 import 与静态注入脚本不刷新两个断点 | `991e994` | **未发布（待测试）** |
 
 ## 写法
 
