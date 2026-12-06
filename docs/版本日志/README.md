@@ -14,7 +14,7 @@
 | 0.1.73 | [数据可同步化](v0.1.73.md) | P1 前置：`rset` / 18 个偏好迁 SQLite `app_settings`（v8 迁移 + 启动时动态 hydrate + setItem 防抖镜像）；备份包新增 `settings.json` / `device_id` / `schema_version` / `exported_at`，恢复不回默认、老包兼容、本机 ID 不被覆盖；修掉 `allPrefs` 漏 import 与静态注入脚本不刷新两个断点 | `991e994` | [471145081](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.73) |
 | 0.1.74 | [书库性能与目录](v0.1.74.md) | P1 ③：`library_roots` 表（v9 迁移）+ 左栏书库分组（命名 / 计数 / 增删 / 点击切库）；把 core 已有 `ThumbCache` 接进桌面端 `/thumb`，`thumbs/` + `thumbs-fit/` 磁盘缓存 + 首屏 60 张预热 + 5 处失效点 + 缓存对账；修掉「补封面塞内存导致缓存永不落盘」与「拔盘验收假阳性」 | `479185c` | [471196900](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.74) |
 | 0.1.75 | [阅读器小修](v0.1.75.md) | P1 ①：脚注气泡（同章 / 跨章、点真实链接出对话框、Esc / 再点关闭）与章内小节目录（h2–h6 轻量预扫、每章折叠列表、点击跳转与高亮）；零 Rust IPC / 零 DB 迁移，全在前端 DOM 变换；修掉 shadow root 事件委托不触发、注释源属性漏写、外部点击误关、h1 重复与高亮覆盖五处断点 | `ee46368` | [471259105](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.75) |
-| 0.1.76 | [界面与设置打磨](v0.1.76.md) | Windows 优化方案 v2 第 1 步：顶栏收成「添加书籍▾ / 书库▾」（网络四项灰显占位、备份维护收进书库菜单）、去品牌标识、设置入左栏、批量按钮移除改 Ctrl/Shift 选中即现；主题/封面三档/命名模板点击即生效、目录浏览、语言下拉、出版日期去 T、排序扩 10 项、列宽竖线；新增 `pick_files` / `import_pasted_text` 两个 Rust 命令，零 DB 迁移 | — | **未发布（待测试）** |
+| 0.1.76 | [界面与设置打磨](v0.1.76.md) | Windows 优化方案 v2 第 1 步：顶栏收成「添加书籍▾ / 书库▾」（网络四项灰显占位、备份维护收进书库菜单）、去品牌标识、设置入左栏、批量按钮移除改 Ctrl/Shift 选中即现；主题/封面三档/命名模板点击即生效、目录浏览、语言下拉、出版日期去 T、排序扩 10 项、列宽竖线；新增 `pick_files` / `import_pasted_text` 两个 Rust 命令，零 DB 迁移 | `89db4a6` | **未发布（待测试）** |
 
 ## 写法
 
