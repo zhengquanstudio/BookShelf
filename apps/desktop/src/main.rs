@@ -3925,18 +3925,14 @@ async fn open_reader_window(
         let _ = w.set_focus();
         return Ok(label);
     }
-    // 0.1.72 补全：上次是「带标题栏窗口」退出的，就把尺寸和位置还回去；
-    // 全屏退出（默认）仍保持 Readest 式无边框全屏。windowed 通过 URL 告诉前端，
-    // 这样 F11 才知道该往哪边切。
+    // 0.1.72 第三轮（用户指令）：默认不再是全屏无边框，而是「带标题栏的普通窗口」，
+    // 尺寸与位置取上次关闭时记录（reader-window.json）。F11 仍可临时切真全屏，
+    // 但下次开书一定回到窗口化。windowed=1 恒传给前端，让 F11 初始态一致。
     let geom = load_geom();
-    let windowed = geom.windowed && geom.w > 300.0 && geom.h > 200.0;
-    let url = WebviewUrl::App(
-        format!(
-            "index.html?mode=reader&key={key}&windowed={}",
-            if windowed { 1 } else { 0 }
-        )
-        .into(),
-    );
+    let w = if geom.w > 300.0 { geom.w } else { 1180.0 };
+    let h = if geom.h > 200.0 { geom.h } else { 820.0 };
+    let restore_pos = geom.w > 300.0;
+    let url = WebviewUrl::App(format!("index.html?mode=reader&key={key}&windowed=1").into());
     let name = title.unwrap_or_default();
     let mut builder = WebviewWindowBuilder::new(&app, &label, url)
         .title(if name.trim().is_empty() {
@@ -3944,15 +3940,12 @@ async fn open_reader_window(
         } else {
             &name
         })
-        .inner_size(
-            if windowed { geom.w } else { 1180.0 },
-            if windowed { geom.h } else { 820.0 },
-        )
+        .inner_size(w, h)
         .min_inner_size(680.0, 460.0)
-        .decorations(windowed)
-        .fullscreen(!windowed)
+        .decorations(true)
+        .fullscreen(false)
         .resizable(true);
-    if windowed {
+    if restore_pos {
         builder = builder.position(geom.x, geom.y);
     }
     let win = builder
@@ -4024,8 +4017,10 @@ fn save_window_geom(w: f64, h: f64, x: f64, y: f64, windowed: bool) -> Result<()
     std::fs::create_dir_all(&dir).map_err(|e| format!("建数据目录失败: {e:#}"))?;
     let old = load_geom();
     let g = WinGeom {
-        w: if w > 300.0 { w } else { old.w },
-        h: if h > 200.0 { h } else { old.h },
+        // 全屏（F11）退出时不要把屏幕尺寸记成「窗口尺寸」，否则下次开书
+        // 会变成一个占满屏幕的大窗口。只保留历史窗口化的 w/h/x/y。
+        w: if windowed && w > 300.0 { w } else { old.w },
+        h: if windowed && h > 200.0 { h } else { old.h },
         x: if windowed { x } else { old.x },
         y: if windowed { y } else { old.y },
         windowed,
@@ -4090,6 +4085,52 @@ fn reading_pace(key: String) -> Result<PaceOut, String> {
     Ok(PaceOut {
         sec_per_page: sec,
         samples: vals.len(),
+    })
+}
+
+#[derive(serde::Serialize)]
+struct BookReadingStats {
+    total_seconds: i64,
+    total_pages: i64,
+    sessions: i64,
+    last_read_at: Option<String>,
+}
+
+/// 0.1.72 第三轮：阅读器「ⓘ 书籍详情」里的阅读时长 / 阅读页数。
+/// 直接从 reading_sessions 聚合，不新增表、不改备份格式。
+#[tauri::command]
+fn book_reading_stats(key: String) -> Result<BookReadingStats, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(BookReadingStats {
+            total_seconds: 0,
+            total_pages: 0,
+            sessions: 0,
+            last_read_at: None,
+        });
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let row = conn
+        .query_row(
+            "SELECT COALESCE(SUM(seconds), 0), COALESCE(SUM(pages), 0), COUNT(*), MAX(ended_at)
+               FROM reading_sessions
+              WHERE book_id IN (SELECT id FROM books WHERE quick_hash = ?1)",
+            [&key],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .unwrap_or((0, 0, 0, None));
+    Ok(BookReadingStats {
+        total_seconds: row.0,
+        total_pages: row.1,
+        sessions: row.2,
+        last_read_at: row.3,
     })
 }
 
@@ -4711,7 +4752,8 @@ fn main() {
             close_window,
             focus_main,
             save_window_geom,
-            reading_pace
+            reading_pace,
+            book_reading_stats
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");

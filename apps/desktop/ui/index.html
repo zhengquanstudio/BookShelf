@@ -500,8 +500,10 @@
 <section class="reader" id="reader">
   <header>
     <button id="back">← 返回书库</button>
-    <h1 id="rtitle"></h1>
-    <div class="by" id="rauthor"></div>
+    <div class="rbook" id="rBookInfo">
+      <img id="rCover" alt="封面" />
+      <div class="rbook-txt"><h1 id="rtitle"></h1><div class="by" id="rauthor"></div></div>
+    </div>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
     <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ 侧栏</button>
@@ -516,6 +518,7 @@
       <button data-mode="double">双页</button>
     </div>
     <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
+    <button id="rInfoBtn" class="rinfo-btn" title="书籍详情 · 元数据与阅读统计">ⓘ</button>
     <div class="winactions" id="winActions">
       <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
       <button id="rdFull" title="全屏 / 还原（F11）">⛶</button>
@@ -871,8 +874,18 @@
   <span class="sep"></span>
   <button class="act" id="selExcerpt" title="摘录并写批注">✎ 摘录</button>
   <button class="act" id="selCopy" title="复制选中文字">复制</button>
+  <span class="sep"></span>
+  <button class="act" id="selSpeak" title="朗读选中文字（系统语音）">🔊 朗读</button>
+  <button class="act" id="selTranslate" title="翻译（离线版占位）">文/A 翻译</button>
+  <button class="act" id="selBookmark" title="在此处加书签">★ 书签</button>
+  <button class="act" id="selNote" title="写札记 / 批注">✎ 札记</button>
 </div>
 <div class="ruler" id="ruler"><i class="rsh" id="rShadeU"></i><i class="rsh" id="rShadeD"></i><b class="rband" id="rBand"></b><b class="rline" id="rLine"></b></div>
+
+<aside class="rinfo off" id="rInfoPanel" aria-hidden="true">
+  <div class="rinfo-h"><b>书籍详情</b><div class="grow"></div><button id="rInfoClose" title="关闭详情">✕</button></div>
+  <div class="rinfo-body" id="rInfoBody"></div>
+</aside>
 
 <script type="module" src="app.js"></script>
 </body>

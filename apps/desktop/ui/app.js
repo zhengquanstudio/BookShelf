@@ -82,6 +82,8 @@ let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 let libInfo = { kind: "库", ms: 0 };
 // 协议地址由 Rust 侧给出（Windows 是 http://bookshelf.localhost）
 let BASE = "bookshelf://localhost";
+/// 0.1.72 第三轮：阅读窗口当前书的 book_detail 缓存（ⓘ 详情浮层用）
+let readerDetail = null;
 // 当前正在读的书与章节，用来落位置
 let curKey = null;
 let curHref = null;
@@ -3385,14 +3387,15 @@ addEventListener("keydown", (e) => {
 const FLOW_CSS = `
     :host { display:block; min-height:100%; }
     .flow { max-width: var(--r-maxw, 780px); margin: 0 auto;
-      padding: var(--r-pt, 34px) var(--r-px, 30px) 140px;
+      /* 0.1.72 第三轮：用 max() 给左右/上边留下限，文字不贴纸页边缘 */
+      padding: max(var(--r-pt, 34px), 32px) max(var(--r-px, 30px), 34px) 140px;
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
       font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9);
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
-    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; }
+    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; padding: 0 6px; }
     .chap + .chap { margin-top: 2.4em; padding-top: 1.4em; border-top: 1px solid #eee8dc; }
     .chap.shell { color:var(--muted); }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; }
@@ -4628,6 +4631,41 @@ $("selCopy").onclick = async () => {
   toast(ok ? "已复制" : "复制失败，请手动 Ctrl+C");
   hideSelBtn();
 };
+// ---------- 0.1.72 第三轮：选区菜单扩展（朗读 / 翻译 / 书签 / 札记） ----------
+$("selSpeak").onclick = () => {
+  if (!selSpot || !selSpot.text) return;
+  try {
+    if (window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+      toast("已停止朗读");
+    } else {
+      const u = new SpeechSynthesisUtterance(selSpot.text);
+      u.lang = "zh-CN"; u.rate = 0.95;
+      window.speechSynthesis.speak(u);
+      toast("开始朗读（再点一次停止）");
+    }
+  } catch (e) { toast("系统语音不可用"); }
+  hideSelBtn();
+};
+$("selTranslate").onclick = async () => {
+  if (!selSpot || !selSpot.text) return;
+  // 规约 §5.4：CSP 不联外网，翻译不做在线 API。诚实降级为「复制 + 提示」，
+  // 预留本地词典接口，避免为了「移植 Readest 全部功能」破坏离线约束。
+  try { await navigator.clipboard.writeText(selSpot.text); } catch (e) {}
+  toast("离线版暂不提供在线翻译；选中文字已复制，可粘贴到翻译工具");
+  hideSelBtn();
+};
+$("selBookmark").onclick = async () => {
+  if (!selSpot) return;
+  hideSelBtn();
+  try { await addBmHere(); toast("已在此处加书签"); } catch (e) { toast("加书签失败"); }
+};
+$("selNote").onclick = async () => {
+  const spot = selSpot;
+  if (!spot) return;
+  hideSelBtn();
+  try { await addExcerpt(spot); toast("已加入札记 / 摘录"); } catch (e) { toast("写札记失败"); }
+};
 document.addEventListener("mousedown", (ev) => {
   if (!ev.target.closest || !ev.target.closest("#selBar")) hideSelBtn();
 });
@@ -4923,7 +4961,7 @@ const RS_DEF = {
   hl: "gold",
   weight: 400,
   indent: true,
-  mode: "scroll",
+  mode: "single",
   sheet: "sheet",
   wheel: true,
   tex: "none",
@@ -4950,6 +4988,14 @@ let rset = { ...RS_DEF };
 try {
   const saved = JSON.parse(localStorage.getItem(RS_KEY) || "{}");
   Object.assign(rset, saved || {});
+  // 0.1.72 第三轮：新默认「单页 / 不自动翻页 / 阅读尺关」。老 localStorage 里
+  // 存过 mode=scroll 的升级时一次性拉回新默认，之后用户手动改的值不再被覆盖。
+  if (!localStorage.getItem("bookshelf.rset.defaults.v3")) {
+    rset.mode = "single";
+    rset.auto = false;
+    rset.ruler = false;
+    localStorage.setItem("bookshelf.rset.defaults.v3", "1");
+  }
   // 旧版 4 套主题迁移到 8 套纸面：eye → 青草，black → 夜间 + 纯黑开关
   const legacy = { paper: "paper", eye: "meadow", night: "night", black: "night" };
   if (!saved.paper && saved.theme) rset.paper = legacy[saved.theme] || "paper";
@@ -5133,8 +5179,9 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-fs", rset.fs + "px");
   pages.style.setProperty("--r-lh", String(rset.lh));
   pages.style.setProperty("--r-pg", rset.pg + "em");
-  pages.style.setProperty("--r-px", rset.margin + "px");
-  pages.style.setProperty("--r-pt", Math.round(rset.margin * 0.85) + "px");
+  const mg = Math.max(30, +rset.margin || 30);
+  pages.style.setProperty("--r-px", mg + "px");
+  pages.style.setProperty("--r-pt", Math.max(30, Math.round(mg * 0.85)) + "px");
   pages.style.setProperty("--r-maxw", rset.pagew + "px");
   pages.style.setProperty("--r-pagew", rset.pagew + "px");
   pages.style.setProperty("--r-ff", RS_FONT[rset.font] || RS_FONT.wenkai);
@@ -5526,7 +5573,7 @@ document.addEventListener("mousemove", (ev) => {
   // 0.1.71 沉浸模式 / 0.1.72 独立阅读窗口（对标 Readest）：工具栏与底栏都在屏幕外，
   // 鼠标移到上/下边缘才滑出来，移开就收回。不做"点一下才出现"，看正文时屏幕上没有多余控件。
   if (immers || autoChrome) {
-    const edge = autoChrome ? 12 : 44;
+    const edge = autoChrome ? 8 : 44;
     const nearTop = ev.clientY <= edge;
     const nearBottom = ev.clientY >= window.innerHeight - edge;
     if (nearTop || nearBottom) {
@@ -7437,17 +7484,122 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
 let autoChrome = false;
 let chromeTimer = null;
 
+// ---------- 0.1.72 第三轮：ⓘ 书籍详情浮层 ----------
+function riRow(dl, k, v) {
+  const dt = document.createElement("dt");
+  dt.textContent = k;
+  const dd = document.createElement("dd");
+  dd.textContent = v === null || v === undefined || v === "" ? "—" : String(v);
+  dl.append(dt, dd);
+}
+function riSec(box, text) {
+  const h = document.createElement("div");
+  h.className = "ri-sec";
+  h.textContent = text;
+  box.appendChild(h);
+}
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return `${s} 秒`;
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return h ? `${h} 小时 ${m % 60} 分` : `${m} 分钟`;
+}
+async function openReaderInfo() {
+  const panel = $("rInfoPanel"), box = $("rInfoBody");
+  if (!panel || !box) return;
+  panel.classList.remove("off");
+  panel.setAttribute("aria-hidden", "false");
+  box.innerHTML = '<div class="ri-sub">正在读取详情…</div>';
+  const d = readerDetail || {};
+  const b = {
+    title: $("rtitle") ? $("rtitle").textContent : "",
+    author: $("rauthor") ? $("rauthor").textContent : "",
+    fmt: d.format || "",
+    size: d.file_size || 0,
+  };
+  let st = { total_seconds: 0, total_pages: 0, sessions: 0, last_read_at: null };
+  try {
+    st = (await invoke("book_reading_stats", { key: READER_KEY })) || st;
+  } catch (e) {}
+  box.innerHTML = "";
+  const cv = document.createElement("img");
+  cv.className = "ri-cover";
+  cv.src = `${BASE}/thumb/${encodeURIComponent(READER_KEY)}?v=${Date.now()}`;
+  cv.onerror = () => cv.remove();
+  box.appendChild(cv);
+  const t = document.createElement("div");
+  t.className = "ri-title";
+  t.textContent = b.title || "(无标题)";
+  box.appendChild(t);
+  const sub = document.createElement("div");
+  sub.className = "ri-sub";
+  sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
+  box.appendChild(sub);
+  riSec(box, "出版与文件");
+  const dl = document.createElement("dl");
+  riRow(dl, "出版社", d.publisher);
+  riRow(dl, "出版日期", d.publish_date);
+  riRow(dl, "语言", d.language);
+  riRow(dl, "格式", formatLabel(b.fmt));
+  riRow(dl, "文件大小", sizeText(b.size));
+  riRow(dl, "页数", d.page_count);
+  riRow(dl, "ISBN", d.isbn);
+  riRow(dl, "系列", [d.series, d.volume].filter(Boolean).join(" · "));
+  box.appendChild(dl);
+  riSec(box, "阅读记录");
+  const dl2 = document.createElement("dl");
+  riRow(dl2, "阅读时长", fmtDuration(st.total_seconds));
+  riRow(dl2, "阅读页数", (st.total_pages || 0) + " 页");
+  riRow(dl2, "阅读次数", (st.sessions || 0) + " 次");
+  riRow(dl2, "最近阅读", st.last_read_at ? String(st.last_read_at).slice(0, 16).replace("T", " ") : "—");
+  riRow(dl2, "状态", d.read_state ? stateText(d.read_state) : "—");
+  box.appendChild(dl2);
+  riSec(box, "简介");
+  const desc = document.createElement("div");
+  desc.className = "ri-desc";
+  desc.textContent = d.description || "库里没有记简介。";
+  box.appendChild(desc);
+}
+function closeReaderInfo() {
+  const panel = $("rInfoPanel");
+  if (!panel) return;
+  panel.classList.add("off");
+  panel.setAttribute("aria-hidden", "true");
+}
+function bindReaderInfo() {
+  const btn = $("rInfoBtn");
+  if (btn) btn.onclick = () => {
+    const p = $("rInfoPanel");
+    if (p && !p.classList.contains("off")) closeReaderInfo();
+    else openReaderInfo();
+  };
+  const x = $("rInfoClose");
+  if (x) x.onclick = closeReaderInfo;
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeReaderInfo(); });
+  document.addEventListener("mousedown", (ev) => {
+    const p = $("rInfoPanel");
+    if (!p || p.classList.contains("off")) return;
+    if (ev.target.closest && (ev.target.closest("#rInfoPanel") || ev.target.closest("#rInfoBtn"))) return;
+    closeReaderInfo();
+  });
+}
+
 async function bootReaderWindow() {
   document.body.classList.add("win-reader");
   const rd = $("reader");
   rd.classList.add("windows-mode");
-  // 全屏阅读默认不摆一条常驻侧栏：点顶栏「≡ 侧栏」才浮出来，正文始终居中
-  rd.classList.add("sb-off");
+  // 0.1.72 第三轮：默认展示左侧目录栏（正文让出 268px，不遮字也不挤偏书页）
+  rd.classList.remove("sb-off");
   autoChrome = true;
-  // 0.1.72 补全：Rust 恢复成「带标题栏窗口」时通过 URL 告知，F11 才知道往哪切
+  // 0.1.72 第三轮：默认窗口化，Rust 恒传 windowed=1；F11 仍可临时切真全屏
   winFull = URL_Q.get("windowed") !== "1";
   const back = $("back");
   if (back) back.textContent = "← 书库";
+  // 阅读窗口不走书库 boot()，这里单独同步自定义协议 base，封面才取得到
+  try {
+    const info = await invoke("app_info");
+    if (info && info.base) BASE = info.base;
+  } catch (e) {}
   let b = { key: READER_KEY, title: "", author: "", fmt: "", size: 0 };
   if (!READER_KEY) {
     rd.classList.add("on");
@@ -7458,6 +7610,7 @@ async function bootReaderWindow() {
   try {
     const d = await invoke("book_detail", { key: READER_KEY });
     if (d) {
+      readerDetail = d;
       b.title = d.title || "";
       b.author = d.author || "";
       b.fmt = d.format || "";
@@ -7466,7 +7619,18 @@ async function bootReaderWindow() {
   } catch (e) {
     console.warn("详情读不出来，按 key 直接开", e);
   }
+  const cv = $("rCover");
+  if (cv) {
+    cv.src = `${BASE}/thumb/${encodeURIComponent(READER_KEY)}?v=${Date.now()}`;
+    cv.onerror = () => cv.removeAttribute("src");
+  }
+  bindReaderInfo();
   await openBook(b);
+  // 默认切到目录 tab
+  try {
+    const tocTab = document.querySelector('#rsbTabs button[data-tab="toc"]');
+    if (tocTab) tocTab.click();
+  } catch (e) {}
   // 首次进来让工具栏露一下，告诉用户「鼠标移到屏幕上下边缘能唤出控件」
   showReaderBars();
   armReaderBars(3600);
