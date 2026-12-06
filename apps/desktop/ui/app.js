@@ -6,10 +6,17 @@
 // 所以 volText、formatSpecFor 这类依赖全局状态的函数仍留在原处。
 import { invoke, listen, $ } from "./js/ipc.js";
 import {
+  allPrefs, hydrateSettings, installSettingsSync, pushAllSettings, flushSettings,
+} from "./js/settings.js";
+import {
   DEFAULT_ROOT, UI_THEMES, UI_ACCENTS, CV_DEFAULT,
   FILTER_LABEL, VIEW_LABEL, SORT_LABEL, STATE_OPTIONS, COVER_OPTIONS,
 } from "./js/constants.js";
 import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
+
+// 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
+// 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
+installSettingsSync();
 
 // 0.1.72：同一个 index.html 有两种用法 ——
 //   ① 书库窗口（默认）
@@ -1673,16 +1680,7 @@ $("trEmpty").onclick = async () => {
 
 // ---------- 备份与恢复（R6-04） ----------
 function collectSettings() {
-  const out = {};
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith("bookshelf.")) out[k] = localStorage.getItem(k);
-    }
-  } catch (e) {
-    console.warn("设置读不出来", e);
-  }
-  return JSON.stringify(out);
+  return JSON.stringify(allPrefs());
 }
 
 function applySettings(text) {
@@ -1819,6 +1817,8 @@ $("bkNow").onclick = async () => {
   btn.textContent = "备份中…";
   try {
     const note = $("bkNote").value.trim() || "手动备份";
+    // 0.1.73：先把防抖队列冲掉，保证 settings.json 含最后一次设置改动
+    await flushSettings();
     await invoke("backup_create", { note, settingsJson: collectSettings() });
     $("bkNote").value = "";
     toast("备份完成");
@@ -1947,6 +1947,7 @@ function scheduleAutoBackup() {
   bkAutoStarted = true;
   setTimeout(async () => {
     try {
+      await flushSettings();
       const r = await invoke("backup_auto_check", { settingsJson: collectSettings() });
       if (r && r.created) toast("已按计划自动备份书库");
     } catch (e) {
@@ -7952,6 +7953,11 @@ $("pages").addEventListener("click", (ev) => {
 });
 
 (async () => {
+  // 0.1.73 / P1：先从库动态 hydrate（补本地缺失的键，覆盖「恢复备份后
+  // reload / 新窗口 / Web 版无注入脚本」），再把本地全量灌库完成老用户迁移。
+  // 阅读窗口也要跑（它是独立 WebView，有自己的 localStorage 实例）。
+  await hydrateSettings();
+  await pushAllSettings();
   if (READER_MODE) {
     await bootReaderWindow();
     return;

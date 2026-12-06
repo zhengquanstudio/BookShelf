@@ -16,7 +16,7 @@
 // 发布版不要黑框：把入口切到 windows 子系统（debug 版保留控制台方便看日志）
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -233,8 +233,79 @@ fn library_db() -> PathBuf {
     platform::data_dir().join("library.db")
 }
 
-// ---------------------------------------------------------------- R6-04 备份
+// ---------------------------------------------------------------- P1 / 0.1.73 设置可同步化
 
+/// 从库里读全部 `bookshelf.*` 偏好。写打开以顺手跑一次 v8 迁移（幂等）。
+fn settings_prefs() -> BTreeMap<String, String> {
+    let p = library_db();
+    if !p.is_file() {
+        return BTreeMap::new();
+    }
+    match db::open_readwrite(&p) {
+        Ok(c) => bookshelf_core::settings::get_all(&c).unwrap_or_default(),
+        Err(_) => BTreeMap::new(),
+    }
+}
+
+/// 页面任何脚本（含 boot.js）之前执行的同步注入脚本：把库里的偏好补进
+/// localStorage。只在**本机没有该键**时补，避免升级时库里的旧值把用户
+/// 当前设置清空；运行时改动由 app.js 的 setItem 拦截防抖写回库。
+///
+/// 注意：这是 main() 启动时生成的一次性**静态快照**，恢复备份 / 同进程
+/// reload 之后不会自动刷新。动态补齐由前端 settings.js::hydrateSettings()
+/// 负责（它每次启动都从库里现拉），Web 版没有 Tauri 注入脚本也靠那一步。
+fn settings_init_script() -> String {
+    let json = serde_json::to_string(&settings_prefs()).unwrap_or_else(|_| "{}".into());
+    // 再包一层字符串字面量，JSON 里的引号/换行/U+2028 都不会破坏 JS 语法
+    let lit = serde_json::to_string(&json).unwrap_or_else(|_| "\"{}\"".into());
+    format!(
+        r#"(function(){{try{{var s=JSON.parse({lit});for(var k in s){{if(Object.prototype.hasOwnProperty.call(s,k)&&k.indexOf('bookshelf.')===0&&localStorage.getItem(k)===null)localStorage.setItem(k,String(s[k]));}}}}catch(e){{}}}})();"#
+    )
+}
+
+/// 前端启动 / 验收用：读全部偏好。
+#[tauri::command]
+fn settings_get_all() -> Result<BTreeMap<String, String>, String> {
+    Ok(settings_prefs())
+}
+
+/// 前端 setItem 拦截后的防抖批量落库。只收 `bookshelf.*`，其余忽略。
+#[tauri::command]
+fn settings_set_many(items: HashMap<String, String>) -> Result<usize, String> {
+    let p = library_db();
+    if !p.is_file() {
+        return Ok(0);
+    }
+    let conn = db::open_readwrite(&p).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::settings::ensure_table(&conn).map_err(|e| format!("建设置表失败: {e:#}"))?;
+    let pairs: Vec<(String, String)> = items.into_iter().collect();
+    bookshelf_core::settings::set_many(&conn, &pairs).map_err(|e| format!("写设置失败: {e:#}"))
+}
+
+/// 设备标识 / 结构版本，供诊断与 CDP 验收。
+#[tauri::command]
+fn settings_sync_info() -> Result<serde_json::Value, String> {
+    let p = library_db();
+    if !p.is_file() {
+        return Ok(serde_json::json!({"ready": false}));
+    }
+    let conn = db::open_readwrite(&p).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::settings::ensure_table(&conn).map_err(|e| format!("建设置表失败: {e:#}"))?;
+    let id =
+        bookshelf_core::settings::device_id(&conn).map_err(|e| format!("读设备标识失败: {e:#}"))?;
+    let n = bookshelf_core::settings::get_all(&conn)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    Ok(serde_json::json!({
+        "ready": true,
+        "device_id": id,
+        "schema_version": db::schema_version(&conn).unwrap_or(0),
+        "settings_version": bookshelf_core::settings::SETTINGS_FORMAT_VERSION,
+        "pref_count": n,
+    }))
+}
+
+// ---------------------------------------------------------------- R6-04 备份
 fn backup_dir() -> PathBuf {
     platform::data_dir().join("backups")
 }
@@ -325,6 +396,15 @@ fn backup_create(
     note: Option<String>,
     settings_json: Option<String>,
 ) -> Result<bookshelf_core::backup::BackupMeta, String> {
+    // 0.1.73：前端快照先落库，再打快照。否则防抖还没 flush 的最后一次
+    // 设置改动会漏在备份包外（后端自己也从库生成 settings.json，但库要最新）。
+    if let Some(cfg) = settings_json.as_deref() {
+        if let Ok(conn) = db::open_readwrite(&library_db()) {
+            if bookshelf_core::settings::ensure_table(&conn).is_ok() {
+                let _ = bookshelf_core::settings::import_legacy_flat(&conn, cfg);
+            }
+        }
+    }
     let meta = bookshelf_core::backup::create(
         &library_db(),
         &backup_dir(),
@@ -3192,7 +3272,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "R8 B7 写回可靠性与阅读体验",
+        "stage": "P1 0.1.73 数据可同步化",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -4610,6 +4690,9 @@ fn main() {
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
+    // 0.1.73：v8 迁移在这里就跑掉（补 app_settings.updated_at + 播种 device_id），
+    // 保证注入脚本与随后所有命令都看到同一版结构。
+    let init_script = settings_init_script();
     // R7 B4-03：`--open=<文件>` 或文件关联直接传来的路径，先入库并暂存，前端取走后直接打开
     if let Some(p) = open_from_args() {
         match import_file_inner(Path::new(&p)) {
@@ -4624,6 +4707,14 @@ fn main() {
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
     positions();
     tauri::Builder::default()
+        // 0.1.73：设置 hydrate 必须在 boot.js 之前跑完，否则 app.js 顶层那些
+        // 同步 localStorage.getItem 拿到的还是旧值。plugin 的 js_init_script
+        // 会注入到**所有**窗口（含阅读窗口），且先于页面任何脚本执行。
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("bookshelf-settings-hydrate")
+                .js_init_script(init_script)
+                .build(),
+        )
         // 已经在跑的时候双击第二个文件：不再开新窗口，转给已有窗口打开
         // 0.1.71：选目录用（原生目录选择框，支持多选 / 跨盘）
         .plugin(tauri_plugin_dialog::init())
@@ -4711,6 +4802,9 @@ fn main() {
             backup_delete,
             backup_auto_check,
             backup_restore,
+            settings_get_all,
+            settings_set_many,
+            settings_sync_info,
             maintenance_check,
             maintenance_reindex,
             maintenance_cache_stats,

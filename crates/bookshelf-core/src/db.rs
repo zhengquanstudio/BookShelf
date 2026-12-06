@@ -12,8 +12,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v6 = 补 `quick_hash` / 排序表达式索引（0.1.66）。
-pub const SCHEMA_VERSION: i64 = 7;
+/// 数据库结构版本。v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -95,6 +95,7 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (5, m_v5_noop),
     (6, m_v6_indexes),
     (7, m_v7_norm_paths),
+    (8, m_v8_settings),
 ];
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
@@ -282,6 +283,18 @@ fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// v8（0.1.73 / P1 数据可同步化）：让 `app_settings` 成为可持久的设置表。
+///
+/// DDL 早就有这张表，但 Python 时代的老库可能只有 `(k, v)` 两列；`set_many`
+/// 写 `updated_at`，缺列会直接报错。顺手播种 `device_id`，这样每个备份包
+/// 从第一次打开起就有稳定来源标识，不用等用户手动备份一次才生成。
+fn m_v8_settings(conn: &Connection) -> Result<()> {
+    crate::settings::ensure_table(conn)?;
+    ensure_column(conn, "app_settings", "updated_at", "TEXT")?;
+    let _ = crate::settings::device_id(conn)?;
     Ok(())
 }
 
