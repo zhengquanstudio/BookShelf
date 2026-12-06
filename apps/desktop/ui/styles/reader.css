@@ -133,6 +133,18 @@
   .trow.shell > a { color: var(--muted-2); }
   .tkids { margin-left: 2px; padding-left: 12px; border-left: 1px dashed var(--line-2); }
   .tkids.off { display: none; }
+  /* 0.1.75 章内小节：折叠按钮 + 小字层级，默认收起不撑爆目录 */
+  .trow .subtoggle {
+    flex: none; border: 0; background: transparent; color: var(--muted);
+    font-size: 10px; padding: 2px 5px; border-radius: 4px; cursor: pointer;
+  }
+  .trow .subtoggle:hover { background: var(--hover-2); color: var(--ink-2); }
+  .trow .subtoggle.open { color: var(--accent); }
+  .trow.sub > a { font-size: 11.5px; color: var(--muted); padding-top: 4px; padding-bottom: 4px; }
+  .trow.sub.cur > a { color: var(--ink); font-weight: 600; }
+  .trow.sub.lv3 > a { padding-left: 14px; }
+  .trow.sub.lv4 > a, .trow.sub.lv5 > a, .trow.sub.lv6 > a { padding-left: 24px; }
+  .sublist { margin-top: 1px; margin-bottom: 2px; }
   .pages { flex: 1; overflow: auto; background: var(--card); scroll-behavior: auto; }
   #bookHost { min-height: 100%; }
   .pages.paged { overflow: hidden;
@@ -747,3 +759,24 @@ body.win-reader #batchbar { display: none !important; }
 .rinfo-body .ri-desc {
   line-height: 1.75; color: var(--ink-2); white-space: pre-wrap;
 }
+
+/* 0.1.75 脚注气泡：挂在 .reader 内，继承阅读器主题变量 */
+.fnpop {
+  position: fixed; z-index: 95; min-width: 220px; max-width: min(420px, calc(100vw - 24px));
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 10px 34px rgba(0, 0, 0, .22);
+  overflow: hidden; font-size: 13px; line-height: 1.65;
+}
+.fnpop-h {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line);
+  color: var(--muted); font-size: 11px; letter-spacing: .08em;
+}
+.fnpop-x {
+  border: 0; background: transparent; color: var(--ink-2); font-size: 17px;
+  line-height: 1; cursor: pointer; padding: 0 2px;
+}
+.fnpop-x:hover { color: #c0392b; }
+.fnpop-b { max-height: min(46vh, 320px); overflow: auto; padding: 10px 13px; }
+.fnpop-b p { margin: .35em 0; }
+.fnpop-b > :first-child { margin-top: 0; }

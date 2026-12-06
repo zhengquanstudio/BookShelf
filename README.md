@@ -4,11 +4,11 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.74**（[Release 471196900](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.74)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.75**（本地封版，Release 待回写；见 `apps/desktop/tauri.conf.json` 与 `docs/版本日志/v0.1.75.md`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.74）
+## 现在能做什么（v0.1.75）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -25,6 +25,7 @@
 | 设置备份 / 恢复（SQLite `app_settings` + 备份包 `settings.json`） | ✅ 0.1.73 |
 | 多书库目录：命名 / 计数 / 左栏分组 / 增删 | ✅ 0.1.74 |
 | 封面缩略图磁盘缓存（二次启动免解析、拔盘仍显示） | ✅ 0.1.74 |
+| 脚注气泡（同章 / 跨章）与章内小节目录 | ✅ 0.1.75 |
 | Windows NSIS 安装包 | ✅ |
 | 列表视图 / 分类 / 搜索 / 筛选 / 排序 | 🚧 |
 | 元数据抓取与编辑、OPF 写回 | 🚧 |
@@ -38,10 +39,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.74.exe
+BookShelf-Setup-Windows-0.1.75.exe
 ```
 
-> 0.1.74 已发布（[Release 471196900](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.74)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。
+> 0.1.75 本地已封版（30 项 CDP 验收 ALL PASS），Release 待发布；本机 `audit/_audit/` 留有安装包与便携包，SHA 见 `docs/版本日志/v0.1.75.md`。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
 
@@ -97,6 +98,7 @@ cargo build --release
 │   └── desktop/               # Tauri 2 桌面壳
 │       ├── src/main.rs        # 命令 + 自定义协议（thumb / res / chapter）
 │       ├── ui/index.html      # 纯静态前端（无构建步骤）
+│       ├── ui/js/reader-extras.js  # 0.1.75 脚注 / 章内小节纯函数
 │       └── tauri.conf.json
 └── docs/                      # 路线图、打包与发版说明、截图
 ```

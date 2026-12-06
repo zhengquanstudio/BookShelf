@@ -16,11 +16,20 @@ import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
 import {
   currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, warmThumbs,
 } from "./js/roots.js";
+import {
+  scanSections, noteIdFromHref, isFootnoteRef, isNoteContainer, findNoteInHtml,
+} from "./js/reader-extras.js";
 
 // 0.1.74：模块级 let 必须放文件头 —— 启动 IIFE / initNavGroups 可能在
 // 定义之前就触发渲染，放后面会踩 TDZ（0.1.72 第二轮真实踩过）。
 let rootsView = [];
 let warmedOnce = false;
+// 0.1.75：章内小节索引（开书时一次预扫）与脚注气泡状态
+let sectionIndex = [];
+let fnPop = null;
+let fnAnchor = null;
+let fnSectionTimer = 0;
+let fnSectionLockUntil = 0;
 
 // 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
 // 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
@@ -2405,6 +2414,8 @@ async function openBookInPlace(b) {
   curHref = null;
   pendingSeek = null;
   chapters = [];
+  sectionIndex = [];
+  closeFootnote();
   tocMap.clear();
   bmItems = [];
   annots = [];
@@ -2444,6 +2455,8 @@ async function openBookInPlace(b) {
     $("statusText").textContent = "这本书没有可显示的正文";
     return;
   }
+  // 0.1.75：轻量正则预扫章内小节，目录树要用；不解析整书 DOM
+  sectionIndex = scanSections(chapters);
   // R7 B4-03：刚打开的这本顶到最近打开最前面
   renderRecent();
   $("statusText").textContent = saved
@@ -3457,6 +3470,11 @@ const FLOW_CSS = `
     ::highlight(hl-rose) { background: rgba(239,166,176,var(--r-hla,.45)); }
     .bfind { background: var(--r-hl, #ffe08a); border-radius:3px; box-shadow:0 0 0 2px var(--r-hl, #ffe08a); }
     .chap ::selection { background: var(--r-hl, #ffe08a); color: inherit; }
+    /* 0.1.75 脚注引用：上标虚线，点击弹气泡；原书样式压不过这里 */
+    .chap a.fnref { vertical-align:super; font-size:.72em; line-height:0;
+      color:var(--r-link, #9a6b34); text-decoration:none; border-bottom:1px dotted currentColor;
+      padding:0 1px; cursor:pointer; }
+    .chap a.fnref:hover, .chap a.fnref.on { background:rgba(242,200,107,.34); border-radius:3px; }
 `;
 
 const PAGE_CSS = `
@@ -3505,6 +3523,11 @@ const PAGE_CSS = `
     ::highlight(hl-rose) { background: rgba(239,166,176,var(--r-hla,.45)); }
     .bfind { background: var(--r-hl, #ffe08a); border-radius:3px; box-shadow:0 0 0 2px var(--r-hl, #ffe08a); }
     .chap ::selection { background: var(--r-hl, #ffe08a); color: inherit; }
+    /* 0.1.75 脚注引用：上标虚线，点击弹气泡；原书样式压不过这里 */
+    .chap a.fnref { vertical-align:super; font-size:.72em; line-height:0;
+      color:var(--r-link, #9a6b34); text-decoration:none; border-bottom:1px dotted currentColor;
+      padding:0 1px; cursor:pointer; }
+    .chap a.fnref:hover, .chap a.fnref.on { background:rgba(242,200,107,.34); border-radius:3px; }
 `;
 
 function prepareShadow(paged) {
@@ -3527,6 +3550,142 @@ function prepareShadow(paged) {
   return { root, addCss, parser: new DOMParser() };
 }
 
+// 0.1.75：把脚注引用标成可点击，并把同章注释源从正文流里收起。
+// 跨章引用只打标记（data-fn-ch 为空），点击时再按 id 去 chapters 里找。
+function decorateFootnotes(sec, chapterIdx) {
+  let n = 0;
+  for (const a of Array.from(sec.querySelectorAll("a[href]"))) {
+    if (!isFootnoteRef(a)) continue;
+    const id = noteIdFromHref(a.getAttribute("href"));
+    if (!id) continue;
+    const local = sec.querySelector('[id="' + CSS.escape(id) + '"]');
+    a.setAttribute("data-fn", id);
+    a.setAttribute("data-fn-ch", local ? String(chapterIdx) : "");
+    a.setAttribute("role", "button");
+    a.setAttribute("tabindex", "0");
+    if (!a.getAttribute("title")) a.setAttribute("title", "查看脚注");
+    a.classList.add("fnref");
+    // 直接绑在元素上：Shadow DOM 的委托在 WebView2 里 retarget 后不稳，
+    // makeSection 每次重建都会重新绑定，不会残留旧 handler。
+    a.onclick = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openFootnote(a);
+    };
+    a.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openFootnote(a);
+      }
+    };
+    if (local) {
+      // 记下注释源：同章气泡优先从已渲染 DOM 取，不必再解析整章 HTML
+      local.setAttribute("data-fn-note", id);
+      if (isNoteContainer(local)) local.style.display = "none";
+    }
+    n++;
+  }
+  return n;
+}
+
+// ---------- 0.1.75 脚注气泡 ----------
+function closeFootnote() {
+  if (!fnPop) return;
+  fnPop.remove();
+  fnPop = null;
+  if (fnAnchor) {
+    fnAnchor.classList.remove("on");
+    fnAnchor.removeAttribute("aria-expanded");
+  }
+  fnAnchor = null;
+}
+
+function openFootnote(anchor) {
+  if (fnAnchor === anchor && fnPop) { closeFootnote(); return; }
+  closeFootnote();
+  const id = anchor.getAttribute("data-fn");
+  if (!id) return;
+  let html = null;
+  // 同章注释在 makeSection 里已经收进 DOM，直接取；跨章的才现查 chapters。
+  const ci = anchor.getAttribute("data-fn-ch");
+  if (ci !== null && ci !== "") {
+    const host = $("bookHost").shadowRoot;
+    const el = host && host.querySelector('[data-fn-note="' + CSS.escape(id) + '"]');
+    if (el) html = el.innerHTML;
+  }
+  if (!html) {
+    for (const c of chapters) {
+      html = findNoteInHtml(c.html || "", id);
+      if (html) break;
+    }
+  }
+  const box = document.createElement("div");
+  box.id = "fnPopover";
+  box.className = "fnpop";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", "脚注内容");
+  const head = document.createElement("div");
+  head.className = "fnpop-h";
+  const label = document.createElement("span");
+  label.textContent = "脚注";
+  const x = document.createElement("button");
+  x.type = "button";
+  x.className = "fnpop-x";
+  x.textContent = "×";
+  x.title = "关闭脚注";
+  x.onclick = closeFootnote;
+  head.appendChild(label);
+  head.appendChild(x);
+  const body = document.createElement("div");
+  body.className = "fnpop-b";
+  if (html) {
+    body.innerHTML = html;
+    body.addEventListener("click", (ev) => {
+      const a = ev.target.closest && ev.target.closest("a");
+      if (a) ev.preventDefault();
+    });
+  } else {
+    body.textContent = "未找到这条注释的内容。";
+  }
+  box.appendChild(head);
+  box.appendChild(body);
+  // 挂在 .reader 内：既跟着阅读窗口显示/隐藏，也能继承阅读器的主题变量
+  $("reader").appendChild(box);
+  fnPop = box;
+  fnAnchor = anchor;
+  anchor.classList.add("on");
+  anchor.setAttribute("aria-expanded", "true");
+
+  const r = anchor.getBoundingClientRect();
+  const bw = box.offsetWidth;
+  const bh = box.offsetHeight;
+  let left = r.left;
+  let top = r.bottom + 8;
+  if (left + bw > window.innerWidth - 12) left = window.innerWidth - bw - 12;
+  if (left < 12) left = 12;
+  if (top + bh > window.innerHeight - 12) top = Math.max(12, r.top - bh - 8);
+  box.style.left = Math.round(left) + "px";
+  box.style.top = Math.round(top) + "px";
+  setTimeout(() => document.addEventListener("click", onFnOutside, { once: true, capture: true }), 0);
+}
+
+function onFnOutside(ev) {
+  if (!fnPop) return;
+  // Shadow DOM 里的点击会 retarget 到 host，contains 判不出来；
+  // composedPath 才能看到真正被点的脚注链接，否则「再点一次关闭」会先被这里关掉、
+  // 再被 shadow 委托重新打开，看起来像关不掉。
+  const path = ev.composedPath ? ev.composedPath() : [ev.target];
+  if (path.indexOf(fnPop) >= 0 || (fnAnchor && path.indexOf(fnAnchor) >= 0)) return;
+  closeFootnote();
+}
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && fnPop) {
+    ev.stopPropagation();
+    closeFootnote();
+  }
+}, true);
+
 // 把一章 HTML 转成 <section>，同时收集该章的样式表
 function makeSection(c, i, ctx) {
   const sec = document.createElement("section");
@@ -3544,6 +3703,15 @@ function makeSection(c, i, ctx) {
     for (const s of doc.querySelectorAll("style")) sec.appendChild(document.importNode(s, true));
     const body = doc.body;
     if (body) for (const n of Array.from(body.childNodes)) sec.appendChild(document.importNode(n, true));
+    // 0.1.75：小节 id 必须与 scanSections 的预扫结果一一对应，目录跳转才找得到节点。
+    const subDefs = sectionIndex[i] || [];
+    Array.from(sec.querySelectorAll("h2,h3,h4,h5,h6")).forEach((h, k) => {
+      const def = subDefs[k];
+      if (!def) return;
+      if (!h.getAttribute("id")) h.setAttribute("id", def.id);
+      h.setAttribute("data-sec-id", def.id);
+    });
+    decorateFootnotes(sec, i);
   }
   if (!sec.childNodes.length) {
     const p = document.createElement("p");
@@ -3622,6 +3790,7 @@ function pagedRatio() {
 // 单章渲染进分栏容器，横向滚动即翻页
 function buildPagedChapter(idx, ratio, silent) {
   if (!chapters.length) return;
+  closeFootnote();
   if (obs) {
     obs.disconnect();
     obs = null;
@@ -4087,7 +4256,49 @@ function renderToc() {
       row.appendChild(caret);
       row.appendChild(a);
       tocMap.set(n.href, row);
-      parent.appendChild(row);
+
+      // 0.1.75：章内小节挂在该章下面，默认收起，避免大书的目录一次铺满
+      const subs = sectionIndex[n.i] || [];
+      if (subs.length) {
+        const st = document.createElement("button");
+        st.type = "button";
+        st.className = "subtoggle";
+        st.textContent = "▾ " + subs.length;
+        st.title = `本节 ${subs.length} 个小节`;
+        const list = document.createElement("div");
+        list.className = "tkids sublist off";
+        st.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const hidden = list.classList.toggle("off");
+          st.classList.toggle("open", !hidden);
+          st.textContent = (hidden ? "▾ " : "▴ ") + subs.length;
+        };
+        for (const s of subs) {
+          const sr = document.createElement("div");
+          sr.className = "trow sub lv" + s.level;
+          sr.dataset.secId = s.id;
+          sr.dataset.chIdx = String(n.i);
+          const ph = document.createElement("span");
+          ph.className = "caret ph";
+          const sa = document.createElement("a");
+          sa.href = "#";
+          sa.textContent = s.text;
+          sa.title = s.text;
+          sa.onclick = (ev) => {
+            ev.preventDefault();
+            gotoSection(n.i, s.id);
+          };
+          sr.appendChild(ph);
+          sr.appendChild(sa);
+          list.appendChild(sr);
+        }
+        row.appendChild(st);
+        parent.appendChild(row);
+        parent.appendChild(list);
+      } else {
+        parent.appendChild(row);
+      }
 
       if (n.children.length) {
         const kids = document.createElement("div");
@@ -4105,6 +4316,76 @@ function renderToc() {
     }
   };
   make(tree, 0, toc);
+}
+
+// ---------- 0.1.75 章内小节：跳转与当前位置 ----------
+function gotoSection(chIdx, secId) {
+  if (!chapters[chIdx]) return;
+  closeFootnote();
+  // 点击跳转后短时间内别让「视口顶部小节」把刚点选的高亮覆盖掉
+  fnSectionLockUntil = Date.now() + 1200;
+  const def = (sectionIndex[chIdx] || []).find((s) => s.id === secId);
+  if (isPaged()) {
+    // 分页是 CSS 多栏 + translateX，按小节在章内的字符比例落页最稳
+    buildPagedChapter(chIdx, def ? def.ratio : 0);
+    markCurrentSection(secId);
+    return;
+  }
+  const root = $("bookHost").shadowRoot;
+  const sel = '[data-sec-id="' + CSS.escape(secId) + '"]';
+  if (!root || !root.querySelector(sel)) scrollToHref(chapters[chIdx].href, 0);
+  requestAnimationFrame(() => {
+    const r = $("bookHost").shadowRoot;
+    const h = r && r.querySelector(sel);
+    if (!h) return;
+    const pages = $("pages");
+    const top = h.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
+    pages.scrollTop = Math.max(0, top - 18);
+    curSection = h.closest(".chap") || curSection;
+    markCurrent(chapters[chIdx].href);
+    markCurrentSection(secId);
+  });
+}
+
+function markCurrentSection(secId) {
+  const toc = $("toc");
+  for (const el of toc.querySelectorAll(".trow.sub.cur")) el.classList.remove("cur");
+  if (!secId) return;
+  let row = null;
+  try {
+    row = toc.querySelector('.trow.sub[data-sec-id="' + CSS.escape(secId) + '"]');
+  } catch (e) {
+    return;
+  }
+  if (!row) return;
+  row.classList.add("cur");
+  const list = row.parentElement;
+  if (list && list.classList.contains("off")) {
+    list.classList.remove("off");
+    const st = list.previousElementSibling;
+    if (st && st.classList.contains("subtoggle")) {
+      st.classList.add("open");
+      st.textContent = "▴ " + list.children.length;
+    }
+  }
+}
+
+// 滚动时标出当前所在小节；140ms 防抖，避免整书几十个 heading 每帧量布局
+function scheduleSectionMark() {
+  clearTimeout(fnSectionTimer);
+  fnSectionTimer = setTimeout(() => {
+    if (isPaged() || !curKey || Date.now() < fnSectionLockUntil) return;
+    const root = $("bookHost").shadowRoot;
+    const pages = $("pages");
+    if (!root || !pages) return;
+    const edge = pages.getBoundingClientRect().top + 42;
+    let cur = null;
+    for (const h of root.querySelectorAll("[data-sec-id]")) {
+      if (h.getBoundingClientRect().top > edge) break;
+      cur = h;
+    }
+    if (cur) markCurrentSection(cur.getAttribute("data-sec-id"));
+  }, 140);
 }
 
 // ---------- B1-04 统一侧栏：目录 / 书签 / 笔记 / 搜索 ----------
@@ -4926,6 +5207,7 @@ function scrollToHref(href, ratio) {
 
 let saveTimer = null;
 function onPagesScroll() {
+  if (fnPop) closeFootnote();
   if (!curKey || !curSection) return;
   const pages = $("pages");
   // 滚动模式按「翻过一屏」近似计页
@@ -4945,6 +5227,7 @@ function onPagesScroll() {
   saveTimer = setTimeout(() => {
     invoke("save_position", posArgs(curHref, ratio)).catch(() => {});
   }, 700);
+  scheduleSectionMark();
 }
 
 // ---------- R5-02 / R7 B1-01 阅读设置 ----------
