@@ -31,6 +31,29 @@ let fnAnchor = null;
 let fnSectionTimer = 0;
 let fnSectionLockUntil = 0;
 
+// 0.1.76：封面三档（auto/s/m/l）与命名模板预设。都放文件头，避免 TDZ。
+// 0.1.76：四套预设；国家占位留给 0.1.78（当前预览无 nationality 数据，加 [] 会留空括号）
+const NM_PRESETS = {
+  "author-year": "{作者} - {书名}{卷号} ({年份}).{扩展名}",
+  "author":      "{作者} - {书名}{卷号}.{扩展名}",
+  "title-year":  "{书名}{卷号} - {作者} ({年份}).{扩展名}",
+  "title":       "{书名}{卷号} - {作者}.{扩展名}",
+};
+function getCardSize() {
+  let v = "auto";
+  try { v = localStorage.getItem("bookshelf.view.cardSize") || "auto"; } catch (e) {}
+  return ["auto", "s", "m", "l"].includes(v) ? v : "auto";
+}
+function applyCardSize(v) {
+  const size = ["auto", "s", "m", "l"].includes(v) ? v : "auto";
+  document.documentElement.dataset.cardsize = size;
+  try { localStorage.setItem("bookshelf.view.cardSize", size); } catch (e) {}
+  return size;
+}
+applyCardSize(getCardSize());
+window.getCardSize = getCardSize;
+window.applyCardSize = applyCardSize;
+
 // 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
 // 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
 installSettingsSync();
@@ -334,6 +357,19 @@ function sortBooks(list) {
       );
     case "size":
       return arr.sort((a, b) => (b.size || 0) - (a.size || 0));
+    case "format":
+      return arr.sort((a, b) => collator.compare(a.fmt || "", b.fmt || "") || collator.compare(a.title || "", b.title || ""));
+    case "added":
+      // BookCard 没有单独 added_at，用 updated 近似（未改动时等于添加时间）
+      return arr.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    case "progress":
+      return arr.sort((a, b) => (b.percent || 0) - (a.percent || 0) || collator.compare(a.title || "", b.title || ""));
+    case "lastread":
+      return arr.sort((a, b) => (b.last_read || 0) - (a.last_read || 0) || collator.compare(a.title || "", b.title || ""));
+    case "favorite":
+      return arr.sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || (b.updated || 0) - (a.updated || 0));
+    case "confidence":
+      return arr.sort((a, b) => (b.confidence || 0) - (a.confidence || 0) || collator.compare(a.title || "", b.title || ""));
     default:
       return arr.sort((a, b) => (b.updated || 0) - (a.updated || 0) || collator.compare(a.title || "", b.title || ""));
   }
@@ -971,7 +1007,7 @@ function renderGrid(list) {
       card.append(prog, pct);
     }
     // 单击看详情（批量模式下改勾选），双击直接进阅读器
-    card.onclick = (ev) => (selMode ? clickSelect(b, i, card, ev) : showDetail(b));
+    card.onclick = (ev) => handleItemClick(b, i, card, ev);
     card.ondblclick = () => {
       if (!selMode) openBook(b);
     };
@@ -1325,7 +1361,7 @@ function renderList(list) {
       tr.appendChild(td);
     }
 
-    tr.onclick = (ev) => (selMode ? clickSelect(b, i, tr, ev) : showDetail(b));
+    tr.onclick = (ev) => handleItemClick(b, i, tr, ev);
     tr.ondblclick = () => {
       if (!selMode) openBook(b);
     };
@@ -1345,9 +1381,11 @@ let currentList = [];        // 当前渲染出来的书（全选要用）
 let undoAvail = false;
 
 function applySelMode() {
+  // 0.1.76：右上角「批量」按钮移除，批量态由「有没有选中书」决定。
+  // selMode 仍是内部状态（点击行为：选中 vs 打开详情），但入口改为点卡片即进。
   $("grid").classList.toggle("selmode", selMode);
-  $("selmode").classList.toggle("on", selMode);
-  $("batchbar").classList.toggle("on", selMode);
+  const bb = $("batchbar");
+  if (bb) bb.classList.toggle("on", selMode);
   updateBar();
 }
 
@@ -1367,6 +1405,17 @@ function clearSelection() {
   lastIdx = -1;
   for (const el of document.querySelectorAll(".card.sel, tbody tr.sel")) el.classList.remove("sel");
   updateBar();
+}
+
+// 0.1.76：批量按钮移除后，Ctrl / Shift 点选即进入批量态；单击仍看详情。
+function handleItemClick(b, i, el, ev) {
+  if (!selMode && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) {
+    setSelMode(true);
+    clickSelect(b, i, el, ev);
+    return;
+  }
+  if (selMode) clickSelect(b, i, el, ev);
+  else showDetail(b);
 }
 
 function clickSelect(b, i, el, ev) {
@@ -1510,7 +1559,10 @@ async function runBatch(kind, args, confirmText) {
   applySelMode();
 }
 
-$("selmode").onclick = () => setSelMode(!selMode);
+// 0.1.76：右上角批量按钮已移除；Esc 退出批量态。
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !READER_MODE && selMode) setSelMode(false);
+});
 $("bClear").onclick = () => setSelMode(false);
 $("bUnread").onclick = () => runBatch("batch_state", { state: "unread" });
 $("bReading").onclick = () => runBatch("batch_state", { state: "reading" });
@@ -1994,6 +2046,14 @@ function scheduleAutoBackup() {
 let detailBook = null;   // 当前详情面板对应的书
 let detailData = null;   // 最近一次读到的完整详情（编辑弹窗的初值）
 
+// 0.1.76：出版日期显示层兜底 —— 历史数据里的 ISO 时间戳只留年月日。
+function fmtDate(v) {
+  if (!v) return v;
+  const s = String(v);
+  const head = s.split("T")[0].split(" ")[0];
+  return head || s;
+}
+
 function rowOf(dl, k, v) {
   if (v === undefined || v === null || String(v).trim() === "") return;
   const dt = document.createElement("dt");
@@ -2093,7 +2153,7 @@ async function showDetail(b) {
   rowOf(dl, "系列", d && d.series);
   rowOf(dl, "卷次", d && d.volume);
   rowOf(dl, "出版社", d && d.publisher);
-  rowOf(dl, "出版日期", d && d.publish_date);
+  rowOf(dl, "出版日期", fmtDate(d && d.publish_date));
   rowOf(dl, "ISBN", d && d.isbn);
   rowOf(dl, "语言", d && d.language);
   rowOf(dl, "页数", d && d.page_count);
@@ -2288,7 +2348,7 @@ function openMetaEditor(b, d) {
   H("fIsbn").value = d.isbn || "";
   H("fPublisher").value = d.publisher || "";
   H("fDate").value = d.publish_date || "";
-  H("fLang").value = d.language || "";
+  setLangSelect(d.language || "");
   H("fSeries").value = d.series || "";
   H("fVolume").value = d.volume || "";
   H("fDesc").value = d.description || "";
@@ -2306,6 +2366,33 @@ function openMetaEditor(b, d) {
   H("metaModal").classList.add("on");
   H("fTitle").focus();
 }
+
+// 0.1.76：语言下拉 —— 历史值 zh-CN / chi 映射到内置项，其他落到自定义输入。
+function setLangSelect(raw) {
+  const sel = $("fLang");
+  const other = $("fLangOther");
+  if (!sel) return;
+  const v = String(raw || "").trim();
+  const base = v.split("-")[0].toLowerCase();
+  const known = ["zh", "en", "ja", "ko", "fr", "de", "es", "ru"];
+  if (known.includes(base)) {
+    sel.value = base;
+  } else if (v && v !== "chi") {
+    sel.value = "other";
+    other.value = v;
+  } else {
+    sel.value = "";
+  }
+  if (other) other.style.display = sel.value === "other" ? "" : "none";
+}
+function readLangSelect() {
+  const v = $("fLang").value;
+  if (v === "other") return $("fLangOther").value.trim();
+  return v || "";
+}
+$("fLang").addEventListener("change", () => {
+  $("fLangOther").style.display = $("fLang").value === "other" ? "" : "none";
+});
 
 function closeMetaEditor() {
   $("metaModal").classList.remove("on");
@@ -2345,7 +2432,7 @@ $("mSave").onclick = async () => {
     isbn: $("fIsbn").value,
     publisher: $("fPublisher").value,
     publish_date: $("fDate").value,
-    language: $("fLang").value,
+    language: readLangSelect(),
     series: $("fSeries").value,
     volume: $("fVolume").value,
     description: $("fDesc").value,
@@ -7647,7 +7734,99 @@ $("back").onclick = () => {
   if (homeOpen) loadHome();
 };
 $("rescan").onclick = rescan;
-$("pickBtn").onclick = browseFolders;
+
+// ---------- 0.1.76：顶栏「添加书籍▾」「书库▾」下拉 ----------
+function setMenuOpen(menuId, btnId, on) {
+  const menu = $(menuId);
+  const btn = $(btnId);
+  if (!menu || !btn) return;
+  menu.hidden = !on;
+  btn.setAttribute("aria-expanded", on ? "true" : "false");
+}
+function bindTopMenu(menuId, btnId) {
+  const btn = $(btnId);
+  const menu = $(menuId);
+  if (!btn || !menu) return;
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    const open = menu.hidden;
+    setMenuOpen("addMenu", "addBtn", false);
+    setMenuOpen("libMenu", "libBtn", false);
+    setToolsOpen(false);
+    setMenuOpen(menuId, btnId, open);
+  };
+  menu.addEventListener("click", (ev) => {
+    if (ev.target.closest("button:not([disabled])")) setMenuOpen(menuId, btnId, false);
+  });
+}
+bindTopMenu("addMenu", "addBtn");
+bindTopMenu("libMenu", "libBtn");
+document.addEventListener("click", (ev) => {
+  if (!$("addMenu").hidden && !$("addTools").contains(ev.target)) setMenuOpen("addMenu", "addBtn", false);
+  if (!$("libMenu").hidden && !$("libTools").contains(ev.target)) setMenuOpen("libMenu", "libBtn", false);
+});
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    setMenuOpen("addMenu", "addBtn", false);
+    setMenuOpen("libMenu", "libBtn", false);
+  }
+});
+
+// 添加书籍三项
+$("miFolder").onclick = () => browseFolders();
+$("miFile").onclick = async () => {
+  try {
+    const rows = await invoke("pick_files");
+    if (!Array.isArray(rows)) return;
+    const ok = rows.filter((r) => r && r.key);
+    if (ok.length) {
+      toast(`已导入 ${ok.length} 本`);
+      await reloadCurrent();
+    }
+    for (const r of rows.filter((x) => x && !x.key)) toast(r.message || "导入失败");
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("选文件失败：" + e);
+  }
+};
+$("miPaste").onclick = () => {
+  $("pasteTitle").value = "";
+  $("pasteText").value = "";
+  $("pasteModal").classList.add("on");
+  setTimeout(() => $("pasteText").focus(), 50);
+};
+$("pasteClose").onclick = () => $("pasteModal").classList.remove("on");
+$("pasteCancel").onclick = () => $("pasteModal").classList.remove("on");
+$("pasteModal").addEventListener("click", (ev) => {
+  if (ev.target === $("pasteModal")) $("pasteModal").classList.remove("on");
+});
+$("pasteOk").onclick = async () => {
+  const text = $("pasteText").value;
+  if (!text.trim()) { toast("先粘贴一些文字"); return; }
+  let title = $("pasteTitle").value.trim();
+  if (!title) title = text.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 60) || "粘贴文本";
+  try {
+    const b = await invoke("import_pasted_text", { title, text });
+    $("pasteModal").classList.remove("on");
+    toast("已导入《" + (b.title || title) + "》");
+    await reloadCurrent();
+  } catch (e) {
+    toast("导入失败：" + e);
+  }
+};
+
+// 书库菜单项：转调既有按钮 / 打开既有弹窗
+$("miBackup").onclick = () => $("backupBtn").click();
+$("miMaint").onclick = () => $("maintBtn").click();
+$("miRestore").onclick = () => $("backupBtn").click();
+$("miNewLib").onclick = () => browseFolders();
+$("miDataDir").onclick = async () => {
+  try {
+    const info = await invoke("app_info");
+    toast("数据目录：" + (info && (info.data_dir || info.dataDir) || "见应用数据文件夹"));
+  } catch (e) {
+    toast("读取数据目录失败：" + e);
+  }
+};
 // 0.1.71：路径行独立出来，回车/「读取」都能按当前输入重新读书库
 $("rootGo").onclick = () => loadLibrary();
 $("root").addEventListener("keydown", (ev) => {
@@ -7684,7 +7863,8 @@ $("cleanBtn").onclick = async () => {
 };
 
 // ---------- R6-01 命名模板 ----------
-const NM_DEFAULT = "{作者} - {书名}{卷号} ({年份}).{扩展名}";
+// 0.1.76：默认 = 作者在前 + 书名 + 年份（年份取出版日期，见 Rust naming_items）
+const NM_DEFAULT = NM_PRESETS["author-year"];
 const NM_VARS = ["作者", "书名", "副标题", "系列", "卷号", "年份", "国家", "出版社", "ISBN", "作者全", "扩展名"];
 let nmTpl = localStorage.getItem("bookshelf.naming.template") || NM_DEFAULT;
 let nmTimer = null;
@@ -7947,7 +8127,7 @@ async function openReaderInfo() {
   riSec(box, "出版与文件");
   const dl = document.createElement("dl");
   riRow(dl, "出版社", d.publisher);
-  riRow(dl, "出版日期", d.publish_date);
+  riRow(dl, "出版日期", fmtDate(d.publish_date));
   riRow(dl, "语言", d.language);
   riRow(dl, "格式", formatLabel(b.fmt));
   riRow(dl, "文件大小", sizeText(b.size));
@@ -8928,6 +9108,9 @@ function fillUiModal() {
     b.onclick = () => {
       for (const x of themes.children) x.classList.remove("on");
       b.classList.add("on");
+      // 0.1.76：点主题即时生效并落库（setUITheme 内部 setItem 会被同步层拦截）
+      const cur = getUITheme();
+      setUITheme(t, cur.accent);
     };
     themes.appendChild(b);
   }
@@ -8945,11 +9128,17 @@ function fillUiModal() {
     b.onclick = () => {
       for (const x of accents.children) x.classList.remove("on");
       b.classList.add("on");
+      const cur = getUITheme();
+      setUITheme(cur.theme, a);
     };
     accents.appendChild(b);
   }
   const views = $("uiViews");
   for (const b of views.children) b.classList.toggle("on", b.dataset.view === viewMode);
+  const cs = getCardSize();
+  for (const b of $("uiCardSize").children) b.classList.toggle("on", b.dataset.size === cs);
+  const nk = localStorage.getItem("bookshelf.naming.preset") || "author-year";
+  for (const b of $("uiNameTpl").children) b.classList.toggle("on", b.dataset.tpl === nk);
   const cv = getCvOpt();
   for (const b of $("uiCvFit").children) b.classList.toggle("on", b.dataset.fit === cv.fit);
   for (const b of $("uiCvFx").children) b.classList.toggle("on", cv[b.dataset.fx] === "on");
@@ -8963,6 +9152,7 @@ function closeUiSettings() {
   $("uiModal").classList.remove("on");
 }
 $("settingsBtn").onclick = () => openUiSettings();
+$("maintNav").onclick = () => { closeUiSettings(); openMaint(); };
 $("uiClose").onclick = () => closeUiSettings();
 $("uiCancel").onclick = () => closeUiSettings();
 $("uiViews").addEventListener("click", (ev) => {
@@ -8970,7 +9160,45 @@ $("uiViews").addEventListener("click", (ev) => {
   if (!b) return;
   for (const x of $("uiViews").children) x.classList.remove("on");
   b.classList.add("on");
+  // 0.1.76：启动视图也即时生效
+  if (b.dataset.view !== viewMode) {
+    viewMode = b.dataset.view;
+    localStorage.setItem("bookshelf.view", viewMode);
+    const sw = $("viewsw");
+    if (sw) for (const x of sw.children) x.classList.toggle("on", x.dataset.view === viewMode);
+    refresh();
+  }
 });
+// 0.1.76：封面大小三档，点选即时生效并落库
+$("uiCardSize").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  for (const x of $("uiCardSize").children) x.classList.toggle("on", x === b);
+  applyCardSize(b.dataset.size);
+});
+// 0.1.76：命名模板预设，点选即写入 localStorage（命名面板打开时读同一个键）
+$("uiNameTpl").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  for (const x of $("uiNameTpl").children) x.classList.toggle("on", x === b);
+  localStorage.setItem("bookshelf.naming.preset", b.dataset.tpl);
+  const tpl = NM_PRESETS[b.dataset.tpl];
+  if (tpl) {
+    localStorage.setItem("bookshelf.naming.template", tpl);
+    // 命名面板的输入框同步（若已渲染）
+    if ($("nmTpl")) $("nmTpl").value = tpl;
+  }
+  toast("命名模板已设为「" + b.textContent + "」");
+});
+// 0.1.76：书库目录浏览按钮
+$("uiRootBrowse").onclick = async () => {
+  try {
+    const picked = await invoke("pick_folders");
+    if (picked && picked.length) $("uiRoot").value = picked[0];
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+  }
+};
 // B2-05：封面显示即时生效，不必等「保存」
 $("uiCvFit").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");

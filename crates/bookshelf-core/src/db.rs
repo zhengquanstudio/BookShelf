@@ -1260,6 +1260,8 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
         // 唯一键写库前归一：调用方给 `E:/Books/x.epub` 还是 `E:\Books\x.epub`
         // 都落到同一行（见 `platform::norm_key`）。
         let file_path = crate::platform::norm_key(&b.file_path);
+        // 0.1.76：出版日期只留年月日，避免详情里露出 `2020-01-01T00:00:00Z`。
+        let publish_date = normalize_publish_date(b.publish_date.clone());
         let exists: Option<i64> = tx
             .query_row(
                 &format!("SELECT id FROM books WHERE {PATH_EQ}"),
@@ -1304,7 +1306,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     b.author_raw,
                     b.isbn,
                     b.publisher,
-                    b.publish_date,
+                    publish_date,
                     b.language,
                     b.description,
                     b.cover_path,
@@ -1338,7 +1340,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     b.author_raw,
                     b.isbn,
                     b.publisher,
-                    b.publish_date,
+                    publish_date,
                     b.language,
                     b.description,
                     b.cover_path,
@@ -1407,7 +1409,7 @@ pub fn apply_metadata(
         cand.title,
         cand.author,
         cand.publisher,
-        cand.publish_date,
+        normalize_publish_date(cand.publish_date.clone()),
         cand.isbn,
         cand.language,
         cand.description,
@@ -1493,6 +1495,52 @@ pub struct BookPatch {
 
 fn clean(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// 0.1.76：出版日期只保留 ISO 时间戳的日期部分（`2020-01-01T00:00:00Z` → `2020-01-01`）。
+/// 只截 `T` / 空格前的部分，并且必须是 `YYYY-MM-DD` 才改；`2020`、`2020年3月` 这类
+/// 本身就是合法的不完整日期原样保留，不伪造精度。
+pub fn normalize_publish_date(v: Option<String>) -> Option<String> {
+    let s = clean(v)?;
+    let head = s.split(['T', 't', ' ']).next().unwrap_or("").trim();
+    if head.len() == 10
+        && head.as_bytes()[4] == b'-'
+        && head.as_bytes()[7] == b'-'
+        && head
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        Some(head.to_string())
+    } else {
+        Some(s)
+    }
+}
+
+#[cfg(test)]
+mod publish_date_tests {
+    use super::normalize_publish_date as n;
+
+    #[test]
+    fn strips_iso_timestamp() {
+        assert_eq!(
+            n(Some("2020-01-01T00:00:00Z".into())).as_deref(),
+            Some("2020-01-01")
+        );
+        assert_eq!(
+            n(Some("2020-01-01 08:30:00".into())).as_deref(),
+            Some("2020-01-01")
+        );
+    }
+
+    #[test]
+    fn keeps_incomplete_and_invalid_dates() {
+        assert_eq!(n(Some("2020".into())).as_deref(), Some("2020"));
+        assert_eq!(n(Some("2020-03".into())).as_deref(), Some("2020-03"));
+        assert_eq!(n(Some("2020年3月".into())).as_deref(), Some("2020年3月"));
+        assert_eq!(n(None), None);
+        assert_eq!(n(Some("  ".into())), None);
+    }
 }
 
 fn volume_number(raw: &str) -> Option<i64> {
@@ -1623,7 +1671,7 @@ pub fn update_book_metadata(
     let author = clean(patch.author.clone());
     let isbn = clean(patch.isbn.clone());
     let publisher = clean(patch.publisher.clone());
-    let publish_date = clean(patch.publish_date.clone());
+    let publish_date = normalize_publish_date(patch.publish_date.clone());
     let language = clean(patch.language.clone());
     let description = clean(patch.description.clone());
     let volume_raw = clean(patch.volume.clone());

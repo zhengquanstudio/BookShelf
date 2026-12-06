@@ -171,10 +171,24 @@
   .abcp button.off:hover { border-color: transparent; color: var(--muted-2); }
   /* ---------- 书库 ---------- */
   main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; position: relative; }
+  /* 0.1.76：封面三档（小/中/大）+ auto 随窗口。只改 --card-min，不动缩略图尺寸。 */
   .grid {
+    --card-min: 160px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
     gap: 26px 22px;
+  }
+  html[data-cardsize="s"] .grid { --card-min: 104px; gap: 18px 14px; }
+  html[data-cardsize="m"] .grid { --card-min: 160px; }
+  html[data-cardsize="l"] .grid { --card-min: 240px; gap: 32px 28px; }
+  /* auto：按窗口宽度断点切档（<1100 小 / 1100-1700 中 / >1700 大） */
+  html[data-cardsize="auto"] .grid,
+  html:not([data-cardsize]) .grid { --card-min: 160px; }
+  @media (max-width: 1099px) {
+    html[data-cardsize="auto"] .grid { --card-min: 104px; gap: 18px 14px; }
+  }
+  @media (min-width: 1700px) {
+    html[data-cardsize="auto"] .grid { --card-min: 240px; gap: 32px 28px; }
   }
   .card { cursor: pointer; }
   .card .frame {
@@ -252,8 +266,15 @@
   .list thead th .hn { display: block; overflow: hidden; text-overflow: ellipsis; }
   .list thead th .grip {
     position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; z-index: 4;
+    border-right: 1px solid var(--line-2);
+  }
+  /* 0.1.76：静止态给一条可见竖线 + 三点把手，hover 加粗成 accent */
+  .list thead th .grip::after {
+    content: ""; position: absolute; top: 50%; right: 1px; transform: translateY(-50%);
+    width: 2px; height: 12px; border-radius: 1px; background: var(--line-3);
   }
   .list thead th .grip:hover, .list thead th .grip.on { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .list thead th .grip:hover::after, .list thead th .grip.on::after { background: var(--accent); width: 3px; }
   .list td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px; font-size: 12px; color: var(--muted); }
   .lbar .sp { flex: 1; }

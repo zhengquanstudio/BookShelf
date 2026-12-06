@@ -14,7 +14,12 @@ export const FILTER_LABEL = { author: "作者", series: "系列", folder: "文�
 
 export const VIEW_LABEL = { favorite: "收藏", pending: "待整理", archived: "已归档", failed: "识别失败" };
 
-export const SORT_LABEL = { recent: "最近更新", title: "书名", author: "作者", size: "大小" };
+// 0.1.76：排序扩到 10 项（基础 6 + 阅读 4）
+export const SORT_LABEL = {
+  recent: "最近更新", title: "书名", author: "作者", size: "大小",
+  format: "格式", added: "添加日期", progress: "阅读进度",
+  lastread: "最近阅读", favorite: "收藏", confidence: "识别置信度",
+};
 
 export const STATE_OPTIONS = [
   { value: "unread", label: "未读" },

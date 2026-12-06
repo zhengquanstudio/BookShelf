@@ -13,12 +13,25 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">书格<small>本地书库</small></div>
+  <!-- 0.1.76：去掉左上角「书格 本地书库」标识，标题条保留程序名即可 -->
   <div class="tb-acts" id="tbActs">
-    <button class="bigbtn" id="pickBtn" title="选择书库目录，可一次多选（支持跨盘）">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.6A1.6 1.6 0 0 1 5.6 4H9l2 2.4h7.4A1.6 1.6 0 0 1 20 8v10.4A1.6 1.6 0 0 1 18.4 20H5.6A1.6 1.6 0 0 1 4 18.4V5.6Z"/><path d="M12 10.6v5.2M9.4 13.2h5.2"/></svg>
-      <span>添加书籍</span>
-    </button>
+    <!-- 0.1.76：添加书籍改下拉（Readest 分组：本地三项 → 分隔线 → 网络四项灰显占位） -->
+    <div class="tools" id="addTools">
+      <button class="bigbtn" id="addBtn" title="从本地文件 / 文件夹 / 粘贴文本导入" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.6A1.6 1.6 0 0 1 5.6 4H9l2 2.4h7.4A1.6 1.6 0 0 1 20 8v10.4A1.6 1.6 0 0 1 18.4 20H5.6A1.6 1.6 0 0 1 4 18.4V5.6Z"/><path d="M12 10.6v5.2M9.4 13.2h5.2"/></svg>
+        <span>添加书籍 ▾</span>
+      </button>
+      <div class="tmenu addmenu" id="addMenu" hidden>
+        <button id="miFile"><span class="ti">从本地文件导入</span><small>选一个或多个电子书文件</small></button>
+        <button id="miFolder"><span class="ti">从文件夹导入</span><small>选目录并扫描入库（可多选、跨盘）</small></button>
+        <button id="miPaste"><span class="ti">从粘贴的文本导入</span><small>把剪贴板文字存成 TXT 书</small></button>
+        <div class="tsep"></div>
+        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网页浏览器</span><small>暂未开放</small></button>
+        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网络小说</span><small>暂未开放</small></button>
+        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从订阅源 / OPDS</span><small>暂未开放</small></button>
+        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">在线书库</span><small>暂未开放</small></button>
+      </div>
+    </div>
     <button class="bigbtn accent" id="rescan" title="扫描当前书库目录，把新书入库">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V6.4A2.4 2.4 0 0 1 6.4 4H9M20 9V6.4A2.4 2.4 0 0 0 17.6 4H15M4 15v2.6A2.4 2.4 0 0 0 6.4 20H9M20 15v2.6A2.4 2.4 0 0 1 17.6 20H15"/><path d="M3.4 12h17.2"/></svg>
       <span>扫描</span>
@@ -36,14 +49,24 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.2 7V5h5.6v2M6.4 7l.9 11.6A1.8 1.8 0 0 0 9.1 20h5.8a1.8 1.8 0 0 0 1.8-1.4L17.6 7"/><path d="M10.4 11v5.4M13.6 11v5.4"/></svg>
       <span>回收站<span class="badge" id="trashCount"></span></span>
     </button>
-    <button class="bigbtn" id="backupBtn" title="备份书库数据库与界面设置">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.6 12 4.2l8 4.4v6.8L12 19.8 4 15.4V8.6Z"/><path d="M4 8.6 12 13l8-4.4M12 13v6.8"/></svg>
-      <span>备份</span>
-    </button>
-    <button class="bigbtn" id="maintBtn" title="书库体检、重建索引与缓存清理">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M12 3v2.6M12 18.4V21M3 12h2.6M18.4 12H21M5.6 5.6l1.9 1.9M16.5 16.5l1.9 1.9M18.4 5.6l-1.9 1.9M7.5 16.5l-1.9 1.9"/></svg>
-      <span>维护</span>
-    </button>
+    <!-- 0.1.76：备份 / 维护收进「书库▾」，不再平铺顶栏 -->
+    <div class="tools" id="libTools">
+      <button class="bigbtn" id="libBtn" title="书库：新建 / 备份 / 恢复 / 维护" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.6 12 4.2l8 4.4v6.8L12 19.8 4 15.4V8.6Z"/><path d="M4 8.6 12 13l8-4.4M12 13v6.8"/></svg>
+        <span>书库 ▾</span>
+      </button>
+      <div class="tmenu" id="libMenu" hidden>
+        <button id="miNewLib"><span class="ti">新建书库…</span><small>建独立文件夹并登记为书库根（0.1.77 完整向导）</small></button>
+        <button id="miBackup"><span class="ti">备份书库</span><small>生成可恢复的 zip 快照（库 + 设置）</small></button>
+        <button id="miRestore"><span class="ti">从备份恢复</span><small>从备份目录恢复（外部文件导入 0.1.78）</small></button>
+        <div class="tsep"></div>
+        <button id="miMaint"><span class="ti">维护</span><small>体检 / 重建索引 / 清缓存</small></button>
+        <button id="miDataDir"><span class="ti">数据目录</span><small>查看本机应用数据所在位置</small></button>
+      </div>
+    </div>
+    <!-- 保留 id 供既有 JS 绑定：菜单项点击时转调这两个按钮 -->
+    <button class="bigbtn" id="backupBtn" hidden></button>
+    <button class="bigbtn" id="maintBtn" hidden></button>
     <div class="tools" id="tools">
       <button class="bigbtn" id="toolsBtn" title="归一 / 清洗等整理动作" aria-haspopup="true" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h9M18.5 7.5H20M4 16.5h4.5M13.5 16.5H20"/><circle cx="15.8" cy="7.5" r="2.1"/><circle cx="10.4" cy="16.5" r="2.1"/></svg>
@@ -65,8 +88,7 @@
     <button data-view="grid" class="on">网格</button>
     <button data-view="list">列表</button>
   </div>
-  <button id="selmode" title="批量选择（Ctrl 点选 / Shift 连选）">批量</button>
-  <button id="settingsBtn" title="界面与书库设置">设置</button>
+  <!-- 0.1.76：右上角「批量」「设置」移除；批量改为选中即现，设置移入左栏工具段 -->
   <div class="stat" id="stat">—</div>
 </header>
 
@@ -86,11 +108,21 @@
   <button class="chip clrall" id="fReset" hidden>清空全部</button>
   <div class="sp"></div>
   <label for="fSort">排序</label>
-  <select id="fSort">
-    <option value="recent">最近更新</option>
-    <option value="title">书名 A→Z</option>
-    <option value="author">作者 A→Z</option>
-    <option value="size">文件大小（大→小）</option>
+  <select id="fSort" title="排序方式">
+    <optgroup label="基础">
+      <option value="recent">最近更新</option>
+      <option value="title">书名 A→Z</option>
+      <option value="author">作者 A→Z</option>
+      <option value="size">文件大小（大→小）</option>
+      <option value="format">格式 A→Z</option>
+      <option value="added">添加日期（新→旧）</option>
+    </optgroup>
+    <optgroup label="阅读">
+      <option value="progress">阅读进度（高→低）</option>
+      <option value="lastread">最近阅读</option>
+      <option value="favorite">收藏优先</option>
+      <option value="confidence">识别置信度</option>
+    </optgroup>
   </select>
   <div class="cnt" id="fCount"></div>
   <button class="chip clrall" id="detailToggle" title="显示 / 收起右侧详情栏">详情 ▸</button>
@@ -155,6 +187,11 @@
       <button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button>
     </div>
     <div class="grp-b empty" id="list-tags"></div>
+  </div>
+  <!-- 0.1.76：设置从顶栏移入左栏底部工具段 -->
+  <div class="nav-tools">
+    <button class="row" id="maintNav"><span class="nm">维护</span></button>
+    <button class="row" id="settingsBtn"><span class="nm">设置</span></button>
   </div>
 </aside>
 
@@ -277,6 +314,24 @@
 </div>
 <div class="toast" id="toast"></div>
 
+<!-- 0.1.76：从粘贴文本导入 -->
+<div class="modal" id="pasteModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b>从粘贴的文本导入</b><button class="x" id="pasteClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <label class="paste-lbl" for="pasteTitle">书名</label>
+      <input id="pasteTitle" type="text" placeholder="给这本书起个名字（留空则取首行）">
+      <label class="paste-lbl" for="pasteText">正文</label>
+      <textarea id="pasteText" placeholder="把文字粘贴到这里，会保存为 UTF-8 TXT 并入库"></textarea>
+      <div class="uihint">纯本地处理，不联网。</div>
+    </div>
+    <div class="mf">
+      <button id="pasteCancel">取消</button>
+      <button class="primary" id="pasteOk">导入</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="uiModal">
   <div class="modalbox uibox">
     <div class="mh"><b>设置</b><button class="x" id="uiClose" title="关闭">✕</button></div>
@@ -290,9 +345,28 @@
         <button data-view="grid">网格</button>
         <button data-view="list">列表</button>
       </div>
+      <div class="uilbl">封面大小</div>
+      <div class="uiseg" id="uiCardSize">
+        <button data-size="auto">自适应</button>
+        <button data-size="s">小</button>
+        <button data-size="m">中</button>
+        <button data-size="l">大</button>
+      </div>
+      <div class="uihint">自适应：窗口窄用小图、宽用大图；点选即时生效。</div>
       <div class="uilbl">书库目录</div>
-      <input id="uiRoot" type="text" spellcheck="false">
-      <div class="uihint">改完目录点「保存」会按新目录重新读书库。</div>
+      <div class="uirootrow">
+        <input id="uiRoot" type="text" spellcheck="false">
+        <button id="uiRootBrowse" title="浏览选择目录，可多选跨盘">浏览…</button>
+      </div>
+      <div class="uihint">可直接粘贴路径，或点「浏览…」选择；保存后按新目录重读书库。</div>
+      <div class="uilbl">默认命名模板</div>
+      <div class="uiseg uiname" id="uiNameTpl">
+        <button data-tpl="author-year">作者-书名(年)</button>
+        <button data-tpl="author">作者-书名</button>
+        <button data-tpl="title-year">书名-作者(年)</button>
+        <button data-tpl="title">书名-作者</button>
+      </div>
+      <div class="uihint">年份取出版日期；外国作者显示中文国籍如 [美]，中文作者不加。</div>
       <div class="uilbl">封面显示</div>
       <div class="uiseg" id="uiCvFit">
         <button data-fit="cover">裁切填充</button>
@@ -389,7 +463,20 @@
         <label for="fIsbn">ISBN</label><input id="fIsbn" />
         <label for="fPublisher">出版社</label><input id="fPublisher" />
         <label for="fDate">出版日期</label><input id="fDate" />
-        <label for="fLang">语言</label><input id="fLang" />
+        <label for="fLang">语言</label>
+        <select id="fLang">
+          <option value="">—</option>
+          <option value="zh">中文</option>
+          <option value="en">英文</option>
+          <option value="ja">日文</option>
+          <option value="ko">韩文</option>
+          <option value="fr">法文</option>
+          <option value="de">德文</option>
+          <option value="es">西班牙文</option>
+          <option value="ru">俄文</option>
+          <option value="other">其他（自定义）</option>
+        </select>
+        <input id="fLangOther" placeholder="自定义语言代码" style="display:none" />
         <label for="fSeries">系列</label><input id="fSeries" />
         <label for="fVolume">卷</label><input id="fVolume" />
         <label for="fDesc">简介</label><textarea id="fDesc"></textarea>

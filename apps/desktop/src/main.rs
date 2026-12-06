@@ -1489,6 +1489,81 @@ fn import_file(path: String) -> Result<ImportedBook, String> {
     import_file_inner(Path::new(&path))
 }
 
+/// 0.1.76：「添加书籍▾ → 从本地文件导入」。一次可多选，逐个走 `import_file_inner`，
+/// 单本失败不影响其余，失败原因随结果返回给前端提示。
+#[tauri::command]
+async fn pick_files(app: tauri::AppHandle) -> Result<Vec<ImportedBook>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_files())
+            .await
+            .map_err(|e| format!("打开文件选择器失败: {e:#}"))?;
+    let paths: Vec<PathBuf> = picked
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .collect();
+    if paths.is_empty() {
+        return Err("没有选择文件".into());
+    }
+    // 导入要解析 EPUB / 算指纹，放阻塞线程批量做，不卡 UI。
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(paths.len());
+        for p in paths {
+            match import_file_inner(&p) {
+                Ok(b) => out.push(b),
+                Err(e) => out.push(ImportedBook {
+                    key: String::new(),
+                    title: p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("未知文件")
+                        .to_string(),
+                    author: String::new(),
+                    format: String::new(),
+                    readable: false,
+                    missing: Vec::new(),
+                    message: format!("导入失败: {e}"),
+                }),
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("导入线程失败: {e:#}"))?
+}
+
+/// 0.1.76：「添加书籍▾ → 从粘贴文本导入」。把文本落盘成 UTF-8 .txt 再走 `import_text_inner`，
+/// 复用同一条入库路径（指纹 / 章节 / 预扫），不在 JS 里另写一套。
+#[tauri::command]
+fn import_pasted_text(title: String, text: String) -> Result<ImportedBook, String> {
+    let name = {
+        let n: String = title
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                _ => c,
+            })
+            .collect();
+        let n = n.trim().trim_matches('.').to_string();
+        if n.is_empty() {
+            "粘贴文本".to_string()
+        } else {
+            n
+        }
+    };
+    let dir = platform::data_dir().join("imports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建导入目录失败: {e:#}"))?;
+    let mut path = dir.join(format!("{name}.txt"));
+    let mut i = 2;
+    while path.exists() {
+        path = dir.join(format!("{name} ({i}).txt"));
+        i += 1;
+    }
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写文本文件失败: {e:#}"))?;
+    import_text_inner(&path)
+}
+
 /// `canonicalize()` 在 Windows 会给 `\\?\` 前缀，而扫描目录拿到的路径没有。
 /// 两边写法不一样，书库就会把同一个文件当成两本，所以统一剥掉。
 fn norm_path(p: &Path) -> PathBuf {
@@ -3437,7 +3512,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.75 阅读器小修",
+        "stage": "P1 0.1.76 界面与设置打磨",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -5011,6 +5086,8 @@ fn main() {
             warm_thumbs,
             rescan_library,
             import_file,
+            pick_files,
+            import_pasted_text,
             recent_opens,
             recent_clear,
             pending_open,
