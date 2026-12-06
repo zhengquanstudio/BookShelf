@@ -4,7 +4,7 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.75**（本地封版，Release 待回写；见 `apps/desktop/tauri.conf.json` 与 `docs/版本日志/v0.1.75.md`）
+- 当前版本：**0.1.75**（[Release 471259105](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.75)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
@@ -42,7 +42,7 @@
 BookShelf-Setup-Windows-0.1.75.exe
 ```
 
-> 0.1.75 本地已封版（30 项 CDP 验收 ALL PASS），Release 待发布；本机 `audit/_audit/` 留有安装包与便携包，SHA 见 `docs/版本日志/v0.1.75.md`。
+> 0.1.75 已发布（[Release 471259105](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.75)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
 

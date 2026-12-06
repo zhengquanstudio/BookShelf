@@ -13,7 +13,7 @@
 | 0.1.72 | [独立阅读窗口 + 阅读器补全](v0.1.72.md) | 一窗一书 / 触边浮层 / 书页效果 / 章节刻度 / 快速跳转；**第二轮**：跨窗口进度同步、顶栏预留带、窗口记忆、剩余时间、rAF 平滑滚动、临时锚点；**第三轮**：默认窗口化+单页+目录栏、封面信息条、ⓘ 元数据详情、移除返回按钮、书页间距、选区菜单扩展、顶栏下拉精修 | `7566500` | [471066385](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.72) |
 | 0.1.73 | [数据可同步化](v0.1.73.md) | P1 前置：`rset` / 18 个偏好迁 SQLite `app_settings`（v8 迁移 + 启动时动态 hydrate + setItem 防抖镜像）；备份包新增 `settings.json` / `device_id` / `schema_version` / `exported_at`，恢复不回默认、老包兼容、本机 ID 不被覆盖；修掉 `allPrefs` 漏 import 与静态注入脚本不刷新两个断点 | `991e994` | [471145081](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.73) |
 | 0.1.74 | [书库性能与目录](v0.1.74.md) | P1 ③：`library_roots` 表（v9 迁移）+ 左栏书库分组（命名 / 计数 / 增删 / 点击切库）；把 core 已有 `ThumbCache` 接进桌面端 `/thumb`，`thumbs/` + `thumbs-fit/` 磁盘缓存 + 首屏 60 张预热 + 5 处失效点 + 缓存对账；修掉「补封面塞内存导致缓存永不落盘」与「拔盘验收假阳性」 | `479185c` | [471196900](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.74) |
-| 0.1.75 | [阅读器小修](v0.1.75.md) | P1 ①：脚注气泡（同章 / 跨章、点真实链接出对话框、Esc / 再点关闭）与章内小节目录（h2–h6 轻量预扫、每章折叠列表、点击跳转与高亮）；零 Rust IPC / 零 DB 迁移，全在前端 DOM 变换；修掉 shadow root 事件委托不触发、注释源属性漏写、外部点击误关、h1 重复与高亮覆盖五处断点 | `ee46368` | **未发布（待测试）** |
+| 0.1.75 | [阅读器小修](v0.1.75.md) | P1 ①：脚注气泡（同章 / 跨章、点真实链接出对话框、Esc / 再点关闭）与章内小节目录（h2–h6 轻量预扫、每章折叠列表、点击跳转与高亮）；零 Rust IPC / 零 DB 迁移，全在前端 DOM 变换；修掉 shadow root 事件委托不触发、注释源属性漏写、外部点击误关、h1 重复与高亮覆盖五处断点 | `ee46368` | [471259105](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.75) |
 
 ## 写法
 
