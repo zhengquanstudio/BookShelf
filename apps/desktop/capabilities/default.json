@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "书格主窗口的最小权限：只放行事件订阅，不给窗口/文件系统/Shell 任何能力。自定义命令（69 个业务命令）走 IPC 主通道，不受本表约束。",
-  "windows": ["main"],
+  "windows": ["main", "reader-*"],
   "permissions": [
     "core:default",
     "core:event:allow-listen",

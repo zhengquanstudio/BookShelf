@@ -516,6 +516,11 @@
       <button data-mode="double">双页</button>
     </div>
     <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
+    <div class="winactions" id="winActions">
+      <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
+      <button id="rdFull" title="全屏 / 还原（F11）">⛶</button>
+      <button id="rdClose" title="关闭这个阅读窗口（Ctrl+W）">✕</button>
+    </div>
     <div class="more" id="moreWrap">
       <button id="moreBtn" title="更多阅读工具">⋯ 更多</button>
       <div class="mdd" id="moreDrop">
@@ -589,11 +594,16 @@
     <div class="pages" id="pages"><div id="bookHost"></div></div>
   </div>
   <div class="status" id="status">
-    <div class="rprog" id="rProg"><i id="rProgFill"></i></div>
+    <div class="rprog" id="rProg" title="拖到任意位置松手即跳转，单击也能跳">
+      <div class="rticks" id="rTicks"></div>
+      <i id="rProgFill"></i>
+      <b class="rknob" id="rKnob"></b>
+      <span class="rbubble" id="rBubble"></span>
+    </div>
     <div class="srow">
       <span id="statusText">正文由 Rust 渲染，图片走 bookshelf:// 协议</span>
-      <span class="grow"></span>
       <span id="chapLeft" class="chapleft"></span>
+      <span class="grow"></span>
       <span class="pnav" id="pnav">
         <button id="pgPrev" title="上一页">‹</button>
         <input id="pgInput" type="number" min="1" value="1" title="输入页码后回车跳转">
@@ -601,10 +611,22 @@
         <button id="pgNext" title="下一页">›</button>
       </span>
       <span id="pctText" class="pct"></span>
+      <span id="ftLeft" class="ftleft"></span>
       <button id="immersBtn" class="immers-btn" title="沉浸阅读：隐藏工具栏并全屏（F11，Esc 退出）">⛶ 沉浸</button>
     </div>
   </div>
 </section>
+
+<!-- 0.1.72 快速跳转：页码 / 百分比 / 章节名，三种写法都认 -->
+<div class="rjump" id="rJump" hidden>
+  <div class="rj-h">
+    <b>跳转</b>
+    <span>页码 · 百分比 · 章节名</span>
+    <button id="rjClose" title="关闭">✕</button>
+  </div>
+  <input id="rjInput" type="text" spellcheck="false" placeholder="如 128 · 42% · 第七章">
+  <div class="rj-list" id="rjList"></div>
+</div>
 
 <button id="immersExit" class="immers-exit" title="退出沉浸（Esc）">退出沉浸 Esc</button>
 
@@ -746,6 +768,12 @@
         <button data-val="left">左对齐</button>
         <button data-val="center">居中</button>
       </div>
+      <div class="lbl">书页呈现 <span>把正文放进一页纸上</span></div>
+      <div class="opts" id="rsetSheet">
+        <button data-val="off">满版</button>
+        <button data-val="sheet" class="on">纸页</button>
+        <button data-val="book">书本</button>
+      </div>
       <div class="tip">页宽限制正文栏的最大宽度；窗口更窄时自动缩到可用宽度，不会横向溢出。</div>
     </div>
     <div class="pane" data-pane="read">
@@ -803,8 +831,10 @@
       <div class="other-box" style="margin-top:14px">
         <b>快捷键</b><br>
         空格 / PageDown：下一页　PageUp：上一页<br>
-        ← →：分页模式前后翻页　Home：回本章开头<br>
-        R：开关阅读尺　Esc：退出沉浸
+        ← →：分页模式前后翻页　Home / End：章首 / 章尾<br>
+        Ctrl+G：快速跳转　Ctrl+F：全书搜索　Ctrl+W：关闭阅读窗口<br>
+        B：加书签　A：自动翻页　R：开关阅读尺　F11：全屏 / 还原　Esc：退出全屏<br>
+        鼠标：点正文左右两侧翻页，移到屏幕上/下边缘唤出工具栏与进度条
       </div>
       <div class="tip">触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
     </div>

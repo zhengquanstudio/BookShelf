@@ -32,6 +32,7 @@ use bookshelf_core::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::http::Response;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// R8 A4：壳层读文件的统一上限，与 core 的 `MAX_ENTRY_BYTES` 对齐。
 /// 协议、封面、元数据回填都走 `read_limited`，别再用裸 `fs::read`。
@@ -3880,6 +3881,91 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> 
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------- 0.1.72 独立阅读窗口
+//
+// 一本书一个窗口（label = `reader-<key 前 8 位>`），窗口之间共用同一个
+// AppHandle 与 SQLite 库，所以阅读进度、书签、笔记天然同步。
+// 样式对标 Readest：无标题栏 + 全屏，控件靠鼠标移到上/下边缘才滑出。
+
+/// 阅读窗口 label：key 是十六进制串，前 8 位足够区分，也保证 label 合法
+fn reader_label(key: &str) -> String {
+    let head: String = key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    if head.is_empty() {
+        "reader".to_string()
+    } else {
+        format!("reader-{head}")
+    }
+}
+
+/// 打开（或聚焦）某本书的独立阅读窗口。
+/// 已经开着就只做 `set_focus`，不会把正在读的那本顶掉 —— 多本可并行开。
+#[tauri::command]
+async fn open_reader_window(
+    app: tauri::AppHandle,
+    key: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    let label = reader_label(&key);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return Ok(label);
+    }
+    let url = WebviewUrl::App(format!("index.html?mode=reader&key={key}").into());
+    let name = title.unwrap_or_default();
+    let win = WebviewWindowBuilder::new(&app, &label, url)
+        .title(if name.trim().is_empty() {
+            "书格 · 阅读"
+        } else {
+            &name
+        })
+        .inner_size(1180.0, 820.0)
+        .min_inner_size(680.0, 460.0)
+        // Readest 式：默认无边框全屏，正文占满；按 Esc 可退回带标题栏的窗口
+        .decorations(false)
+        .fullscreen(true)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("阅读窗口打不开: {e}"))?;
+    let _ = win.set_focus();
+    Ok(label)
+}
+
+/// 关掉当前窗口（阅读窗口自己的 ✕ / Ctrl+W 走这里）
+#[tauri::command]
+fn close_window(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    let label = window.label().to_string();
+    window.close().map_err(|e| e.to_string())?;
+    // 0.1.72：关掉最后一本书时，把之前被隐藏的书库窗口提回来，
+    // 否则会剩一个「没有可见窗口但进程还在」的僵尸状态。
+    let others = app
+        .webview_windows()
+        .keys()
+        .any(|k| k != &label && (k == "reader" || k.starts_with("reader-")));
+    if !others {
+        if let Some(m) = app.get_webview_window("main") {
+            let _ = m.show();
+            let _ = m.set_focus();
+        }
+    }
+    Ok(())
+}
+
+/// 从阅读窗口切回书库：只把书库窗口提上来，不关阅读窗口
+#[tauri::command]
+fn focus_main(app: tauri::AppHandle) -> Result<(), String> {
+    let w = app
+        .get_webview_window("main")
+        .ok_or_else(|| "书库窗口已经关了".to_string())?;
+    let _ = w.unminimize();
+    w.show().map_err(|e| e.to_string())?;
+    w.set_focus().map_err(|e| e.to_string())
+}
+
 /// R6-01/R6-02 共用：按 key 从库读预览输入。
 fn naming_items(keys: Vec<String>, limit: usize) -> Result<Vec<PreviewItem>, String> {
     let db_path = library_db();
@@ -4373,6 +4459,30 @@ fn main() {
         // 已经在跑的时候双击第二个文件：不再开新窗口，转给已有窗口打开
         // 0.1.71：选目录用（原生目录选择框，支持多选 / 跨盘）
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // 0.1.72：书库窗口的 ✕ 不再连带关掉正在读的书。
+            // 只要还有阅读窗口，就把书库 hide() 掉；阅读窗口的「← 书库」
+            // 会 focus_main 把它 show 回来。
+            if let Some(main) = app.get_webview_window("main") {
+                let handle = app.handle().clone();
+                let label = main.label().to_string();
+                main.on_window_event(move |ev| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                        let has_reader = handle
+                            .webview_windows()
+                            .keys()
+                            .any(|k| k == "reader" || k.starts_with("reader-"));
+                        if has_reader {
+                            api.prevent_close();
+                            if let Some(w) = handle.get_webview_window(&label) {
+                                let _ = w.hide();
+                            }
+                        }
+                    }
+                });
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             use tauri::{Emitter, Manager};
             if let Some(w) = app.get_webview_window("main") {
@@ -4469,7 +4579,10 @@ fn main() {
             naming_archive_preview,
             naming_apply,
             set_immersive,
-            set_fullscreen
+            set_fullscreen,
+            open_reader_window,
+            close_window,
+            focus_main
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 失败");

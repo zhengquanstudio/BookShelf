@@ -4,10 +4,10 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.71**（见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.72**（见 `apps/desktop/tauri.conf.json`；本地出包，按用户要求测试通过后再发 Release）
 - 许可：GPL-3.0-or-later
 
-## 现在能做什么（v0.1.71）
+## 现在能做什么（v0.1.72）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -36,6 +36,8 @@
 ```
 BookShelf-Setup-Windows-0.1.71.exe
 ```
+
+> 0.1.72 的安装包已在本机 `audit/_audit/` 出好，**尚未上传 GitHub**；Releases 上最新仍为 0.1.71。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
 

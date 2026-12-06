@@ -11,6 +11,16 @@ import {
 } from "./js/constants.js";
 import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
 
+// 0.1.72：同一个 index.html 有两种用法 ——
+//   ① 书库窗口（默认）
+//   ② 独立阅读窗口：?mode=reader&key=<书 key>，一个窗口一本书
+// 阅读层代码只写一份，窗口只决定「书库那套 DOM 要不要初始化」。
+const URL_Q = new URLSearchParams(location.search);
+const READER_MODE = URL_Q.get("mode") === "reader";
+const READER_KEY = (URL_Q.get("key") || "").trim();
+// 阅读窗口先把自己标出来，别让书库外壳先闪一下
+if (READER_MODE && document.body) document.body.classList.add("win-reader");
+
 // B0-01：外壳主题/强调色切换入口（控制台或 URL ?ui=night&accent=blue）
 function setUITheme(theme, accent) {
   const t = UI_THEMES.includes(theme) ? theme : "paper";
@@ -2323,7 +2333,23 @@ $("mSave").onclick = async () => {
   }
 };
 
+// 0.1.72：书库窗口点书 → 开一个独立的阅读窗口（一窗一书，可以同时开多本）；
+// 阅读窗口内部 → 直接在当前窗口里把书读出来。
+// 窗口开不出来（极少见）就退回内嵌阅读，至少别让人点不动。
 async function openBook(b) {
+  if (READER_MODE) return openBookInPlace(b);
+  try {
+    await invoke("open_reader_window", { key: b.key, title: b.title || "" });
+    renderRecent();
+    return;
+  } catch (e) {
+    console.warn("阅读窗口开不出来，退回内嵌阅读", e);
+    toast("阅读窗口打不开，先用内嵌阅读");
+    return openBookInPlace(b);
+  }
+}
+
+async function openBookInPlace(b) {
   $("rtitle").textContent = b.title || "(无标题)";
   $("rauthor").textContent = b.author || "";
   $("rstat").textContent = b.key.slice(0, 8);
@@ -2395,6 +2421,7 @@ async function openBook(b) {
 
   // 目录树一次建完，节点可折叠
   renderToc();
+  renderRailTicks();
   $("tocFilter").value = "";
   paintSidebar();
   syncAutoState();
@@ -2541,6 +2568,7 @@ function closeComic() {
   comic = null;
   $("comic").hidden = true;
   $("cmImgs").innerHTML = "";
+  if (READER_MODE) { closeReaderWindow(); return; }
   // 复用阅读器的返回逻辑：清状态、刷新书库、重绘最近打开
   $("back").click();
 }
@@ -3185,6 +3213,8 @@ async function closePdf() {
   $("pxSide").classList.remove("on");
   $("pxSearchOut").classList.remove("on");
   try { await doc.destroy(); } catch (e) { /* 关了就算了 */ }
+  // 独立阅读窗口里看完就关窗；书库窗口里退回书架
+  if (READER_MODE) { closeReaderWindow(); return; }
   // 复用阅读器的返回逻辑：清状态、刷新书库、重绘最近打开
   $("back").click();
 }
@@ -3646,9 +3676,10 @@ function scrollRatio() {
 
 function updateReadingProgress() {
   if (!chapters.length) {
-    $("rProgFill").style.width = "0%";
+    $("rProg").style.setProperty("--rp", "0");
     $("pctText").textContent = "0%";
     $("chapLeft").textContent = "";
+    if ($("ftLeft")) $("ftLeft").textContent = "";
     return;
   }
   let pct = 0;
@@ -3665,8 +3696,19 @@ function updateReadingProgress() {
     $("pnav").classList.remove("on");
   }
   pct = Math.min(1, Math.max(0, pct));
-  $("rProgFill").style.width = (pct * 100).toFixed(2) + "%";
+  $("rProg").style.setProperty("--rp", pct.toFixed(4));
   $("pctText").textContent = Math.round(pct * 100) + "%";
+  // 剩余页数：分页模式按「本章总页数」外推后面每章，够用且不瞎猜；连续模式交给 chapLeft
+  const ft = $("ftLeft");
+  if (ft) {
+    if (isPaged()) {
+      const per = Math.max(1, paged.total);
+      const left = paged.total - paged.page - 1 + Math.max(0, chapters.length - paged.idx - 1) * per;
+      ft.textContent = `约剩 ${left} 页`;
+    } else {
+      ft.textContent = "";
+    }
+  }
   const pane = document.querySelector("#rsb .rsb-pane.on");
   if (pane && (pane.dataset.pane === "bm" || pane.dataset.pane === "np")) markSideCurrent();
   markFindCurrent();
@@ -4845,6 +4887,7 @@ const RS_DEF = {
   weight: 400,
   indent: true,
   mode: "scroll",
+  sheet: "sheet",
   wheel: true,
   tex: "none",
   texA: 0.55,
@@ -4885,6 +4928,7 @@ try {
   rset.rulerA = Math.min(0.5, Math.max(0.04, +rset.rulerA || 0.16));
   rset.rulerLW = Math.min(8, Math.max(1, Math.round(+rset.rulerLW || 2)));
   if (!["none", "fiber", "line", "grid"].includes(rset.tex)) rset.tex = "none";
+  if (!["off", "sheet", "book"].includes(rset.sheet)) rset.sheet = "sheet";
   rset.texA = Math.min(1, Math.max(0.05, +rset.texA || 0.4));
 } catch (e) {}
 // R5-09 自动翻页的计时器状态先声明，避免 applyRset() 初始化时踩到暂时性死区
@@ -5065,6 +5109,9 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-hl", (HLS[rset.hl] || HLS.gold).color);
   pages.style.setProperty("--r-hla", paper.id === "night" || paper.id === "black" ? "0.28" : "0.45");
   pages.classList.toggle("paged", isPaged());
+  // 书页呈现：满版 / 纸页 / 书本（双页时再加一道书缝）
+  rd.dataset.sheet = rset.sheet || "off";
+  pages.classList.toggle("spread", rset.mode === "double" && (rset.sheet || "off") === "book");
   if (!isPaged()) {
     const flow = $("bookHost").shadowRoot && $("bookHost").shadowRoot.querySelector(".flow");
     if (flow) flow.style.transform = "";
@@ -5105,6 +5152,7 @@ function syncRsetUi() {
   for (const b of $("rsetTheme").children) b.classList.toggle("on", b.dataset.val === rset.paper);
   for (const b of $("rsetHl").children) b.classList.toggle("on", b.dataset.val === rset.hl);
   for (const b of $("rsetTex").children) b.classList.toggle("on", b.dataset.val === (rset.tex || "none"));
+  for (const b of $("rsetSheet").children) b.classList.toggle("on", b.dataset.val === (rset.sheet || "off"));
   $("rsTex").value = rset.texA;
   $("rsTexV").textContent = Number(rset.texA).toFixed(2);
   $("rsTex").classList.toggle("dim", (rset.tex || "none") === "none");
@@ -5211,6 +5259,12 @@ $("rsetTex").onclick = (ev) => {
   const b = ev.target.closest("button[data-val]");
   if (!b) return;
   rset.tex = b.dataset.val;
+  applyRset();
+};
+$("rsetSheet").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.sheet = b.dataset.val;
   applyRset();
 };
 $("rsTex").oninput = () => { rset.texA = +$("rsTex").value; applyRset(); };
@@ -5393,13 +5447,33 @@ let barTimer = null;
 function showReaderBars() {
   clearTimeout(barTimer);
   const rd = $("reader");
-  if (rd) rd.classList.remove("bar-idle");
+  if (!rd) return;
+  rd.classList.remove("bar-idle");
+  // 阅读窗口：控件平时在屏幕外，这里只负责「请出来」
+  if (autoChrome) {
+    clearTimeout(chromeTimer);
+    rd.classList.add("show-chrome");
+  }
 }
 
 function armReaderBars(ms = 2600) {
   clearTimeout(barTimer);
   const rd = $("reader");
-  if (!rd || !rd.classList.contains("on") || rd.classList.contains("immers")) return;
+  if (!rd || !rd.classList.contains("on")) return;
+  if (autoChrome) {
+    clearTimeout(chromeTimer);
+    chromeTimer = setTimeout(() => {
+      if (!rd.classList.contains("on")) return;
+      // 设置面板 / 划词条 / 更多菜单 / 跳转框开着时就别收，免得改到一半工具栏没了
+      if ($("rsetPanel").classList.contains("on")) return;
+      if ($("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
+      if ($("rJump") && $("rJump").classList.contains("on")) return;
+      if (rd.querySelector("header:hover") || document.querySelector("#reader .status:hover")) return;
+      rd.classList.remove("show-chrome");
+    }, ms);
+    return;
+  }
+  if (rd.classList.contains("immers")) return;
   barTimer = setTimeout(() => {
     if (!rd.classList.contains("on") || rd.classList.contains("immers")) return;
     if ($("rsetPanel").classList.contains("on") || $("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
@@ -5412,22 +5486,28 @@ function armReaderBars(ms = 2600) {
 document.addEventListener("mousemove", (ev) => {
   const rd = $("reader");
   if (!rd || !rd.classList.contains("on")) return;
-  // 0.1.71 沉浸模式（对标 Readest）：工具栏与底栏都在屏幕外，鼠标移到上/下边缘
-  // 才滑出来，移开就收回。不做"点一下才出现"，看正文时屏幕上没有多余控件。
-  if (immers) {
-    const nearTop = ev.clientY <= 44;
-    const nearBottom = ev.clientY >= window.innerHeight - 44;
+  // 0.1.71 沉浸模式 / 0.1.72 独立阅读窗口（对标 Readest）：工具栏与底栏都在屏幕外，
+  // 鼠标移到上/下边缘才滑出来，移开就收回。不做"点一下才出现"，看正文时屏幕上没有多余控件。
+  if (immers || autoChrome) {
+    const edge = autoChrome ? 12 : 44;
+    const nearTop = ev.clientY <= edge;
+    const nearBottom = ev.clientY >= window.innerHeight - edge;
     if (nearTop || nearBottom) {
       rd.classList.add("show-chrome");
       clearTimeout(immersChromeTimer);
+      clearTimeout(chromeTimer);
     } else if (rd.classList.contains("show-chrome")) {
       clearTimeout(immersChromeTimer);
+      clearTimeout(chromeTimer);
       immersChromeTimer = setTimeout(() => {
         // 鼠标还在栏里（点按钮、拖进度）就别收回去
         const overBar =
           document.querySelector("#reader header:hover") ||
           document.querySelector("#reader .status:hover");
-        if (!overBar) rd.classList.remove("show-chrome");
+        if (overBar) return;
+        if (autoChrome && $("rsetPanel").classList.contains("on")) return;
+        if (autoChrome && $("rJump") && $("rJump").classList.contains("on")) return;
+        rd.classList.remove("show-chrome");
       }, 900);
     }
     return;
@@ -5468,10 +5548,38 @@ window.addEventListener("keydown", (ev) => {
   if (ev.target && ev.target.closest && ev.target.closest("input,textarea,select")) return;
   if (ev.key === "F11") {
     ev.preventDefault();
+    if (READER_MODE) {
+      // 阅读窗口：F11 只切「无边框全屏 ↔ 带标题栏的窗口」，控件仍是触边滑出
+      setWinFull(!winFull);
+      return;
+    }
     setImmersive(!immers);
-  } else if (ev.key === "Escape" && immers) {
+  } else if (ev.key === "Escape") {
+    if (READER_MODE && $("rJump").classList.contains("on")) {
+      ev.preventDefault();
+      closeJump();
+      return;
+    }
+    if (immers) {
+      ev.preventDefault();
+      setImmersive(false);
+    } else if (READER_MODE && winFull) {
+      ev.preventDefault();
+      setWinFull(false);
+    }
+  } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "g") {
     ev.preventDefault();
-    setImmersive(false);
+    openJump();
+  } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "w" && READER_MODE) {
+    ev.preventDefault();
+    closeReaderWindow();
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === "b" || ev.key === "B")) {
+    ev.preventDefault();
+    addBmHere();
+  } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === "a" || ev.key === "A")) {
+    ev.preventDefault();
+    rset.auto = !rset.auto;
+    applyRset();
   }
 });
 
@@ -5658,7 +5766,25 @@ function clearFindMark() {
   findMark = null;
 }
 
-function runFind() {
+/// 连续模式的搜索靠扫 DOM，整本还没铺完就会漏章 —— 先等铺完（最多等 8 秒）
+async function ensureFlowBuilt() {
+  if (!chapters.length) return true;
+  const count = () => {
+    const r = $("bookHost").shadowRoot;
+    return r ? r.querySelectorAll(".chap").length : 0;
+  };
+  if (count() >= chapters.length) return true;
+  const t0 = Date.now();
+  const meta = $("findMeta");
+  if (meta) meta.textContent = `正在整理 ${chapters.length} 章正文，稍等…`;
+  while (count() < chapters.length && Date.now() - t0 < 8000) {
+    await new Promise((r) => setTimeout(r, 90));
+  }
+  if (meta) meta.textContent = "输入关键词后回车";
+  return count() >= chapters.length;
+}
+
+async function runFind() {
   const q = $("findInput").value.trim();
   if (!q) {
     findHits = [];
@@ -5672,15 +5798,17 @@ function runFind() {
   renderFindSide();
   if (isPaged()) {
     pagedFind = null;
-    pagedFindNext(1);
+    await pagedFindNext(1);
     return;
   }
+  const whole = await ensureFlowBuilt();
   findHits = collectHits(q);
   findAt = -1;
   if (!findHits.length) {
-    $("findCount").textContent = "0";
+    $("findCount").textContent = whole ? "0" : "0（正文未铺完）";
     return;
   }
+  if (!whole) $("findCount").textContent = `${findHits.length} 处·未铺完`;
   // 从当前章往后找第一个命中
   const cur = curSection ? curSection.dataset.href : "";
   let start = 0;
@@ -6868,6 +6996,11 @@ function flushPosition() {
 }
 
 $("back").onclick = () => {
+  // 独立阅读窗口：返回书库 = 把书库窗口提上来，自己留着（一窗一书，可并排读）
+  if (READER_MODE) {
+    backToLibrary();
+    return;
+  }
   sessFlush(true);
   flushPosition();
   flushPosition();
@@ -7123,7 +7256,369 @@ for (const btn of $("viewsw").querySelectorAll("button")) {
   };
 }
 
+// ======================================================================
+// 0.1.72 独立阅读窗口：一个窗口一本书、无边框全屏、控件浮层
+// ----------------------------------------------------------------------
+// 窗口由 Rust 侧 `open_reader_window` 创建（decorations=false + fullscreen），
+// 这里只负责：
+//   ① 跳过书库初始化，直接把这本书读出来
+//   ② 顶栏 / 底栏默认收起，鼠标触到屏幕上边或下边才滑出（对标 Readest）
+//   ③ 关掉窗口前把阅读位置结算一次
+// ======================================================================
+
+let autoChrome = false;
+let chromeTimer = null;
+
+async function bootReaderWindow() {
+  document.body.classList.add("win-reader");
+  const rd = $("reader");
+  rd.classList.add("windows-mode");
+  // 全屏阅读默认不摆一条常驻侧栏：点顶栏「≡ 侧栏」才浮出来，正文始终居中
+  rd.classList.add("sb-off");
+  autoChrome = true;
+  // 窗口本身是 Rust 建的（无边框 + 全屏），这里把状态记下来，F11 / ⛶ 才知道往哪切
+  winFull = true;
+  const back = $("back");
+  if (back) back.textContent = "← 书库";
+  let b = { key: READER_KEY, title: "", author: "", fmt: "", size: 0 };
+  if (!READER_KEY) {
+    rd.classList.add("on");
+    $("statusText").textContent = "这个阅读窗口没有带书号，关掉重开一次";
+    showReaderBars();
+    return;
+  }
+  try {
+    const d = await invoke("book_detail", { key: READER_KEY });
+    if (d) {
+      b.title = d.title || "";
+      b.author = d.author || "";
+      b.fmt = d.format || "";
+      b.size = d.file_size || 0;
+    }
+  } catch (e) {
+    console.warn("详情读不出来，按 key 直接开", e);
+  }
+  await openBook(b);
+  // 首次进来让工具栏露一下，告诉用户「鼠标移到屏幕上下边缘能唤出控件」
+  showReaderBars();
+  armReaderBars(3600);
+}
+
+/// 结算位置并把自己这个窗口关掉
+async function closeReaderWindow() {
+  try {
+    sessFlush(true);
+  } catch (e) {}
+  flushPosition();
+  try {
+    stopAuto();
+  } catch (e) {}
+  // 给 save_position 一点时间落到 SQLite，再关窗
+  setTimeout(() => {
+    invoke("close_window").catch(() => window.close());
+  }, 120);
+}
+
+/// 从阅读窗口切回书库（阅读窗口不关，多本可以一直开着）
+async function backToLibrary() {
+  try {
+    sessFlush(true);
+  } catch (e) {}
+  flushPosition();
+  try {
+    await invoke("focus_main");
+  } catch (e) {
+    toast("书库窗口已经关了");
+  }
+}
+
+// ---------------------------------------------------------------- 进度条：拖动 / 点击跳转
+let railDrag = false;
+
+function railPad() {
+  return 10;
+}
+
+function railFractionAt(clientX) {
+  const r = $("rProg").getBoundingClientRect();
+  const pad = railPad();
+  const w = Math.max(1, r.width - pad * 2);
+  return Math.min(1, Math.max(0, (clientX - r.left - pad) / w));
+}
+
+function railLabel(f) {
+  const n = chapters.length || 1;
+  const i = Math.min(n - 1, Math.floor(f * n));
+  const ch = chapters[i];
+  const title = ch ? String(ch.title || "").trim().slice(0, 18) : "";
+  return `${Math.round(f * 100)}%${title ? " · " + title : ""}`;
+}
+
+function paintRail(f) {
+  $("rProg").style.setProperty("--rp", f.toFixed(4));
+  $("rBubble").textContent = railLabel(f);
+}
+
+/// 章节刻度：按 i/n 画，和 updateReadingProgress 的进度口径一致
+function renderRailTicks() {
+  const box = $("rTicks");
+  if (!box) return;
+  box.innerHTML = "";
+  const n = chapters.length;
+  if (n < 2) return;
+  const stepN = Math.max(1, Math.ceil(n / 60));
+  for (let i = stepN; i < n; i += stepN) {
+    const t = document.createElement("i");
+    t.style.left = `${((i / n) * 100).toFixed(3)}%`;
+    box.appendChild(t);
+  }
+}
+
+/// 跳到「全书第 i 章 + 章内比例 ratio」
+async function gotoChapter(i, ratio) {
+  if (!chapters.length) return;
+  i = Math.min(chapters.length - 1, Math.max(0, i));
+  ratio = Math.min(0.999, Math.max(0, ratio));
+  const href = chapters[i].href;
+  // 0.1.72：拖进度条 / 快速跳转之后底栏仍显示上一章，这里同步章名
+  $("statusText").textContent = `第 ${i + 1}/${chapters.length} 章 · ${chapters[i].title}`;
+  if (isPaged()) {
+    if (i === paged.idx) {
+      measurePaged();
+      goPage(Math.round(ratio * Math.max(0, paged.total - 1)), true);
+    } else {
+      buildPagedChapter(i, ratio);
+    }
+    return;
+  }
+  const pages = $("pages");
+  pages.classList.remove("paged");
+  $("bookHost").style.height = "";
+  // 目标章已经铺出来了就只滚过去，别再整本重建一遍（远跳才需要重建）
+  const root = $("bookHost").shadowRoot;
+  const built = root && root.querySelector(`.chap[data-href="${CSS.escape(href)}"]`);
+  if (built) {
+    scrollToHref(href, ratio);
+    return;
+  }
+  buildFlow(chapters, i);
+  const seek = () => scrollToHref(href, ratio);
+  requestAnimationFrame(() => {
+    seek();
+    setTimeout(seek, 320);
+  });
+}
+
+async function jumpToFraction(f) {
+  if (!chapters.length) return;
+  f = Math.min(1, Math.max(0, f));
+  const n = chapters.length;
+  let i = Math.min(n - 1, Math.floor(f * n));
+  let ratio = f * n - i;
+  if (ratio >= 0.999) {
+    ratio = 0;
+    i = Math.min(n - 1, i + 1);
+  }
+  await gotoChapter(i, ratio);
+}
+
+$("rProg").addEventListener("pointerdown", (ev) => {
+  if (!curKey || !chapters.length) return;
+  railDrag = true;
+  $("rProg").classList.add("drag");
+  try {
+    $("rProg").setPointerCapture(ev.pointerId);
+  } catch (e) {}
+  paintRail(railFractionAt(ev.clientX));
+  showReaderBars();
+});
+$("rProg").addEventListener("pointermove", (ev) => {
+  if (!railDrag) return;
+  paintRail(railFractionAt(ev.clientX));
+});
+$("rProg").addEventListener("pointerup", (ev) => {
+  if (!railDrag) return;
+  railDrag = false;
+  $("rProg").classList.remove("drag");
+  jumpToFraction(railFractionAt(ev.clientX));
+  armReaderBars(1800);
+});
+$("rProg").addEventListener("pointercancel", () => {
+  railDrag = false;
+  $("rProg").classList.remove("drag");
+});
+$("rProg").addEventListener("mousemove", (ev) => {
+  if (railDrag || !chapters.length) return;
+  const f = railFractionAt(ev.clientX);
+  $("rProg").style.setProperty("--rp", f.toFixed(4));
+  $("rBubble").textContent = railLabel(f);
+});
+$("rProg").addEventListener("mouseleave", () => {
+  if (railDrag) return;
+  updateReadingProgress();
+});
+
+// ---------------------------------------------------------------- 快速跳转（Ctrl+G）
+function jumpItems(q) {
+  const kw = (q || "").trim().toLowerCase();
+  if (!kw) return [];
+  const out = [];
+  chapters.forEach((c, i) => {
+    const t = String(c.title || "").toLowerCase();
+    if (t.includes(kw)) out.push({ i, title: c.title });
+  });
+  return out.slice(0, 8);
+}
+
+function openJump() {
+  const box = $("rJump");
+  box.hidden = false;
+  box.classList.add("on");
+  showReaderBars();
+  renderJumpList("");
+  const inp = $("rjInput");
+  inp.value = isPaged() ? String(paged.page + 1) : "";
+  inp.focus();
+  inp.select();
+}
+function closeJump() {
+  $("rJump").classList.remove("on");
+  $("rJump").hidden = true;
+  armReaderBars(1500);
+}
+function renderJumpList(q) {
+  const box = $("rjList");
+  box.innerHTML = "";
+  const items = jumpItems(q);
+  if (!q.trim()) {
+    box.innerHTML = '<div class="rj-empty">输入页码、百分比（如 42%）或章节名，回车直达</div>';
+    return;
+  }
+  if (!items.length) {
+    box.innerHTML = '<div class="rj-empty">没有匹配的章节</div>';
+    return;
+  }
+  for (const it of items) {
+    const btn = document.createElement("button");
+    const span = document.createElement("span");
+    span.className = "rj-s";
+    span.textContent = `第 ${it.i + 1} 章`;
+    btn.textContent = it.title;
+    btn.appendChild(span);
+    btn.onclick = () => {
+      closeJump();
+      gotoChapter(it.i, 0);
+    };
+    box.appendChild(btn);
+  }
+}
+function submitJump() {
+  const raw = $("rjInput").value.trim();
+  if (!raw) return;
+  const pct = raw.match(/^(\d+(?:\.\d+)?)\s*%$/);
+  const chap = raw.match(/^#?第?\s*(\d+)\s*章?$/);
+  if (pct) {
+    closeJump();
+    jumpToFraction(parseFloat(pct[1]) / 100);
+    return;
+  }
+  if (/^\d+$/.test(raw)) {
+    const n = parseInt(raw, 10);
+    closeJump();
+    if (isPaged()) goPage(n - 1, true);
+    else jumpToFraction(n / 100);
+    return;
+  }
+  if (chap) {
+    const i = parseInt(chap[1], 10) - 1;
+    if (i >= 0 && i < chapters.length) {
+      closeJump();
+      gotoChapter(i, 0);
+      return;
+    }
+  }
+  const hit = jumpItems(raw)[0];
+  if (hit) {
+    closeJump();
+    gotoChapter(hit.i, 0);
+  }
+}
+$("rdJump").onclick = openJump;
+$("rjClose").onclick = closeJump;
+$("rjInput").addEventListener("input", () => renderJumpList($("rjInput").value));
+$("rjInput").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    submitJump();
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    closeJump();
+  }
+});
+document.addEventListener("mousedown", (ev) => {
+  const box = $("rJump");
+  if (!box.classList.contains("on")) return;
+  if (box.contains(ev.target) || ev.target.closest("#rdJump")) return;
+  closeJump();
+});
+
+// ---------------------------------------------------------------- 窗口动作
+let winFull = true;
+
+/// 全屏 / 窗口化：全屏时无边框，退回窗口时把标题栏还给系统（不然没处拖也没处关）
+async function setWinFull(on) {
+  winFull = !!on;
+  try {
+    await invoke("set_immersive", { on: winFull });
+  } catch (e) {
+    console.warn("全屏切换失败", e);
+  }
+  // 窗口尺寸变了，分页要重新量一次
+  requestAnimationFrame(() => {
+    if (curKey && isPaged()) {
+      measurePaged();
+      goPage(Math.min(paged.page, paged.total - 1), true);
+    }
+    if (rset.ruler) moveRuler(rulerY);
+  });
+}
+
+$("rdClose").onclick = () => closeReaderWindow();
+$("rdFull").onclick = () => setWinFull(!winFull);
+
+// ---------------------------------------------------------------- 鼠标 / 键盘：点两侧翻页
+let lastPageClick = 0;
+$("pages").addEventListener("click", (ev) => {
+  if (!curKey || !chapters.length) return;
+  // 正文在 shadow DOM 里，点击会被重定向到 host —— 认链接/按钮必须看 composedPath
+  const path = ev.composedPath ? ev.composedPath() : [];
+  for (const n of path) {
+    if (n && n.nodeType === 1 && /^(A|BUTTON|INPUT|TEXTAREA|SELECT)$/.test(n.tagName)) return;
+  }
+  if (ev.target.closest && ev.target.closest("a,button,input,textarea,select")) return;
+  // 正在选字（准备高亮）就别翻页
+  const sel = window.getSelection && window.getSelection();
+  if (sel && sel.rangeCount && String(sel).trim().length) return;
+  const now = Date.now();
+  if (now - lastPageClick < 220) return;
+  lastPageClick = now;
+  const r = $("pages").getBoundingClientRect();
+  const x = ev.clientX - r.left;
+  const w = r.width;
+  if (x < w * 0.32) {
+    if (isPaged()) turnPage(-1);
+    else $("pages").scrollBy({ top: -$("pages").clientHeight * 0.86, behavior: "smooth" });
+  } else if (x > w * 0.68) {
+    if (isPaged()) turnPage(1);
+    else $("pages").scrollBy({ top: $("pages").clientHeight * 0.86, behavior: "smooth" });
+  }
+});
+
 (async () => {
+  if (READER_MODE) {
+    await bootReaderWindow();
+    return;
+  }
   bindFilters();
   loadCols();
   // R7 B2-03：空白拖框多选 + 列设置浮层
