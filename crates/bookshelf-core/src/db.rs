@@ -1549,11 +1549,88 @@ pub struct DbReport {
 }
 
 /// 把一条在线候选写回库（R4-04）。只覆盖候选里有的字段，空值保留原样。
+/// 0.1.78：已有非空字段就返回 None（让 SQL 的 COALESCE 保留原值），否则返回候选值。
+fn fill_only(existing: Option<String>, incoming: &Option<String>) -> Option<String> {
+    if existing
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        None
+    } else {
+        incoming.clone()
+    }
+}
+
 pub fn apply_metadata(
     conn: &Connection,
     quick_hash: &str,
     cand: &crate::meta_fetch::Candidate,
 ) -> Result<usize> {
+    // 0.1.78 §1.4：书内（OPF / 版权页）或手填的高置信元数据不被在线候选静默覆盖。
+    // 注意这里原来是 `COALESCE(候选, 原值)` —— 候选优先，也就是**覆盖**语义。
+    // 现在先按 protected 把「已有非空字段」的候选抹成 None，只补空缺；
+    // 同时保住 meta_source / confidence，详情面板的「元数据来源」才可信。
+    let protected: bool = conn
+        .query_row(
+            "SELECT COALESCE(meta_source, ''), COALESCE(confidence, 0)
+               FROM books WHERE quick_hash = ?1",
+            [quick_hash],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
+        )
+        .map(|(src, conf)| {
+            matches!(src.as_str(), "embedded" | "copyright-page" | "manual") && conf >= 80.0
+        })
+        .unwrap_or(false);
+    type MetaCols = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let existing: MetaCols = conn
+        .query_row(
+            "SELECT title, author_raw, publisher, publish_date, isbn, language, description
+               FROM books WHERE quick_hash = ?1",
+            [quick_hash],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap_or((None, None, None, None, None, None, None));
+    let date_cand = normalize_publish_date(cand.publish_date.clone());
+    let (title, author, publisher, publish_date, isbn, language, description) = if protected {
+        (
+            fill_only(existing.0, &cand.title),
+            fill_only(existing.1, &cand.author),
+            fill_only(existing.2, &cand.publisher),
+            fill_only(existing.3, &date_cand),
+            fill_only(existing.4, &cand.isbn),
+            fill_only(existing.5, &cand.language),
+            fill_only(existing.6, &cand.description),
+        )
+    } else {
+        (
+            cand.title.clone(),
+            cand.author.clone(),
+            cand.publisher.clone(),
+            date_cand,
+            cand.isbn.clone(),
+            cand.language.clone(),
+            cand.description.clone(),
+        )
+    };
     let mut stmt = conn.prepare(
         "UPDATE books SET
             title = COALESCE(?2, title),
@@ -1564,28 +1641,78 @@ pub fn apply_metadata(
             isbn = COALESCE(?6, isbn),
             language = COALESCE(?7, language),
             description = COALESCE(?8, description),
-            meta_source = 'network',
-            confidence = ?9,
+            meta_source = CASE WHEN ?11 THEN meta_source ELSE 'network' END,
+            confidence = CASE WHEN ?11 THEN confidence ELSE ?9 END,
             updated_at = datetime('now', 'localtime')
          WHERE quick_hash = ?1",
     )?;
     // B-04：写回作者的同时把 `author_id` 一起换掉，否则左栏还是旧作者
-    let author_id = match cand.author.as_deref() {
+    let author_id = match author.as_deref() {
         Some(n) => resolve_author(conn, n)?,
         None => None,
     };
     let n = stmt.execute(rusqlite::params![
         quick_hash,
-        cand.title,
-        cand.author,
-        cand.publisher,
-        normalize_publish_date(cand.publish_date.clone()),
-        cand.isbn,
-        cand.language,
-        cand.description,
+        title,
+        author,
+        publisher,
+        publish_date,
+        isbn,
+        language,
+        description,
         cand.score,
         author_id,
+        protected,
     ])?;
+    Ok(n)
+}
+
+/// 0.1.78：把正文版权页 / CIP 页抽到的字段写回库。
+/// 只补空缺（含空串），不覆盖任何已有值；来源升级为 `copyright-page`（85）。
+/// 手填（manual）或已经是 network 的书不改来源标签，避免把用户改过的数据洗掉。
+pub fn apply_copyright_metadata(
+    conn: &Connection,
+    quick_hash: &str,
+    info: &crate::copyright::CopyrightInfo,
+) -> Result<usize> {
+    let n = conn.execute(
+        "UPDATE books SET
+            isbn = COALESCE(NULLIF(TRIM(isbn), ''), ?2),
+            publisher = COALESCE(NULLIF(TRIM(publisher), ''), ?3),
+            publish_date = COALESCE(NULLIF(TRIM(publish_date), ''), ?4),
+            meta_source = CASE
+                WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'embedded')
+                THEN 'copyright-page' ELSE meta_source END,
+            confidence = MAX(COALESCE(confidence, 0), 85.0),
+            updated_at = datetime('now', 'localtime')
+         WHERE quick_hash = ?1",
+        rusqlite::params![
+            quick_hash,
+            info.isbn,
+            info.publisher,
+            normalize_publish_date(info.publish_date.clone()),
+        ],
+    )?;
+    Ok(n)
+}
+
+/// 0.1.78「从书库移除」：只删库里的行，**绝对不碰磁盘文件**。
+/// 文件留在原处，下次扫描会重新入库，UI 必须把这一点写清楚。
+/// 与回收站语义隔离：不写撤销栈、不写 trash 表。
+pub fn remove_books(conn: &mut Connection, keys: &[String]) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let mut n = 0usize;
+    for key in keys {
+        let id: Option<i64> = tx
+            .query_row("SELECT id FROM books WHERE quick_hash = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(id) = id else { continue };
+        tx.execute("DELETE FROM book_tags WHERE book_id = ?1", [id])?;
+        n += tx.execute("DELETE FROM books WHERE id = ?1", [id])?;
+    }
+    tx.commit()?;
     Ok(n)
 }
 
@@ -3714,5 +3841,181 @@ mod tests {
         assert!(aid.is_some(), "批量改作者要重绑 author_id");
         assert!(set_field_for_keys(&mut conn, &keys, "bogus", "x").is_err());
         assert!(set_field_for_keys(&mut conn, &keys, "publisher", "  ").is_err());
+    }
+
+    // ---------------------------------------------------------- 0.1.78 元数据优先 / 删除
+    fn cand(title: &str, publisher: &str, score: f64) -> crate::meta_fetch::Candidate {
+        crate::meta_fetch::Candidate {
+            source: "test".into(),
+            source_label: "测试源".into(),
+            title: Some(title.into()),
+            author: None,
+            publisher: Some(publisher.into()),
+            publish_date: None,
+            isbn: None,
+            language: None,
+            description: None,
+            cover_url: None,
+            detail_url: None,
+            score,
+            why: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn apply_metadata_does_not_hijack_embedded_high_confidence() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D:\lib\a.epub".into(),
+                quick_hash: "a".into(),
+                format: "epub".into(),
+                title: Some("书内书名".into()),
+                publisher: Some("书内社".into()),
+                meta_source: Some("embedded".into()),
+                confidence: 80.0,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        apply_metadata(&conn, "a", &cand("网络书名", "网络社", 99.0)).unwrap();
+        let (t, p, src, conf): (Option<String>, Option<String>, Option<String>, Option<f64>) = conn
+            .query_row(
+                "SELECT title, publisher, meta_source, confidence FROM books WHERE quick_hash='a'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(t.as_deref(), Some("书内书名"), "书内字段不能被在线候选覆盖");
+        assert_eq!(p.as_deref(), Some("书内社"));
+        assert_eq!(
+            src.as_deref(),
+            Some("embedded"),
+            "来源标签不能被洗成 network"
+        );
+        assert_eq!(conf, Some(80.0), "置信度不能被在线分数顶掉");
+    }
+
+    #[test]
+    fn apply_metadata_still_updates_low_confidence_books() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D:\lib\b.epub".into(),
+                quick_hash: "b".into(),
+                format: "epub".into(),
+                title: Some("猜出来的书名".into()),
+                meta_source: Some("filename".into()),
+                confidence: 30.0,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        apply_metadata(&conn, "b", &cand("网络书名", "网络社", 90.0)).unwrap();
+        let src: Option<String> = conn
+            .query_row(
+                "SELECT meta_source FROM books WHERE quick_hash='b'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(src.as_deref(), Some("network"));
+    }
+
+    #[test]
+    fn apply_copyright_metadata_only_fills_blanks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D:\lib\c.epub".into(),
+                quick_hash: "c".into(),
+                format: "epub".into(),
+                publisher: Some("手填社".into()),
+                meta_source: Some("embedded".into()),
+                confidence: 80.0,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let info = crate::copyright::CopyrightInfo {
+            isbn: Some("9787536600001".into()),
+            publisher: Some("版权页社".into()),
+            publish_date: Some("2006-05".into()),
+            matched: true,
+            excerpt: String::new(),
+            scanned_files: 3,
+        };
+        apply_copyright_metadata(&conn, "c", &info).unwrap();
+        type FiveCols = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<f64>,
+        );
+        let (pub_, isbn, date, src, conf): FiveCols = conn
+            .query_row(
+                "SELECT publisher, isbn, publish_date, meta_source, confidence
+                   FROM books WHERE quick_hash='c'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            pub_.as_deref(),
+            Some("手填社"),
+            "已有出版方不能被版权页覆盖"
+        );
+        assert_eq!(isbn.as_deref(), Some("9787536600001"));
+        assert_eq!(date.as_deref(), Some("2006-05"));
+        assert_eq!(src.as_deref(), Some("copyright-page"));
+        assert_eq!(conf, Some(85.0));
+    }
+
+    #[test]
+    fn remove_books_deletes_rows_and_tags_only() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        upsert_books(
+            &mut conn,
+            &[BookInput {
+                file_path: r"D:\lib\d.epub".into(),
+                quick_hash: "d".into(),
+                format: "epub".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM books WHERE quick_hash='d'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        conn.execute(
+            "INSERT INTO book_tags (book_id, tag_id) VALUES (?1, 1)",
+            [id],
+        )
+        .unwrap_or_default();
+        let n = remove_books(&mut conn, &["d".to_string()]).unwrap();
+        assert_eq!(n, 1);
+        let cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cnt, 0);
+        // 磁盘文件不在这个函数的职责里；这里只保证没留下孤儿标签
+        let tags: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM book_tags WHERE book_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tags, 0);
     }
 }

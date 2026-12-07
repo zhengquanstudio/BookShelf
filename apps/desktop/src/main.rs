@@ -3566,7 +3566,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.77 左栏分类与列表交互",
+        "stage": "P1 0.1.78 元数据优先与导入归档",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -4570,12 +4570,17 @@ fn naming_items(keys: Vec<String>, limit: usize) -> Result<Vec<PreviewItem>, Str
             })
             .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or_default();
+        let author = d.author.unwrap_or_default();
+        let language = d.language.unwrap_or_default();
+        // 0.1.78：外国作者给中文单字国籍 `[美]`，中文作者留空（模板里空 [] 会被压掉）
+        let country = bookshelf_core::naming::infer_country(&author, &language);
         items.push(PreviewItem {
             key: d.quick_hash.clone(),
             path: d.file_path.clone(),
             title: d.title.unwrap_or_default(),
             subtitle: d.subtitle.unwrap_or_default(),
-            author: d.author.unwrap_or_default(),
+            author,
+            country,
             series: d.series.unwrap_or_default(),
             volume,
             year,
@@ -5140,6 +5145,14 @@ fn main() {
             create_library_root,
             facet_rename,
             batch_set_field,
+            remove_from_library,
+            purge_local_files,
+            pick_backup_file,
+            backup_restore_external,
+            scan_copyright,
+            apply_copyright,
+            archive_import_preview,
+            archive_import_apply,
             warm_thumbs,
             rescan_library,
             import_file,
@@ -5261,4 +5274,436 @@ mod scan_tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+// ---------------------------------------------------------------- 0.1.78 元数据优先 / 删除 / 归档导入
+//
+// 方案 v2 第 3 步。三条原则：
+//  * 「从书库移除」只删 DB 行，磁盘文件一根手指都不碰；
+//  * 「彻底删除」不进撤销栈，逐条列真实路径，删文件失败的行保留在库里；
+//  * 「导入即归档」预览 / 复制或移动 / 校验 / 可选删源 / 更新 file_path 全在后端，
+//    复用 R6-02 的命名预览与 fsmove，不另写一套文件操作。
+
+fn book_paths(keys: &[String]) -> Result<Vec<(String, String)>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Err("库不存在".into());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut out = Vec::new();
+    for key in keys {
+        let p: Option<String> = conn
+            .query_row(
+                "SELECT file_path FROM books WHERE quick_hash = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(p) = p {
+            out.push((key.clone(), p));
+        }
+    }
+    Ok(out)
+}
+
+fn forget_books(keys: &[String]) {
+    for key in keys {
+        invalidate_thumb(key);
+        if let Ok(mut map) = books().lock() {
+            map.remove(key);
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct RemoveReport {
+    count: usize,
+    paths: Vec<String>,
+}
+
+/// 从书库移除：只删记录，文件留在盘上，下次扫描会重新入库。不写撤销栈。
+#[tauri::command]
+fn remove_from_library(keys: Vec<String>) -> Result<RemoveReport, String> {
+    let pairs = book_paths(&keys)?;
+    let mut conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let count = db::remove_books(&mut conn, &keys).map_err(|e| format!("移除失败: {e:#}"))?;
+    let _ = db::log_task(
+        &conn,
+        "info",
+        "remove_from_library",
+        None,
+        &format!("从书库移除 {count} 本（磁盘文件保留）"),
+    );
+    let paths = pairs.into_iter().map(|(_, p)| p).collect();
+    forget_books(&keys);
+    Ok(RemoveReport { count, paths })
+}
+
+#[derive(Debug, Serialize)]
+struct PurgeReport {
+    removed_files: usize,
+    removed_rows: usize,
+    paths: Vec<String>,
+    errors: Vec<String>,
+}
+
+/// 彻底删除本地文件：删盘上文件 + 删 DB 行。二次确认由前端弹窗负责；
+/// 这里再做一层授权目录围栏，防止库里被写进奇怪路径时误删系统文件。
+/// **不进撤销栈**（与回收站语义隔离），只往 task_log 留痕。
+#[tauri::command]
+fn purge_local_files(keys: Vec<String>) -> Result<PurgeReport, String> {
+    let pairs = book_paths(&keys)?;
+    let mut errors = Vec::new();
+    let mut ok_keys = Vec::new();
+    let mut paths = Vec::new();
+    for (key, raw) in &pairs {
+        let p = PathBuf::from(raw);
+        if fence_target(&p).is_err() {
+            errors.push(format!("路径不在授权书库目录内，已跳过：{raw}"));
+            continue;
+        }
+        match std::fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                errors.push(format!("删除失败（书仍留在库里）：{raw} · {e}"));
+                continue;
+            }
+        }
+        ok_keys.push(key.clone());
+        paths.push(raw.clone());
+    }
+    let mut conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let removed_rows =
+        db::remove_books(&mut conn, &ok_keys).map_err(|e| format!("删除记录失败: {e:#}"))?;
+    let _ = db::log_task(
+        &conn,
+        "warn",
+        "purge_local_files",
+        None,
+        &format!(
+            "彻底删除 {} 个文件 / {} 条记录（不可撤销）",
+            paths.len(),
+            removed_rows
+        ),
+    );
+    forget_books(&ok_keys);
+    Ok(PurgeReport {
+        removed_files: paths.len(),
+        removed_rows,
+        paths,
+        errors,
+    })
+}
+
+/// 选一个**外部**备份 zip（换机 / 迁移用），不走备份目录列表。
+#[tauri::command]
+async fn pick_backup_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("书格备份包", &["zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("打开文件选择器失败: {e:#}"))?;
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string()))
+}
+
+/// 从外部 zip 恢复：先校验 manifest，复制进备份目录留一份，再走既有 restore
+/// （它会自动给当前库做「恢复前备份」，并保住本机 device_id 不被覆盖）。
+#[tauri::command]
+fn backup_restore_external(path: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
+    let zip = PathBuf::from(path.trim());
+    if !zip.is_file() {
+        return Err("备份文件不存在".into());
+    }
+    let meta = bookshelf_core::backup::read_meta(&zip)
+        .map_err(|e| format!("不是有效的书格备份包：{e:#}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let orig = zip
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "backup.zip".into());
+    let name = format!("external-{}-{}-{}", stamp, std::process::id(), orig);
+    let dir = backup_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("备份目录建不出来: {e:#}"))?;
+    let dest = dir.join(&name);
+    std::fs::copy(&zip, &dest).map_err(|e| format!("备份包复制失败: {e:#}"))?;
+    let report = bookshelf_core::backup::restore(&library_db(), &dir, &name)
+        .map_err(|e| format!("恢复失败: {e:#}"))?;
+    if let Ok(mut map) = books().lock() {
+        map.clear();
+    }
+    if let Ok(mut t) = thumbs().lock() {
+        t.clear();
+    }
+    clear_thumb_disk();
+    *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
+    append_scan_log(serde_json::json!({
+        "kind": "restore_external",
+        "from": meta.file,
+        "as": name,
+        "books": report.books
+    }));
+    Ok(report)
+}
+
+/// 纯本地解析 EPUB 正文版权页 / CIP 页（不联网）。
+#[tauri::command]
+fn scan_copyright(key: String) -> Result<bookshelf_core::copyright::CopyrightInfo, String> {
+    let (_, raw) = book_paths(std::slice::from_ref(&key))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "库里没有这本书".to_string())?;
+    let path = PathBuf::from(&raw);
+    let ext = path
+        .extension()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !ext.eq_ignore_ascii_case("epub") {
+        return Err("只有 EPUB 能解析正文版权页".into());
+    }
+    bookshelf_core::copyright::scan_epub_copyright(&path).map_err(|e| format!("{e:#}"))
+}
+
+/// 把版权页抽到的字段写回库：只补空缺，来源升级为 copyright-page。
+#[tauri::command]
+fn apply_copyright(
+    key: String,
+    info: bookshelf_core::copyright::CopyrightInfo,
+) -> Result<usize, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    db::apply_copyright_metadata(&conn, &key, &info).map_err(|e| format!("写回版权页失败: {e:#}"))
+}
+
+#[derive(Debug, Serialize)]
+struct ArchiveImportRow {
+    #[serde(flatten)]
+    row: PreviewRow,
+    confidence: f64,
+    meta_source: Option<String>,
+}
+
+/// 归档预览：复用 R6-02 的目标命名，额外标出识别置信度。
+/// 低置信度（< 60，通常是文件名兜底）一律 blocked，不许自动搬。
+fn archive_import_rows(
+    root: &Path,
+    template: &str,
+    keys: &[String],
+    layout: &str,
+) -> Result<Vec<(PreviewRow, f64, Option<String>)>, String> {
+    let rules = NamingRules::default();
+    let items = naming_items(keys.to_vec(), 200)?;
+    let first = archive_preview_names(
+        template,
+        &items,
+        &rules,
+        root,
+        Path::new(""),
+        layout,
+        &HashSet::new(),
+    );
+    let dirs: HashSet<PathBuf> = first
+        .iter()
+        .filter(|r| !r.proposed_path.is_empty())
+        .filter_map(|r| {
+            Path::new(&r.proposed_path)
+                .parent()
+                .map(|p| p.to_path_buf())
+        })
+        .collect();
+    let reserved = disk_names(dirs);
+    let rows = archive_preview_names(
+        template,
+        &items,
+        &rules,
+        root,
+        Path::new(""),
+        layout,
+        &reserved,
+    );
+    let conn = db::open_readonly(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut out = Vec::new();
+    for mut row in rows {
+        let (conf, src): (f64, Option<String>) = conn
+            .query_row(
+                "SELECT COALESCE(confidence, 0), meta_source FROM books WHERE quick_hash = ?1",
+                [&row.key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((0.0, None));
+        if conf < 60.0 && row.status != "blocked" {
+            row.status = "blocked".into();
+            row.message = format!(
+                "识别置信度低（{conf:.0}），请先在元数据里补全书名/作者再归档；{}",
+                row.message
+            );
+        }
+        out.push((row, conf, src));
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn archive_import_preview(
+    root: String,
+    template: String,
+    keys: Vec<String>,
+    layout: Option<String>,
+) -> Result<Vec<ArchiveImportRow>, String> {
+    let root = root.trim();
+    if root.is_empty() {
+        return Err("请先填归档目录".into());
+    }
+    let layout = layout.unwrap_or_else(|| "flat".into());
+    let rows = archive_import_rows(Path::new(root), &template, &keys, &layout)?;
+    Ok(rows
+        .into_iter()
+        .map(|(row, confidence, meta_source)| ArchiveImportRow {
+            row,
+            confidence,
+            meta_source,
+        })
+        .collect())
+}
+
+#[derive(Debug, Serialize)]
+struct ArchiveImportResult {
+    done: usize,
+    skipped: usize,
+    failed: usize,
+    paths: Vec<String>,
+    errors: Vec<String>,
+}
+
+/// 执行「导入即归档」：复制或移动 → 校验新文件 → 可选删源 → 同步 file_path。
+/// 删源默认关闭，且只有 copy 模式 + 校验成功后才允许；move 天然删源。
+#[tauri::command]
+fn archive_import_apply(
+    root: String,
+    template: String,
+    keys: Vec<String>,
+    layout: Option<String>,
+    mode: String,
+    delete_source: bool,
+) -> Result<ArchiveImportResult, String> {
+    if !matches!(mode.as_str(), "copy" | "move") {
+        return Err("未知归档方式".into());
+    }
+    let archive_root = bookshelf_core::checked_dir(root.trim(), "归档目录")?;
+    std::fs::create_dir_all(&archive_root).map_err(|e| format!("归档目录建不出来：{e:#}"))?;
+    register_root(&archive_root);
+    let layout = layout.unwrap_or_else(|| "flat".into());
+    let rows = archive_import_rows(&archive_root, &template, &keys, &layout)?;
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let batch_id = db::new_batch_id();
+    let mut result = ArchiveImportResult {
+        done: 0,
+        skipped: 0,
+        failed: 0,
+        paths: Vec::new(),
+        errors: Vec::new(),
+    };
+    for (row, _, _) in &rows {
+        if row.status == "blocked" || row.proposed_path.is_empty() {
+            result.failed += 1;
+            let msg = format!("{}：{}", row.original_name, row.message);
+            log_naming(
+                &conn,
+                &batch_id,
+                row,
+                &mode,
+                Path::new(&row.original_path),
+                "failed",
+                Some(&row.message),
+            );
+            result.errors.push(msg);
+            continue;
+        }
+        let old = Path::new(&row.original_path);
+        // 源文件必须在授权根内，避免库里被写进任意路径后搬到别处
+        if fence_target(old).is_err() {
+            result.failed += 1;
+            result
+                .errors
+                .push(format!("{}：源文件不在授权目录内", row.original_name));
+            continue;
+        }
+        let new = match fence_target(Path::new(&row.proposed_path)) {
+            Ok(p) => p,
+            Err(e) => {
+                result.failed += 1;
+                result.errors.push(format!("{}：{e}", row.original_name));
+                continue;
+            }
+        };
+        if new.exists() {
+            result.failed += 1;
+            result
+                .errors
+                .push(format!("{}：目标已存在，未覆盖", new.display()));
+            continue;
+        }
+        if let Some(parent) = new.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = move_or_copy(old, &new, &mode) {
+            result.failed += 1;
+            result.errors.push(format!("{}：{e}", row.original_name));
+            continue;
+        }
+        // 校验：新文件存在、非空、字节数与源一致；失败就删掉副本回滚，不动源、不写库
+        let old_len = std::fs::metadata(old).map(|m| m.len()).unwrap_or(0);
+        let new_len = std::fs::metadata(&new).map(|m| m.len()).unwrap_or(0);
+        if old_len > 0 && new_len != old_len {
+            let _ = std::fs::remove_file(&new);
+            result.failed += 1;
+            result.errors.push(format!(
+                "{}：归档后大小不一致（{old_len} → {new_len}），已回滚",
+                row.original_name
+            ));
+            continue;
+        }
+        let mut source_gone = mode == "move";
+        if mode == "copy" && delete_source {
+            match std::fs::remove_file(old) {
+                Ok(()) => source_gone = true,
+                Err(e) => result.errors.push(format!(
+                    "{}：归档成功，但源文件删除失败（已保留）：{e}",
+                    row.original_name
+                )),
+            }
+        }
+        if source_gone {
+            if let Err(e) =
+                db::update_file_path(&conn, &old.to_string_lossy(), &new.to_string_lossy())
+            {
+                result
+                    .errors
+                    .push(format!("{}：写库失败 {e}", new.display()));
+            } else if let Ok(mut map) = books().lock() {
+                if let Some(ent) = map.get_mut(&row.key) {
+                    ent.path = new.clone();
+                }
+            }
+        }
+        log_naming(&conn, &batch_id, row, &mode, &new, "ok", None);
+        result.done += 1;
+        result.paths.push(new.to_string_lossy().to_string());
+    }
+    let _ = db::log_task(
+        &conn,
+        if result.failed > 0 { "warn" } else { "info" },
+        "archive_import",
+        None,
+        &format!(
+            "导入即归档（{mode}）：成功 {}、失败 {}（批次 {batch_id}）",
+            result.done, result.failed
+        ),
+    );
+    Ok(result)
 }

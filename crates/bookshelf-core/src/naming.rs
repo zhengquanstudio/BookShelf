@@ -253,7 +253,7 @@ pub fn vars_from_metadata(
         country: if rules.chinese_author_no_country && is_chinese_country(country_short) {
             String::new()
         } else {
-            country_short.to_string()
+            country_label(country_short)
         },
         publisher: clean_segment(
             meta.publisher.as_deref().unwrap_or(""),
@@ -271,7 +271,76 @@ pub fn vars_from_metadata(
 }
 
 fn is_chinese_country(code: &str) -> bool {
-    matches!(code, "" | "中" | "中国" | "CN" | "CHN")
+    matches!(code, "" | "中" | "中国" | "CN" | "CHN" | "zh" | "zh-CN")
+}
+
+/// 0.1.78：国家短码 → 中文单字。用户拍板要 `[美]` 而不是 `[US]`。
+/// 已经是中文单字 / 中文国名的原样返回；未知码返回空串（宁可不标，也不写英文码）。
+pub fn country_label(code: &str) -> String {
+    let c = code.trim();
+    if c.is_empty() {
+        return String::new();
+    }
+    // 已是中文：单字或「X国」形式取首字
+    if c.chars().all(|ch| !ch.is_ascii()) {
+        let first = c.chars().next().unwrap_or(' ').to_string();
+        return first;
+    }
+    let up = c.to_ascii_uppercase();
+    let label = match up.as_str() {
+        "US" | "USA" | "EN" | "EN-US" | "EN-GB" => "美",
+        "GB" | "UK" | "GBR" => "英",
+        "JP" | "JA" | "JPN" => "日",
+        "KR" | "KO" | "KOR" => "韩",
+        "FR" | "FRA" => "法",
+        "DE" | "DEU" | "GER" => "德",
+        "ES" | "ESP" => "西",
+        "RU" | "RUS" => "俄",
+        "IT" | "ITA" => "意",
+        "CA" | "CAN" => "加",
+        "AU" | "AUS" => "澳",
+        "CN" | "CHN" | "ZH" | "ZH-CN" => "",
+        _ => "",
+    };
+    label.to_string()
+}
+
+/// 0.1.78：从作者名 + 图书语言推断国籍短码，供命名模板的 `{国家}` 使用。
+/// 中文作者一律不加国籍；其余按语言前缀映射，推断不出就留空。
+/// 这是启发式，不做联网查询；用户可在元数据里改语言来影响结果。
+pub fn infer_country(author: &str, language: &str) -> String {
+    let has_cjk = author
+        .chars()
+        .any(|c| matches!(c, '\u{4e00}'..='\u{9fff}' | '\u{3400}'..='\u{4dbf}'));
+    if has_cjk || author.trim().is_empty() {
+        return String::new();
+    }
+    let lang = language.trim().to_ascii_lowercase();
+    let code = if lang.starts_with("ja") || lang.starts_with("jp") {
+        "JP"
+    } else if lang.starts_with("ko") {
+        "KR"
+    } else if lang.starts_with("fr") {
+        "FR"
+    } else if lang.starts_with("de") {
+        "DE"
+    } else if lang.starts_with("es") {
+        "ES"
+    } else if lang.starts_with("ru") {
+        "RU"
+    } else if lang.starts_with("it") {
+        "IT"
+    } else if lang.starts_with("en") {
+        // en 无法区分美/英，按用户示例默认「美」；UK 语言码可显式写 en-GB
+        if lang.contains("gb") || lang.contains("uk") {
+            "GB"
+        } else {
+            "US"
+        }
+    } else {
+        ""
+    };
+    code.to_string()
 }
 
 /// R6-01：命名模板预览的输入（由前端从详情 / 库行组装）。
@@ -289,6 +358,9 @@ pub struct PreviewItem {
     pub publisher: String,
     pub isbn: String,
     pub extension: String,
+    /// 0.1.78：作者国籍短码（US/JP/zh…），由 `infer_country` 推断；
+    /// 渲染时经 `country_label` 变成中文单字，中文作者为空串。
+    pub country: String,
 }
 
 /// R6-01：一本书的预览结果；只算名字，不动文件。
@@ -366,7 +438,7 @@ fn vars_from_item(item: &PreviewItem, rules: &NamingRules) -> TemplateVars {
         ),
         volume,
         year: item.year.trim().to_string(),
-        country: String::new(),
+        country: country_label(&item.country),
         publisher: clean_segment(&item.publisher, 60, &rules.illegal_char_replacement),
         isbn: item.isbn.trim().to_string(),
         all_authors: author,
@@ -962,6 +1034,7 @@ mod tests {
     fn preview_adds_conflict_suffix_within_batch_and_on_disk() {
         let rules = NamingRules::default();
         let mk = |key: &str, path: &str| PreviewItem {
+            country: String::new(),
             key: key.into(),
             path: path.into(),
             title: "活着".into(),
@@ -996,6 +1069,7 @@ mod tests {
     fn preview_blocks_empty_title_and_author() {
         let rules = NamingRules::default();
         let item = PreviewItem {
+            country: String::new(),
             key: "x".into(),
             path: r"D:\books\无名.epub".into(),
             extension: "epub".into(),
@@ -1009,6 +1083,7 @@ mod tests {
     fn archive_layouts_are_stable() {
         let rules = NamingRules::default();
         let item = PreviewItem {
+            country: String::new(),
             key: "a".into(),
             path: r"D:\books\科幻\三体\三体 (2008).epub".into(),
             title: "三体".into(),
@@ -1060,6 +1135,7 @@ mod tests {
     fn preview_keeps_name_when_already_matching_template() {
         let rules = NamingRules::default();
         let item = PreviewItem {
+            country: String::new(),
             key: "a".into(),
             path: r"D:\books\余华 - 活着 (2012).epub".into(),
             title: "活着".into(),
@@ -1115,5 +1191,54 @@ mod tests {
         assert_eq!(m.title.as_deref(), Some("地缘政治三部曲"));
         let m = infer_from_filename("《活着》【epub】.epub");
         assert!(m.title.is_some());
+    }
+
+    // ---------------------------------------------------------- 0.1.78 国籍
+    #[test]
+    fn country_label_uses_chinese_single_char() {
+        assert_eq!(country_label("US"), "美");
+        assert_eq!(country_label("jp"), "日");
+        assert_eq!(country_label("UK"), "英");
+        assert_eq!(country_label("美"), "美");
+        assert_eq!(country_label(""), "");
+        assert_eq!(country_label("XX"), "");
+    }
+
+    #[test]
+    fn infer_country_skips_chinese_authors() {
+        assert_eq!(infer_country("刘慈欣", "zh"), "");
+        assert_eq!(infer_country("Michael Crichton", "en"), "US");
+        assert_eq!(infer_country("村上春樹", "ja"), "");
+        assert_eq!(infer_country("Some Author", "en-GB"), "GB");
+        assert_eq!(infer_country("Some Author", ""), "");
+    }
+
+    #[test]
+    fn render_template_drops_empty_country_brackets() {
+        let rules = NamingRules::default();
+        let item = PreviewItem {
+            title: "三体".into(),
+            author: "刘慈欣".into(),
+            extension: "epub".into(),
+            country: String::new(),
+            ..Default::default()
+        };
+        let vars = vars_from_item(&item, &rules);
+        assert_eq!(
+            render_template("{作者} [{国家}] - {书名}.{扩展名}", &vars),
+            "刘慈欣 - 三体.epub"
+        );
+        let foreign = PreviewItem {
+            title: "侏罗纪公园".into(),
+            author: "Michael Crichton".into(),
+            extension: "epub".into(),
+            country: "US".into(),
+            ..Default::default()
+        };
+        let vars = vars_from_item(&foreign, &rules);
+        assert_eq!(
+            render_template("{作者} [{国家}] - {书名} ({年份}).{扩展名}", &vars),
+            "Michael Crichton [美] - 侏罗纪公园.epub"
+        );
     }
 }

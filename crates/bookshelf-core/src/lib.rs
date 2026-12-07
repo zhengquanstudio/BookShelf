@@ -19,6 +19,7 @@ pub mod bookmarks;
 pub mod cfi;
 pub mod cleanup;
 pub mod comic;
+pub mod copyright;
 pub mod cover;
 pub mod db;
 pub mod docx;

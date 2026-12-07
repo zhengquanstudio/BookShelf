@@ -56,9 +56,11 @@
         <span>书库 ▾</span>
       </button>
       <div class="tmenu" id="libMenu" hidden>
-        <button id="miNewLib"><span class="ti">新建书库…</span><small>建独立文件夹并登记为书库根（0.1.77 完整向导）</small></button>
+        <button id="miNewLib"><span class="ti">新建书库…</span><small>建独立文件夹并登记为书库根</small></button>
+        <button id="miArchiveImport"><span class="ti">导入即归档…</span><small>预览目标名 → 复制/移动 → 校验 → 可选删源（0.1.78）</small></button>
         <button id="miBackup"><span class="ti">备份书库</span><small>生成可恢复的 zip 快照（库 + 设置）</small></button>
-        <button id="miRestore"><span class="ti">从备份恢复</span><small>从备份目录恢复（外部文件导入 0.1.78）</small></button>
+        <button id="miRestore"><span class="ti">从备份恢复</span><small>从本机备份目录里选一份恢复</small></button>
+        <button id="miRestoreExternal"><span class="ti">从备份文件恢复…</span><small>选外部 zip（换机 / 迁移，0.1.78）</small></button>
         <div class="tsep"></div>
         <button id="miMaint"><span class="ti">维护</span><small>体检 / 重建索引 / 清缓存</small></button>
         <button id="miDataDir"><span class="ti">数据目录</span><small>查看本机应用数据所在位置</small></button>
@@ -430,6 +432,54 @@
     <div class="mf">
       <button id="bulkEditCancel">取消</button>
       <button class="primary" id="bulkEditOk">应用</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.78：通用二次确认（列真实路径，点真实按钮，不用原生 confirm） -->
+<div class="modal" id="confirmModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b id="confirmTitle">确认操作</b><button class="x" id="confirmClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uihint" id="confirmText"></div>
+      <div class="pathlist" id="confirmPaths"></div>
+      <div class="uihint danger" id="confirmWarn"></div>
+    </div>
+    <div class="mf">
+      <button id="confirmCancel">取消</button>
+      <button class="primary danger" id="confirmOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.78：导入即归档向导 -->
+<div class="modal" id="archiveModal">
+  <div class="modalbox pastebox archivebox">
+    <div class="mh"><b>导入即归档</b><button class="x" id="archiveClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uihint">按命名模板算出目标文件名 → 复制或移动到归档目录 → 校验大小 → 可选删源。识别置信度低的书会被拦下，不自动搬。</div>
+      <label class="paste-lbl" for="archiveRoot">归档目录</label>
+      <div class="uirootrow"><input id="archiveRoot" type="text" spellcheck="false" placeholder="点「浏览…」选一个书库文件夹"><button id="archiveBrowse">浏览…</button></div>
+      <label class="paste-lbl" for="archivePreset">命名模板</label>
+      <select id="archivePreset">
+        <option value="author-year">作者在前 · 带年份（默认）</option>
+        <option value="author">作者在前 · 不带年份</option>
+        <option value="title-year">书名在前 · 带年份</option>
+        <option value="title">书名在前 · 不带年份</option>
+        <option value="custom">自定义…</option>
+      </select>
+      <input id="archiveTpl" type="text" spellcheck="false" placeholder="{作者} [{国家}] - {书名}{卷号} ({年份}).{扩展名}">
+      <div class="archopts">
+        <label><input type="radio" name="archMode" value="copy" checked> 复制（保留源文件）</label>
+        <label><input type="radio" name="archMode" value="move"> 移动（自动删源）</label>
+        <label id="archDelWrap"><input type="checkbox" id="archiveDelSrc"> 复制成功并校验后删除源文件（默认关）</label>
+      </div>
+      <div class="archbar"><button id="archivePreviewBtn">预览目标名</button><span id="archiveCount"></span></div>
+      <div class="archprev" id="archivePrev"><div class="lempty">点「预览目标名」查看每本书将搬到哪里</div></div>
+    </div>
+    <div class="mf">
+      <button id="archiveCancel">取消</button>
+      <button class="primary" id="archiveOk">执行归档</button>
     </div>
   </div>
 </div>

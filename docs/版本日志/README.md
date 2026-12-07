@@ -16,6 +16,7 @@
 | 0.1.75 | [阅读器小修](v0.1.75.md) | P1 ①：脚注气泡（同章 / 跨章、点真实链接出对话框、Esc / 再点关闭）与章内小节目录（h2–h6 轻量预扫、每章折叠列表、点击跳转与高亮）；零 Rust IPC / 零 DB 迁移，全在前端 DOM 变换；修掉 shadow root 事件委托不触发、注释源属性漏写、外部点击误关、h1 重复与高亮覆盖五处断点 | `ee46368` | [471259105](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.75) |
 | 0.1.76 | [界面与设置打磨](v0.1.76.md) | Windows 优化方案 v2 第 1 步：顶栏收成「添加书籍▾ / 书库▾」（网络四项灰显占位、备份维护收进书库菜单）、去品牌标识、设置入左栏、批量按钮移除改 Ctrl/Shift 选中即现；主题/封面三档/命名模板点击即生效、目录浏览、语言下拉、出版日期去 T、排序扩 10 项、列宽竖线；新增 `pick_files` / `import_pasted_text` 两个 Rust 命令，零 DB 迁移 | `89db4a6` | [471325544](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.76) |
 | 0.1.77 | [左栏分类与列表交互](v0.1.77.md) | Windows 优化方案 v2 第 2 步：左栏四段折叠 + 6 个新分面（丛书 / 语言 / 格式 / 出版方 / 大小区间 / 页数区间）、列表扩 5 列、书籍与分面右键菜单（边界翻转）、分面重命名合并、批量编辑只改一列、新建书库文件夹、从行起拖；后端纯读取扩展 + 3 个 Rust 命令，零 DB 迁移 | `13df559` | [471384773](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.77) |
+| 0.1.78 | [元数据优先与导入归档](v0.1.78.md) | P1 第 3 步：书内 OPF / CIP 版权页优先（在线候选不覆盖、`copyright-page`/85 只补空缺）、从书库移除、彻底删除本地文件（二次确认·不进撤销栈）、导入即归档向导（预览 / 校验 / 低置信拦截 / 可选删源）、外国作者 `[美]`、外部备份 zip 恢复；新增 9 个 Rust 命令 + `copyright.rs`，零 DB 迁移 | 待回写 | 待回写 |
 
 ## 写法
 

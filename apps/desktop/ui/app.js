@@ -36,14 +36,16 @@ let ctxFacet = null;           // 右键当前指向的分面项 { kind, old, la
 let renameTarget = null;       // 待重命名的分面项 { kind, old }
 let newlibParent = "";         // 「新建书库」选中的父目录
 let navSegState = {};          // 四段折叠状态（镜像进 app_settings）
+let confirmAction = null;      // 0.1.78：通用二次确认弹窗的回调
+let archivePreviewRows = [];   // 0.1.78：导入即归档的预览结果
 
 // 0.1.76：封面三档（auto/s/m/l）与命名模板预设。都放文件头，避免 TDZ。
-// 0.1.76：四套预设；国家占位留给 0.1.78（当前预览无 nationality 数据，加 [] 会留空括号）
+// 0.1.78：四套预设都带 [{国家}]；外国作者由后端填中文单字，中文作者空 [] 被 render_template 压掉。
 const NM_PRESETS = {
-  "author-year": "{作者} - {书名}{卷号} ({年份}).{扩展名}",
-  "author":      "{作者} - {书名}{卷号}.{扩展名}",
-  "title-year":  "{书名}{卷号} - {作者} ({年份}).{扩展名}",
-  "title":       "{书名}{卷号} - {作者}.{扩展名}",
+  "author-year": "{作者} [{国家}] - {书名}{卷号} ({年份}).{扩展名}",
+  "author":      "{作者} [{国家}] - {书名}{卷号}.{扩展名}",
+  "title-year":  "{书名}{卷号} - {作者} [{国家}] ({年份}).{扩展名}",
+  "title":       "{书名}{卷号} - {作者} [{国家}].{扩展名}",
 };
 function getCardSize() {
   let v = "auto";
@@ -2198,9 +2200,55 @@ async function showDetail(b) {
   rowOf(dl, "大小", sizeText(b.size));
   rowOf(dl, "状态", stateText(b.state));
   if (d && d.favorite) rowOf(dl, "收藏", "已收藏");
-  rowOf(dl, "元数据来源", d && d.meta_source);
+  rowOf(dl, "元数据来源", metaSourceLabel(d));
   rowOf(dl, "更新时间", d && (d.updated_at || d.added_at));
   box.appendChild(dl);
+
+  // 0.1.78：书内版权页 / CIP 页解析（纯本地，不联网；只补空字段）
+  const cpBox = document.createElement("div");
+  cpBox.className = "cpbox";
+  const cpBtn = document.createElement("button");
+  cpBtn.className = "btn";
+  cpBtn.textContent = "扫描书内版权页 / CIP";
+  const cpInfo = document.createElement("div");
+  cpInfo.className = "sub";
+  cpInfo.textContent = "读 EPUB 前几章抽 ISBN / 出版方 / 出版年；不联网，已有字段不会被覆盖。";
+  cpBtn.onclick = async () => {
+    cpBtn.disabled = true;
+    cpInfo.textContent = "正在解析…";
+    try {
+      const info = await invoke("scan_copyright", { key: b.key });
+      if (!info || !info.matched) {
+        cpInfo.textContent = "前几章没找到版权页 / CIP 信息（扫描 " + (info ? info.scanned_files : 0) + " 个文档）。";
+        return;
+      }
+      const parts = [];
+      if (info.isbn) parts.push("ISBN " + info.isbn);
+      if (info.publisher) parts.push("出版方 " + info.publisher);
+      if (info.publish_date) parts.push("出版年 " + info.publish_date);
+      openConfirm({
+        title: "版权页解析结果",
+        text: parts.length ? parts.join(" · ") : "命中版权页，但没抽到可用字段。",
+        paths: info.excerpt ? [info.excerpt] : [],
+        warn: "只补库里的空字段，不会覆盖书内 / 手填的已有值。",
+        okText: "写回空缺字段",
+        danger: false,
+        onOk: async () => {
+          await invoke("apply_copyright", { key: b.key, info });
+          toast("版权页字段已写回");
+          showDetail(b);
+        },
+      });
+      cpInfo.textContent = "命中版权页，共扫描 " + info.scanned_files + " 个文档。";
+    } catch (e) {
+      cpInfo.textContent = "解析失败：" + e;
+      toast("解析失败：" + e);
+    } finally {
+      cpBtn.disabled = false;
+    }
+  };
+  cpBox.append(cpBtn, cpInfo);
+  box.appendChild(cpBox);
 
   if (d && d.tags && d.tags.length) {
     const h = document.createElement("div");
@@ -7928,7 +7976,32 @@ $("pasteOk").onclick = async () => {
 $("miBackup").onclick = () => $("backupBtn").click();
 $("miMaint").onclick = () => $("maintBtn").click();
 $("miRestore").onclick = () => $("backupBtn").click();
-$("miNewLib").onclick = () => browseFolders();
+$("miNewLib").onclick = () => openNewlibModal();
+$("miArchiveImport").onclick = () => openArchiveModal();
+$("miRestoreExternal").onclick = async () => {
+  let path;
+  try { path = await invoke("pick_backup_file"); }
+  catch (e) { toast("选择文件失败：" + e); return; }
+  if (!path) return;
+  openConfirm({
+    title: "从备份文件恢复",
+    text: "将用这个 zip 里的书库替换当前书库；恢复前会自动给当前库留一份备份，本机 device_id 不会被覆盖。",
+    paths: [path],
+    warn: "当前书库的后续改动会被替换，此操作不进撤销栈。",
+    okText: "开始恢复",
+    danger: true,
+    onOk: async () => {
+      try {
+        const rep = await invoke("backup_restore_external", { path });
+        let note = `已恢复 ${rep.books} 本`;
+        if (rep.config_json) note += applySettings(rep.config_json) ? "，界面设置已还原" : "，界面设置格式不对已跳过";
+        toast(note);
+        await loadLibrary();
+        await loadBackups();
+      } catch (e) { toast("恢复失败：" + e); }
+    },
+  });
+};
 $("miDataDir").onclick = async () => {
   try {
     const info = await invoke("app_info");
@@ -7976,6 +8049,25 @@ $("cleanBtn").onclick = async () => {
 // 0.1.76：默认 = 作者在前 + 书名 + 年份（年份取出版日期，见 Rust naming_items）
 const NM_DEFAULT = NM_PRESETS["author-year"];
 const NM_VARS = ["作者", "书名", "副标题", "系列", "卷号", "年份", "国家", "出版社", "ISBN", "作者全", "扩展名"];
+// 0.1.78：0.1.76 的四套默认模板把「国家占位」留给了本版，升级用户如果还留着旧默认，
+// 归档向导会一直渲染不出 [美]。只升「恰好等于旧默认」的，用户自定义过的模板一律保留。
+(function upgradeNamingCountry() {
+  try {
+    if (localStorage.getItem("bookshelf.naming.country.v1") === "1") return;
+    const OLD = {
+      "{作者} - {书名}{卷号} ({年份}).{扩展名}": "author-year",
+      "{作者} - {书名}{卷号}.{扩展名}": "author",
+      "{书名}{卷号} - {作者} ({年份}).{扩展名}": "title-year",
+      "{书名}{卷号} - {作者}.{扩展名}": "title",
+    };
+    const cur = localStorage.getItem("bookshelf.naming.template");
+    const preset = cur && OLD[cur];
+    if (preset) localStorage.setItem("bookshelf.naming.template", NM_PRESETS[preset]);
+    localStorage.setItem("bookshelf.naming.country.v1", "1");
+  } catch (e) {
+    console.warn("[naming] 模板升级跳过", e);
+  }
+})();
 let nmTpl = localStorage.getItem("bookshelf.naming.template") || NM_DEFAULT;
 let nmTimer = null;
 let nmBusy = false;
@@ -9407,6 +9499,14 @@ function ctxSelectOnly(b) {
   refreshSelClasses();
   updateBar();
 }
+// 0.1.78：右键在已选中的书上 → 整批；否则只这一本
+function ctxTargets() {
+  if (ctxBook && selection.has(ctxBook.key) && selection.size > 1) return [...selection];
+  return ctxBook ? [ctxBook.key] : [];
+}
+function ctxPaths(keys) {
+  return keys.map((k) => (currentList || []).find((b) => b.key === k)?.path || k);
+}
 async function ctxBatch(kind, args, confirmText) {
   if (!ctxBook) return;
   // 右键在已选中的书上 → 对整批操作；否则只针对这一本
@@ -9455,8 +9555,46 @@ function openBookCtx(x, y) {
     () => `把选中的 ${selection.size} 本书移进回收站？文件会搬到本机应用数据目录，可撤销。`)));
   m.appendChild(ctxSep());
   m.appendChild(ctxItem("转换书籍…", null, true, "后续版本"));
-  m.appendChild(ctxItem("从书库移除（只删记录）", null, true, "0.1.78"));
-  m.appendChild(ctxItem("彻底删除本地文件", null, true, "0.1.78"));
+  // 0.1.78：两个删除类动作实装，二次确认弹窗里逐条列真实路径
+  m.appendChild(ctxItem("从书库移除（只删记录）", () => {
+    const keys = ctxTargets();
+    openConfirm({
+      title: "从书库移除",
+      text: `只删除书库里的 ${keys.length} 条记录，磁盘文件原样保留；下次扫描会重新入库。`,
+      paths: ctxPaths(keys),
+      warn: "不进撤销栈，但文件一个都不会丢。",
+      okText: "移除记录",
+      danger: false,
+      onOk: async () => {
+        try {
+          const r = await invoke("remove_from_library", { keys });
+          toast(`已移除 ${r.count} 条记录，文件仍在盘上`);
+          clearSelection();
+          await loadLibrary();
+        } catch (e) { toast("移除失败：" + e); }
+      },
+    });
+  }));
+  m.appendChild(ctxItem("彻底删除本地文件", () => {
+    const keys = ctxTargets();
+    openConfirm({
+      title: "彻底删除本地文件",
+      text: `将永久删除 ${keys.length} 个书文件，并移除对应的书库记录。`,
+      paths: ctxPaths(keys),
+      warn: "不可撤销、不进回收站、不进撤销栈。请逐条核对上面的真实路径。",
+      okText: "永久删除",
+      danger: true,
+      onOk: async () => {
+        try {
+          const r = await invoke("purge_local_files", { keys });
+          toast(`已删除 ${r.removed_files} 个文件 / ${r.removed_rows} 条记录`);
+          if (r.errors && r.errors.length) toast(r.errors[0]);
+          clearSelection();
+          await loadLibrary();
+        } catch (e) { toast("删除失败：" + e); }
+      },
+    });
+  }));
   ctxPlace(x, y);
 }
 
@@ -9610,5 +9748,188 @@ $("newlibOk").onclick = async () => {
   } finally {
     $("newlibOk").disabled = false;
   }
+};
+
+// ================================================================ 0.1.78
+// 元数据来源标签 / 通用二次确认 / 导入即归档向导。
+
+function metaSourceLabel(d) {
+  if (!d) return "";
+  const c = Number(d.confidence || 0);
+  const src = String(d.meta_source || "").trim();
+  const label = {
+    embedded: "书内 OPF",
+    "copyright-page": "书内版权页 / CIP",
+    manual: "手动填写",
+    network: "在线检索",
+    filename: "文件名推测",
+  }[src] || (src || "未记录");
+  return c > 0 ? `${label}（置信度 ${Math.round(c)}）` : label;
+}
+
+// ---------- 通用二次确认（列真实路径 + 真实按钮，不用原生 confirm） ----------
+function openConfirm(opt) {
+  $("confirmTitle").textContent = opt.title || "确认操作";
+  $("confirmText").textContent = opt.text || "";
+  $("confirmWarn").textContent = opt.warn || "";
+  $("confirmWarn").style.display = opt.warn ? "" : "none";
+  const box = $("confirmPaths");
+  box.innerHTML = "";
+  for (const p of opt.paths || []) {
+    const row = document.createElement("div");
+    row.className = "pl";
+    row.textContent = p;
+    box.appendChild(row);
+  }
+  const ok = $("confirmOk");
+  ok.textContent = opt.okText || "确认";
+  ok.classList.toggle("danger", !!opt.danger);
+  confirmAction = typeof opt.onOk === "function" ? opt.onOk : null;
+  $("confirmModal").classList.add("on");
+}
+function closeConfirm() {
+  $("confirmModal").classList.remove("on");
+  confirmAction = null;
+}
+$("confirmClose").onclick = closeConfirm;
+$("confirmCancel").onclick = closeConfirm;
+$("confirmModal").addEventListener("click", (ev) => {
+  if (ev.target === $("confirmModal")) closeConfirm();
+});
+$("confirmOk").onclick = async () => {
+  const fn = confirmAction;
+  closeConfirm();
+  if (!fn) return;
+  $("confirmOk").disabled = true;
+  try { await fn(); } finally { $("confirmOk").disabled = false; }
+};
+
+// ---------- 导入即归档向导 ----------
+function archKeys() {
+  const sel = [...selection];
+  if (sel.length) return sel;
+  return (currentList || []).slice(0, 200).map((b) => b.key);
+}
+function archMode() {
+  const r = document.querySelector('input[name="archMode"]:checked');
+  return r ? r.value : "copy";
+}
+function syncArchOpts() {
+  const copy = archMode() === "copy";
+  $("archDelWrap").style.opacity = copy ? "1" : "0.45";
+  $("archiveDelSrc").disabled = !copy;
+  if (!copy) $("archiveDelSrc").checked = false;
+}
+function openArchiveModal() {
+  // 默认放到当前书库根下的「归档」子目录：既在授权目录内，又不会和源文件撞名
+  const base = (curRoot() || "").replace(/[\\/]+$/, "");
+  $("archiveRoot").value = base ? base + "\\归档" : "";
+  $("archiveTpl").value = nmTpl;
+  $("archivePreset").value = "custom";
+  $("archiveDelSrc").checked = false;
+  const copyRadio = document.querySelector('input[name="archMode"][value="copy"]');
+  if (copyRadio) copyRadio.checked = true;
+  archivePreviewRows = [];
+  $("archivePrev").innerHTML = '<div class="lempty">点「预览目标名」查看每本书将搬到哪里</div>';
+  $("archiveCount").textContent = `当前将处理 ${archKeys().length} 本`;
+  syncArchOpts();
+  $("archiveModal").classList.add("on");
+}
+function closeArchiveModal() { $("archiveModal").classList.remove("on"); }
+function renderArchPrev(rows) {
+  const box = $("archivePrev");
+  box.innerHTML = "";
+  if (!rows.length) {
+    box.innerHTML = '<div class="lempty">没有预览结果</div>';
+    return;
+  }
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "arow" + (r.status === "blocked" ? " blocked" : "");
+    const a = document.createElement("div");
+    a.className = "af";
+    a.textContent = r.original_name || r.original_path;
+    const arrow = document.createElement("span");
+    arrow.className = "aa";
+    arrow.textContent = "→";
+    const t = document.createElement("div");
+    t.className = "at";
+    t.textContent = r.proposed_name || "（不搬）";
+    const s = document.createElement("span");
+    s.className = "as";
+    s.textContent = r.status === "blocked" ? "拦下" : "可归档";
+    row.append(a, arrow, t, s);
+    if (r.status === "blocked" && r.message) row.title = r.message;
+    box.appendChild(row);
+  }
+  const blocked = rows.filter((r) => r.status === "blocked").length;
+  $("archiveCount").textContent = `${rows.length} 本：可归档 ${rows.length - blocked} · 拦下 ${blocked}`;
+}
+$("archiveClose").onclick = closeArchiveModal;
+$("archiveCancel").onclick = closeArchiveModal;
+$("archiveModal").addEventListener("click", (ev) => {
+  if (ev.target === $("archiveModal")) closeArchiveModal();
+});
+$("archivePreset").onchange = () => {
+  const v = $("archivePreset").value;
+  if (v !== "custom") $("archiveTpl").value = NM_PRESETS[v] || NM_DEFAULT;
+};
+$("archiveTpl").oninput = () => { $("archivePreset").value = "custom"; };
+document.querySelectorAll('input[name="archMode"]').forEach((r) => {
+  r.onchange = syncArchOpts;
+});
+$("archiveBrowse").onclick = async () => {
+  try {
+    const picked = await invoke("pick_folders");
+    if (picked && picked.length) $("archiveRoot").value = picked[0];
+  } catch (e) { toast("选择目录失败：" + e); }
+};
+$("archivePreviewBtn").onclick = async () => {
+  const root = $("archiveRoot").value.trim();
+  const template = $("archiveTpl").value.trim();
+  const keys = archKeys();
+  if (!root) { toast("先填归档目录"); return; }
+  if (!keys.length) { toast("没有可归档的书"); return; }
+  $("archivePreviewBtn").disabled = true;
+  try {
+    archivePreviewRows = await invoke("archive_import_preview", { root, template, keys, layout: "flat" });
+    renderArchPrev(archivePreviewRows);
+  } catch (e) {
+    toast("预览失败：" + e);
+  } finally {
+    $("archivePreviewBtn").disabled = false;
+  }
+};
+$("archiveOk").onclick = () => {
+  const rows = archivePreviewRows;
+  if (!rows.length) { toast("先点「预览目标名」"); return; }
+  const good = rows.filter((r) => r.status !== "blocked" && r.proposed_path);
+  if (!good.length) { toast("没有可归档的书（都被拦下了）"); return; }
+  const mode = archMode();
+  const del = mode === "copy" && $("archiveDelSrc").checked;
+  openConfirm({
+    title: "执行导入即归档",
+    text: `按「${mode === "copy" ? "复制" : "移动"}」归档 ${good.length} 本${del ? "，并在校验成功后删除源文件" : ""}。`,
+    paths: good.slice(0, 8).map((r) => r.proposed_path),
+    warn: "归档后会更新书库路径；删源只在文件大小校验成功后执行，默认关闭。",
+    okText: "开始归档",
+    danger: del || mode === "move",
+    onOk: async () => {
+      try {
+        const r = await invoke("archive_import_apply", {
+          root: $("archiveRoot").value.trim(),
+          template: $("archiveTpl").value.trim(),
+          keys: archKeys(),
+          layout: "flat",
+          mode,
+          deleteSource: del,
+        });
+        toast(`归档完成 ${r.done} 本，失败 ${r.failed}`);
+        if (r.errors && r.errors.length) toast(r.errors[0]);
+        closeArchiveModal();
+        await loadLibrary();
+      } catch (e) { toast("归档失败：" + e); }
+    },
+  });
 };
 
