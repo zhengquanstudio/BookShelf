@@ -753,42 +753,91 @@ fn trash_root() -> PathBuf {
 
 /// S0-3：一次 OPF 写回的文件级回滚记录。
 ///
-/// 写回时原文件已经被 `opf_write` 备份成同目录的 `.bak-<时间戳>`，
-/// 撤销只需要把备份复制回原路径，并把书号从 `new_key` 还原成 `old_key`。
-#[derive(Serialize, Deserialize)]
+/// 写回前先把原文件复制到应用数据目录；撤销恢复文件、书号和封面缓存。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct OpfUndoItem {
+    #[serde(default)]
+    book_id: i64,
     old_key: String,
     new_key: String,
     path: String,
     backup: String,
 }
 
-/// 一次批量动作的回滚记录：要么是库里的字段快照，要么是回收站的搬运清单。
-#[derive(Serialize, Deserialize)]
+/// 一次 rename/move/copy 的反向操作。copy 只有在目标仍保持原内容时才删除。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FileUndoItem {
+    key: String,
+    from: String,
+    to: String,
+    action: String,
+    #[serde(default)]
+    full_hash: Option<String>,
+}
+
+/// 回滚记录保留旧版 Db/Trash/Meta/Opf 格式；Composite 按相反顺序恢复复合操作。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data")]
 enum UndoAction {
     Db(Vec<batch::BookSnapshot>),
     Trash(Vec<batch::TrashItem>),
-    /// B-06：批量识别写回的元数据快照
     Meta(Vec<db::MetaSnapshot>),
-    /// S0-3：EPUB 元数据写回后的文件回滚
     Opf(Vec<OpfUndoItem>),
+    Files(Vec<FileUndoItem>),
+    Composite(Vec<UndoAction>),
+    /// 数据库操作日志回退产生的续作记录；全部完成后才标记原批次 undone。
+    Logged {
+        batch_id: String,
+        action: Box<UndoAction>,
+    },
+}
+
+fn save_undo_at(path: &Path, action: &UndoAction) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "撤销记录没有父目录".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("撤销目录建不出来: {e:#}"))?;
+    let json = serde_json::to_vec(action).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    {
+        use std::io::Write;
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| format!("撤销临时文件建不出来: {e:#}"))?;
+        file.write_all(&json)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| format!("撤销记录写不进去: {e:#}"))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("撤销记录替换失败: {e:#}")
+    })
 }
 
 fn save_undo(action: &UndoAction) -> Result<(), String> {
-    let path = undo_file();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let json = serde_json::to_string(action).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("撤销记录写不进去: {e:#}"))
+    save_undo_at(&undo_file(), action)
 }
 
-fn take_undo() -> Option<UndoAction> {
-    let path = undo_file();
-    let data = std::fs::read_to_string(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    serde_json::from_str(&data).ok()
+fn load_undo_at(path: &Path) -> Result<Option<UndoAction>, String> {
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("撤销记录读不出来: {e:#}")),
+    };
+    serde_json::from_slice(&data)
+        .map(Some)
+        .map_err(|e| format!("撤销记录损坏，未执行任何还原: {e:#}"))
+}
+
+fn load_undo() -> Result<Option<UndoAction>, String> {
+    load_undo_at(&undo_file())
+}
+
+fn clear_undo_at(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("撤销已完成，但记录清理失败: {e:#}")),
+    }
 }
 
 fn rw_conn() -> Result<rusqlite::Connection, String> {
@@ -804,9 +853,10 @@ fn rw_conn() -> Result<rusqlite::Connection, String> {
 fn batch_state(keys: Vec<String>, state: String) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
     let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
-    let out = batch::set_read_state(&mut conn, &keys, &state).map_err(|e| e.to_string())?;
-    save_undo(&UndoAction::Db(snaps))?;
-    Ok(out)
+    if !snaps.is_empty() {
+        save_undo(&UndoAction::Db(snaps))?;
+    }
+    batch::set_read_state(&mut conn, &keys, &state).map_err(|e| e.to_string())
 }
 
 /// 批量收藏 / 取消收藏。
@@ -814,9 +864,10 @@ fn batch_state(keys: Vec<String>, state: String) -> Result<batch::BatchOutcome, 
 fn batch_favorite(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
     let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
-    let out = batch::set_favorite(&mut conn, &keys, value).map_err(|e| e.to_string())?;
-    save_undo(&UndoAction::Db(snaps))?;
-    Ok(out)
+    if !snaps.is_empty() {
+        save_undo(&UndoAction::Db(snaps))?;
+    }
+    batch::set_favorite(&mut conn, &keys, value).map_err(|e| e.to_string())
 }
 
 /// R7 B2：批量归档 / 取消归档（只改库里的 status，文件不动）。
@@ -824,9 +875,10 @@ fn batch_favorite(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome,
 fn batch_archive(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
     let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
-    let out = batch::set_archived(&mut conn, &keys, value).map_err(|e| e.to_string())?;
-    save_undo(&UndoAction::Db(snaps))?;
-    Ok(out)
+    if !snaps.is_empty() {
+        save_undo(&UndoAction::Db(snaps))?;
+    }
+    batch::set_archived(&mut conn, &keys, value).map_err(|e| e.to_string())
 }
 
 /// 批量加标签，`tags` 用逗号分隔多个。
@@ -834,19 +886,29 @@ fn batch_archive(keys: Vec<String>, value: bool) -> Result<batch::BatchOutcome, 
 fn batch_tags(keys: Vec<String>, tags: String) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
     let snaps = batch::snapshot(&conn, &keys).map_err(|e| e.to_string())?;
-    let out = batch::add_tags(&mut conn, &keys, &tags).map_err(|e| e.to_string())?;
-    save_undo(&UndoAction::Db(snaps))?;
-    Ok(out)
+    if !snaps.is_empty() {
+        save_undo(&UndoAction::Db(snaps))?;
+    }
+    batch::add_tags(&mut conn, &keys, &tags).map_err(|e| e.to_string())
 }
 
 /// 批量移入回收站：文件真搬到 APPDATA\BookShelf\trash\<批次>\。
 #[tauri::command]
 fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
-    let (out, items) = batch::trash(&mut conn, &keys, &trash_root())
-        .map_err(|e| format!("移入回收站失败: {e:#}"))?;
-    if !items.is_empty() {
-        save_undo(&UndoAction::Trash(items))?;
+    let mut armed = false;
+    let (out, items) = batch::trash_guarded(&mut conn, &keys, &trash_root(), |planned| {
+        armed = true;
+        save_undo(&UndoAction::Trash(planned.to_vec())).map_err(|e| anyhow::anyhow!(e))
+    })
+    .map_err(|e| format!("移入回收站失败: {e:#}"))?;
+    // 只有本次真的写过计划才更新记录；空/无效 keys 不得吃掉上一份撤销。
+    if armed {
+        if items.is_empty() {
+            let _ = clear_undo_at(&undo_file());
+        } else {
+            let _ = save_undo(&UndoAction::Trash(items));
+        }
     }
     Ok(out)
 }
@@ -866,10 +928,16 @@ fn dup_scan() -> Result<Vec<bookshelf_core::dups::DupGroup>, String> {
 #[tauri::command]
 fn dup_trash(ids: Vec<i64>) -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
-    let (out, items) = batch::trash_ids(&mut conn, &ids, &trash_root())
-        .map_err(|e| format!("移入回收站失败: {e:#}"))?;
-    if !items.is_empty() {
-        save_undo(&UndoAction::Trash(items))?;
+    bookshelf_core::dups::ensure_exact_cleanup(&conn, &ids)
+        .map_err(|e| format!("拒绝清理：{e:#}"))?;
+    let (out, items) = batch::trash_ids_guarded(&mut conn, &ids, &trash_root(), |planned| {
+        save_undo(&UndoAction::Trash(planned.to_vec())).map_err(|e| anyhow::anyhow!(e))
+    })
+    .map_err(|e| format!("移入回收站失败: {e:#}"))?;
+    if items.is_empty() {
+        let _ = clear_undo_at(&undo_file());
+    } else {
+        let _ = save_undo(&UndoAction::Trash(items));
     }
     Ok(out)
 }
@@ -944,84 +1012,232 @@ fn trash_empty() -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
     Ok(out)
 }
 
-/// 撤销上一次批量动作（只保留一步）。
-///
-/// R8 B2：优先用 `batch-undo.json`（字段快照最全）；文件丢了/坏了就回落到
-/// `library_items` 表里的最近一批搬运记录——所以杀进程、清缓存之后仍能撤销。
+struct UndoProgress {
+    outcome: batch::BatchOutcome,
+    remaining: Option<UndoAction>,
+}
+
+fn undo_files(
+    conn: &mut rusqlite::Connection,
+    items: &[FileUndoItem],
+) -> Result<(batch::BatchOutcome, Vec<FileUndoItem>), String> {
+    let mut restored = 0usize;
+    let mut remaining = Vec::new();
+    let mut errors = Vec::new();
+    for item in items.iter().rev() {
+        let from = Path::new(&item.from);
+        let to = Path::new(&item.to);
+        let result: Result<(), String> = (|| {
+            if item.action == "copy" {
+                if !to.exists() {
+                    return Ok(());
+                }
+                let expected = item
+                    .full_hash
+                    .as_deref()
+                    .ok_or_else(|| "复制记录缺少内容哈希，拒绝删除目标".to_string())?;
+                let actual = hash::full_md5(to).map_err(|e| format!("目标校验失败: {e:#}"))?;
+                if actual != expected {
+                    return Err("目标内容已被修改，拒绝删除".into());
+                }
+                std::fs::remove_file(to).map_err(|e| format!("删除本批副本失败: {e:#}"))?;
+                return Ok(());
+            }
+
+            if to.exists() {
+                bookshelf_core::move_file(to, from).map_err(|e| format!("搬回失败: {e:#}"))?;
+            } else if !from.exists() {
+                return Err("原位置和目标位置都找不到文件".into());
+            }
+            db::update_file_path(conn, &item.to, &item.from)
+                .map_err(|e| format!("恢复数据库路径失败: {e:#}"))?;
+            if let Ok(mut map) = books().lock() {
+                if let Some(entry) = map.get_mut(&item.key) {
+                    entry.path = from.to_path_buf();
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => restored += 1,
+            Err(e) => {
+                errors.push(format!("{}：{e}", item.to));
+                remaining.push(item.clone());
+            }
+        }
+    }
+    remaining.reverse();
+    let mut message = format!("已还原 {restored} 个文件操作");
+    if !errors.is_empty() {
+        message.push_str(&format!("，{} 项待重试（{}）", errors.len(), errors[0]));
+    }
+    Ok((
+        batch::BatchOutcome {
+            affected: restored,
+            message,
+        },
+        remaining,
+    ))
+}
+
+fn undo_action(
+    conn: &mut rusqlite::Connection,
+    action: UndoAction,
+) -> Result<UndoProgress, String> {
+    match action {
+        UndoAction::Db(snaps) => Ok(UndoProgress {
+            outcome: batch::restore(conn, &snaps).map_err(|e| e.to_string())?,
+            remaining: None,
+        }),
+        UndoAction::Trash(items) => {
+            let (outcome, left) =
+                batch::untrash_with_remaining(conn, &items).map_err(|e| e.to_string())?;
+            Ok(UndoProgress {
+                outcome,
+                remaining: (!left.is_empty()).then_some(UndoAction::Trash(left)),
+            })
+        }
+        UndoAction::Meta(snaps) => {
+            let n = db::restore_meta(conn, &snaps).map_err(|e| format!("撤销失败: {e:#}"))?;
+            Ok(UndoProgress {
+                outcome: batch::BatchOutcome {
+                    affected: n,
+                    message: format!("已撤销 {n} 本的元数据写回"),
+                },
+                remaining: None,
+            })
+        }
+        UndoAction::Opf(items) => {
+            let (outcome, left) = undo_opf_writeback(conn, &items)?;
+            Ok(UndoProgress {
+                outcome,
+                remaining: (!left.is_empty()).then_some(UndoAction::Opf(left)),
+            })
+        }
+        UndoAction::Files(items) => {
+            let (outcome, left) = undo_files(conn, &items)?;
+            Ok(UndoProgress {
+                outcome,
+                remaining: (!left.is_empty()).then_some(UndoAction::Files(left)),
+            })
+        }
+        UndoAction::Logged { batch_id, action } => {
+            let progress = undo_action(conn, *action)?;
+            let remaining = match progress.remaining {
+                Some(left) => Some(UndoAction::Logged {
+                    batch_id,
+                    action: Box::new(left),
+                }),
+                None => {
+                    db::mark_batch_undone(conn, &batch_id)
+                        .map_err(|e| format!("标记日志批次撤销失败: {e:#}"))?;
+                    None
+                }
+            };
+            Ok(UndoProgress {
+                outcome: progress.outcome,
+                remaining,
+            })
+        }
+        UndoAction::Composite(steps) => {
+            let mut total = batch::BatchOutcome::default();
+            let mut messages = Vec::new();
+            let mut remaining = Vec::new();
+            let mut blocked = false;
+            for step in steps.into_iter().rev() {
+                if blocked {
+                    remaining.push(step);
+                    continue;
+                }
+                match undo_action(conn, step.clone()) {
+                    Ok(progress) => {
+                        total.affected += progress.outcome.affected;
+                        if !progress.outcome.message.is_empty() {
+                            messages.push(progress.outcome.message);
+                        }
+                        if let Some(left) = progress.remaining {
+                            remaining.push(left);
+                            blocked = true;
+                        }
+                    }
+                    Err(e) => {
+                        // 保留出错步骤及之前步骤，已成功恢复的后续步骤从日志消费。
+                        messages.push(format!("一步撤销失败：{e}"));
+                        remaining.push(step);
+                        blocked = true;
+                    }
+                }
+            }
+            remaining.reverse();
+            total.message = messages.join("；");
+            Ok(UndoProgress {
+                outcome: total,
+                remaining: (!remaining.is_empty()).then_some(UndoAction::Composite(remaining)),
+            })
+        }
+    }
+}
+
+/// 撤销上一次批量动作。只有全部成功才消费记录，部分失败保留剩余步骤。
 #[tauri::command]
 fn batch_undo() -> Result<batch::BatchOutcome, String> {
     let mut conn = rw_conn()?;
-    if let Some(action) = take_undo() {
-        return match action {
-            UndoAction::Db(snaps) => batch::restore(&mut conn, &snaps).map_err(|e| e.to_string()),
-            UndoAction::Trash(items) => {
-                batch::untrash(&mut conn, &items).map_err(|e| e.to_string())
-            }
-            UndoAction::Meta(snaps) => {
-                let n =
-                    db::restore_meta(&mut conn, &snaps).map_err(|e| format!("撤销失败: {e:#}"))?;
-                Ok(batch::BatchOutcome {
-                    affected: n,
-                    message: format!("已撤销 {n} 本的元数据写回"),
-                })
-            }
-            UndoAction::Opf(items) => undo_opf_writeback(&mut conn, &items),
-        };
+    if let Some(action) = load_undo()? {
+        let progress = undo_action(&mut conn, action)?;
+        if let Some(remaining) = progress.remaining {
+            save_undo(&remaining)?;
+        } else {
+            clear_undo_at(&undo_file())?;
+        }
+        return Ok(progress.outcome);
     }
     undo_from_db(&mut conn)
 }
 
-/// 从操作日志回放上一批：trash 批次搬回去；rename/move 批次倒着搬回原路径。
+/// 从操作日志回放上一批；部分失败写成 Logged 续作记录，不提前消费原批次。
 fn undo_from_db(conn: &mut rusqlite::Connection) -> Result<batch::BatchOutcome, String> {
     let Some((batch_id, rows)) = db::latest_undo_batch(conn).map_err(|e| format!("{e:#}"))? else {
         return Err("没有可撤销的批量操作".into());
     };
+    if rows.iter().any(|r| r.action == "copy") {
+        return Err("复制批次的旧日志没有内容哈希，为避免误删请按路径人工处理".into());
+    }
     let is_trash = rows.iter().any(|r| r.action == "trash");
-    let mut out = if is_trash {
-        let mut items: Vec<batch::TrashItem> = Vec::new();
-        for r in &rows {
-            let key = db::quick_hash_of(conn, r.book_id).unwrap_or_default();
-            items.push(batch::TrashItem {
+    let (mut out, remaining) = if is_trash {
+        let items: Vec<batch::TrashItem> = rows
+            .iter()
+            .map(|r| batch::TrashItem {
                 id: r.book_id,
-                key,
+                key: db::quick_hash_of(conn, r.book_id).unwrap_or_default(),
                 from: r.source_path.clone(),
                 to: r.target_path.clone(),
                 status: "active".into(),
-            });
-        }
-        batch::untrash(conn, &items).map_err(|e| format!("{e:#}"))?
+            })
+            .collect();
+        let (out, left) = batch::untrash_with_remaining(conn, &items).map_err(|e| e.to_string())?;
+        (out, (!left.is_empty()).then_some(UndoAction::Trash(left)))
     } else {
-        // 倒序回滚：后搬的先回来，同名占位才不会互相挡
-        let mut back = 0usize;
-        let mut failed: Vec<String> = Vec::new();
-        for r in rows.iter().rev() {
-            let from = Path::new(&r.target_path);
-            let to = Path::new(&r.source_path);
-            match bookshelf_core::move_file(from, to) {
-                Ok(()) => {
-                    let _ = db::update_file_path(conn, &r.target_path, &r.source_path);
-                    if let Ok(mut map) = books().lock() {
-                        if let Some(ent) =
-                            map.get_mut(&db::quick_hash_of(conn, r.book_id).unwrap_or_default())
-                        {
-                            ent.path = to.to_path_buf();
-                        }
-                    }
-                    back += 1;
-                }
-                Err(e) => failed.push(format!("{}：{e:#}", r.target_name)),
-            }
-        }
-        let mut msg = format!("已撤销上一批整理，还原 {back} 本");
-        if !failed.is_empty() {
-            msg.push_str(&format!("，{} 本没搬回去（{}）", failed.len(), failed[0]));
-        }
-        batch::BatchOutcome {
-            affected: back,
-            message: msg,
-        }
+        let items: Vec<FileUndoItem> = rows
+            .iter()
+            .map(|r| FileUndoItem {
+                key: db::quick_hash_of(conn, r.book_id).unwrap_or_default(),
+                from: r.source_path.clone(),
+                to: r.target_path.clone(),
+                action: "move".into(),
+                full_hash: None,
+            })
+            .collect();
+        let (out, left) = undo_files(conn, &items)?;
+        (out, (!left.is_empty()).then_some(UndoAction::Files(left)))
     };
-    let _ = db::mark_batch_undone(conn, &batch_id);
+    if let Some(action) = remaining {
+        save_undo(&UndoAction::Logged {
+            batch_id: batch_id.clone(),
+            action: Box::new(action),
+        })?;
+    } else {
+        db::mark_batch_undone(conn, &batch_id).map_err(|e| format!("{e:#}"))?;
+    }
     let _ = db::log_task(
         conn,
         "info",
@@ -1039,69 +1255,136 @@ fn undo_from_db(conn: &mut rusqlite::Connection) -> Result<batch::BatchOutcome, 
 fn undo_opf_writeback(
     conn: &mut rusqlite::Connection,
     items: &[OpfUndoItem],
-) -> Result<batch::BatchOutcome, String> {
+) -> Result<(batch::BatchOutcome, Vec<OpfUndoItem>), String> {
+    use rusqlite::OptionalExtension;
+
     let mut back = 0usize;
     let mut failed: Vec<String> = Vec::new();
+    let mut remaining = Vec::new();
     for it in items.iter().rev() {
-        let path = Path::new(&it.path);
-        let backup = Path::new(&it.backup);
-        if !path.is_file() || !backup.is_file() {
-            failed.push(format!("{}：原文件或备份不存在", path.display()));
-            continue;
-        }
-        if let Err(e) = std::fs::copy(backup, path) {
-            failed.push(format!("{}：{e}", path.display()));
-            continue;
-        }
-        let meta = std::fs::metadata(path).map_err(|e| format!("读文件属性失败: {e:#}"))?;
-        let size = meta.len() as i64;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
-        db::rekey_book(conn, &it.new_key, &it.old_key, size, mtime)
-            .map_err(|e| format!("还原书号失败: {e:#}"))?;
-        // 封面缓存跟着换回旧 key
-        let covers = platform::data_dir().join("covers");
-        let from = covers.join(format!("{}.jpg", it.new_key));
-        let to = covers.join(format!("{}.jpg", it.old_key));
-        if from.is_file() {
-            let _ = std::fs::rename(&from, &to);
-        }
-        if to.is_file() {
-            let _ = db::set_cover_path(conn, &it.old_key, &to.display().to_string());
-        }
-        rekey_position(&it.new_key, &it.old_key);
-        if let Ok(mut map) = books().lock() {
-            if let Some(mut ent) = map.remove(&it.new_key) {
-                ent.path = path.to_path_buf();
-                map.insert(it.old_key.clone(), ent);
+        let result = (|| -> Result<(), String> {
+            let path = Path::new(&it.path);
+            let backup = Path::new(&it.backup);
+            if !backup.is_file() {
+                return Err(format!("{}：备份不存在", path.display()));
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("恢复原目录失败: {e:#}"))?;
+            }
+            std::fs::copy(backup, path).map_err(|e| format!("{}：{e}", path.display()))?;
+            let meta = std::fs::metadata(path).map_err(|e| format!("读文件属性失败: {e:#}"))?;
+            let size = meta.len() as i64;
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            // book_id 能覆盖“写回成功但 new_key 尚未来得及更新进日志”的中断场景。
+            let current_key = if it.book_id > 0 {
+                conn.query_row(
+                    "SELECT quick_hash FROM books WHERE id = ?1",
+                    [it.book_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| format!("读取当前书号失败: {e:#}"))?
+                .unwrap_or_else(|| it.new_key.clone())
+            } else {
+                it.new_key.clone()
+            };
+            db::rekey_book(conn, &current_key, &it.old_key, size, mtime)
+                .map_err(|e| format!("还原书号失败: {e:#}"))?;
+            let covers = platform::data_dir().join("covers");
+            let from = covers.join(format!("{current_key}.jpg"));
+            let to = covers.join(format!("{}.jpg", it.old_key));
+            if from.is_file() && from != to {
+                let _ = std::fs::rename(&from, &to);
+            }
+            if to.is_file() {
+                let _ = db::set_cover_path(conn, &it.old_key, &to.display().to_string());
+            }
+            rekey_position(&current_key, &it.old_key);
+            if let Ok(mut map) = books().lock() {
+                if let Some(mut ent) = map.remove(&current_key) {
+                    ent.path = path.to_path_buf();
+                    map.insert(it.old_key.clone(), ent);
+                }
+            }
+            invalidate_thumb(&current_key);
+            invalidate_thumb(&it.old_key);
+            // 备份保留到后续维护清理：若剩余撤销日志落盘失败，重启仍可幂等续作。
+            Ok(())
+        })();
+        match result {
+            Ok(()) => back += 1,
+            Err(e) => {
+                failed.push(e);
+                remaining.push(it.clone());
             }
         }
-        invalidate_thumb(&it.new_key);
-        invalidate_thumb(&it.old_key);
-        back += 1;
     }
+    remaining.reverse();
     let mut msg = format!("已撤销上一次写回，还原 {back} 本");
     if !failed.is_empty() {
         msg.push_str(&format!("，{} 本失败（{}）", failed.len(), failed[0]));
     }
-    Ok(batch::BatchOutcome {
-        affected: back,
-        message: msg,
-    })
+    Ok((
+        batch::BatchOutcome {
+            affected: back,
+            message: msg,
+        },
+        remaining,
+    ))
 }
 
-/// 把一条写回回滚记录追加进撤销记录（同一轮批量写回会累积）。
-fn append_opf_undo(item: OpfUndoItem) -> Result<(), String> {
-    let mut items = match take_undo() {
-        Some(UndoAction::Opf(v)) => v,
+/// 元数据与 OPF 写回共享一个复合批次，不再互相覆盖；其它旧操作会被新批次替换。
+fn append_writeback_undo(step: UndoAction) -> Result<(), String> {
+    let mut steps = match load_undo()? {
+        Some(UndoAction::Composite(steps))
+            if steps
+                .iter()
+                .any(|s| matches!(s, UndoAction::Meta(_) | UndoAction::Opf(_))) =>
+        {
+            steps
+        }
+        Some(old) if matches!(&old, UndoAction::Meta(_) | UndoAction::Opf(_)) => vec![old],
         _ => Vec::new(),
     };
-    items.push(item);
-    save_undo(&UndoAction::Opf(items))
+    steps.push(step);
+    save_undo(&UndoAction::Composite(steps))
+}
+
+fn append_opf_undo(item: OpfUndoItem) -> Result<(), String> {
+    append_writeback_undo(UndoAction::Opf(vec![item]))
+}
+
+fn update_opf_undo(backup: &str, new_key: &str) -> Result<(), String> {
+    fn update(action: &mut UndoAction, backup: &str, new_key: &str) -> bool {
+        match action {
+            UndoAction::Opf(items) => {
+                if let Some(item) = items.iter_mut().rev().find(|it| it.backup == backup) {
+                    item.new_key = new_key.to_string();
+                    true
+                } else {
+                    false
+                }
+            }
+            UndoAction::Composite(steps) => steps
+                .iter_mut()
+                .rev()
+                .any(|step| update(step, backup, new_key)),
+            _ => false,
+        }
+    }
+
+    let Some(mut action) = load_undo()? else {
+        return Err("OPF 写回前的撤销记录丢失".into());
+    };
+    if !update(&mut action, backup, new_key) {
+        return Err("找不到 OPF 写回前的撤销步骤".into());
+    }
+    save_undo(&action)
 }
 
 #[tauri::command]
@@ -1193,12 +1476,7 @@ fn apply_fetched_metadata(
 
 /// 把一条元数据快照追加进撤销记录（保留同一轮批量里已有的那些）。
 fn append_meta_undo(snap: db::MetaSnapshot) -> Result<(), String> {
-    let mut snaps = match take_undo() {
-        Some(UndoAction::Meta(v)) => v,
-        _ => Vec::new(),
-    };
-    snaps.push(snap);
-    save_undo(&UndoAction::Meta(snaps))
+    append_writeback_undo(UndoAction::Meta(vec![snap]))
 }
 
 /// R4-05：元数据编辑对话框保存（整行覆盖，空值即清空）。
@@ -1266,6 +1544,28 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     let cover_bytes = detail.cover_path.as_deref().and_then(|p| {
         bookshelf_core::limits::read_file(std::path::Path::new(p), MAX_READ_BYTES).ok()
     });
+    // 先建立自己的持久备份并落盘撤销步骤；这一步失败就绝不改原 EPUB。
+    let undo_dir = appdata_base().join("undo-files");
+    std::fs::create_dir_all(&undo_dir).map_err(|e| format!("建撤销备份目录失败: {e:#}"))?;
+    let backup = undo_dir.join(format!(
+        "opf-{}-{}.epub",
+        chrono::Local::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    std::fs::copy(&path, &backup).map_err(|e| format!("写回前备份失败: {e:#}"))?;
+    if let Err(e) = append_opf_undo(OpfUndoItem {
+        book_id: detail.id,
+        old_key: key.clone(),
+        // 中断恢复时按 book_id 找当前 key；成功后下面会更新为真实 new_key。
+        new_key: key.clone(),
+        path: path.display().to_string(),
+        backup: backup.display().to_string(),
+    }) {
+        let _ = std::fs::remove_file(&backup);
+        return Err(e);
+    }
     let out = bookshelf_core::opf_write::write_epub_metadata(&path, &patch, cover_bytes.as_deref())
         .map_err(|e| format!("写回失败: {e:#}"))?;
 
@@ -1299,15 +1599,9 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     invalidate_thumb(&key);
     rekey_position(&key, &new_key);
 
-    // S0-3：记下这次写回的文件备份，供「撤销上次写回」恢复原文件。
-    // 撤销记录写失败不影响写回本身（文件已改完），只记一条日志。
-    if let Err(e) = append_opf_undo(OpfUndoItem {
-        old_key: key.clone(),
-        new_key: new_key.clone(),
-        path: path.display().to_string(),
-        backup: out.backup_path.clone(),
-    }) {
-        eprintln!("写回撤销记录失败: {e}");
+    // 写回前已记录备份；这里只补真实新书号。失败时撤销仍可按 book_id 定位。
+    if let Err(e) = update_opf_undo(&backup.display().to_string(), &new_key) {
+        eprintln!("更新写回撤销书号失败: {e}");
     }
 
     Ok(OpfWriteResult {
@@ -1843,10 +2137,8 @@ fn find_same_content_conn(
     None
 }
 
-/// R7 B6：PDF 入库。Rust 不解析 PDF，先只登记文件和指纹，
-/// 页数（`save_pdf_pages`）和封面（`set_pdf_cover`）由前端 pdf.js 回填。
-fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
-    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
+/// R7 B6：PDF 入库。优先读取内嵌 `/Info`，页数与封面仍可由前端 pdf.js 补全。
+fn pdf_book_input(path: &Path, key: String) -> Result<db::BookInput, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e:#}"))?;
     let mtime = meta
         .modified()
@@ -1854,43 +2146,50 @@ fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
-    let title = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未命名")
-        .to_string();
-    let input = db::BookInput {
+    let manifest = parser::default_registry()
+        .parse(path)
+        .map_err(|e| format!("PDF 元数据解析失败: {e:#}"))?;
+    let info = manifest.metadata;
+    Ok(db::BookInput {
         file_path: path.to_string_lossy().to_string(),
-        quick_hash: key.clone(),
+        quick_hash: key,
         full_hash: None,
         file_size: meta.len() as i64,
         file_mtime: Some(mtime),
         format: "pdf".to_string(),
-        title: Some(title.clone()),
-        subtitle: None,
-        author_raw: None,
-        isbn: None,
-        publisher: None,
-        publish_date: None,
-        language: None,
-        description: None,
+        title: info.title,
+        subtitle: info.subtitle,
+        author_raw: info.author_raw,
+        isbn: info.isbn,
+        publisher: info.publisher,
+        publish_date: info.publish_date,
+        language: info.language,
+        description: info.description,
         cover_path: None,
-        page_count: None,
-        meta_source: Some("file".to_string()),
-        confidence: 0.8,
-    };
+        page_count: info.page_count,
+        meta_source: info.meta_source,
+        confidence: info.confidence,
+    })
+}
+
+fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
+    let input = pdf_book_input(path, key.clone())?;
+    let title = input.title.clone().unwrap_or_else(|| "未命名".into());
+    let author = input.author_raw.clone().unwrap_or_default();
     store_import(&input, &key, path)?;
     append_scan_log(serde_json::json!({
         "at": chrono::Local::now().to_rfc3339(),
         "mode": "import-file",
         "path": path.to_string_lossy(),
         "format": "pdf",
-        "bytes": meta.len(),
+        "bytes": input.file_size,
+        "meta_source": input.meta_source,
     }));
     Ok(ImportedBook {
         key,
         title: title.clone(),
-        author: String::new(),
+        author,
         format: "pdf".to_string(),
         readable: true,
         missing: Vec::new(),
@@ -4444,6 +4743,123 @@ mod tests {
         let tmp = std::env::temp_dir();
         assert!(accept_root(&tmp.to_string_lossy(), "书库目录").is_ok());
     }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bs-081-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn undo_log_supports_legacy_records_and_atomic_overwrite() {
+        let dir = test_dir("undo-log");
+        let path = dir.join("batch-undo.json");
+        std::fs::write(&path, r#"{"kind":"Meta","data":[]}"#).unwrap();
+        assert!(matches!(load_undo_at(&path).unwrap(), Some(UndoAction::Meta(v)) if v.is_empty()));
+
+        let action = UndoAction::Composite(vec![
+            UndoAction::Meta(Vec::new()),
+            UndoAction::Files(Vec::new()),
+        ]);
+        save_undo_at(&path, &action).unwrap();
+        assert!(matches!(
+            load_undo_at(&path).unwrap(),
+            Some(UndoAction::Composite(v)) if v.len() == 2
+        ));
+        assert!(!path
+            .with_extension(format!("json.tmp-{}", std::process::id()))
+            .exists());
+        clear_undo_at(&path).unwrap();
+        assert!(load_undo_at(&path).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_undo_restores_move_and_refuses_modified_copy() {
+        let dir = test_dir("file-undo");
+        let old = dir.join("old.epub");
+        let new = dir.join("new.epub");
+        std::fs::write(&old, b"original").unwrap();
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let input = db::BookInput {
+            file_path: old.to_string_lossy().to_string(),
+            quick_hash: "undo-key".into(),
+            file_size: 8,
+            format: "epub".into(),
+            title: Some("原书".into()),
+            ..Default::default()
+        };
+        db::upsert_books(&mut conn, std::slice::from_ref(&input)).unwrap();
+        bookshelf_core::move_file(&old, &new).unwrap();
+        db::update_file_path(&conn, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+        let move_item = FileUndoItem {
+            key: "undo-key".into(),
+            from: old.to_string_lossy().to_string(),
+            to: new.to_string_lossy().to_string(),
+            action: "move".into(),
+            full_hash: None,
+        };
+        let (_, left) = undo_files(&mut conn, &[move_item]).unwrap();
+        assert!(left.is_empty());
+        assert_eq!(std::fs::read(&old).unwrap(), b"original");
+        assert!(!new.exists());
+        let stored: String = conn
+            .query_row(
+                "SELECT file_path FROM books WHERE quick_hash = 'undo-key'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(Path::new(&stored), old);
+
+        let copy = dir.join("copy.epub");
+        std::fs::copy(&old, &copy).unwrap();
+        let copy_item = FileUndoItem {
+            key: "undo-key".into(),
+            from: old.to_string_lossy().to_string(),
+            to: copy.to_string_lossy().to_string(),
+            action: "copy".into(),
+            full_hash: Some(hash::full_md5(&old).unwrap()),
+        };
+        std::fs::write(&copy, b"user edit").unwrap();
+        let (_, left) = undo_files(&mut conn, std::slice::from_ref(&copy_item)).unwrap();
+        assert_eq!(left.len(), 1, "修改过的副本必须留在待撤销记录里");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"user edit");
+        std::fs::copy(&old, &copy).unwrap();
+        let (_, left) = undo_files(&mut conn, &[copy_item]).unwrap();
+        assert!(left.is_empty());
+        assert!(!copy.exists());
+        assert_eq!(std::fs::read(&old).unwrap(), b"original");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_import_input_prefers_embedded_metadata() {
+        let dir = test_dir("pdf-meta");
+        let path = dir.join("fallback.pdf");
+        std::fs::write(
+            &path,
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n\
+             5 0 obj\n<< /Title (The Tempest) /Author (William Shakespeare) >>\nendobj\n\
+             trailer\n<< /Info 5 0 R >>\n%%EOF",
+        )
+        .unwrap();
+        let input = pdf_book_input(&path, "pdf-key".into()).unwrap();
+        assert_eq!(input.title.as_deref(), Some("The Tempest"));
+        assert_eq!(input.author_raw.as_deref(), Some("William Shakespeare"));
+        assert_eq!(input.meta_source.as_deref(), Some("pdf-info"));
+        assert_eq!(input.page_count, Some(1));
+        assert_eq!(input.confidence, 60.0);
+        std::fs::write(&path, "%PDF-1.4\n%%EOF").unwrap();
+        let fallback = pdf_book_input(&path, "pdf-key-2".into()).unwrap();
+        assert_eq!(fallback.title.as_deref(), Some("fallback"));
+        assert_eq!(fallback.meta_source.as_deref(), Some("filename"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 fn default_root() -> String {
@@ -5050,6 +5466,68 @@ fn log_naming(
     );
 }
 
+fn file_undo_item(row: &PreviewRow, action: &str) -> Result<Option<FileUndoItem>, String> {
+    if row.status == "blocked" || row.proposed_path.is_empty() {
+        return Ok(None);
+    }
+    if action == "rename" && row.proposed_path.eq_ignore_ascii_case(&row.original_path) {
+        return Ok(None);
+    }
+    let old = Path::new(&row.original_path);
+    let new = match action {
+        "rename" => old
+            .parent()
+            .ok_or_else(|| "源文件没有父目录".to_string())
+            .and_then(|p| bookshelf_core::ensure_within(p, Path::new(&row.proposed_path)))?,
+        _ => fence_target(Path::new(&row.proposed_path))?,
+    };
+    let full_hash = if action == "copy" {
+        Some(
+            hash::full_md5(old)
+                .map_err(|e| format!("复制前校验源文件失败（{}）：{e:#}", old.display()))?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(FileUndoItem {
+        key: row.key.clone(),
+        from: row.original_path.clone(),
+        to: new.to_string_lossy().to_string(),
+        action: action.to_string(),
+        full_hash,
+    }))
+}
+
+fn save_file_undo(
+    conn: &rusqlite::Connection,
+    keys: &[String],
+    items: &[FileUndoItem],
+) -> Result<Vec<batch::BookSnapshot>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let snaps = batch::snapshot(conn, keys).map_err(|e| format!("批次快照失败: {e:#}"))?;
+    save_undo(&UndoAction::Composite(vec![
+        UndoAction::Db(snaps.clone()),
+        UndoAction::Files(items.to_vec()),
+    ]))?;
+    Ok(snaps)
+}
+
+/// 操作结束后只保留真实成功的文件步骤，继续使用操作前的数据库快照。
+fn rewrite_completed_file_undo(
+    snaps: Vec<batch::BookSnapshot>,
+    items: Vec<FileUndoItem>,
+) -> Result<(), String> {
+    if items.is_empty() {
+        return clear_undo_at(&undo_file());
+    }
+    save_undo(&UndoAction::Composite(vec![
+        UndoAction::Db(snaps),
+        UndoAction::Files(items),
+    ]))
+}
+
 /// R6-02 执行整理：rename 原地改、move 归档、copy 归档。
 /// 先动文件再写库；rename 整批失败会回滚已改的文件。
 #[tauri::command]
@@ -5066,7 +5544,7 @@ fn naming_apply(
         return Err("未知操作".into());
     }
     let rules = NamingRules::default();
-    let items = naming_items(keys, 200)?;
+    let items = naming_items(keys.clone(), 200)?;
     if items.is_empty() {
         return Err("没有可处理的书籍".into());
     }
@@ -5137,6 +5615,13 @@ fn naming_apply(
         return Err("库不存在".into());
     }
     let conn = db::open_readwrite(&target_db).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut undo_items = Vec::new();
+    for row in &rows {
+        if let Some(item) = file_undo_item(row, action)? {
+            undo_items.push(item);
+        }
+    }
+    let undo_snaps = save_file_undo(&conn, &keys, &undo_items)?;
 
     let mut result = NamingApplyResult {
         action: action.to_string(),
@@ -5234,6 +5719,23 @@ fn naming_apply(
                 ent.path = new.clone();
             }
         }
+    }
+    let succeeded: HashSet<(String, String)> = done_ops
+        .iter()
+        .map(|(_, old, new)| {
+            (
+                old.to_string_lossy().to_string(),
+                new.to_string_lossy().to_string(),
+            )
+        })
+        .collect();
+    let completed: Vec<FileUndoItem> = undo_items
+        .iter()
+        .filter(|item| succeeded.contains(&(item.from.clone(), item.to.clone())))
+        .cloned()
+        .collect();
+    if !undo_items.is_empty() {
+        let _ = rewrite_completed_file_undo(undo_snaps, completed);
     }
     let _ = db::log_task(
         &conn,
@@ -5876,6 +6378,20 @@ fn archive_import_apply(
     let layout = layout.unwrap_or_else(|| "flat".into());
     let rows = archive_import_rows(&archive_root, &template, &keys, &layout)?;
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let undo_action = if mode == "move" || delete_source {
+        "move"
+    } else {
+        "copy"
+    };
+    let mut undo_items = Vec::new();
+    for (row, _, _) in &rows {
+        if fence_target(Path::new(&row.original_path)).is_ok() {
+            if let Some(item) = file_undo_item(row, undo_action)? {
+                undo_items.push(item);
+            }
+        }
+    }
+    let undo_snaps = save_file_undo(&conn, &keys, &undo_items)?;
     let batch_id = db::new_batch_id();
     let mut result = ArchiveImportResult {
         done: 0,
@@ -5884,6 +6400,7 @@ fn archive_import_apply(
         paths: Vec::new(),
         errors: Vec::new(),
     };
+    let mut completed_undo: Vec<FileUndoItem> = Vec::new();
     for (row, _, _) in &rows {
         if row.status == "blocked" || row.proposed_path.is_empty() {
             result.failed += 1;
@@ -5927,19 +6444,27 @@ fn archive_import_apply(
         if let Some(parent) = new.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        let old_len = std::fs::metadata(old).map(|m| m.len()).unwrap_or(0);
         if let Err(e) = move_or_copy(old, &new, &mode) {
             result.failed += 1;
             result.errors.push(format!("{}：{e}", row.original_name));
             continue;
         }
-        // 校验：新文件存在、非空、字节数与源一致；失败就删掉副本回滚，不动源、不写库
-        let old_len = std::fs::metadata(old).map(|m| m.len()).unwrap_or(0);
+        // 校验：新文件存在、非空、字节数与操作前源文件一致；失败就回滚，不写库
         let new_len = std::fs::metadata(&new).map(|m| m.len()).unwrap_or(0);
         if old_len > 0 && new_len != old_len {
-            let _ = std::fs::remove_file(&new);
+            let rollback = if mode == "move" {
+                bookshelf_core::move_file(&new, old).map_err(|e| format!("{e:#}"))
+            } else {
+                std::fs::remove_file(&new).map_err(|e| format!("{e:#}"))
+            };
             result.failed += 1;
+            let rollback_msg = match rollback {
+                Ok(()) => "已回滚".to_string(),
+                Err(e) => format!("回滚失败，请按路径手工检查：{e}"),
+            };
             result.errors.push(format!(
-                "{}：归档后大小不一致（{old_len} → {new_len}），已回滚",
+                "{}：归档后大小不一致（{old_len} → {new_len}），{rollback_msg}",
                 row.original_name
             ));
             continue;
@@ -5970,6 +6495,21 @@ fn archive_import_apply(
         log_naming(&conn, &batch_id, row, &mode, &new, "ok", None);
         result.done += 1;
         result.paths.push(new.to_string_lossy().to_string());
+        if let Some(mut item) = undo_items
+            .iter()
+            .find(|item| item.from == row.original_path && Path::new(&item.to) == new.as_path())
+            .cloned()
+        {
+            if !source_gone && item.action == "move" {
+                // 删源失败时双方保留，撤销只能删校验一致的副本，不能把副本搬回覆盖源。
+                item.action = "copy".into();
+                item.full_hash = hash::full_md5(old).ok();
+            }
+            completed_undo.push(item);
+        }
+    }
+    if !undo_items.is_empty() {
+        let _ = rewrite_completed_file_undo(undo_snaps, completed_undo);
     }
     let _ = db::log_task(
         &conn,

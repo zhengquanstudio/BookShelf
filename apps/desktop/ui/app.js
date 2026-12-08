@@ -9547,7 +9547,7 @@ function renderDup() {
 
   if (!dupGroups.length) {
     body.innerHTML =
-      '<div class="dempty">没有发现重复书 🎉<br><small>判定分五档：文件指纹相同（可清理）、同书多格式、不同版本、标题相似、指纹不足；只有第一档允许批量清理。</small></div>';
+      '<div class="dempty">没有发现重复书 🎉<br><small>判定分五档：精确、高置信、疑似、版本、不可判定；只有内容哈希完全一致的「精确」组允许一键清理。</small></div>';
     return;
   }
 
@@ -9560,15 +9560,15 @@ function renderDup() {
     const title = document.createElement("b");
     title.textContent = g.label;
     const tag = document.createElement("span");
-    tag.className = "dgtag" + (g.kind === "file" && g.exact ? " file" : "");
+    tag.className = "dgtag" + (g.kind === "exact" && g.exact ? " file" : "");
     const KIND_LABEL = {
-      file: g.exact ? "文件指纹相同" : "只有前 64KB 指纹相同",
-      format: "同书多格式",
-      version: "同书不同版本",
-      meta: "同名同作者",
-      similar: "标题相似",
+      exact: "精确 · 完整内容哈希一致",
+      high: "高置信 · 同书证据充分",
+      similar: "疑似 · 仅提示",
+      version: "版本 · 不同版本",
+      unknown: "不可判定 · 证据不足",
     };
-    tag.textContent = KIND_LABEL[g.kind] || "疑似重复";
+    tag.textContent = KIND_LABEL[g.kind] || "不可判定";
     const cnt = document.createElement("span");
     cnt.className = "dgcount";
     cnt.textContent = `${g.books.length} 本`;
@@ -9576,22 +9576,22 @@ function renderDup() {
     if (!g.exact) {
       const guess = document.createElement("span");
       guess.className = "dgtag guess";
+      const multiFormat = new Set(g.books.map((b) => String(b.format || "").toLowerCase())).size > 1;
       const GUESS = {
-        file: "疑似 · 指纹不完整，需人工确认",
-        format: "同书多格式 · 保留全部",
-        version: "不同版本 · 可能都要留",
-        meta: "仅同名同作者 · 需人工确认",
-        similar: "标题相似 · 仅提示",
+        high: multiFormat ? "同书多格式 · 保留全部" : "同名同作者且有元数据佐证 · 不自动清理",
+        similar: "quick hash 缺失完整哈希或标题相似 · 禁止一键清理",
+        version: "ISBN / 出版方 / 日期 / 卷次有差异 · 保留所需版本",
+        unknown: "文件不可读或只有同名同作者 · 禁止一键清理",
       };
-      guess.textContent = GUESS[g.kind] || "疑似 · 需人工确认";
+      guess.textContent = GUESS[g.kind] || "证据不足 · 禁止一键清理";
       guess.title =
-        g.kind === "file"
-          ? "这组里有的文件算不出完整指纹（文件不在盘上或超过 1 GB），只能算「前 64KB 相同」，可能内容并不一样"
-          : g.kind === "format"
-            ? "同一本书的不同格式（EPUB / PDF / AZW3 等），应保留为多个文件，不做批量删除"
+        g.kind === "similar"
+          ? "quick hash 只比较文件大小与前 64KB；标题相似也不代表内容相同"
+          : g.kind === "high"
+            ? "高置信只用于提示合并或保留多格式，不表示文件字节相同"
             : g.kind === "version"
-              ? "书名和作者相同，但 ISBN / 出版方 / 出版日期 / 卷次不同，可能是不同版本"
-              : "只有标题/作者层面的相似证据，不足以判定内容相同";
+              ? "书名和作者相同，但版本字段存在差异"
+              : "文件不可读或证据不足，无法可靠比较";
       head.append(guess);
     }
     head.append(cnt);
@@ -9653,7 +9653,7 @@ function renderDup() {
 
     const foot = document.createElement("div");
     foot.className = "dgf";
-    if (g.kind === "file" && g.exact) {
+    if (g.kind === "exact" && g.exact) {
       const btn = document.createElement("button");
       btn.textContent = `保留这本，其余 ${g.books.length - 1} 本移入回收站`;
       btn.onclick = () => {
@@ -9667,13 +9667,13 @@ function renderDup() {
       const note = document.createElement("span");
       note.className = "dgnote";
       note.textContent =
-        g.kind === "format"
-          ? "同书多格式：保留全部文件，不提供批量删除"
+        g.kind === "high"
+          ? "高置信：仅提示；多格式保留全部，不提供批量删除"
           : g.kind === "version"
-            ? "不同版本：请保留需要的版本，不提供批量删除"
+            ? "版本：请保留需要的版本，不提供批量删除"
             : g.kind === "similar"
-              ? "标题相似：仅提示，确认后再到书架里手动处理"
-              : "证据不足：不提供批量删除，请在书架里逐本确认";
+              ? "疑似：完整哈希缺失或标题相似，禁止一键清理"
+              : "不可判定：文件不可读或证据不足，禁止一键清理";
       foot.appendChild(note);
     }
 

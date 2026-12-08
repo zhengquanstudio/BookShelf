@@ -258,8 +258,22 @@ pub fn trash(
     keys: &[String],
     trash_root: &Path,
 ) -> Result<(BatchOutcome, Vec<TrashItem>)> {
+    trash_guarded(conn, keys, trash_root, |_| Ok(()))
+}
+
+/// 在第一条数据库或文件写入前，把完整搬运计划交给调用方落盘。
+/// 撤销日志写失败会中止操作，不会出现“书已搬走但没有恢复信息”的窗口。
+pub fn trash_guarded<F>(
+    conn: &mut Connection,
+    keys: &[String],
+    trash_root: &Path,
+    before_write: F,
+) -> Result<(BatchOutcome, Vec<TrashItem>)>
+where
+    F: FnOnce(&[TrashItem]) -> Result<()>,
+{
     let ids: Vec<i64> = rows_of(conn, keys)?.into_iter().map(|(id, _)| id).collect();
-    trash_ids(conn, &ids, trash_root)
+    trash_ids_guarded(conn, &ids, trash_root, before_write)
 }
 
 /// 按**行 id** 移入回收站。重复书面板用这个：同指纹的多行共用一个 key，
@@ -277,14 +291,58 @@ pub fn trash_ids(
     ids: &[i64],
     trash_root: &Path,
 ) -> Result<(BatchOutcome, Vec<TrashItem>)> {
+    trash_ids_guarded(conn, ids, trash_root, |_| Ok(()))
+}
+
+pub fn trash_ids_guarded<F>(
+    conn: &mut Connection,
+    ids: &[i64],
+    trash_root: &Path,
+    before_write: F,
+) -> Result<(BatchOutcome, Vec<TrashItem>)>
+where
+    F: FnOnce(&[TrashItem]) -> Result<()>,
+{
     if ids.is_empty() {
         return Ok((BatchOutcome::default(), Vec::new()));
     }
     let batch = db::new_batch_id();
     let dir = trash_root.join(&batch);
+
+    // 先只读生成完整恢复清单；回调成功前不建目录、不改数据库、不搬文件。
+    let mut undo_items = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let (from, status, key) = conn.query_row(
+            "SELECT file_path, COALESCE(status, 'active'), quick_hash FROM books WHERE id = ?1",
+            rusqlite::params![id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )?;
+        let name = Path::new(&from)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| key.clone());
+        let to = dir
+            .join(format!("{id}_{name}"))
+            .to_string_lossy()
+            .to_string();
+        undo_items.push(TrashItem {
+            id,
+            key,
+            from,
+            to,
+            status,
+        });
+    }
+    before_write(&undo_items)?;
     fs::create_dir_all(&dir).context("回收站目录建不出来")?;
 
-    // 先按 id 取行，算好每本的目标路径（同名不同路径的加 id 前缀，避免批次目录撞名）
+    // 再按 id 取行，算好每本的目标路径（同名不同路径的加 id 前缀，避免批次目录撞名）
     struct Plan {
         id: i64,
         key: String,
@@ -409,8 +467,17 @@ pub fn trash_ids(
 /// R8 B2：搬回同样走 `fsmove::move_file`（跨盘也能搬），成功/失败都写一条
 /// `untrash` 操作记录；失败会带原因回到界面上，不再只 `eprintln`。
 pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcome> {
+    untrash_with_remaining(conn, items).map(|(out, _)| out)
+}
+
+/// 返回尚未恢复的项目，调用方可把它们留在撤销日志里，重启后继续。
+pub fn untrash_with_remaining(
+    conn: &mut Connection,
+    items: &[TrashItem],
+) -> Result<(BatchOutcome, Vec<TrashItem>)> {
     let mut back = 0usize;
     let mut failed = 0usize;
+    let mut remaining = Vec::new();
     let batch = db::new_batch_id();
     let mut notes: Vec<String> = Vec::new();
 
@@ -448,8 +515,16 @@ pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcom
             );
         };
         if !src.exists() {
+            if dst.is_file() {
+                // 上次已经搬回、但数据库提交前中断：本次只补数据库状态。
+                restored.push(it);
+                back += 1;
+                log("ok", Some("文件已在原位置，补写数据库状态"));
+                continue;
+            }
             log("failed", Some("回收站里已经找不到这个文件"));
             notes.push(format!("{}：回收站里没有这个文件", it.key));
+            remaining.push(it.clone());
             failed += 1;
             continue;
         }
@@ -463,6 +538,7 @@ pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcom
                 let msg = format!("{e:#}");
                 log("failed", Some(&msg));
                 notes.push(format!("{}：{msg}", it.key));
+                remaining.push(it.clone());
                 failed += 1;
             }
         }
@@ -505,10 +581,13 @@ pub fn untrash(conn: &mut Connection, items: &[TrashItem]) -> Result<BatchOutcom
         None,
         &format!("从回收站恢复 {back} 本，失败 {failed} 本（批次 {batch}）"),
     );
-    Ok(BatchOutcome {
-        affected: back,
-        message,
-    })
+    Ok((
+        BatchOutcome {
+            affected: back,
+            message,
+        },
+        remaining,
+    ))
 }
 
 fn locate_id(conn: &Connection, key: &str) -> Result<i64> {
@@ -529,8 +608,9 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
     {
         let mut upd = tx.prepare(
             "UPDATE books SET read_state = ?1, favorite = ?2, updated_at = ?3,
-                    status = CASE WHEN ?5 = '' THEN status ELSE ?5 END
-              WHERE id = ?4",
+                    file_path = ?4,
+                    status = CASE WHEN ?6 = '' THEN status ELSE ?6 END
+              WHERE id = ?5",
         )?;
         let mut clear = tx.prepare("DELETE FROM book_tags WHERE book_id = ?1")?;
         let mut find_tag = tx.prepare("SELECT id FROM tags WHERE name = ?1 LIMIT 1")?;
@@ -549,6 +629,7 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
                 s.read_state,
                 if s.favorite { 1 } else { 0 },
                 now,
+                s.file_path,
                 id,
                 s.status
             ])?;
@@ -646,8 +727,20 @@ mod tests {
             "同内容副本要跟着改，否则界面只改一半"
         );
 
+        let id = locate_id(&conn, "k1").unwrap();
+        conn.execute(
+            "UPDATE books SET file_path = 'C:/moved.epub' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
         let undo = restore(&mut conn, &snaps).unwrap();
         assert_eq!(undo.affected, 3);
+        let restored_path: String = conn
+            .query_row("SELECT file_path FROM books WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(restored_path, "C:/k1.epub", "撤销必须同时恢复文件路径");
         let rows = crate::db::query_books(&conn, &crate::db::BookFilter::default(), -1).unwrap();
         assert!(rows.iter().all(|r| r.read_state == "unread"));
     }
@@ -773,5 +866,40 @@ mod tests {
         assert!(msg.unwrap().contains("missing"), "失败原因要留在表里");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_log_failure_has_zero_side_effects() {
+        let mut conn = mem_db();
+        seed(&mut conn);
+        let dir =
+            std::env::temp_dir().join(format!("bookshelf-trash-guard-{}", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("bookshelf-trash-guard-{}.epub", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(&file, b"original").unwrap();
+        let id = locate_id(&conn, "k1").unwrap();
+        conn.execute(
+            "UPDATE books SET file_path = ?1 WHERE id = ?2",
+            rusqlite::params![file.to_string_lossy().to_string(), id],
+        )
+        .unwrap();
+
+        let err = trash_guarded(&mut conn, &["k1".to_string()], &dir, |_| {
+            Err(anyhow::anyhow!("undo disk full"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("undo disk full"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"original");
+        assert!(!dir.exists(), "日志失败前连回收站目录都不应创建");
+        let status: String = conn
+            .query_row("SELECT status FROM books WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "active");
+        let logs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM library_items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(logs, 0, "日志失败不能留下数据库操作记录");
+        let _ = std::fs::remove_file(&file);
     }
 }

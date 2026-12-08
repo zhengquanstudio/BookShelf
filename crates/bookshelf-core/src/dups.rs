@@ -1,11 +1,11 @@
 //! 重复书扫描：把"同一本书在库里出现多次"的情况分组列出来。
 //!
-//! S0-2：五档判定，只有第一档允许批量清理：
-//! 1. **文件相同**（`full_hash` 一致）：字节级同一份文件，可移入回收站；
-//! 2. **同书多格式**（同名同作者、格式不同）：保留全部文件，不删；
-//! 3. **不同版本**（同名同作者、ISBN/出版方/日期/卷次不同）：保留独立书籍，不删；
-//! 4. **标题相似**（同作者下相似度 ≥ 0.9）：仅提示，人工确认；
-//! 5. **证据不足**（只有 quick_hash，或同名同作者但无更多差异）：不提供批量入口。
+//! S0-2：五档判定，只有「精确」允许一键清理：
+//! 1. **精确**（`exact`）：完整内容哈希一致；
+//! 2. **高置信**（`high`）：同名同作者且有元数据佐证，或同书多格式；
+//! 3. **疑似**（`similar`）：只有 quick_hash，或标题相似；
+//! 4. **版本**（`version`）：ISBN、出版方、日期或卷次存在差异；
+//! 5. **不可判定**（`unknown`）：文件不可读，或证据不足。
 //!
 //! 口径：
 //! - 已进回收站的书不参与，`archived` 参与（归档不等于删掉）；
@@ -40,7 +40,7 @@ pub struct DupBook {
 /// 一组重复书。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DupGroup {
-    /// `file` = 文件相同；`meta` = 同名同作者
+    /// `exact` / `high` / `similar` / `version` / `unknown` 五档。
     pub kind: String,
     pub label: String,
     pub books: Vec<DupBook>,
@@ -271,10 +271,11 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
             by_quick.entry(b.key.clone()).or_default().push(i);
         }
     }
-    // (桶成员, 是否字节级确认)
-    let mut hash_groups: Vec<(Vec<usize>, bool)> = Vec::new();
+    // (桶成员, 是否字节级确认, 是否有不可读成员)
+    let mut hash_groups: Vec<(Vec<usize>, bool, bool)> = Vec::new();
     for bucket in by_quick.into_values().filter(|v| v.len() > 1) {
         let mut exact = true;
+        let mut unreadable = false;
         for &i in &bucket {
             if !all[i].full_hash.is_empty() {
                 continue;
@@ -285,7 +286,10 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
             }
             match crate::hash::full_md5(Path::new(&all[i].path)) {
                 Ok(h) => all[i].full_hash = h,
-                Err(_) => exact = false,
+                Err(_) => {
+                    exact = false;
+                    unreadable = true;
+                }
             }
         }
         if exact {
@@ -294,14 +298,18 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
             for i in bucket {
                 sub.entry(all[i].full_hash.clone()).or_default().push(i);
             }
-            hash_groups.extend(sub.into_values().filter(|v| v.len() > 1).map(|v| (v, true)));
+            hash_groups.extend(
+                sub.into_values()
+                    .filter(|v| v.len() > 1)
+                    .map(|v| (v, true, false)),
+            );
         } else {
-            // 有算不出指纹的成员：这桶只能算「可能相同」，交给人工判断
-            hash_groups.push((bucket, false));
+            // 完整哈希缺失只能标疑似；文件不可读则明确标为不可判定。
+            hash_groups.push((bucket, false, unreadable));
         }
     }
-    hash_groups.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
-    for (idxs, exact) in hash_groups {
+    hash_groups.sort_by_key(|(v, _, _)| std::cmp::Reverse(v.len()));
+    for (idxs, exact, unreadable) in hash_groups {
         let list: Vec<Raw> = idxs
             .iter()
             .map(|&i| Raw {
@@ -331,7 +339,14 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         } else {
             title
         };
-        groups.push(to_group("file", label, list, exact));
+        let kind = if exact {
+            "exact"
+        } else if unreadable {
+            "unknown"
+        } else {
+            "similar"
+        };
+        groups.push(to_group(kind, label, list, exact));
     }
 
     // ② 同名同作者：再细分「同书多格式 / 不同版本 / 只是同名」
@@ -354,15 +369,18 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         let list = clone_raw(&all, &idxs);
         let formats: std::collections::HashSet<String> =
             list.iter().map(|b| b.format.to_lowercase()).collect();
-        // 多格式 → 同一条目的多个文件，不删；
-        // 同格式但 ISBN / 出版方 / 日期 / 卷次不同 → 不同版本，也不删；
-        // 其余只有「同名同作者」这一条证据，按疑似处理。
-        let kind = if formats.len() > 1 {
-            "format"
-        } else if list.iter().any(|b| !same_version(&list[0], b)) {
+        // 版本差异优先；同书多格式或另有共同元数据佐证的同名书列为高置信。
+        // 只有同名同作者、其余证据全空时不可判定，不能给清理入口。
+        let corroborated = !list[0].isbn.trim().is_empty()
+            || !list[0].publisher.trim().is_empty()
+            || !list[0].publish_date.trim().is_empty()
+            || list[0].volume.abs() > 0.001;
+        let kind = if list.iter().any(|b| !same_version(&list[0], b)) {
             "version"
+        } else if formats.len() > 1 || corroborated {
+            "high"
         } else {
-            "meta"
+            "unknown"
         };
         for &i in &idxs {
             used.insert(all[i].id, true);
@@ -428,6 +446,105 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
             .then(a.label.cmp(&b.label))
     });
     Ok(groups)
+}
+
+/// 清理前的后端硬门禁：不信任前端传来的 exact 标志或扫描结果。
+/// 所选行必须仍属于同一完整哈希组，并且组外至少保留一份。
+pub fn ensure_exact_cleanup(conn: &Connection, ids: &[i64]) -> Result<()> {
+    use anyhow::{anyhow, bail};
+
+    if ids.is_empty() {
+        bail!("没有选择要清理的重复书");
+    }
+    let unique: std::collections::HashSet<i64> = ids.iter().copied().collect();
+    if unique.len() != ids.len() {
+        bail!("选择里有重复行，请重新扫描");
+    }
+
+    struct CleanupRow {
+        path: String,
+        quick: String,
+        full: String,
+        size: i64,
+        mtime: f64,
+    }
+
+    let mut group_key: Option<String> = None;
+    for id in &unique {
+        let (quick,): (String,) = conn
+            .query_row(
+                "SELECT quick_hash FROM books
+                  WHERE id = ?1 AND COALESCE(status, 'active') <> 'trash'",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?,)),
+            )
+            .map_err(|_| anyhow!("所选书籍不存在或已在回收站，请重新扫描"))?;
+        if let Some(expected) = &group_key {
+            if expected != &quick {
+                bail!("所选书籍不属于同一精确组，已拒绝清理");
+            }
+        } else {
+            group_key = Some(quick);
+        }
+    }
+    let quick = group_key.ok_or_else(|| anyhow!("没有可校验的指纹"))?;
+    let mut stmt = conn.prepare(
+        "SELECT file_path, quick_hash, COALESCE(full_hash, ''),
+                COALESCE(file_size, 0), COALESCE(file_mtime, 0)
+           FROM books
+          WHERE quick_hash = ?1 AND COALESCE(status, 'active') <> 'trash'",
+    )?;
+    let rows: Vec<CleanupRow> = stmt
+        .query_map([&quick], |r| {
+            Ok(CleanupRow {
+                path: r.get(0)?,
+                quick: r.get(1)?,
+                full: r.get(2)?,
+                size: r.get(3)?,
+                mtime: r.get(4)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if rows.len() < 2 {
+        bail!("已经不是重复组，请重新扫描");
+    }
+    if unique.len() >= rows.len() {
+        bail!("必须至少保留一份文件，不能把整组都清理掉");
+    }
+
+    let mut full_hashes = std::collections::HashSet::new();
+    for row in rows {
+        let path = Path::new(&row.path);
+        let meta = std::fs::metadata(path)
+            .map_err(|e| anyhow!("文件不可读（{}）：{e}", path.display()))?;
+        if meta.len() as i64 != row.size {
+            bail!("文件大小在扫描后发生变化（{}），请重新扫描", path.display());
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        if row.mtime > 0.0 && (mtime - row.mtime).abs() > 0.01 {
+            bail!("文件在扫描后发生变化（{}），请重新扫描", path.display());
+        }
+        let current_quick = crate::hash::quick_hash(path)
+            .map_err(|e| anyhow!("quick hash 校验失败（{}）：{e:#}", path.display()))?;
+        if current_quick != row.quick {
+            bail!("文件内容在扫描后发生变化（{}），请重新扫描", path.display());
+        }
+        let current_full = crate::hash::full_md5(path)
+            .map_err(|e| anyhow!("完整哈希校验失败（{}）：{e:#}", path.display()))?;
+        if !row.full.is_empty() && current_full != row.full {
+            bail!("完整哈希在扫描后发生变化（{}），请重新扫描", path.display());
+        }
+        full_hashes.insert(current_full);
+    }
+    if full_hashes.len() != 1 {
+        bail!("完整内容哈希不一致，只能人工确认，禁止一键清理");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -551,11 +668,14 @@ mod tests {
 
         let groups = scan(&conn).unwrap();
         assert_eq!(groups.len(), 2, "一组文件指纹相同 + 一组同名同作者");
-        let file = groups.iter().find(|g| g.kind == "file").expect("缺文件组");
+        let file = groups.iter().find(|g| g.kind == "exact").expect("缺文件组");
         let fids: Vec<i64> = file.books.iter().map(|x| x.id).collect();
         assert!(fids.contains(&a) && fids.contains(&b));
 
-        let g = groups.iter().find(|g| g.kind == "meta").expect("缺同名组");
+        let g = groups
+            .iter()
+            .find(|g| g.kind == "unknown")
+            .expect("缺不可判定组");
         let ids: Vec<i64> = g.books.iter().map(|x| x.id).collect();
         assert!(ids.contains(&c) && ids.contains(&d));
         assert!(
@@ -584,7 +704,7 @@ mod tests {
         );
         let groups = scan(&conn).unwrap();
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].kind, "file");
+        assert_eq!(groups[0].kind, "exact");
         assert_eq!(groups[0].books.len(), 2);
         assert_eq!(groups[0].books.iter().filter(|b| b.suggested).count(), 1);
         assert!(groups[0].exact, "两边都有 full_hash，应判定为字节级相同");
@@ -614,7 +734,7 @@ mod tests {
         add_no_full(&mut conn, &b, "KSAME", 70 * 1024 + 6);
         let groups = scan(&conn).unwrap();
         assert!(
-            !groups.iter().any(|g| g.kind == "file"),
+            !groups.iter().any(|g| g.kind == "exact"),
             "前 64KB 相同但整体不同，不该出现在「文件相同」组里：{groups:?}"
         );
         let _ = std::fs::remove_dir_all(a.parent().unwrap());
@@ -639,43 +759,62 @@ mod tests {
     fn classifies_multi_format_and_versions() {
         let mut conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
-        let mut add_meta = |path: &str, key: &str, full: &str, title: &str, fmt: &str, isbn: &str| {
-            let input = BookInput {
-                file_path: path.to_string(),
-                quick_hash: key.to_string(),
-                full_hash: Some(full.to_string()),
-                file_size: 1000,
-                file_mtime: Some(0.0),
-                format: fmt.to_string(),
-                title: Some(title.to_string()),
-                subtitle: None,
-                author_raw: Some("刘慈欣".to_string()),
-                isbn: Some(isbn.to_string()),
-                publisher: Some("重庆出版社".to_string()),
-                publish_date: Some("2008".to_string()),
-                language: None,
-                description: None,
-                cover_path: None,
-                page_count: None,
-                meta_source: Some("embedded".to_string()),
-                confidence: 0.9,
+        let mut add_meta =
+            |path: &str, key: &str, full: &str, title: &str, fmt: &str, isbn: &str| {
+                let input = BookInput {
+                    file_path: path.to_string(),
+                    quick_hash: key.to_string(),
+                    full_hash: Some(full.to_string()),
+                    file_size: 1000,
+                    file_mtime: Some(0.0),
+                    format: fmt.to_string(),
+                    title: Some(title.to_string()),
+                    subtitle: None,
+                    author_raw: Some("刘慈欣".to_string()),
+                    isbn: Some(isbn.to_string()),
+                    publisher: Some("重庆出版社".to_string()),
+                    publish_date: Some("2008".to_string()),
+                    language: None,
+                    description: None,
+                    cover_path: None,
+                    page_count: None,
+                    meta_source: Some("embedded".to_string()),
+                    confidence: 0.9,
+                };
+                upsert_books(&mut conn, std::slice::from_ref(&input)).unwrap();
             };
-            upsert_books(&mut conn, std::slice::from_ref(&input)).unwrap();
-        };
         // 同书多格式
         add_meta(r"D:\b\a.epub", "KA", "FA", "三体", "epub", "9787536692930");
         add_meta(r"D:\b\a.pdf", "KB", "FB", "三体", "pdf", "9787536692930");
         // 同格式不同版本（ISBN 不同）
-        add_meta(r"D:\b\v1.epub", "KC", "FC", "三体2", "epub", "9787536692947");
-        add_meta(r"D:\b\v2.epub", "KD", "FD", "三体2", "epub", "9787536692948");
+        add_meta(
+            r"D:\b\v1.epub",
+            "KC",
+            "FC",
+            "三体2",
+            "epub",
+            "9787536692947",
+        );
+        add_meta(
+            r"D:\b\v2.epub",
+            "KD",
+            "FD",
+            "三体2",
+            "epub",
+            "9787536692948",
+        );
 
         let groups = scan(&conn).unwrap();
         assert!(
-            groups.iter().any(|g| g.kind == "format" && g.books.len() == 2),
+            groups
+                .iter()
+                .any(|g| g.kind == "high" && g.books.len() == 2),
             "EPUB + PDF 应归为同书多格式：{groups:?}"
         );
         assert!(
-            groups.iter().any(|g| g.kind == "version" && g.books.len() == 2),
+            groups
+                .iter()
+                .any(|g| g.kind == "version" && g.books.len() == 2),
             "同格式但 ISBN 不同应归为不同版本：{groups:?}"
         );
         assert!(
@@ -694,5 +833,41 @@ mod tests {
         let groups = scan(&conn).unwrap();
         assert_eq!(groups.len(), 1);
         assert!(!groups[0].exact, "算不出指纹的组不能给「一键按建议处理」");
+        assert_eq!(groups[0].kind, "unknown");
+    }
+
+    #[test]
+    fn cleanup_gate_rechecks_exact_group_and_requires_a_keep() {
+        let (a, b) = two_same_head_files("gate");
+        std::fs::copy(&a, &b).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = crate::hash::quick_hash(&a).unwrap();
+        let ida = add_no_full(&mut conn, &a, &key, 70 * 1024 + 6);
+        let idb = add_no_full(&mut conn, &b, &key, 70 * 1024 + 6);
+        ensure_exact_cleanup(&conn, &[idb]).unwrap();
+        assert!(
+            ensure_exact_cleanup(&conn, &[ida, idb]).is_err(),
+            "整组全删必须被后端拒绝"
+        );
+        std::fs::write(&a, b"changed after scan").unwrap();
+        assert!(
+            ensure_exact_cleanup(&conn, &[idb]).is_err(),
+            "扫描后修改文件必须使旧选择失效"
+        );
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
+    }
+
+    #[test]
+    fn cleanup_gate_rejects_non_exact_hashes_even_when_ui_bypassed() {
+        let (a, b) = two_same_head_files("gate-diff");
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = crate::hash::quick_hash(&a).unwrap();
+        add_no_full(&mut conn, &a, &key, 70 * 1024 + 6);
+        let idb = add_no_full(&mut conn, &b, &key, 70 * 1024 + 6);
+        let err = ensure_exact_cleanup(&conn, &[idb]).unwrap_err();
+        assert!(err.to_string().contains("完整内容哈希"), "{err:#}");
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
     }
 }
