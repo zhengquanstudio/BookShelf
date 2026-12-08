@@ -58,12 +58,10 @@ impl CoverCache {
 }
 
 /// 只保留字母数字与 `_-`：键都是哈希，不需要点号；点号一律过滤，
-/// 顺便杜绝 `../` 穿越目录。
+/// 顺便杜绝 `../` 穿越目录。清洗规则与长度上限统一走 `guard::sanitize_key`，
+/// 避免两处实现漂移（N-12）；空结果仍回退 `unknown`。
 fn sanitize_key(key: &str) -> String {
-    let cleaned: String = key
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
-        .collect::<String>();
+    let cleaned = crate::guard::sanitize_key(key);
     if cleaned.is_empty() {
         "unknown".to_string()
     } else {

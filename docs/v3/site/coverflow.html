@@ -1,0 +1,199 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>封面流视图 · 书格 UI 原型 v3</title><style>:root{--bg:#f4f5f7;--panel:#fff;--line:#e3e6ea;--text:#1f2329;--sub:#6b7280;--pri:#2563eb;--pri2:#eff4ff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--side:248px;--top:48px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+button,input,select{font:inherit}
+.top{height:var(--top);background:#1e293b;color:#fff;display:flex;align-items:center;padding:0 16px;gap:14px;position:sticky;top:0;z-index:20}
+.top .logo{font-weight:700;font-size:16px}
+.top .logo b{color:#93c5fd}
+.top input{flex:1;max-width:420px;padding:6px 12px;border-radius:16px;border:0;background:#334155;color:#fff}
+.top input::placeholder{color:#94a3b8}
+.top .sp{flex:1}
+.top .ic{width:32px;height:32px;border-radius:6px;border:0;background:transparent;color:#cbd5e1;cursor:pointer;font-size:16px}
+.top .ic:hover,.top .ic.on{background:#334155;color:#fff}
+.wrap{display:flex;height:calc(100vh - var(--top))}
+.side{width:var(--side);background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:8px 0}
+.side a{display:flex;align-items:center;gap:8px;padding:7px 16px;color:var(--text);text-decoration:none;font-size:13px;border-left:3px solid transparent}
+.side a:hover{background:#f3f4f6}
+.side a.on{background:var(--pri2);border-left-color:var(--pri);color:var(--pri);font-weight:600}
+.side .sec{padding:12px 16px 4px;font-size:11px;color:var(--sub);letter-spacing:.08em}
+.side .cnt{margin-left:auto;color:var(--sub);font-size:11px}
+.main{flex:1;overflow:auto;padding:16px 20px 40px}
+.crumb{color:var(--sub);font-size:12px;margin-bottom:10px}
+.h1{font-size:20px;font-weight:700;margin:0 0 4px}
+.desc{color:var(--sub);font-size:13px;margin:0 0 14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.row{display:flex;gap:12px;align-items:flex-start}
+.btn{padding:6px 14px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.btn:hover{border-color:#c4c9d0}
+.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.danger{color:var(--err);border-color:#fecaca}
+.btn.sm{padding:3px 10px;font-size:12px}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef2f7;color:#475569;margin:1px}
+.tag.b{background:var(--pri2);color:var(--pri)}
+.tag.g{background:#dcfce7;color:#166534}
+.tag.y{background:#fef3c7;color:#92400e}
+.tag.r{background:#fee2e2;color:#991b1b}
+.note{border-left:4px solid var(--pri);background:var(--pri2);padding:8px 12px;border-radius:0 6px 6px 0;font-size:13px;margin:12px 0}
+.note.w{border-color:var(--warn);background:#fffbeb}
+.note.e{border-color:var(--err);background:#fef2f2}
+.note b{display:block;margin-bottom:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sub);font-weight:600;background:#fafbfc}
+.mono{font-family:Consolas,monospace;font-size:12px;color:#475569}
+.grid{display:grid;gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi .n{font-size:22px;font-weight:700}
+.kpi .l{color:var(--sub);font-size:12px}
+.pill{display:inline-flex;gap:6px;align-items:center;padding:4px 10px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:12px;cursor:pointer}
+.pill.on{background:#1f2937;color:#fff;border-color:#1f2937}
+label{font-size:12px;color:var(--sub);display:block;margin:8px 0 3px}
+input[type=text],input[type=password],select,textarea{width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--text)}
+.sw{position:relative;width:36px;height:20px;display:inline-block}
+.sw input{display:none}
+.sw i,.sw i{position:absolute;inset:0;background:#cbd5e1;border-radius:10px;transition:.2s;cursor:pointer}
+.sw i:before,.sw i:before{content:"";position:absolute;width:16px;height:16px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s}
+.sw input:checked + i,.sw input:checked + i{background:var(--pri)}
+.sw input:checked + i:before,.sw input:checked + i:before{left:18px}
+.bar{height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri)}
+.books{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:14px}
+.books.list{display:block}
+.cover{aspect-ratio:2/3;border-radius:6px;background:linear-gradient(135deg,#c7d2fe,#a5b4fc);display:flex;align-items:flex-end;padding:8px;color:#1e3a8a;font-size:12px;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.12);cursor:pointer;position:relative;overflow:hidden}
+.cover.s2{background:linear-gradient(135deg,#99f6e4,#5eead4);color:#134e4a}
+.cover.s3{background:linear-gradient(135deg,#fecaca,#fca5a5);color:#7f1d1d}
+.cover.s4{background:linear-gradient(135deg,#fde68a,#fcd34d);color:#78350f}
+.cover.s5{background:linear-gradient(135deg,#ddd6fe,#c4b5fd);color:#3b0764}
+.cover .ph{opacity:.9}
+.cover .prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.2)}
+.cover .prog i{display:block;height:100%;background:#facc15}
+.cardb .t{font-size:12px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cardb .a{font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skel{aspect-ratio:2/3;border-radius:6px;background:linear-gradient(90deg,#eef0f3 25%,#e2e5ea 37%,#eef0f3 63%);background-size:400% 100%;animation:sk 1.2s infinite}
+@keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;flex-wrap:wrap}
+.tabs div{padding:7px 14px;cursor:pointer;color:var(--sub);border-bottom:2px solid transparent}
+.tabs div.on{color:var(--pri);border-color:var(--pri);font-weight:600}
+input[type=range]{width:100%}
+.hint{font-size:11px;color:var(--sub);margin-top:4px}
+.sp{flex:1}
+/* 封面流 */
+.cfwrap{position:relative;background:linear-gradient(180deg,#0f172a,#1e293b);border-radius:12px;padding:10px 0 4px;overflow:hidden}
+.cfstage{position:relative;height:340px;display:flex;align-items:center;justify-content:center;perspective:1400px}
+.cfcard{position:absolute;width:210px;height:300px;border-radius:8px;display:flex;align-items:flex-end;padding:12px;color:#fff;font-size:14px;font-weight:600;box-shadow:0 18px 40px rgba(0,0,0,.45);transition:transform .3s ease,opacity .3s;cursor:pointer;transform-style:preserve-3d}
+.cfcard .cfp{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.25)}
+.cfcard .cfp i{display:block;height:100%;background:#facc15}
+.cfcard .fmt{position:absolute;top:8px;right:8px;font-size:10px;font-weight:600;background:rgba(0,0,0,.45);padding:1px 6px;border-radius:4px}
+.cfcard .idx{position:absolute;top:8px;left:10px;font-size:10px;font-weight:600;opacity:.75}
+.cfinfo{color:#e2e8f0;text-align:center;font-size:13px;padding:2px 0 10px}
+.cfinfo b{font-size:17px;color:#fff}
+.cfinfo span{color:#94a3b8}
+.cfnav{position:absolute;top:calc(50% - 26px);width:44px;height:52px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff;font-size:22px;cursor:pointer;z-index:3}
+.cfnav:hover{background:rgba(255,255,255,.25)}
+.cfnav.l{left:12px}.cfnav.r{right:12px}
+/* 封面墙 */
+.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0}
+.wall .cell{position:relative;padding-bottom:150%;overflow:hidden;cursor:pointer}
+.wall .wc{position:absolute;inset:6px;border-radius:6px;display:flex;align-items:flex-end;padding:8px;color:#fff;font-size:12px;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.2);transition:transform .2s}
+.wall .cell:hover .wc{transform:scale(1.04)}
+.wall .cell .wt{position:absolute;left:0;right:0;bottom:0;padding:18px 8px 6px;font-size:11px;color:#e2e8f0;background:linear-gradient(transparent,rgba(0,0,0,.75));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.hide{display:none!important}
+html,body{height:100%}
+</style></head><body data-page="coverflow">
+<div class="top"><span class="logo">📚 <b>书格</b> BookShelf <span style="font-size:11px;color:#94a3b8">UI 原型 v3 · 设计讨论用</span></span>
+<input id="q" placeholder="搜索书名 / 作者 / ISBN / 笔记内容    Ctrl+F"><div class="sp"></div>
+<button class="ic" title="任务中心" id="taskBtn">⏳</button><button class="ic" title="设置" onclick="location.href='settings.html'">⚙</button><button class="ic" title="返回首页" onclick="location.href='index.html'">←</button></div>
+<div class="wrap"><nav class="side" id="side"></nav><main class="main">
+<div class="crumb" id="crumb"></div>
+<h1 class="h1">封面流视图</h1><p class="desc">对应 <span class="tag r">I-7</span>：在网格 / 列表之外增加沉浸式封面浏览。封面统一 2:3，居中裁切不拉伸；左右键或滚轮切换，Enter 打开阅读，底部信息随选中项联动。</p>
+
+<div class="tabs"><div class="on" data-mode="coverflow">封面流（3D）</div><div data-mode="wall">封面墙（整齐对齐）</div><div data-mode="strip">封面带（横向滚动）</div></div>
+
+<div class="card" id="panel-coverflow">
+  <div class="cfwrap">
+    <button class="cfnav l" id="prev">‹</button>
+    <div class="cfstage" id="stage"></div>
+    <button class="cfnav r" id="next">›</button>
+    <div class="cfinfo"><b id="cfT"></b> · <span id="cfA"></span>　<span id="cfM"></span>　进度 <span id="cfP"></span>%</div>
+  </div>
+  <div class="viewbar" style="display:flex;align-items:center;gap:10px;padding:10px 0 0;flex-wrap:wrap">
+    <span class="pill">▦ 网格</span><span class="pill">☰ 列表</span><span class="pill on">▤ 封面流</span><span class="pill">👤 按作者</span>
+    <div class="sp"></div>
+    <label style="margin:0">每张可见数 <input type="range" id="vis" min="3" max="9" value="5" style="width:110px"></label>
+    <label style="margin:0"><input type="checkbox" id="auto" > 自动轮播</label>
+    <label style="margin:0"><input type="checkbox" checked> 显示格式角标</label>
+  </div>
+  <div class="hint">交互：← → 翻动、滚轮横向切换、点击两侧封面直接居中、Enter / 双击打开阅读器、Ctrl+滚轮调节可见数量。仅渲染可视的 7~9 张封面，内存与书库总量无关。</div>
+</div>
+
+<div class="card hide" id="panel-wall">
+  <div class="wall" id="wall"></div>
+  <div class="hint">封面墙：所有封面等宽等高、间距一致，无 3D 变换，适合大书库快速扫视；悬停放大 4%，不遮挡相邻项。</div>
+</div>
+
+<div class="card hide" id="panel-strip">
+  <div class="books flow" style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px" id="strip"></div>
+  <div class="hint">封面带：单行横向滚动，适合放在首页「最近添加 / 在读」区块。</div>
+</div>
+
+<div class="note"><b>与现有实现的衔接</b>封面数据仍走 <span class="mono">/thumb/&lt;key&gt;</span> 缓存（256×384）。封面流只请求当前项 ±4 张，滚动停止 150ms 后补加载，离开视口即释放，避免大书库内存上涨（对应 <span class="tag r">P-4</span>）。</div>
+<div class="note w"><b>性能约束</b>封面墙与封面带在书数 &gt; 2000 时改为窗口化渲染（只挂载可视行），不使用 CSS 3D 变换，低端集显设备也能稳定 60fps。</div>
+</main></div>
+
+<script>
+const PID="coverflow";
+const TITLE='封面流视图';
+const SEC='书库展示';
+const PAGES={"index": ["总览", "原型首页"], "topbar": ["总览", "顶栏与下拉菜单"], "shellA": ["外壳方案", "方案 A · 效率型外壳"], "shellB": ["外壳方案", "方案 B · 沉浸型外壳"], "shellC": ["外壳方案", "方案 C · 数据型外壳"], "shellD": ["外壳方案", "方案 D · 移动 / 平板"], "import": ["导入与整理", "① 添加文件 / 文件夹（入口与扫描）"], "archive": ["导入与整理", "② 导入即归档向导（含无法识别处理）"], "dup": ["导入与整理", "重复检测与合并"], "grid": ["书库展示", "网格视图与封面统一"], "coverflow": ["书库展示", "封面流视图"], "authorview": ["书库展示", "按作者浏览"], "facets": ["筛选与查找", "分面筛选"], "sort": ["筛选与查找", "排序"], "search": ["筛选与查找", "搜索结果"], "reader": ["阅读器", "阅读器外壳"], "reader-layout": ["阅读器", "版式与主题设置"], "reader-vertical": ["阅读器", "竖排与从右到左"], "reader-scroll": ["阅读器", "滚动与自动翻页"], "tts": ["后续模块", "TTS 语音朗读"], "translate": ["后续模块", "翻译与双语对照"], "notes": ["笔记与统计", "笔记总览"], "note-export": ["笔记与统计", "笔记导出"], "stats": ["笔记与统计", "阅读统计看板"], "sync": ["后续模块", "网盘同步与备份"], "settings": ["设置", "设置中心"], "design": ["设置", "设计规范"], "flow": ["设置", "状态与交互流程"]};
+const SECORDER=["总览", "外壳方案", "导入与整理", "书库展示", "筛选与查找", "阅读器", "笔记与统计", "后续模块", "设置"];
+let prev=null;
+SECORDER.forEach(s=>{const d=document.createElement('div');d.className='sec';d.textContent=s;side.appendChild(d);
+ Object.entries(PAGES).filter(([k,v])=>v[0]===s).forEach(([k,v])=>{const a=document.createElement('a');a.href=k+'.html';a.textContent=v[1];if(k===PID)a.className='on';side.appendChild(a);});prev=s;});
+crumb.textContent='原型 / '+SEC+' / '+TITLE;
+
+const T=[["三体全集","刘慈欣",62,"epub","s2"],["银河帝国","阿西莫夫",100,"azw3",""],["人类简史","赫拉利",20,"epub","s3"],["活着","余华",0,"pdf","s4"],["百年孤独","马尔克斯",45,"epub","s5"],["1984","奥威尔",88,"txt",""],["红楼梦","曹雪芹",12,"epub","s3"],["置身事内","兰小欢",76,"pdf","s4"],["枪炮、病菌与钢铁","戴蒙德",5,"azw3",""],["设计心理学","诺曼",0,"epub","s2"],["思考，快与慢","卡尼曼",55,"epub","s3"],["万历十五年","黄仁宇",0,"pdf","s4"],["禅与摩托车维修艺术","波西格",100,"epub","s5"],["额尔古纳河右岸","迟子建",30,"txt",""]];
+const stage=document.getElementById('stage');let cur=3,vis=5,timer=null;
+const OFFSET=[0,1,2,3,4,5,6,7,8].map(()=>0);
+const TRANS={0:"translateX(-340px) scale(.62) rotateY(38deg)","-1":"translateX(-460px) scale(.5) rotateY(42deg)","-2":"translateX(-560px) scale(.4) rotateY(46deg)",1:"translateX(340px) scale(.62) rotateY(-38deg)",2:"translateX(460px) scale(.5) rotateY(-42deg)",3:"translateX(560px) scale(.4) rotateY(-46deg)"};
+function render(){
+  const span=Math.floor(vis/2);const out='';
+  let h='';
+  for(let d=-span;d<=span;d++){
+    const i=(cur+d+T.length*10)%T.length;const t=T[i];
+    const tr=d===0?"translateX(0) scale(1)":(TRANS[d]||"translateX(0) scale(.3)");
+    const z=100-Math.abs(d);
+    h+=`<div class="cfcard ${t[4]}" style="transform:${tr};z-index:${z};opacity:${Math.abs(d)>span-1?0:1}" data-d="${d}"><span class="idx">${i+1}/${T.length}</span><span class="fmt">${t[3].toUpperCase()}</span><div>${t[0]}</div><div class="cfp"><i style="width:${t[2]}%"></i></div></div>`;
+  }
+  stage.innerHTML=h;
+  const t=T[cur];
+  document.getElementById('cfT').textContent=t[0];
+  document.getElementById('cfA').textContent=t[1];
+  document.getElementById('cfM').textContent=t[3].toUpperCase();
+  document.getElementById('cfP').textContent=t[2];
+  stage.querySelectorAll('.cfcard').forEach(el=>el.onclick=()=>{const d=+el.dataset.d;if(d!==0)go(cur+d);});
+}
+function go(i){cur=(i+T.length)%T.length;render();}
+document.getElementById('prev').onclick=()=>go(cur-1);
+document.getElementById('next').onclick=()=>go(cur+1);
+document.getElementById('vis').oninput=e=>{vis=+e.target.value;render();};
+document.getElementById('auto').onchange=e=>{clearInterval(timer);if(e.target.checked)timer=setInterval(()=>go(cur+1),2600);};
+stage.addEventListener('wheel',e=>{e.preventDefault();go(cur+(e.deltaY>0||e.deltaX>0?1:-1));},{passive:false});
+document.addEventListener('keydown',e=>{if(document.getElementById('panel-coverflow').classList.contains('hide'))return;if(e.key==='ArrowRight')go(cur+1);if(e.key==='ArrowLeft')go(cur-1);});
+render();
+
+// 封面墙 / 封面带
+document.getElementById('wall').innerHTML=T.map(t=>`<div class="cell"><div class="wc ${t[4]}">${t[0]}</div><div class="wt">${t[0]} · ${t[1]}</div></div>`).join('');
+document.getElementById('strip').innerHTML=T.slice(0,9).map(t=>`<div class="cardb"><div class="cover ${t[4]}">${t[0]}<div class="prog"><i style="width:${t[2]}%"></i></div></div><div class="t">${t[0]}</div><div class="a">${t[1]}</div></div>`).join('');
+
+// Tab 切换
+const panels=['coverflow','wall','strip'];
+document.querySelectorAll('.tabs div').forEach(d=>d.onclick=()=>{
+  document.querySelectorAll('.tabs div').forEach(x=>x.classList.remove('on'));d.classList.add('on');
+  panels.forEach(p=>document.getElementById('panel-'+p).classList.toggle('hide',p!==d.dataset.mode));
+});
+document.getElementById('taskBtn').onclick=()=>document.getElementById('tasks').classList.toggle('hide');
+</script>
+<div class="tasks hide" id="tasks"><header><span>任务中心</span><span style="color:#6b7280">✕</span></header><div class="task">扫描 D:\Books · 128/342 <div class="bar"><i style="width:37%"></i></div></div><div class="task">元数据补全 · 排队 12</div><div class="task">封面缓存 · 完成 86</div></div>
+<script src="_common.js"></script></body></html>

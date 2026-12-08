@@ -66,6 +66,31 @@
     border-right: 1px solid var(--line); background: var(--panel-2);
   }
   .reader.sb-off .rsb { display: none; }
+  /* 0.1.79：侧栏顶部书籍卡片：封面 + 书名 + 作者 + 圆形 ⓘ */
+  .rsb-book {
+    display: flex; align-items: center; gap: 9px; flex: none;
+    padding: 11px 10px 10px; border-bottom: 1px solid var(--line);
+  }
+  .rsb-cover {
+    width: 36px; height: 50px; flex: none; object-fit: cover;
+    border-radius: 4px; background: var(--panel); box-shadow: 0 1px 3px rgba(20, 16, 10, .2);
+  }
+  .rsb-cover:not([src]) { visibility: hidden; }
+  .rsb-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .rsb-meta b {
+    font-size: 12.5px; font-weight: 600; line-height: 1.35; color: var(--ink);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .rsb-meta span {
+    font-size: 11px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .rsb-info {
+    flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%;
+    border: 1px solid var(--line-2); background: var(--card); color: var(--muted);
+    font: italic 600 11px/1 Georgia, "Times New Roman", serif; cursor: pointer;
+  }
+  .rsb-info:hover { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
   .rsb-tabs { display: flex; gap: 2px; padding: 7px 7px 0; border-bottom: 1px solid var(--line); flex: none; }
   .rsb-tabs button {
     flex: 1; padding: 6px 0 7px; border: 0; border-bottom: 2px solid transparent;
@@ -409,7 +434,7 @@
   .status { font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); }
   .rprog { height: 3px; background: var(--line-2); position: relative; overflow: hidden; }
   .rprog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink-3); transition: width .18s ease; }
-  .status .srow { display: flex; align-items: center; gap: 8px; padding: 2px 14px 3px; min-height: 22px; }
+  .status .srow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 14px 3px; min-height: 22px; }
   /* 底栏走一行：消息在左、页码/百分比/沉浸按钮靠右。以前 .srow 被骨架屏的同名
      规则改成纵向布局，底栏撑成四行高 —— 现在只有这一处定义，高度约 28px。 */
   #status #statusText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -467,7 +492,6 @@ body.win-reader { background: #191817; overflow: hidden; }
   border-radius: 7px; padding: 5px 9px; font-size: 12px; cursor: pointer; line-height: 1.3;
 }
 .winactions button:hover { border-color: var(--accent); color: var(--accent-ink); }
-#rdClose:hover { border-color: var(--danger); color: var(--danger); }
 
 /* ---------- 顶栏：悬浮胶囊，鼠标触顶才落下 ---------- */
 .reader.windows-mode header {
@@ -482,9 +506,8 @@ body.win-reader { background: #191817; overflow: hidden; }
   box-shadow: 0 10px 34px rgba(12, 10, 8, .18);
   transform: translate(-50%, calc(-100% - 18px)); opacity: 0;
   transition: transform .24s cubic-bezier(.22,.61,.36,1), opacity .18s ease;
-  -webkit-app-region: drag;
 }
-.reader.windows-mode header > * { -webkit-app-region: no-drag; }
+/* .reader.windows-mode header 的拖拽由 index.html 的 header[data-tauri-drag-region] 处理 */
 .reader.windows-mode.show-chrome header { transform: translate(-50%, 0); opacity: 1; }
 .reader.windows-mode.bar-idle header { max-height: none; padding: 8px 14px; opacity: 0; }
 .reader.windows-mode header .more .mdd { top: calc(100% + 10px); }
@@ -610,13 +633,9 @@ body.win-reader { background: #191817; overflow: hidden; }
               2px 0 0 rgba(20,16,10,.045), 3px 0 0 color-mix(in srgb, var(--line) 40%, transparent),
               0 14px 34px rgba(20,16,10,.18);
 }
-/* 双页时中间加一道书缝 */
+/* 双页：整幅摊平，不再画中缝阴影线（0.1.79 按用户反馈移除） */
 .reader[data-sheet="book"] .pages.spread #bookHost {
-  background-image: linear-gradient(90deg,
-    rgba(20,16,10,.07) 0, rgba(20,16,10,0) 30px,
-    rgba(20,16,10,0) calc(50% - 22px), rgba(20,16,10,.075) 50%,
-    rgba(20,16,10,0) calc(50% + 22px),
-    rgba(20,16,10,0) calc(100% - 30px), rgba(20,16,10,.05) 100%);
+  background-image: none;
 }
 /* 纯黑/夜间纸面别用白边阴影 */
 .reader[data-theme="night"][data-sheet="sheet"] #bookHost,
@@ -681,33 +700,15 @@ body.win-reader #batchbar { display: none !important; }
       直接删 DOM 会 null 报错）。关窗用顶栏 ✕ / Ctrl+W。 */
 .win-reader .reader.windows-mode #back { display: none !important; }
 
-/* ② 左上信息条：封面 + 书名 + 作者。.by 原本是 header 直接子级并被
-      `#reader.windows-mode header > .by { display:none }` 藏掉；包进 .rbook 后
-      那条不再匹配，这里再显式恢复一次，避免别处规则再藏。 */
-.reader.windows-mode header .rbook {
-  display: flex; align-items: center; gap: 9px; min-width: 0; flex: none;
-  -webkit-app-region: no-drag;
-}
-.reader.windows-mode header .rbook-txt { min-width: 0; }
-#rCover {
-  width: 34px; height: 46px; flex: none; object-fit: cover;
-  border-radius: 3px; background: var(--panel-2);
-  box-shadow: 0 1px 3px rgba(20, 16, 10, .22);
-}
-#rCover:not([src]) { display: none; }
-.reader.windows-mode header h1 { max-width: 200px; }
-.reader.windows-mode header .rbook .by {
-  display: block; font-size: 11px; line-height: 1.3; margin-top: 2px;
-  max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-/* ③ ⓘ 小图标按钮，与顶栏其它按钮同尺寸但更紧凑 */
-.reader.windows-mode header .rinfo-btn {
-  padding: 7px 10px; font-size: 15px; line-height: 1;
-}
+/* ② 顶栏不再放封面/书名/作者 —— 这些信息统一由侧栏顶部卡片展示 */
+/* ③ 书籍详情入口在侧栏顶部卡片（.rsb-info） */
 
 /* ④ 默认展开左侧目录栏：侧栏仍是 absolute 浮层（不挤掉 .body 的 flex 布局），
       但正文主动让出 268px，既不遮挡文字，也不会把书页中线挤偏。 */
 .reader.windows-mode:not(.sb-off) .pages { margin-left: 268px; }
+/* 沉浸态侧栏被 display:none（见 .reader.immers .rsb），若仍保留 268px 让位，
+   左侧会留一条空白、进出沉浸时正文跳位。这里与 .sb-off 对齐：隐藏侧栏就把宽度还给正文。 */
+.reader.windows-mode.immers .pages { margin-left: 0; }
 
 /* ⑤ 书页四边间距：纸页外缘再留一圈，配合 FLOW_CSS 里 .flow 的 max() 下限，
       任何设置下文字都不会顶到最上/最下/最左/最右。 */
@@ -716,36 +717,58 @@ body.win-reader #batchbar { display: none !important; }
   padding: 12px; box-sizing: border-box;
 }
 
-/* ⑥ ⓘ 书籍详情浮层：沿用顶栏/底栏的毛玻璃胶囊风格，窄高、右侧滑出 */
+/* ⑤-b 0.1.79：单页四周留白按实体书比例加大；分页列宽由 measurePaged 现算，不受影响 */
+.reader.windows-mode .pages.paged { padding-top: 78px; }
+.reader.windows-mode[data-mode="single"] .pages.paged {
+  padding-left: clamp(20px, 3vw, 48px);
+  padding-right: clamp(20px, 3vw, 48px);
+}
+.reader.windows-mode .pages.paged #bookHost { padding: 22px 26px; box-sizing: border-box; }
+
+/* ⑥ ⓘ 书籍详情：0.1.79 从右侧浮层改成居中弹层（遮罩 + 双栏，宽幅展示元数据与进度） */
+.rinfo-mask {
+  position: fixed; inset: 0; z-index: 61;
+  background: rgba(12, 10, 8, .32); backdrop-filter: blur(2px);
+}
+.rinfo-mask.off { display: none; }
 .rinfo {
-  position: fixed; right: 18px; top: 76px; z-index: 62;
-  width: 340px; max-height: calc(100vh - 150px);
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 62;
+  width: min(940px, calc(100vw - 64px)); max-height: min(84vh, 780px);
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 98%, transparent);
   backdrop-filter: blur(18px) saturate(1.25);
-  box-shadow: 0 12px 38px rgba(12, 10, 8, .22);
+  box-shadow: 0 26px 80px rgba(12, 10, 8, .34);
 }
 .rinfo.off { display: none; }
 .rinfo-h {
-  display: flex; align-items: center; gap: 8px; flex: none;
-  padding: 11px 14px; border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  display: flex; align-items: baseline; gap: 8px; flex: none;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
 }
+.rinfo-h .ri-hint { color: var(--muted); font-size: 11.5px; }
 .rinfo-h button {
+  align-self: center;
   border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
-  border-radius: 7px; padding: 3px 8px; cursor: pointer; font-size: 12px;
+  border-radius: 7px; padding: 3px 9px; cursor: pointer; font-size: 12px;
 }
 .rinfo-h button:hover { border-color: var(--accent); color: var(--accent-ink); }
-.rinfo-body { overflow: auto; padding: 14px; font-size: 12.5px; color: var(--ink); }
+.rinfo-body { overflow: auto; padding: 18px 20px 22px; font-size: 12.5px; color: var(--ink); }
+.ri-cols { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 26px; align-items: start; }
+.ri-left { display: flex; flex-direction: column; align-items: center; gap: 9px; }
 .rinfo-body .ri-cover {
-  display: block; width: 96px; height: 136px; object-fit: cover;
-  margin: 0 auto 12px; border-radius: 5px; background: var(--panel-2);
-  box-shadow: 0 4px 16px rgba(20, 16, 10, .2);
+  display: block; width: 150px; height: 214px; object-fit: cover;
+  border-radius: 6px; background: var(--panel-2);
+  box-shadow: 0 6px 24px rgba(20, 16, 10, .22);
 }
-.rinfo-body .ri-title { text-align: center; font-size: 14px; font-weight: 600; margin-bottom: 3px; }
-.rinfo-body .ri-sub { text-align: center; color: var(--muted); font-size: 11.5px; margin-bottom: 12px; }
+.ri-pos { display: flex; align-items: baseline; gap: 5px; }
+.ri-pos b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.ri-pos span { font-size: 11px; color: var(--muted); }
+.ri-bar { width: 100%; height: 5px; border-radius: 99px; background: var(--line-2); overflow: hidden; }
+.ri-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.rinfo-body .ri-title { font-size: 17px; font-weight: 600; line-height: 1.4; margin-bottom: 3px; }
+.rinfo-body .ri-sub { color: var(--muted); font-size: 11.5px; margin-bottom: 10px; }
 .rinfo-body .ri-sec {
   margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line);
   color: var(--muted); font-size: 11.5px; letter-spacing: .04em;
@@ -758,6 +781,12 @@ body.win-reader #batchbar { display: none !important; }
 .rinfo-body dd { margin: 0; word-break: break-word; }
 .rinfo-body .ri-desc {
   line-height: 1.75; color: var(--ink-2); white-space: pre-wrap;
+}
+.ri-left .ri-sub { text-align: center; margin: 0; }
+@media (max-width: 640px) {
+  .ri-cols { grid-template-columns: minmax(0, 1fr); }
+  .ri-left { flex-direction: row; align-items: center; gap: 14px; }
+  .rinfo-body .ri-cover { width: 96px; height: 136px; }
 }
 
 /* 0.1.75 脚注气泡：挂在 .reader 内，继承阅读器主题变量 */
@@ -780,3 +809,165 @@ body.win-reader #batchbar { display: none !important; }
 .fnpop-b { max-height: min(46vh, 320px); overflow: auto; padding: 10px 13px; }
 .fnpop-b p { margin: .35em 0; }
 .fnpop-b > :first-child { margin-top: 0; }
+
+/* ---------- 0.1.79：底栏阅读进度常显 ----------
+   顶栏仍靠触顶滑出，但底部的阅读进度（章节 / 剩余 / 页数）不该随鼠标离开而消失。 */
+.reader.windows-mode .status,
+.reader.immers .status {
+  transform: none !important;
+  opacity: 1 !important;
+}
+/* 底栏横跨正文区域（不含左侧目录栏），不再只占屏幕中间一半导致偏右 */
+.reader.windows-mode .status {
+  left: 286px;
+  right: 18px;
+  width: auto !important;
+  max-width: none !important;
+}
+.reader.windows-mode.sb-off .status,
+.reader.windows-mode.immers .status { left: 18px; }
+
+/* 顶部 10px 隐形拖拽条：工具栏收起时也能拖窗口（拖拽由 data-tauri-drag-region 处理） */
+.reader.windows-mode .rdrag {
+  position: fixed; top: 0; left: 0; right: 0; height: 10px; z-index: 55;
+}
+.reader:not(.windows-mode) .rdrag { display: none; }
+/* 常显后给正文多留一条底边，避免最后一行被进度条压住 */
+.reader.windows-mode .pages,
+.reader.windows-mode[data-sheet] .pages,
+.reader.immers .pages,
+.reader.immers[data-sheet] .pages {
+  padding-bottom: 68px;
+}
+
+/* ---------- 0.1.79：底栏内容重排（剩余章节 / 页数 / 时间 / 电池） ---------- */
+.reader.windows-mode .status {
+  width: min(1180px, calc(100vw - 56px));
+  margin-bottom: 16px;
+}
+.reader.windows-mode .status .rprog { margin: 0 12px; }
+.win-reader .reader.windows-mode #status .srow {
+  padding: 7px 18px 8px; gap: 10px;
+}
+.ft-chap {
+  max-width: 36%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted);
+}
+.ft-metric { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ft-sep { width: 1px; height: 11px; flex: none; background: var(--line-2); }
+.ft-clock { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ft-batt { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.ft-batt i {
+  position: relative; display: block; width: 17px; height: 9px; padding: 1px;
+  border: 1px solid currentColor; border-radius: 2px; box-sizing: border-box;
+}
+.ft-batt i::after {
+  content: ""; position: absolute; right: -4px; top: 50%; width: 2px; height: 4px;
+  transform: translateY(-50%); background: currentColor; border-radius: 0 1px 1px 0;
+}
+.ft-batt b { display: block; height: 100%; width: 100%; background: currentColor; border-radius: 1px; transition: width .3s; }
+.ft-batt em { font-style: normal; font-variant-numeric: tabular-nums; }
+.ft-batt.low { color: #c0392b; }
+@media (max-width: 860px) {
+  .ft-chap { display: none; }
+}
+
+/* ---------- 0.1.79 第二轮：贴 Readest 的窗框与书页 ---------- */
+
+/* ① 顶栏 / 底栏跟阅读纸面同色（Rust 侧阅读窗口已改成无边框） */
+.reader.windows-mode header {
+  background: color-mix(in srgb, var(--r-paper, var(--panel)) 97%, transparent);
+  color: var(--r-fg, var(--ink));
+  border-color: color-mix(in srgb, var(--r-fg, var(--line)) 16%, transparent);
+}
+.reader.windows-mode .status {
+  background: color-mix(in srgb, var(--r-paper, var(--panel)) 97%, transparent);
+  color: var(--r-fg, var(--ink));
+  border-color: color-mix(in srgb, var(--r-fg, var(--line)) 16%, transparent);
+}
+.reader.windows-mode header button { color: var(--r-fg, var(--ink-2)); }
+.reader.windows-mode .status .ft-metric,
+.reader.windows-mode .status .pct { color: var(--r-fg, var(--ink-2)); }
+
+/* ② 底栏三段式：左章节作废，进度信息真正居中 */
+.win-reader .reader.windows-mode #status .srow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px 8px;
+}
+.ft-center { display: flex; align-items: center; gap: 8px; justify-content: center; white-space: nowrap; }
+.ft-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; white-space: nowrap; }
+.ft-chap { min-width: 0; max-width: none; }
+
+/* ③ 双页 = 两张单页宽并排；单页也收成书页宽度，居中摆放 */
+.reader[data-mode="single"] .pages.paged #bookHost,
+.reader[data-mode="double"] .pages.paged #bookHost {
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.reader[data-mode="single"] .pages.paged #bookHost {
+  max-width: calc(var(--r-pagew, 780px) + 52px);
+}
+.reader[data-mode="double"] .pages.paged #bookHost {
+  max-width: calc(var(--r-pagew, 780px) * 2 + 44px + 52px);
+}
+.reader.windows-mode[data-mode="double"] .pages.paged {
+  padding-left: 20px; padding-right: 20px;
+}
+
+/* ④ 详情弹层里的元数据编辑表单 */
+.ri-form { display: flex; flex-direction: column; gap: 9px; max-width: 620px; margin: 0 auto; }.ri-form .ri-f { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 10px; align-items: center; }
+.ri-form .ri-f > span { color: var(--muted); font-size: 12px; }
+.ri-form input,
+.ri-form textarea {
+  width: 100%; box-sizing: border-box; padding: 7px 9px; font: inherit; font-size: 12.5px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink);
+  outline: 0;
+}
+.ri-form input:focus, .ri-form textarea:focus { border-color: var(--accent); }
+.ri-form .tall { align-items: start; }
+.ri-form .tall > span { padding-top: 7px; }
+.ri-form textarea { resize: vertical; line-height: 1.6; }
+.ri-f-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.ri-f-foot button {
+  border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+  border-radius: 7px; padding: 6px 14px; font-size: 12.5px; cursor: pointer;
+}
+.ri-f-foot button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.ri-f-foot button:hover { border-color: var(--accent); color: var(--accent-ink); }
+.ri-f-foot button.primary:hover { color: var(--accent-fg); }
+
+/* ⑤ 列设置：核心列固定，不可取消 */
+.colpop .cp-i.fixed { opacity: .72; cursor: default; }
+.colpop .cp-i.fixed .bx { color: var(--muted-2); }
+
+/* 更多菜单里的分隔线（关闭窗口一项单独隔开） */
+#moreDrop .msep { height: 1px; margin: 5px 8px; background: var(--line); }
+
+/* ⑥ 连续模式：纸页上下各留约两行字，不再顶着裁切线 */
+.reader[data-sheet="sheet"] .pages:not(.paged) #bookHost,
+.reader[data-sheet="book"] .pages:not(.paged) #bookHost {
+  padding: 38px 26px 46px;
+}
+
+/* ⑦ 双页：中缝真正露出桌面，看起来是两张并排的书页，而不是一张纸从中间划开 */
+.reader[data-mode="double"][data-sheet="book"] .pages.paged #bookHost,
+.reader[data-mode="double"][data-sheet="sheet"] .pages.paged #bookHost {
+  background-color: transparent;
+  background-image: linear-gradient(90deg,
+    var(--r-paper, #fbf8f1) 0 calc(50% - 24px),
+    transparent calc(50% - 24px) calc(50% + 24px),
+    var(--r-paper, #fbf8f1) calc(50% + 24px) 100%);
+}
+
+/* ⑧ 书籍详情弹层跟随阅读主题（纸面底色 / 前景色） */
+.rinfo {
+  background: color-mix(in srgb, var(--r-paper, var(--panel)) 98%, transparent);
+  color: var(--r-fg, var(--ink));
+}
+.rinfo-h { color: var(--r-fg, var(--ink)); }
+.rinfo-body { color: var(--r-fg, var(--ink)); }
+.rinfo-body dt { color: color-mix(in srgb, var(--r-fg, var(--muted)) 58%, transparent); }
+.rinfo-body .ri-sec { color: color-mix(in srgb, var(--r-fg, var(--muted)) 58%, transparent); }

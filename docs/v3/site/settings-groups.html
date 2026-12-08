@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设置分组与命名模板 · 书格 UI 原型 v3</title><style>:root{--bg:#f4f5f7;--panel:#fff;--line:#e3e6ea;--text:#1f2329;--sub:#6b7280;--pri:#2563eb;--pri2:#eff4ff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--side:248px;--top:48px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+button,input,select{font:inherit}
+.top{height:var(--top);background:#1e293b;color:#fff;display:flex;align-items:center;padding:0 16px;gap:14px;position:sticky;top:0;z-index:20}
+.top .logo{font-weight:700;font-size:16px}
+.top .logo b{color:#93c5fd}
+.top input{flex:1;max-width:420px;padding:6px 12px;border-radius:16px;border:0;background:#334155;color:#fff}
+.top input::placeholder{color:#94a3b8}
+.top .sp{flex:1}
+.top .ic{width:32px;height:32px;border-radius:6px;border:0;background:transparent;color:#cbd5e1;cursor:pointer;font-size:16px}
+.top .ic:hover,.top .ic.on{background:#334155;color:#fff}
+.wrap{display:flex;height:calc(100vh - var(--top))}
+.side{width:var(--side);background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:8px 0}
+.side a{display:flex;align-items:center;gap:8px;padding:7px 16px;color:var(--text);text-decoration:none;font-size:13px;border-left:3px solid transparent}
+.side a:hover{background:#f3f4f6}
+.side a.on{background:var(--pri2);border-left-color:var(--pri);color:var(--pri);font-weight:600}
+.side .sec{padding:12px 16px 4px;font-size:11px;color:var(--sub);letter-spacing:.08em}
+.side .cnt{margin-left:auto;color:var(--sub);font-size:11px}
+.main{flex:1;overflow:auto;padding:16px 20px 40px}
+.crumb{color:var(--sub);font-size:12px;margin-bottom:10px}
+.h1{font-size:20px;font-weight:700;margin:0 0 4px}
+.desc{color:var(--sub);font-size:13px;margin:0 0 14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.row{display:flex;gap:12px;align-items:flex-start}
+.btn{padding:6px 14px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.btn:hover{border-color:#c4c9d0}
+.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.danger{color:var(--err);border-color:#fecaca}
+.btn.sm{padding:3px 10px;font-size:12px}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef2f7;color:#475569;margin:1px}
+.tag.b{background:var(--pri2);color:var(--pri)}
+.tag.g{background:#dcfce7;color:#166534}
+.tag.y{background:#fef3c7;color:#92400e}
+.tag.r{background:#fee2e2;color:#991b1b}
+.note{border-left:4px solid var(--pri);background:var(--pri2);padding:8px 12px;border-radius:0 6px 6px 0;font-size:13px;margin:12px 0}
+.note.w{border-color:var(--warn);background:#fffbeb}
+.note.e{border-color:var(--err);background:#fef2f2}
+.note b{display:block;margin-bottom:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sub);font-weight:600;background:#fafbfc}
+.mono{font-family:Consolas,monospace;font-size:12px;color:#475569}
+.grid{display:grid;gap:12px}
+.g2{--n:2;grid-template-columns:repeat(2,1fr)}
+.g3{--n:3;grid-template-columns:repeat(3,1fr)}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi .n{font-size:22px;font-weight:700}
+.kpi .l{color:var(--sub);font-size:12px}
+.pill{display:inline-flex;gap:6px;align-items:center;padding:4px 10px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:12px;cursor:pointer}
+.pill.on{background:#1f2937;color:#fff;border-color:#1f2937}
+label{font-size:12px;color:var(--sub);display:block;margin:8px 0 3px}
+input[type=text],input[type=password],select,textarea{width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--text)}
+.sw{position:relative;width:36px;height:20px;display:inline-block}
+.sw input{display:none}
+.sw i,.sw i{position:absolute;inset:0;background:#cbd5e1;border-radius:10px;transition:.2s;cursor:pointer}
+.sw i:before,.sw i:before{content:"";position:absolute;width:16px;height:16px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s}
+.sw input:checked + i,.sw input:checked + i{background:var(--pri)}
+.sw input:checked + i:before,.sw input:checked + i:before{left:18px}
+.bar{height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri)}
+.set{display:grid;grid-template-columns:200px 1fr;gap:10px 16px;align-items:center;padding:10px 0;border-bottom:1px solid #f1f3f5}
+.set .k b{font-size:13px}.set .k div{font-size:11px;color:var(--sub)}
+input[type=range]{width:100%}
+.sp{flex:1}
+/* 设置外壳 */
+.setshell2{display:grid;grid-template-columns:210px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-height:560px}
+.stree2{border-right:1px solid var(--line);padding:10px 8px;background:#fafbfc}
+.stree2 .g{font-size:11px;color:var(--sub);padding:10px 10px 4px;letter-spacing:.06em}
+.stree2 a{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;font-size:13px;color:var(--text);text-decoration:none}
+.stree2 a:hover{background:#f1f3f5}.stree2 a.on{background:var(--pri2);color:var(--pri);font-weight:600}
+.smain2{padding:16px 20px;overflow:auto}
+.pane{display:none}.pane.on{display:block}
+.h3{font-size:15px;font-weight:700;margin:0 0 2px}
+.h3 + .sd{font-size:12px;color:var(--sub);margin:0 0 10px}
+/* 命名模板 */
+.tplrow{display:grid;grid-template-columns:150px 1fr 130px;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:#fff}
+.tplrow.on{border-color:var(--pri);background:var(--pri2)}
+.tplrow .nm{font-weight:600;font-size:13px}
+.tplrow .nm small{display:block;font-weight:400;color:var(--sub);font-size:11px}
+.tplrow code{font-family:Consolas,monospace;font-size:12px;background:#f1f5f9;padding:2px 6px;border-radius:4px;display:block}
+.prev{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:12px 14px;font-family:Consolas,"Cascadia Code",monospace;font-size:12px;line-height:1.9}
+.prev .v{color:#facc15}.prev .c{color:#64748b}.prev .k{color:#93c5fd}
+.chip{display:inline-block;font-family:Consolas,monospace;font-size:11px;background:#1e293b;color:#e2e8f0;border-radius:4px;padding:2px 7px;margin:2px;cursor:pointer}
+.chip:hover{background:var(--pri)}
+.warnbox{border-left:4px solid var(--err);background:#fef2f2;padding:8px 12px;border-radius:0 6px 6px 0;font-size:12px;margin-top:8px}
+.hide{display:none!important}
+html,body{height:100%}
+</style></head><body data-page="settings-groups">
+<div class="top"><span class="logo">📚 <b>书格</b> BookShelf <span style="font-size:11px;color:#94a3b8">UI 原型 v3 · 设计讨论用</span></span>
+<input id="q" placeholder="搜索书名 / 作者 / ISBN / 笔记内容    Ctrl+F"><div class="sp"></div>
+<button class="ic" title="任务中心" id="taskBtn">⏳</button><button class="ic" title="设置" onclick="location.href='settings.html'">⚙</button><button class="ic" title="返回首页" onclick="location.href='index.html'">←</button></div>
+<div class="wrap"><nav class="side" id="side"></nav><main class="main">
+<div class="crumb" id="crumb"></div>
+<h1 class="h1">设置分组与命名模板</h1><p class="desc">对应 <span class="tag r">I-11</span> / <span class="tag r">D-7</span>：设置按九组归类，左组右表单；命名模板独立成页，带实时预览与文件冲突检查。</p>
+
+<div class="setshell2">
+  <nav class="stree2" id="tree">
+    <div class="g">常用</div>
+    <a data-p="lib" class="on">🗂 书库与扫描</a>
+    <a data-p="import">📥 导入与归档</a>
+    <a data-p="naming">🏷 命名模板</a>
+    <a data-p="meta">🔎 元数据</a>
+    <div class="g">阅读</div>
+    <a data-p="reader">📖 阅读器</a>
+    <a data-p="tts">🔊 朗读与翻译</a>
+    <div class="g">系统</div>
+    <a data-p="sync">☁ 同步与备份</a>
+    <a data-p="perf">⚡ 性能与缓存</a>
+    <a data-p="about">ⓘ 关于</a>
+  </nav>
+  <div class="smain2">
+
+  <!-- 书库与扫描 -->
+  <section class="pane on" data-p="lib">
+    <div class="h3">书库与扫描</div><p class="sd">书库根目录、扫描规则、增量比对策略。</p>
+    <div class="set"><div class="k"><b>书库根目录</b><div>可添加多个，支持网络盘</div></div><div><div class="row" style="align-items:center"><input type="text" value="D:\Books" style="flex:1"><button class="btn sm">浏览…</button></div><div class="hint">D:\Books（12,480 本）· E:\漫画（1,032 本）</div></div></div>
+    <div class="set"><div class="k"><b>扫描方式</b><div>增量比对只处理新增与变更文件</div></div><div><label style="display:inline-flex;gap:6px;align-items:center;margin:0 12px 0 0"><input type="checkbox" checked> 递归子目录</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0 12px 0 0"><input type="checkbox" checked> 隐藏文件过滤</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" checked> 增量比对</label></div></div>
+    <div class="set"><div class="k"><b>格式白名单</b><div>不在列表内的扩展名直接跳过</div></div><div><input type="text" value="epub, pdf, azw3, mobi, txt, md, html, djvu, cbz, cbr"></div></div>
+    <div class="set"><div class="k"><b>体积上下限</b><div>超出范围视为非书籍文件</div></div><div><div class="row" style="align-items:center"><input type="text" value="10 KB"><span class="tag">至</span><input type="text" value="500 MB"><span class="sp"></span><label style="margin:0"><input type="checkbox" checked> 跳过 0 字节文件</label></div></div></div>
+    <div class="set"><div class="k"><b>扫描并发</b><div>机械硬盘建议 2，SSD 建议 8</div></div><div><input type="range" min="1" max="16" value="8"><div class="hint">当前 8 线程 · 对应 P-6 单线程扫描改造</div></div></div>
+    <div class="set"><div class="k"><b>文件变动监听</b><div>书库目录变化时自动增量扫描</div></div><div><span class="sw"><input type="checkbox" id="s1"><i></i></span></div></div>
+  </section>
+
+  <!-- 导入与归档 -->
+  <section class="pane" data-p="import">
+    <div class="h3">导入与归档</div><p class="sd">对应 D-1～D-6：把“添加即归档”变成默认行为，识别失败显式分流。</p>
+    <div class="set"><div class="k"><b>导入方式</b><div>添加文件后如何处理源文件</div></div><div><select><option>复制到书库并归档（推荐）</option><option>移动到书库并归档</option><option>仅登记，保留原位置</option><option>每次询问</option></select></div></div>
+    <div class="set"><div class="k"><b>校验后删除源</b><div>仅移动模式有效，校验大小与哈希后删除</div></div><div><span class="sw"><input type="checkbox" id="s2"><i></i></span></div></div>
+    <div class="set"><div class="k"><b>无法识别时</b><div>书名或作者缺失的书籍去处</div></div><div><select><option>移入「待整理」，稍后补录（推荐）</option><option>跳过，不复制也不移动</option><option>仍按文件名归档</option><option>每次询问</option></select></div></div>
+    <div class="set"><div class="k"><b>同名冲突</b><div>目标路径已存在文件</div></div><div><select><option>跳过并记入报告</option><option>另存为「书名 (2).epub」</option><option>覆盖</option><option>按内容哈希判断是否同一本</option></select></div></div>
+    <div class="set"><div class="k"><b>自动合并已存在的书</b><div>同一 ISBN 或哈希已入库时，只追加格式</div></div><div><span class="sw"><input type="checkbox" id="s3" checked><i></i></span></div></div>
+    <div class="set"><div class="k"><b>导入后补全元数据</b><div>网络源仅补缺失字段，不覆盖自带信息</div></div><div><span class="sw"><input type="checkbox" id="s4" checked><i></i></span><label style="display:inline-flex;gap:6px;align-items:center;margin:0 0 0 16px"><input type="checkbox"> 同时生成封面</label></div></div>
+    <div class="set"><div class="k"><b>命名模板</b><div>归档路径与文件名规则</div></div><div><div class="row" style="align-items:center"><input type="text" value="{author}/{author} - {title}" style="flex:1" readonly><button class="btn sm" onclick="goNaming()">编辑模板 →</button></div></div></div>
+  </section>
+
+  <!-- 命名模板 -->
+  <section class="pane" data-p="naming">
+    <div class="h3">命名模板</div><p class="sd">变量来自书籍元数据；缺失变量自动回退，路径非法字符一律替换为 <code>_</code>。</p>
+    <div class="card" style="margin-bottom:12px">
+      <div class="h3" style="font-size:13px">可用变量（点击插入）</div>
+      <div style="margin-top:6px">
+        <span class="chip">{author}</span><span class="chip">{author_sort}</span><span class="chip">{title}</span><span class="chip">{series}</span><span class="chip">{series_index}</span><span class="chip">{isbn}</span><span class="chip">{publisher}</span><span class="chip">{year}</span><span class="chip">{language}</span><span class="chip">{format}</span><span class="chip">{id}</span><span class="chip">{first_letter}</span><span class="chip">{tags}</span>
+      </div>
+      <div class="hint">条件段 <code>{series|/丛书/{series} [{series_index}]</code>：变量为空时整段不生成，避免出现空括号与多余斜杠。</div>
+    </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="h3" style="font-size:13px">常用模板</div>
+      <div style="margin-top:8px">
+        <label class="tplrow on"><input type="radio" name="tpl" checked><span class="nm">作者分组<small>一位作者一个文件夹</small></span><code>{author}/{author} - {title}</code><span class="tag g">推荐</span></label>
+        <label class="tplrow"><input type="radio" name="tpl"><span class="nm">丛书分组<small>有丛书优先按丛书归档</small></span><code>{series|丛书/{series}/}{author} - {title}</code><span class="tag">可选</span></label>
+        <label class="tplrow"><input type="radio" name="tpl"><span class="nm">扁平命名<small>全部书放同一目录</small></span><code>{author} - {title}</code><span class="tag">可选</span></label>
+        <label class="tplrow"><input type="radio" name="tpl"><span class="nm">书名在前<small>按书名检索更直观</small></span><code>{title} - {author}</code><span class="tag">可选</span></label>
+        <label class="tplrow"><input type="radio" name="tpl"><span class="nm">年份分组<small>适合论文集与技术书</small></span><code>{year}/{author} - {title}</code><span class="tag">可选</span></label>
+        <label class="tplrow"><input type="radio" name="tpl"><span class="nm">自定义<small>完全自行编写</small></span><code id="customTpl">{author_sort}/{series|{series}/}{title} ({year}) [{isbn}] - {author}</code><span class="tag b">可编辑</span></label>
+      </div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <label style="margin:0"><input type="checkbox" checked> 文件名去空格两端</label>
+        <label style="margin:0"><input type="checkbox" checked> 长度上限 120 字符</label>
+        <label style="margin:0"><input type="checkbox" checked> 多值作者只取第一作者建夹</label>
+        <label style="margin:0"><input type="checkbox"> 全角转半角</label>
+      </div>
+    </div>
+    <div class="card">
+      <div class="h3" style="font-size:13px">实时预览 <span class="tag" id="cnt">1 / 6 本</span></div>
+      <div class="prev" id="prev" style="margin-top:8px"></div>
+      <div class="warnbox"><b>冲突提示：</b>第 3 本《活着》目标文件已存在，且内容哈希不同 → 归档时将按「同名冲突」设置处理，建议选「另存为 (2)」。</div>
+      <div class="row" style="margin-top:10px"><button class="btn pri">保存为默认模板</button><button class="btn">对选中 6 本重新归档</button><button class="btn">导出模板为 JSON</button></div>
+    </div>
+  </section>
+
+  <!-- 元数据 -->
+  <section class="pane" data-p="meta">
+    <div class="h3">元数据</div><p class="sd">来源优先级遵循“书内自带 &gt; 在线源”，仅补空缺，不覆盖已确认字段。</p>
+    <div class="set"><div class="k"><b>来源优先级</b><div>拖动排序</div></div><div><div class="row" style="flex-wrap:wrap"><span class="pill on">① 书内元数据</span><span class="pill">② CIP 版权页</span><span class="pill">③ 在线源</span><span class="pill">④ 文件名解析</span></div></div></div>
+    <div class="set"><div class="k"><b>在线源</b><div>可多选，按优先级依次查询</div></div><div><label style="display:inline-flex;gap:6px;align-items:center;margin:0 14px 0 0"><input type="checkbox" checked> Open Library</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0 14px 0 0"><input type="checkbox" checked> Google Books</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox"> 豆瓣</label></div></div>
+    <div class="set"><div class="k"><b>请求策略</b><div>避免触发限流</div></div><div><div class="row" style="align-items:center"><span class="tag">超时</span><input type="text" value="5s" style="width:80px"><span class="tag">并发</span><input type="text" value="4" style="width:80px"><span class="tag">重试</span><input type="text" value="2 次" style="width:80px"></div></div></div>
+    <div class="set"><div class="k"><b>写回 OPF</b><div>归档后把元数据写回 EPUB</div></div><div><span class="sw"><input type="checkbox" id="s5"><i></i></span><label style="display:inline-flex;gap:6px;align-items:center;margin:0 0 0 16px"><input type="checkbox"> 写回前自动备份原文件</label></div></div>
+    <div class="set"><div class="k"><b>重复判定</b><div>导入时按下列规则查重</div></div><div><label style="display:block;margin:4px 0"><input type="checkbox" checked> 内容哈希完全一致</label><label style="display:block;margin:4px 0"><input type="checkbox" checked> ISBN 相同</label><label style="display:block;margin:4px 0"><input type="checkbox" checked> 书名 + 作者归一化后相同</label><label style="display:block;margin:4px 0"><input type="checkbox"> 标题相似度 ≥ 90%（同作者）</label></div></div>
+  </section>
+
+  <!-- 阅读器 -->
+  <section class="pane" data-p="reader">
+    <div class="h3">阅读器（全局默认）</div><p class="sd">单本书的设置会覆盖这里的默认值，可在阅读器内单独保存。</p>
+    <div class="grid g2">
+      <div><div class="set"><div class="k"><b>默认翻页方式</b></div><div><select><option>翻页</option><option>连续滚动</option><option>自动滚动</option><option>Webtoon 纵向</option></select></div></div>
+      <div class="set"><div class="k"><b>默认文字方向</b></div><div><select><option>横排 从左到右</option><option>竖排 从上到下 从右到左</option></select></div></div>
+      <div class="set"><div class="k"><b>双页显示</b></div><div><select><option>跟随窗口宽度</option><option>始终单页</option><option>始终双页</option></select></div></div></div>
+      <div><div class="set"><div class="k"><b>字体</b></div><div><input type="text" value="思源宋体, Georgia, serif"></div></div>
+      <div class="set"><div class="k"><b>正文大小</b></div><div><input type="range" min="12" max="32" value="17"></div></div>
+      <div class="set"><div class="k"><b>行距 / 段距</b></div><div><div class="row" style="align-items:center"><input type="range" value="1.9" style="flex:1"><input type="range" value="0.9" style="flex:1"></div></div></div></div>
+    </div>
+    <div class="set"><div class="k"><b>主题</b></div><div><div class="row"><span class="theme t1 on"></span><span class="theme t2"></span><span class="theme t3"></span><span class="theme t4"></span></div></div></div>
+    <div class="set"><div class="k"><b>自动翻页速度</b></div><div><input type="range" min="10" max="120" value="35"><div class="hint">35 秒 / 页；连续滚动模式为像素 / 秒</div></div></div>
+    <div class="set"><div class="k"><b>阅读统计</b><div>统计口径影响「在读」与统计页</div></div><div><label style="display:inline-flex;gap:6px;align-items:center;margin:0 14px 0 0"><input type="checkbox" checked> 记录阅读时长</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" checked> 翻页即更新进度</label></div></div>
+  </section>
+
+  <!-- TTS 与翻译 -->
+  <section class="pane" data-p="tts">
+    <div class="h3">朗读与翻译</div><p class="sd">对应 TTS 与翻译模块：引擎可插拔，密钥本地加密存储。</p>
+    <div class="set"><div class="k"><b>TTS 引擎</b><div>优先系统语音，离线可用</div></div><div><select><option>系统语音（Windows SAPI / macOS AVSpeech）</option><option>Edge TTS（在线，音色更多）</option><option>本地模型（Piper / CosyVoice）</option></select></div></div>
+    <div class="set"><div class="k"><b>默认音色 / 语速</b></div><div><div class="row" style="align-items:center"><select style="flex:1"><option>晓妍（女声）</option><option>云健（男声）</option></select><span class="tag">语速</span><input type="range" style="flex:1"></div></div></div>
+    <div class="set"><div class="k"><b>朗读行为</b></div><div><label style="display:inline-flex;gap:6px;align-items:center;margin:0 14px 0 0"><input type="checkbox" checked> 高亮当前句</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0 14px 0 0"><input type="checkbox" checked> 自动翻页</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox"> 锁屏后继续</label></div></div>
+    <div class="set"><div class="k"><b>翻译引擎</b><div>划词与整段翻译</div></div><div><select><option>不启用</option><option>本地模型（离线）</option><option>云端翻译（需 API Key）</option></select></div></div>
+    <div class="set"><div class="k"><b>目标语言</b></div><div><div class="row" style="align-items:center"><select style="flex:1"><option>简体中文</option><option>English</option><option>日本語</option></select><span class="tag">模式</span><select style="flex:1"><option>双语对照</option><option>仅译文</option><option>划词弹窗</option></select></div></div></div>
+    <div class="note w"><b>隐私提示</b>启用云端翻译或云 TTS 时，选中文本会发送到第三方。全书翻译前会二次确认，并在任务中心显示进度与可取消按钮。</div>
+  </section>
+
+  <!-- 同步与备份 -->
+  <section class="pane" data-p="sync">
+    <div class="h3">同步与备份</div><p class="sd">三类数据分开处理：书文件、元数据数据库、阅读进度与笔记。</p>
+    <div class="set"><div class="k"><b>WebDAV</b></div><div><div class="row" style="align-items:center"><input type="text" placeholder="https://dav.example.com/bookshelf/" style="flex:1"><button class="btn sm">测试连接</button></div></div></div>
+    <div class="set"><div class="k"><b>同步内容</b><div>建议至少同步进度与笔记</div></div><div><label style="display:block;margin:4px 0"><input type="checkbox" checked> 阅读进度与书签</label><label style="display:block;margin:4px 0"><input type="checkbox" checked> 笔记与划线</label><label style="display:block;margin:4px 0"><input type="checkbox" checked> 元数据数据库</label><label style="display:block;margin:4px 0"><input type="checkbox"> 电子书原文件（占用较大）</label></div></div>
+    <div class="set"><div class="k"><b>冲突策略</b><div>同一本书在多端都有修改</div></div><div><select><option>两份都保留，标记待人工选择（推荐）</option><option>以最后修改时间为准</option><option>以本机为准</option></select></div></div>
+    <div class="set"><div class="k"><b>自动备份</b></div><div><div class="row" style="align-items:center"><span class="tag">频率</span><select><option>每天</option><option>每周</option><option>仅手动</option></select><span class="tag">保留</span><input type="text" value="7 份" style="width:80px"><button class="btn sm">立即备份</button></div></div></div>
+    <div class="set"><div class="k"><b>恢复</b></div><div><div class="row" style="align-items:center"><select style="flex:1"><option>2026-12-07 23:10（12,481 本）</option><option>2026-12-06 23:10（12,466 本）</option></select><button class="btn sm danger">恢复到该版本</button></div></div></div>
+  </section>
+
+  <!-- 性能与缓存 -->
+  <section class="pane" data-p="perf">
+    <div class="h3">性能与缓存</div><p class="sd">对应 P-1～P-5：让大书库的首屏与内存可控。</p>
+    <div class="grid g3">
+      <div class="kpi"><div class="n">12,481</div><div class="l">入库书籍</div></div>
+      <div class="kpi"><div class="n">2.1 GB</div><div class="l">封面缓存占用</div></div>
+      <div class="kpi"><div class="n">312 MB</div><div class="l">当前内存占用</div></div>
+    </div>
+    <div class="set" style="margin-top:10px"><div class="k"><b>列表分页</b><div>首屏只加载可视范围</div></div><div><div class="row" style="align-items:center"><span class="tag">每页</span><input type="text" value="200" style="width:90px"><span class="tag">预取</span><input type="text" value="±2 页" style="width:90px"><span class="sp"></span><span class="tag g">已启用</span></div></div></div>
+    <div class="set"><div class="k"><b>封面内存缓存</b><div>LRU 上限，超出释放</div></div><div><div class="row" style="align-items:center"><input type="range" min="50" max="1000" value="300" style="flex:1"><span class="tag">300 张 ≈ 90 MB</span></div></div></div>
+    <div class="set"><div class="k"><b>缩略图缓存</b><div>统一 256×384 WebP</div></div><div><div class="row" style="align-items:center"><span class="sp"></span><button class="btn sm">清理失效项</button><button class="btn sm danger">清空并重建</button></div><div class="hint">只重建缺失项，不重新解析全部书籍</div></div></div>
+    <div class="set"><div class="k"><b>数据库维护</b></div><div><div class="row" style="align-items:center"><span class="sp"></span><button class="btn sm">VACUUM</button><button class="btn sm">检查完整性</button></div><div class="hint">WAL 模式已开启；写入由单一 writer 串行执行</div></div></div>
+  </section>
+
+  <!-- 关于 -->
+  <section class="pane" data-p="about">
+    <div class="h3">关于</div><p class="sd">版本、许可与诊断信息。</p>
+    <table>
+      <tr><th>版本</th><td>0.1.78（Release 472209253）</td></tr>
+      <tr><th>技术栈</th><td>Rust + Tauri 2 + 静态 Web 前端；SQLite（WAL）</td></tr>
+      <tr><th>许可</th><td>GPL-3.0-or-later</td></tr>
+      <tr><th>诊断</th><td><button class="btn sm">导出诊断包</button>　<button class="btn sm">打开日志目录</button></td></tr>
+    </table>
+  </section>
+
+  </div>
+</div>
+</main></div>
+
+<script>
+const PID="settings-groups";
+const TITLE='设置分组与命名模板';
+const SEC='设置';
+const PAGES={"index": ["总览", "原型首页"], "topbar": ["总览", "顶栏与下拉菜单"], "shellA": ["外壳方案", "方案 A · 效率型外壳"], "shellB": ["外壳方案", "方案 B · 沉浸型外壳"], "shellC": ["外壳方案", "方案 C · 数据型外壳"], "shellD": ["外壳方案", "方案 D · 移动 / 平板"], "import": ["导入与整理", "① 添加文件 / 文件夹（入口与扫描）"], "archive": ["导入与整理", "② 导入即归档向导（含无法识别处理）"], "dup": ["导入与整理", "重复检测与合并"], "grid": ["书库展示", "网格视图与封面统一"], "coverflow": ["书库展示", "封面流视图"], "authorview": ["书库展示", "按作者浏览"], "facets": ["筛选与查找", "分面筛选"], "sort": ["筛选与查找", "排序"], "search": ["筛选与查找", "搜索结果"], "reader": ["阅读器", "阅读器外壳"], "reader-layout": ["阅读器", "版式与主题设置"], "reader-vertical": ["阅读器", "竖排与从右到左"], "reader-scroll": ["阅读器", "滚动与自动翻页"], "tts": ["后续模块", "TTS 语音朗读"], "translate": ["后续模块", "翻译与双语对照"], "notes": ["笔记与统计", "笔记总览"], "note-export": ["笔记与统计", "笔记导出"], "stats": ["笔记与统计", "阅读统计看板"], "sync": ["后续模块", "网盘同步与备份"], "settings": ["设置", "设置中心"], "settings-groups": ["设置", "设置分组与命名模板"], "design": ["设置", "设计规范"], "flow": ["设置", "状态与交互流程"]};
+const SECORDER=["总览", "外壳方案", "导入与整理", "书库展示", "筛选与查找", "阅读器", "笔记与统计", "后续模块", "设置"];
+let prev=null;
+SECORDER.forEach(s=>{const d=document.createElement('div');d.className='sec';d.textContent=s;side.appendChild(d);
+ Object.entries(PAGES).filter(([k,v])=>v[0]===s).forEach(([k,v])=>{const a=document.createElement('a');a.href=k+'.html';a.textContent=v[1];if(k===PID)a.className='on';side.appendChild(a);});prev=s;});
+crumb.textContent='原型 / '+SEC+' / '+TITLE;
+
+document.querySelectorAll('#tree a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('#tree a').forEach(x=>x.classList.remove('on'));a.classList.add('on');
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.p===a.dataset.p));
+});
+function goNaming(){document.querySelector('#tree a[data-p="naming"]').click();}
+
+// 命名模板预览
+const SAMPLE=[
+ {a:"刘慈欣",t:"三体全集",s:"",si:0,y:2008,i:"9787536692930",f:"epub"},
+ {a:"阿西莫夫",t:"银河帝国",s:"基地",si:1,y:1951,i:"9787539945565",f:"azw3"},
+ {a:"余华",t:"活着",s:"",si:0,y:1993,i:"",f:"pdf"},
+ {a:"余华",t:"活着",s:"",si:0,y:1993,i:"",f:"epub"},
+ {a:"赫拉利",t:"人类简史",s:"",si:0,y:2014,i:"9787508647357",f:"epub"},
+ {a:"曹雪芹, 高鹗",t:"红楼梦",s:"",si:0,y:1791,i:"",f:"txt"}
+];
+function tpl(){const c=document.querySelector('input[name="tpl"]:checked');if(!c)return "{author}/{author} - {title}";
+  const code=c.closest('.tplrow').querySelector('code');return code.textContent;}
+function fill(b,tplStr){
+  let r=tplStr.replace(/\{series\|([^}]*)\}/g,(m,p)=>b.s?p.replace(/\{series\}/g,b.s).replace(/\{series_index\}/g,b.si||"1"):"");
+  const map={author:b.a,author_sort:b.a,title:b.t,series:b.s,series_index:b.si||"",isbn:b.i||"未知ISBN",publisher:"未标注",year:b.y||"未知年",language:"zh",format:b.f,id:"10482",first_letter:b.a.slice(0,1),tags:"小说"};
+  r=r.replace(/\{(\w+)\}/g,(m,k)=>map[k]!==undefined&&map[k]!==""?map[k]:"未填");
+  return r.replace(/[<>:"\\/|?*]/g,'_').replace(/\s+/g,' ').trim();
+}
+function renderPrev(){const t=tpl();document.getElementById('cnt').textContent=SAMPLE.length+' 本示例';
+  document.getElementById('prev').innerHTML='<span class="c"># 书库根：D:\\Books\\</span>\n'+
+   SAMPLE.map((b,i)=>`<span class="c">${i===3?"# ⚠ 目标已存在，哈希不同 → 按「同名冲突」处理":""}</span>\n<span class="k">${i===3?"! ":"  "}</span><span class="v">${fill(b,t)}.${b.f}</span>`).join('\n');}
+document.querySelectorAll('input[name="tpl"]').forEach(r=>r.onchange=()=>{document.querySelectorAll('.tplrow').forEach(x=>x.classList.remove('on'));r.closest('.tplrow').classList.add('on');renderPrev();});
+document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{const t=document.getElementById('customTpl');t.textContent=t.textContent+c.textContent;renderPrev();});
+renderPrev();
+document.getElementById('taskBtn').onclick=()=>document.getElementById('tasks').classList.toggle('hide');
+</script>
+<div class="tasks hide" id="tasks"><header><span>任务中心</span><span style="color:#6b7280">✕</span></header><div class="task">扫描 D:\Books · 128/342 <div class="bar"><i style="width:37%"></i></div></div><div class="task">元数据补全 · 排队 12</div><div class="task">封面缓存 · 完成 86</div></div>
+<script src="_common.js"></script></body></html>

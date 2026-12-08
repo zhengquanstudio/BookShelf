@@ -1,0 +1,260 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设计规范 · 书格 UI 原型 v3</title><style>:root{--bg:#f4f5f7;--panel:#fff;--line:#e3e6ea;--text:#1f2329;--sub:#6b7280;--pri:#2563eb;--pri2:#eff4ff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--side:248px;--top:48px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+button,input,select{font:inherit}
+.top{height:var(--top);background:#1e293b;color:#fff;display:flex;align-items:center;padding:0 16px;gap:14px;position:sticky;top:0;z-index:20}
+.top .logo{font-weight:700;font-size:16px}
+.top .logo b{color:#93c5fd}
+.top input{flex:1;max-width:420px;padding:6px 12px;border-radius:16px;border:0;background:#334155;color:#fff}
+.top input::placeholder{color:#94a3b8}
+.top .sp{flex:1}
+.top .ic{width:32px;height:32px;border-radius:6px;border:0;background:transparent;color:#cbd5e1;cursor:pointer;font-size:16px}
+.top .ic:hover,.top .ic.on{background:#334155;color:#fff}
+.wrap{display:flex;height:calc(100vh - var(--top))}
+.side{width:var(--side);background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:8px 0}
+.side a{display:flex;align-items:center;gap:8px;padding:7px 16px;color:var(--text);text-decoration:none;font-size:13px;border-left:3px solid transparent}
+.side a:hover{background:#f3f4f6}
+.side a.on{background:var(--pri2);border-left-color:var(--pri);color:var(--pri);font-weight:600}
+.side .sec{padding:12px 16px 4px;font-size:11px;color:var(--sub);letter-spacing:.08em}
+.side .cnt{margin-left:auto;color:var(--sub);font-size:11px}
+.main{flex:1;overflow:auto;padding:16px 20px 40px}
+.crumb{color:var(--sub);font-size:12px;margin-bottom:10px}
+.h1{font-size:20px;font-weight:700;margin:0 0 4px}
+.desc{color:var(--sub);font-size:13px;margin:0 0 14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.row{display:flex;gap:12px;align-items:flex-start}
+.btn{padding:6px 14px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.btn:hover{border-color:#c4c9d0}
+.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.danger{color:var(--err);border-color:#fecaca}
+.btn.sm{padding:3px 10px;font-size:12px}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef2f7;color:#475569;margin:1px}
+.tag.b{background:var(--pri2);color:var(--pri)}
+.tag.g{background:#dcfce7;color:#166534}
+.tag.y{background:#fef3c7;color:#92400e}
+.tag.r{background:#fee2e2;color:#991b1b}
+.note{border-left:4px solid var(--pri);background:var(--pri2);padding:8px 12px;border-radius:0 6px 6px 0;font-size:13px;margin:12px 0}
+.note.w{border-color:var(--warn);background:#fffbeb}
+.note.e{border-color:var(--err);background:#fef2f2}
+.note b{display:block;margin-bottom:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sub);font-weight:600;background:#fafbfc}
+.mono{font-family:Consolas,monospace;font-size:12px;color:#475569}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi .n{font-size:22px;font-weight:700}
+.kpi .l{color:var(--sub);font-size:12px}
+.pill{display:inline-flex;gap:6px;align-items:center;padding:4px 10px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:12px;cursor:pointer}
+.pill.on{background:#1f2937;color:#fff;border-color:#1f2937}
+label{font-size:12px;color:var(--sub);display:block;margin:8px 0 3px}
+input[type=text],input[type=password],select,textarea{width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--text)}
+.sw{position:relative;width:36px;height:20px;display:inline-block}
+.sw input{display:none}
+.sw i{position:absolute;inset:0;background:#cbd5e1;border-radius:10px;transition:.2s;cursor:pointer}
+.sw i:before{content:"";position:absolute;width:16px;height:16px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s}
+.sw input:checked + i{background:var(--pri)}
+.sw input:checked + i:before{left:18px}
+.bar{height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri)}
+.cover{aspect-ratio:2/3;border-radius:6px;background:linear-gradient(135deg,#c7d2fe,#a5b4fc);display:flex;align-items:flex-end;padding:8px;color:#1e3a8a;font-size:12px;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.12);position:relative;overflow:hidden}
+.cover.s2{background:linear-gradient(135deg,#99f6e4,#5eead4);color:#134e4a}
+.cover.s3{background:linear-gradient(135deg,#fecaca,#fca5a5);color:#7f1d1d}
+.cover.s4{background:linear-gradient(135deg,#fde68a,#fcd34d);color:#78350f}
+.cover.s5{background:linear-gradient(135deg,#ddd6fe,#c4b5fd);color:#3b0764}
+.cover .prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.2)}
+.cover .prog i{display:block;height:100%;background:#facc15}
+/* 设计规范页专用 */
+.sw2{position:relative;width:44px;height:24px;display:inline-block;vertical-align:middle}
+.sw2 input{display:none}
+.sw2 i{position:absolute;inset:0;background:#cbd5e1;border-radius:12px;transition:.2s;cursor:pointer}
+.sw2 i:before{content:"";position:absolute;width:20px;height:20px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw2 input:checked + i{background:var(--pri)}
+.sw2 input:checked + i:before{left:22px}
+.chip{padding:4px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:12px;cursor:pointer;display:inline-block}
+.chip.on{background:#1f2937;color:#fff;border-color:#1f2937}
+.chip.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.chip.dan{color:var(--err);border-color:#fecaca;background:#fff}
+.ttl{font-size:15px;font-weight:700;margin:0 0 8px}
+.sub{font-size:12px;color:var(--sub);margin:-2px 0 10px}
+.items{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.mini{min-width:130px}
+.mini .cover{font-size:10px}
+.mono-box{font-family:Consolas,monospace;font-size:12px;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:12px 14px;overflow:auto}
+.k{color:#7dd3fc}.c{color:#64748b}
+.hidden{display:none}
+</style></head><body>
+<header class="top"><span class="logo"><b>书格</b> UI 原型 v3</span><input id="q" placeholder="搜索书名 / 作者 / 标签（Ctrl+F）"><span class="sp"></span><button class="ic" id="taskBtn" title="任务中心">⧗</button><button class="ic" title="设置">⚙</button></header>
+<div class="wrap"><nav class="side" id="side"></nav><main class="main">
+<div class="crumb" id="crumb">原型 / 系统设置 / 设计规范</div>
+<h1 class="h1">设计规范（Design Tokens）</h1>
+<p class="desc">本页是 v3 原型的统一规范：颜色、字体、间距、圆角、阴影、控件状态、图标与封面规则。点击色块可复制变量名 / 色值，方便直接写进前端 CSS。</p>
+
+<div class="note"><b>如何对接代码</b>书格前端是零构建的静态 HTML + CSS（<span class="mono">apps/desktop/ui/</span>）。建议把本页的 :root 变量原样合并进现有样式表，再把页面里写死的色值逐步替换为变量；深浅色主题只需覆盖同一组变量。</div>
+
+<div class="grid g2" style="margin-bottom:12px">
+  <div class="card"><div class="ttl">品牌与主色</div><div class="sub">主色用于主按钮、选中态、进度、链接。hover 时加深一档，禁用时降到 40% 透明度。</div><div class="items" id="c-main"></div></div>
+  <div class="card"><div class="ttl">中性色（文字 / 背景 / 边框）</div><div class="sub">文字只用 text / sub 两级灰，禁用纯黑正文；分割线统一 line。</div><div class="items" id="c-neutral"></div></div>
+</div>
+<div class="grid g2" style="margin-bottom:12px">
+  <div class="card"><div class="ttl">语义色</div><div class="sub">成功 = 完成与可用；警告 = 需确认；危险 = 删除 / 覆盖 / 不可撤销。</div><div class="items" id="c-status"></div></div>
+  <div class="card"><div class="ttl">顶栏与阅读器专用</div><div class="sub">顶栏固定深色，降低对封面色彩的干扰；阅读区纸色可切换。</div><div class="items" id="c-read"></div></div>
+</div>
+
+<div class="card" style="margin-bottom:12px">
+  <div class="ttl">字号与行高</div>
+  <div class="sub">界面最小字号 11px（仅角标 / 计数），正文 13–14px；阅读器正文独立设置，与界面字号解耦。</div>
+  <table><thead><tr><th>令牌</th><th>大小 / 行高</th><th>用途</th><th>示例</th></tr></thead><tbody>
+    <tr><td class="mono">--fs-h1</td><td>20px / 1.4 700</td><td>页面标题</td><td style="font-size:20px;font-weight:700">书库</td></tr>
+    <tr><td class="mono">--fs-h2</td><td>15px / 1.5 700</td><td>卡片标题、区块标题</td><td style="font-size:15px;font-weight:700">导入来源</td></tr>
+    <tr><td class="mono">--fs-body</td><td>14px / 1.6</td><td>正文、表格、表单</td><td>正在扫描 128 个文件…</td></tr>
+    <tr><td class="mono">--fs-sm</td><td>13px / 1.5</td><td>侧栏、次要信息</td><td style="font-size:13px">作者 / 书名</td></tr>
+    <tr><td class="mono">--fs-xs</td><td>11–12px</td><td>角标、计数、辅助说明</td><td style="font-size:11px;color:var(--sub)">共 1,284 本</td></tr>
+    <tr><td class="mono">阅读正文</td><td>16–22px，行距 1.6–1.9</td><td>阅读器内容区，用户可调</td><td style="font-size:17px;line-height:1.8">于是他打开那本书。</td></tr>
+  </tbody></table>
+</div>
+
+<div class="grid g2" style="margin-bottom:12px">
+  <div class="card"><div class="ttl">间距（4pt 基准）</div><div class="sub">所有 margin / padding 取 4 的倍数，避免 5/7/13 等杂值。</div>
+    <table><tbody>
+      <tr><td class="mono">--s1</td><td>4px</td><td>图标与文字、标签内边距</td></tr>
+      <tr><td class="mono">--s2</td><td>8px</td><td>控件之间、列表行内</td></tr>
+      <tr><td class="mono">--s3</td><td>12px</td><td>卡片内元素</td></tr>
+      <tr><td class="mono">--s4</td><td>16px</td><td>卡片内边距、页面左右留白</td></tr>
+      <tr><td class="mono">--s5</td><td>24px</td><td>区块之间</td></tr>
+      <tr><td class="mono">--s6</td><td>32px</td><td>页面标题与内容</td></tr>
+    </tbody></table>
+  </div>
+  <div class="card"><div class="ttl">圆角与阴影</div><div class="sub">层级越高阴影越重；扁平界面优先用边框，阴影只给浮层和卡片。</div>
+    <div class="items" style="margin-bottom:10px">
+      <span class="pill">控件 6px</span><span class="pill" style="border-radius:10px">卡片 10px</span><span class="pill" style="border-radius:16px">搜索框 / 胶囊 16px</span><span class="pill" style="border-radius:50%">头像 50%</span>
+    </div>
+    <div class="items">
+      <div style="width:110px;height:56px;border-radius:10px;background:#fff;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--sub)">卡片：1px 边框</div>
+      <div style="width:110px;height:56px;border-radius:10px;background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.12);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--sub)">浮层：阴影</div>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:12px">
+  <div class="ttl">按钮层级</div>
+  <div class="sub">每屏只保留一个主按钮（Primary），破坏性操作一律 Secondary + 危险色，并在执行前二次确认。</div>
+  <div class="items">
+    <button class="btn pri">主按钮 Primary（添加书籍 / 开始归档）</button>
+    <button class="btn">次要 Secondary（取消 / 跳过）</button>
+    <button class="btn danger">危险 Danger（彻底删除）</button>
+    <button class="btn" disabled style="opacity:.45;cursor:not-allowed">禁用 Disabled（未选文件）</button>
+    <button class="btn sm">小号 Sm（表格行内）</button>
+    <span class="pill on">☑ 选中态 Pill</span><span class="chip pri">Chip 主</span><span class="chip">Chip 默认</span><span class="chip dan">Chip 危险</span>
+  </div>
+  <div style="margin-top:12px" class="items">
+    <span style="font-size:12px;color:var(--sub);width:72px">开关</span>
+    <span class="sw2"><input type="checkbox" id="sw1"><i></i></span>
+    <span style="font-size:12px;color:var(--sub)">开（未选中为灰）</span>
+    <span style="width:32px"></span>
+    <span style="font-size:12px;color:var(--sub);width:72px">复选</span>
+    <input type="checkbox" checked><span style="font-size:12px;color:var(--sub)">已选</span>
+    <input type="checkbox"><span style="font-size:12px;color:var(--sub)">未选</span>
+    <input type="checkbox" disabled><span style="font-size:12px;color:var(--sub)">禁用</span>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:12px">
+  <div class="ttl">状态与反馈</div>
+  <div class="sub">同一件事在列表、详情、任务中心三处要用同一套标签文案，避免“处理中 / 进行中 / 运行中”混用。</div>
+  <table><thead><tr><th>状态</th><th>标签</th><th>颜色</th><th>使用场景</th></tr></thead><tbody>
+    <tr><td>待处理</td><td><span class="tag">待整理</span></td><td>中性灰</td><td>识别失败或信息不全，等待用户确认</td></tr>
+    <tr><td>运行中</td><td><span class="tag b">扫描中</span></td><td>主色</td><td>有进度条的任务</td></tr>
+    <tr><td>成功</td><td><span class="tag g">已归档</span></td><td>成功绿</td><td>完成且可撤销（限时）</td></tr>
+    <tr><td>需确认</td><td><span class="tag y">疑似重复</span></td><td>警告橙</td><td>不会自动覆盖，等用户选择</td></tr>
+    <tr><td>失败</td><td><span class="tag r">归档失败</span></td><td>危险红</td><td>源文件保留，可重试</td></tr>
+  </tbody></table>
+  <div style="margin-top:12px"><label>进度（线性）</label><div class="bar"><i style="width:62%"></i></div>
+  <div class="items" style="margin-top:10px"><span style="font-size:12px;color:var(--sub)">不确定进度时（如扫描中）：</span><div class="skel" style="height:8px;aspect-ratio:auto;flex:1;max-width:260px"></div></div></div>
+</div>
+
+<div class="grid g2" style="margin-bottom:12px">
+  <div class="card"><div class="ttl">封面规则（统一大小的关键）</div><div class="sub">无论原图比例，列表里都占同一格子。</div>
+    <div class="items mini" style="margin-bottom:10px">
+      <div style="width:110px"><div class="cover s2">2:3 标准<span class="prog"><i style="width:45%"></i></span></div><div style="font-size:11px;color:var(--sub);margin-top:4px">网格 / 封面流</div></div>
+      <div style="width:110px"><div class="cover s3" style="aspect-ratio:1/1">1:1 兜底</div><div style="font-size:11px;color:var(--sub);margin-top:4px">无封面：书名首字 + 渐变</div></div>
+      <div style="width:74px"><div class="cover s4" style="border-radius:4px">小</div><div style="font-size:11px;color:var(--sub);margin-top:4px">72×108</div></div>
+      <div style="width:96px"><div class="cover s5" style="border-radius:6px">中</div><div style="font-size:11px;color:var(--sub);margin-top:4px">128×192</div></div>
+      <div style="width:124px"><div class="cover" style="border-radius:8px">大</div><div style="font-size:11px;color:var(--sub);margin-top:4px">176×264</div></div>
+    </div>
+    <ul style="margin:0;padding-left:18px;font-size:13px;color:#374151">
+      <li>容器固定比例 <span class="mono">aspect-ratio:2/3</span>，图片 <span class="mono">object-fit:cover</span> 居中裁切，不拉伸</li>
+      <li>缩略图统一由 256×384 缓存生成，列表不解码原图</li>
+      <li>进度条固定 4px 贴在封面底部，不随卡片宽度变形</li>
+      <li>无封面时：取书名首字 + 由书名哈希决定的 5 套渐变之一</li>
+    </ul>
+  </div>
+  <div class="card"><div class="ttl">图标规范</div><div class="sub">原型里用字符占位，实现时替换为统一线性图标（stroke 1.5px，24×24 网格）。</div>
+    <table><tbody>
+      <tr><td class="mono">＋</td><td>添加</td><td class="mono">⧗</td><td>任务中心</td></tr>
+      <tr><td class="mono">⚙</td><td>设置</td><td class="mono">⌂</td><td>全部书籍</td></tr>
+      <tr><td class="mono">♡ / ♥</td><td>收藏</td><td class="mono">▤</td><td>列表视图</td></tr>
+      <tr><td class="mono">▦</td><td>网格视图</td><td class="mono">▭</td><td>封面流</td></tr>
+      <tr><td class="mono">↧</td><td>导入 / 下载</td><td class="mono">⇅</td><td>同步</td></tr>
+      <tr><td class="mono">▶</td><td>TTS 朗读</td><td class="mono">译</td><td>翻译</td></tr>
+    </tbody></table>
+    <div class="note w" style="margin-bottom:0"><b>注意</b>收藏用 ♡/♥ 区别状态，不要用文字“是/否”；所有图标按钮必须带 <span class="mono">title</span> 或 aria-label。</div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:12px">
+  <div class="ttl">布局骨架</div>
+  <div class="sub">桌面端统一“顶栏 48px + 左侧 248px + 内容区”，阅读器可隐藏两侧沉浸式。</div>
+  <div class="mono-box"><span class="c">/* v3 通用骨架，对应 shellA–D */</span>
+<span class="k">:root</span>{ --top:48px; --side:248px; }
+.top { height:var(--top); <span class="c">/* 只放：添加 / 搜索 / 视图 / 排序 / 任务 / 设置 */</span> }
+.side{ width:var(--side); <span class="c">/* 最多两层：段 → 条目，不再嵌套 */</span> }
+.main{ <span class="c">/* 虚拟滚动容器，按需加载封面 */</span> }</div>
+</div>
+
+<div class="card">
+  <div class="ttl">复制令牌</div>
+  <div class="sub">点击任意色块复制 <span class="mono">--变量名: 色值</span>。</div>
+  <div id="log" style="font-size:12px;color:var(--ok);min-height:18px"></div>
+</div>
+
+</main></div>
+<script>
+/* 复用各原型页的侧栏渲染逻辑 */
+const PAGES=JSON.parse('{"index":["总览","原型首页"],"shellA":["顶栏与下拉","方案A 效率型（仿Calibre）"],"shellB":["顶栏与下拉","方案B 沉浸型（仿Readest）"],"shellC":["顶栏与下拉","方案C 数据型（大书库）"],"shellD":["顶栏与下拉","方案D 移动 / 平板"],"topbar":["顶栏与下拉","顶栏与下拉优化"],"import":["导入与整理","添加与归档向导"],"dup":["导入与整理","重复检测与合并"],"archive":["导入与整理","归档规则与命名模板"],"flow":["导入与整理","导入状态流转"],"grid":["书库展示","封面网格（统一 2:3）"],"coverflow":["书库展示","封面流"],"authorview":["书库展示","按作者分组 / 分面浏览"],"sort":["筛选与查找","排序"],"facets":["筛选与查找","分面筛选"],"search":["筛选与查找","搜索结果"],"reader":["阅读器","阅读器外壳"],"reader-layout":["阅读器","单双页与翻页方式"],"reader-vertical":["阅读器","竖排 / 从右到左"],"reader-scroll":["阅读器","滚动与自动翻页"],"tts":["扩展能力","TTS 语音朗读"],"translate":["扩展能力","翻译对照"],"notes":["笔记与统计","笔记总览"],"note-export":["笔记与统计","笔记导出"],"stats":["笔记与统计","阅读统计看板"],"sync":["扩展能力","网盘同步与备份"],"settings":["系统设置","设置中心"],"design":["系统设置","设计规范"]}');
+const SECORDER=JSON.parse('["总览","顶栏与下拉","导入与整理","书库展示","筛选与查找","阅读器","笔记与统计","扩展能力","系统设置"]');
+const PID="design",TITLE='设计规范',SEC='系统设置';
+const side=document.getElementById('side'),crumb=document.getElementById('crumb');
+let prev=null;
+SECORDER.forEach(s=>{const d=document.createElement('div');d.className='sec';d.textContent=s;side.appendChild(d);
+ Object.entries(PAGES).filter(([k,v])=>v[0]===s).forEach(([k,v])=>{const a=document.createElement('a');a.href=k+'.html';a.textContent=(prev===s?'└ ':'')+v[1];if(k===PID)a.className='on';side.appendChild(a);});prev=s;});
+crumb.textContent='原型 / '+SEC+' / '+TITLE;
+const q=document.getElementById('q');q.addEventListener('keydown',e=>{if(e.key==='Enter'&&q.value.trim())location.href='search.html';});
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='f'){e.preventDefault();q.focus();}});
+document.getElementById('taskBtn').onclick=()=>{};
+
+/* 色板：从当前样式表读取真实变量 */
+const css=getComputedStyle(document.documentElement);
+const GROUPS={
+ 'c-main':[['--pri','主色 Primary'],['--pri2','主色浅底 Primary BG'],['--side','侧栏宽（非颜色示例）']],
+ 'c-neutral':[['--bg','页面底色'],['--panel','卡片 / 面板'],['--line','边框线'],['--sub','次要文字'],['--text','正文文字'],['--side','—']],
+ 'c-status':[['--ok','成功'],['--warn','警告'],['--err','危险']],
+ 'c-read':[['--pri2','阅读高亮'],['--line','阅读分割线']]
+};
+const ONLY={ 'c-main':['--pri','--pri2'], 'c-neutral':['--bg','--panel','--line','--sub','--text'], 'c-status':['--ok','--warn','--err'], 'c-read':['--pri2','--line'] };
+Object.entries(ONLY).forEach(([id,vars])=>{
+  const box=document.getElementById(id);
+  vars.forEach(v=>{
+    const val=css.getPropertyValue(v).trim();
+    const d=document.createElement('div');d.style.cssText='width:112px;cursor:pointer';
+    d.innerHTML='<div style="height:44px;border-radius:8px;border:1px solid var(--line);background:'+val+'"></div>'+
+      '<div class="mono" style="margin-top:4px">'+v+'</div><div class="mono">'+val+'</div>';
+    d.title='点击复制 '+v+': '+val;
+    d.onclick=()=>{navigator.clipboard.writeText(v+': '+val+';').then(()=>{document.getElementById('log').textContent='已复制 '+v+': '+val;});};
+    box.appendChild(d);
+  });
+});
+</script></body></html>

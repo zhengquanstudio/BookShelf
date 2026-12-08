@@ -1272,8 +1272,20 @@ fn library_facets(root: String) -> Result<db::Facets, String> {
 }
 
 /// 按左栏选中的分类筛书；`kind` 取 author / series / tag / folder，`value` 是名字。
+/// N-9：读库是重 IO，放阻塞线程池，避免大库时卡住 IPC 线程。
 #[tauri::command]
-fn library_books(
+async fn library_books(
+    root: String,
+    kind: Option<String>,
+    value: Option<String>,
+    limit: Option<i64>,
+) -> Result<LibraryView, String> {
+    tauri::async_runtime::spawn_blocking(move || library_books_impl(root, kind, value, limit))
+        .await
+        .map_err(|e| format!("任务执行失败: {e}"))?
+}
+
+fn library_books_impl(
     root: String,
     kind: Option<String>,
     value: Option<String>,
@@ -1687,6 +1699,13 @@ fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
 fn cover_tried() -> &'static Mutex<HashSet<String>> {
     static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 封面生成闸门：同一时刻只解析一本。首屏几十个 /thumb /fit 请求会排队，
+/// 避免几十个大 EPUB 被同时解压（内存和磁盘都扛不住），也让界面不被拖死。
+fn cover_gen_lock() -> &'static Mutex<()> {
+    static L: OnceLock<Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(()))
 }
 
 #[derive(Serialize)]
@@ -2724,8 +2743,15 @@ fn resolve_entry(key: &str) -> Option<Entry> {
 }
 
 /// 打开一本书，返回目录。`url` 直接给 iframe 用。
+/// N-9：解析可能要读整个包，放阻塞线程池，避免卡住 IPC 线程。
 #[tauri::command]
-fn open_book(key: String) -> Result<BookView, String> {
+async fn open_book(key: String) -> Result<BookView, String> {
+    tauri::async_runtime::spawn_blocking(move || open_book_impl(key))
+        .await
+        .map_err(|e| format!("任务执行失败: {e}"))?
+}
+
+fn open_book_impl(key: String) -> Result<BookView, String> {
     let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
     // R7 B4-03：每开一次就记一笔最近打开
     record_recent(&key, &entry.path);
@@ -2973,8 +2999,15 @@ fn open_book(key: String) -> Result<BookView, String> {
 }
 
 /// R5-01：一次取回整书正文（已改写资源引用），前端拼单篇文档 + content-visibility 虚拟滚动。
+/// N-9：整本解析是重 IO，放阻塞线程池。
 #[tauri::command]
-fn book_body(key: String) -> Result<FullBook, String> {
+async fn book_body(key: String) -> Result<FullBook, String> {
+    tauri::async_runtime::spawn_blocking(move || book_body_impl(key))
+        .await
+        .map_err(|e| format!("任务执行失败: {e}"))?
+}
+
+fn book_body_impl(key: String) -> Result<FullBook, String> {
     let entry = resolve_entry(&key).ok_or_else(|| format!("未登记的书: {key}"))?;
     let ext = entry
         .path
@@ -3231,10 +3264,12 @@ fn save_position(
     let loc = serde_json::to_string(&position).unwrap_or_default();
     let db_path = library_db();
     if db_path.exists() {
-        if let Ok(mut conn) = db::open_readwrite(&db_path) {
-            bookshelf_core::reading::save(&mut conn, &key, &loc, pct, seconds.unwrap_or(0))
-                .map_err(|e| format!("写进度失败: {e:#}"))?;
-        }
+        // B-15：以前是 `if let Ok(...)`，打不开库就静默丢进度；现在把错误抛回前端，
+        // 由前端提示 / 记日志，至少不再无声无息。
+        let mut conn = db::open_readwrite(&db_path)
+            .map_err(|e| format!("打开书库失败，进度没能保存: {e:#}"))?;
+        bookshelf_core::reading::save(&mut conn, &key, &loc, pct, seconds.unwrap_or(0))
+            .map_err(|e| format!("写进度失败: {e:#}"))?;
     }
     // 0.1.72 补全：独立阅读窗口写完进度就广播，书库那边的卡片进度条
     // 不用等刷新/重启就能跟着走（前端 listen("reader-progress")）。
@@ -3246,15 +3281,6 @@ fn save_position(
         );
     }
     Ok(())
-}
-
-#[tauri::command]
-fn get_position(key: String) -> Option<Position> {
-    positions()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned()
 }
 
 /// R7 B3-02：统计总览。`goal_minutes` 由前端传（今日目标分钟），后端算出环与里程碑。
@@ -3566,7 +3592,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.78 元数据优先与导入归档",
+        "stage": "P1 0.1.79 健壮性与交互打磨",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -3941,7 +3967,16 @@ fn thumb_for(key: &str) -> Option<Vec<u8>> {
             .insert(key.to_string(), bytes.clone());
         return Some(bytes);
     }
-    // ③ 手动替换过的封面优先，解不出来（坏图）再回书里取
+    // ③ 手动替换过的封面优先，解不出来（坏图）再回书里取。
+    // 生成过程串行化；排队期间可能已被别的请求生成好，进锁后再查一次缓存。
+    let _gate = cover_gen_lock().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(bytes) = cached_bytes(disk, key) {
+        thumbs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string(), bytes.clone());
+        return Some(bytes);
+    }
     let mut jpeg = None;
     if let Some(bytes) = stored_cover(key) {
         jpeg = make_thumb(&bytes, DEFAULT_THUMB_W, DEFAULT_THUMB_H).ok();
@@ -3971,6 +4006,15 @@ fn fit_for(key: &str) -> Option<Vec<u8>> {
         return Some(v.clone());
     }
     let disk = fit_cache();
+    if let Some(bytes) = cached_bytes(disk, key) {
+        thumbs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ck, bytes.clone());
+        return Some(bytes);
+    }
+    // 同样串行生成，进锁后重查一次（排队期间可能已经生成好）
+    let _gate = cover_gen_lock().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(bytes) = cached_bytes(disk, key) {
         thumbs()
             .lock()
@@ -4286,6 +4330,22 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), String> 
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 
+/// 自绘窗口控件：最小化（无边框 / 沉浸态下系统标题栏不可用时的兜底）
+#[tauri::command]
+fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+/// 自绘窗口控件：最大化 / 还原切换
+#[tauri::command]
+fn toggle_maximize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(|e| e.to_string())
+    } else {
+        window.maximize().map_err(|e| e.to_string())
+    }
+}
+
 // ---------------------------------------------------------------- 0.1.72 独立阅读窗口
 //
 // 一本书一个窗口（label = `reader-<key 前 8 位>`），窗口之间共用同一个
@@ -4337,7 +4397,9 @@ async fn open_reader_window(
         })
         .inner_size(w, h)
         .min_inner_size(680.0, 460.0)
-        .decorations(true)
+        // 0.1.79：阅读窗口改成无边框（Readest 风格），系统白标题栏不再出现；
+        // 顶部悬浮条就是标题栏，跟纸面同色，失败/关闭用 Ctrl+W。
+        .decorations(false)
         .fullscreen(false)
         .resizable(true);
     if restore_pos {
@@ -5089,7 +5151,15 @@ fn main() {
             }
         }))
         .manage(root.clone())
-        .register_uri_scheme_protocol("bookshelf", |_ctx, request| handle_protocol(&request))
+        // 0.1.79：封面/PDF 这些协议请求会去解析几十 MB 的大书。以前用同步注册，
+        // 处理器跑在主线程，导入一整个多格式大文件夹后首屏几十张封面同时取，
+        // 主线程被串行解析堵死（Windows 显示「未响应」）。这里改成异步注册，
+        // 处理全丢到阻塞线程池，界面始终能响应。
+        .register_asynchronous_uri_scheme_protocol("bookshelf", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(handle_protocol(&request));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             open_library,
             fill_covers,
@@ -5164,7 +5234,6 @@ fn main() {
             open_book,
             book_body,
             save_position,
-            get_position,
             log_reading_session,
             stats_overview,
             add_bookmark,
@@ -5184,6 +5253,8 @@ fn main() {
             naming_apply,
             set_immersive,
             set_fullscreen,
+            minimize_window,
+            toggle_maximize_window,
             open_reader_window,
             close_window,
             focus_main,

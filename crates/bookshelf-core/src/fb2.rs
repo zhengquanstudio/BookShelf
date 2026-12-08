@@ -15,6 +15,7 @@
 use anyhow::{Context, Result};
 use base64::Engine;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// FB2 正文上限，防超长 XML 把内存吃穿。
@@ -67,20 +68,28 @@ pub fn load_bytes(path: &Path) -> Result<(Vec<u8>, String)> {
         .to_ascii_lowercase();
     let is_zip = lower.ends_with(".fb2.zip") || lower.ends_with(".zip");
     if !is_zip {
-        let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if len > MAX_XML {
-            anyhow::bail!(
-                "这个 FB2 有 {:.1} MB，超过 {} MB 上限",
-                len as f64 / 1048576.0,
-                MAX_XML / 1048576
-            );
+        // 上限按真实读出的字节数判定：预分配用 metadata 提示，读取用 take(上限+1)，
+        // 不信任文件系统报的长度。FB2 上限 48MB 比通用单条目 32MB 宽，
+        // 直接套 limits::read_file 会把 32~48MB 的合法 FB2 误杀，故在这里就地实现。
+        let mut file =
+            std::fs::File::open(path).with_context(|| format!("读不了 {}", path.display()))?;
+        let hint = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut buf = Vec::with_capacity(hint.min(MAX_XML) as usize);
+        let read = file
+            .by_ref()
+            .take(MAX_XML + 1)
+            .read_to_end(&mut buf)
+            .with_context(|| format!("读不了 {}", path.display()))?;
+        if read as u64 > MAX_XML {
+            anyhow::bail!("这个 FB2 超过 {} MB 上限", MAX_XML / 1048576);
         }
-        let bytes = std::fs::read(path).with_context(|| format!("读不了 {}", path.display()))?;
-        return Ok((bytes, lower));
+        return Ok((buf, lower));
     }
     let f =
         std::fs::File::open(path).with_context(|| format!("打开压缩包失败: {}", path.display()))?;
     let mut zip = zip::ZipArchive::new(f).context("FB2.ZIP 不是合法 ZIP")?;
+    // 目录炸弹防护：条目数在上限内才继续遍历。
+    crate::limits::check_entry_count(zip.len())?;
     let mut pick: Option<(String, u64)> = None;
     for i in 0..zip.len() {
         let e = match zip.by_index_raw(i) {
@@ -105,9 +114,18 @@ pub fn load_bytes(path: &Path) -> Result<(Vec<u8>, String)> {
             size as f64 / 1048576.0
         );
     }
+    // zip 头里的 size 可以伪造：预分配取 min(声明值, 上限)，真正读取用
+    // take(上限 + 1)，读到还满就说明是谎报尺寸的解压炸弹，直接报错。
     let mut entry = zip.by_name(&name)?;
-    let mut buf = Vec::with_capacity(size as usize);
-    std::io::Read::read_to_end(&mut entry, &mut buf)?;
+    let mut buf = Vec::with_capacity(size.min(MAX_XML) as usize);
+    let read = entry
+        .by_ref()
+        .take(MAX_XML + 1)
+        .read_to_end(&mut buf)
+        .with_context(|| format!("读取 {name} 失败"))?;
+    if read as u64 > MAX_XML {
+        anyhow::bail!("解出来的 FB2 实际超过 {} MB 上限", MAX_XML / 1048576);
+    }
     Ok((buf, name))
 }
 

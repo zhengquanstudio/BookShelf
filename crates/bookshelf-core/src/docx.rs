@@ -291,6 +291,8 @@ pub fn render(path: &Path, res_prefix: &str, cache_dir: &Path) -> Result<DocxDoc
     let f =
         std::fs::File::open(path).with_context(|| format!("打开 DOCX 失败: {}", path.display()))?;
     let mut zip = zip::ZipArchive::new(f).context("DOCX 不是合法 ZIP（可能是加密或损坏的文件）")?;
+    // 目录炸弹防护：条目数在上限内才继续读。
+    crate::limits::check_entry_count(zip.len())?;
 
     let doc_xml = read_entry(&mut zip, "word/document.xml")
         .ok_or_else(|| anyhow::anyhow!("这个 DOCX 里没有 word/document.xml，可能不是 Word 文档"))?;

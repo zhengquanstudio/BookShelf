@@ -62,6 +62,17 @@ applyCardSize(getCardSize());
 window.getCardSize = getCardSize;
 window.applyCardSize = applyCardSize;
 
+// 0.1.80：列表密度（紧凑 / 标准 / 宽松）
+function getDensity() {
+  let v = "normal";
+  try { v = localStorage.getItem("bookshelf.density") || "normal"; } catch (e) {}
+  return ["compact", "normal", "loose"].includes(v) ? v : "normal";
+}
+function applyDensity(v) {
+  document.documentElement.dataset.density = ["compact", "normal", "loose"].includes(v) ? v : "normal";
+}
+applyDensity(getDensity());
+
 // 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
 // 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
 installSettingsSync();
@@ -682,6 +693,11 @@ function curRoot() {
 }
 
 async function loadLibrary() {
+  // 切换到书库 / 文件夹时，先把「主页 / 统计 / 笔记」这些整页视图收掉，
+  // 否则点左栏书库目录后屏幕还停在统计页，得再点一次统计/笔记才能回去。
+  closeHome();
+  closeStats();
+  closeNotes();
   const root = curRoot();
   if (root) localStorage.setItem("bookshelf.root", root);
   const boot = $("boot");
@@ -857,6 +873,8 @@ function render(list) {
   currentList = list;
   if (viewMode === "list") {
     renderList(list);
+  } else if (viewMode === "flow") {
+    renderFlow(list);
   } else {
     renderGrid(list);
   }
@@ -886,18 +904,22 @@ function renderSkeleton(n) {
 function renderError(title, detail, actions) {
   const grid = $("grid");
   grid.className = "";
-  const acts = (actions || [])
-    .map((a, i) => `<button class="${a.primary ? "primary" : ""}" data-i="${i}">${a.label}</button>`)
-    .join("");
-  grid.innerHTML = `<div class="errbox"><b></b><p></p><div class="acts">${acts}</div></div>`;
+  // 按钮文字走 textContent / DOM 构建，不再拼进 innerHTML（N-13）
+  grid.innerHTML = '<div class="errbox"><b></b><p></p><div class="acts"></div></div>';
+  const actsBox = grid.querySelector(".acts");
+  (actions || []).forEach((a, i) => {
+    const btn = document.createElement("button");
+    if (a.primary) btn.className = "primary";
+    btn.dataset.i = String(i);
+    btn.textContent = a.label;
+    btn.onclick = () => {
+      const act = (actions || [])[i];
+      if (act && act.fn) act.fn();
+    };
+    actsBox.appendChild(btn);
+  });
   grid.querySelector("b").textContent = title;
   grid.querySelector("p").textContent = String(detail || "").replace(/^Error:\s*/, "").slice(0, 300);
-  grid.querySelectorAll(".acts button").forEach((btn) => {
-    btn.onclick = () => {
-      const a = (actions || [])[Number(btn.dataset.i)];
-      if (a && a.fn) a.fn();
-    };
-  });
   const boot = $("boot");
   if (boot) boot.remove();
 }
@@ -949,6 +971,7 @@ function renderEmpty(kind) {
 function renderGrid(list) {
   const grid = $("grid");
   grid.innerHTML = "";
+  grid.onwheel = null;
   grid.className = "grid";
   if (!list.length) {
     const filtering = !!($("q").value.trim()) || hasAnyFilter();
@@ -1024,6 +1047,147 @@ function renderGrid(list) {
   }
 }
 
+// ---------- 0.1.80：封面流视图（横向封面墙，中间项放大） ----------
+let flowList = [];
+let flowIndex = 0;
+
+function renderFlow(list) {
+  const grid = $("grid");
+  flowList = list;
+  grid.innerHTML = "";
+  grid.className = "flowwrap";
+  if (!list.length) {
+    const filtering = !!($("q").value.trim()) || hasAnyFilter();
+    renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
+    return;
+  }
+  if (flowIndex >= list.length) flowIndex = list.length - 1;
+  if (flowIndex < 0) flowIndex = 0;
+
+  // 独立横向滚动容器：不依赖 #grid 自身的 overflow，避免被其它布局规则影响
+  const scroller = document.createElement("div");
+  scroller.className = "flowscroll";
+  scroller.id = "flowScroll";
+  const track = document.createElement("div");
+  track.className = "flowtrack";
+  track.id = "flowTrack";
+  scroller.appendChild(track);
+  let lastTap = { key: "", t: 0 };
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    const it = document.createElement("div");
+    it.className = "flc";
+    it.dataset.key = b.key;
+    it.title = `${b.title || "(无标题)"} · ${b.author || "未知作者"}`;
+    if (b.cover) {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`;
+      img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
+      img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+      img.onerror = () => {
+        img.remove();
+        const ph = document.createElement("div");
+        ph.className = "fph";
+        ph.textContent = (b.title || "").slice(0, 18);
+        it.prepend(ph);
+      };
+      it.appendChild(img);
+    } else {
+      const ph = document.createElement("div");
+      ph.className = "fph";
+      ph.textContent = (b.title || "").slice(0, 18);
+      it.appendChild(ph);
+    }
+    const cap = document.createElement("div");
+    cap.className = "fcap";
+    cap.textContent = b.title || "(无标题)";
+    it.appendChild(cap);
+    if (b.percent > 0) {
+      const prog = document.createElement("div");
+      prog.className = "fprog";
+      const fill = document.createElement("i");
+      fill.style.width = `${b.percent >= 0.99 ? 100 : Math.round(b.percent * 100)}%`;
+      prog.appendChild(fill);
+      it.appendChild(prog);
+    }
+    if (selection.has(b.key)) it.classList.add("sel");
+    it.onclick = (ev) => {
+      // 自己判定双击：不依赖原生 dblclick（首击若引起滚动/布局变化会丢事件）
+      const now = Date.now();
+      if (lastTap.key === b.key && now - lastTap.t < 420) {
+        lastTap = { key: "", t: 0 };
+        if (!selMode) { openBook(b); return; }
+      }
+      lastTap = { key: b.key, t: now };
+      setFlowActive(i, false, false); // 单击不强制居中，避免封面从光标下移走
+      handleItemClick(b, i, it, ev);
+    };
+    track.appendChild(it);
+  }
+  grid.appendChild(scroller);
+
+  const info = document.createElement("div");
+  info.className = "flowinfo";
+  info.id = "flowInfo";
+  const t = document.createElement("b");
+  const meta = document.createElement("span");
+  const hint = document.createElement("em");
+  hint.textContent = "← → 切换 · Enter 阅读 · 双击打开";
+  info.append(t, meta, hint);
+  grid.appendChild(info);
+
+  // 滚轮横向滚动（挂在专用滚动容器上，非 passive）
+  scroller.addEventListener("wheel", (ev) => {
+    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
+    const d = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
+    scroller.scrollLeft += d;
+    ev.preventDefault();
+  }, { passive: false });
+
+  setFlowActive(flowIndex, false);
+}
+
+function setFlowActive(i, smooth, center = true) {
+  if (!flowList.length) return;
+  flowIndex = Math.max(0, Math.min(flowList.length - 1, i));
+  const track = $("flowTrack");
+  const scroller = $("flowScroll");
+  if (!track || !scroller) return;
+  for (let k = 0; k < track.children.length; k++)
+    track.children[k].classList.toggle("on", k === flowIndex);
+  const b = flowList[flowIndex];
+  const info = $("flowInfo");
+  if (info && b) {
+    info.querySelector("b").textContent = b.title || "(无标题)";
+    const pct = b.percent > 0 ? ` · ${Math.round(b.percent * 100)}%` : "";
+    info.querySelector("span").textContent = `${b.author || "未知作者"} · ${(b.fmt || "epub").toUpperCase()}${pct}`;
+  }
+  const el = track.children[flowIndex];
+  if (el && center) {
+    const gr = scroller.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    const delta = er.left + er.width / 2 - (gr.left + gr.width / 2);
+    scroller.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
+  }
+}
+
+// 封面流键盘：← → 切换，Enter 打开
+document.addEventListener("keydown", (ev) => {
+  if (viewMode !== "flow") return;
+  if ($("reader").classList.contains("on")) return;
+  if (document.querySelector(".modal.on")) return;
+  const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+    ev.preventDefault();
+    setFlowActive(flowIndex + (ev.key === "ArrowLeft" ? -1 : 1), true);
+  } else if (ev.key === "Enter") {
+    const b = flowList[flowIndex];
+    if (b) openBook(b);
+  }
+});
+
 // R5-05：继续阅读条，挑最近读过且没读完的那本
 function renderContinue() {
   const bar = $("contBar");
@@ -1065,8 +1229,8 @@ const LIST_COLS = [
   { key: "language", label: "语言", w: 76, min: 56 },
   { key: "tags", label: "标签", w: 140, min: 80 },
   { key: "state", label: "状态", w: 116, min: 76 },
-  { key: "percent", label: "进度", w: 76, min: 60, hidden: true },
-  { key: "updated", label: "修改时间", w: 122, min: 92, hidden: true },
+  { key: "percent", label: "进度", w: 76, min: 60 },
+  { key: "updated", label: "修改时间", w: 122, min: 92 },
   { key: "path", label: "路径", w: 240, min: 120 },
 ];
 const COL_DEF = new Map(LIST_COLS.map((c) => [c.key, c]));
@@ -1075,6 +1239,10 @@ let colState = LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden })
 function defaultCols() {
   return LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden }));
 }
+// 0.1.79：这几列是「书的身份信息」，任何文件夹、任何列设置下都必须显示，
+// 避免出现某个目录只剩封面/书名/作者三列的情况。
+const CORE_COLS = new Set(["cover", "title", "author", "fmt", "size", "state", "percent"]);
+
 function loadCols() {
   try {
     const saved = JSON.parse(localStorage.getItem("bookshelf.cols") || "[]");
@@ -1086,7 +1254,10 @@ function loadCols() {
       if (!def || seen.has(def.key)) continue;
       seen.add(def.key);
       const w = Math.round(Number(it.w) || def.w);
-      out.push({ key: def.key, w: Math.max(def.min, Math.min(w, 900)), hidden: !!it.hidden });
+      // 书名/路径最早被拖宽过，会把后面的列全挤出屏幕；给它们更紧的上限
+      const maxW = def.key === "title" || def.key === "path" ? 360 : 520;
+      // 核心列无论旧配置怎么写都强制显示，避免某个目录只剩三列
+      out.push({ key: def.key, w: Math.max(def.min, Math.min(w, maxW)), hidden: CORE_COLS.has(def.key) ? false : !!it.hidden });
     }
     // 版本升级新加的列补在末尾
     for (const c of LIST_COLS) if (!seen.has(c.key)) out.push({ key: c.key, w: c.w, hidden: !!c.hidden });
@@ -1099,7 +1270,8 @@ function saveCols() {
   localStorage.setItem("bookshelf.cols", JSON.stringify(colState));
 }
 function visibleCols() {
-  const vis = colState.filter((c) => !c.hidden);
+  // 核心列强制显示（列设置里只能调整顺序/宽度，不能隐藏）
+  const vis = colState.filter((c) => !c.hidden || CORE_COLS.has(c.key));
   return vis.length ? vis : colState.slice(0, 1);
 }
 
@@ -1184,7 +1356,7 @@ function renderColPop() {
   head.className = "cp-h";
   head.textContent = "显示的列（顺序即列序）";
   pop.appendChild(head);
-  if (colState.filter((c) => !c.hidden).length === 1) {
+  if (visibleCols().length === 1) {
     // 只剩一列时提醒一句，不阻止
     const tip = document.createElement("div");
     tip.className = "cp-h";
@@ -1193,11 +1365,12 @@ function renderColPop() {
   }
   colState.forEach((c, idx) => {
     const def = COL_DEF.get(c.key);
+    const fixed = CORE_COLS.has(c.key);
     const row = document.createElement("div");
-    row.className = "cp-i" + (c.hidden ? "" : " on");
+    row.className = "cp-i" + (!c.hidden || fixed ? " on" : "") + (fixed ? " fixed" : "");
     const bx = document.createElement("span");
     bx.className = "bx";
-    bx.textContent = c.hidden ? "" : "✓";
+    bx.textContent = !c.hidden || fixed ? "✓" : "";
     const nm = document.createElement("span");
     nm.className = "nm";
     nm.textContent = def.label;
@@ -1222,7 +1395,11 @@ function renderColPop() {
     mv.append(up, dn);
     row.append(bx, nm, mv);
     row.onclick = () => {
-      if (!c.hidden && colState.filter((x) => !x.hidden).length <= 1) {
+      if (fixed) {
+        toast("核心列固定显示，只能调顺序和宽度");
+        return;
+      }
+      if (!c.hidden && visibleCols().length <= 1) {
         toast("至少留一列");
         return;
       }
@@ -1260,33 +1437,37 @@ function afterColChange() {
   if (currentList) renderList(currentList);
 }
 
-// 表头拖拽调宽：只改这一列，松手时落盘
+// 表头拖拽调宽：用 pointer capture，保证每一列的竖线都能拖（不只是第一列）
 function bindColGrip(th, col) {
   const grip = document.createElement("span");
   grip.className = "grip";
   grip.title = "拖动调宽";
-  grip.onmousedown = (ev) => {
+  grip.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     const x0 = ev.clientX;
-    const w0 = col.w;
-    grip.classList.add("on");
+    const w0 = th.getBoundingClientRect().width;
     const table = th.closest("table");
-    const colEl = table.querySelector(`colgroup col[data-col="${col.key}"]`);
+    const colEl = table && table.querySelector(`colgroup col[data-col="${col.key}"]`);
+    grip.classList.add("on");
+    try { grip.setPointerCapture(ev.pointerId); } catch (e) {}
     const move = (e2) => {
       const def = COL_DEF.get(col.key);
-      col.w = Math.max(def.min, Math.round(w0 + (e2.clientX - x0)));
+      col.w = Math.max(def.min, Math.min(520, Math.round(w0 + (e2.clientX - x0))));
       if (colEl) colEl.style.width = `${col.w}px`;
+      th.style.width = `${col.w}px`;
     };
     const up = () => {
       grip.classList.remove("on");
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
       saveCols();
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
   th.appendChild(grip);
 }
 
@@ -1295,6 +1476,7 @@ function bindColGrip(th, col) {
 function renderList(list) {
   const grid = $("grid");
   grid.innerHTML = "";
+  grid.onwheel = null;
   grid.className = "";
   if (!list.length) {
     const filtering = !!($("q").value.trim()) || hasAnyFilter();
@@ -1319,7 +1501,18 @@ function renderList(list) {
     if (!$("colPop").hidden) closeColPop();
     else openColPop(cbtn);
   };
-  bar.append(hint, sp, cbtn);
+  // 0.1.80：行高密度
+  const dens = document.createElement("select");
+  dens.className = "ldens";
+  dens.title = "列表行高";
+  for (const [v, l] of [["compact", "紧凑"], ["normal", "标准"], ["loose", "宽松"]])
+    dens.add(new Option(l, v));
+  dens.value = getDensity();
+  dens.onchange = () => {
+    applyDensity(dens.value);
+    localStorage.setItem("bookshelf.density", dens.value);
+  };
+  bar.append(hint, sp, dens, cbtn);
 
   const table = document.createElement("table");
   const cols = visibleCols();
@@ -1425,6 +1618,9 @@ function applySelMode() {
 function updateBar() {
   $("bCount").textContent = `已选 ${selection.size} 本`;
   $("bUndo").disabled = !undoAvail;
+  // A5：底栏三段计数里的「已选」随选择实时更新，没选就留空
+  const sSel = $("sSel");
+  if (sSel) sSel.textContent = selection.size ? `已选 ${selection.size} 本` : "";
 }
 
 function setSelMode(on) {
@@ -1436,7 +1632,7 @@ function setSelMode(on) {
 function clearSelection() {
   selection.clear();
   lastIdx = -1;
-  for (const el of document.querySelectorAll(".card.sel, tbody tr.sel")) el.classList.remove("sel");
+  for (const el of document.querySelectorAll(".card.sel, tbody tr.sel, .flc.sel")) el.classList.remove("sel");
   updateBar();
 }
 
@@ -1472,7 +1668,7 @@ function clickSelect(b, i, el, ev) {
 }
 
 function refreshSelClasses() {
-  for (const el of document.querySelectorAll(".card, tbody tr")) {
+  for (const el of document.querySelectorAll(".card, tbody tr, .flc")) {
     el.classList.toggle("sel", selection.has(el.dataset.key));
   }
 }
@@ -1486,7 +1682,7 @@ function marqStart(ev) {
   // 0.1.77：允许从列表行起拖（「选中一个后按住下拉自动连选」）。
   // 只在真正交互控件上排除；从行空白/文字按下并拖过 5px 进入框选，单击仍走 clickSelect。
   // 网格卡片仍不走框选（已有从空白处起拖），避免和单击看图冲突。
-  if (t.closest(".card, thead, .lbar, .emptybox, .errbox, button, a, input, .tick, .tickcell")) return;
+  if (t.closest(".card, .flc, .flowwrap, thead, .lbar, .emptybox, .errbox, button, a, input, .tick, .tickcell")) return;
   marquee.on = true;
   marquee.sx = ev.clientX;
   marquee.sy = ev.clientY;
@@ -1537,7 +1733,7 @@ function marqMove(ev) {
     }
   }
   selection = next;
-  $("bCount").textContent = `已选 ${selection.size} 本`;
+  updateBar();
 }
 
 function marqEnd() {
@@ -2093,12 +2289,13 @@ function fmtDate(v) {
   return head || s;
 }
 
-function rowOf(dl, k, v) {
-  if (v === undefined || v === null || String(v).trim() === "") return;
+function rowOf(dl, k, v, always) {
+  const empty = v === undefined || v === null || String(v).trim() === "";
+  if (empty && !always) return;
   const dt = document.createElement("dt");
   dt.textContent = k;
   const dd = document.createElement("dd");
-  dd.textContent = v;
+  dd.textContent = empty ? "—" : v;
   dl.append(dt, dd);
 }
 
@@ -2187,21 +2384,21 @@ async function showDetail(b) {
   box.appendChild(desc);
 
   const dl = document.createElement("dl");
-  rowOf(dl, "作者", (d && d.author) || b.author);
+  rowOf(dl, "作者", (d && d.author) || b.author, true);
   rowOf(dl, "副标题", d && d.subtitle);
   rowOf(dl, "系列", d && d.series);
   rowOf(dl, "卷次", d && d.volume);
-  rowOf(dl, "出版社", d && d.publisher);
-  rowOf(dl, "出版日期", fmtDate(d && d.publish_date));
-  rowOf(dl, "ISBN", d && d.isbn);
-  rowOf(dl, "语言", d && d.language);
-  rowOf(dl, "页数", d && d.page_count);
-  rowOf(dl, "格式", formatLabel(b.fmt));
-  rowOf(dl, "大小", sizeText(b.size));
-  rowOf(dl, "状态", stateText(b.state));
+  rowOf(dl, "出版社", d && d.publisher, true);
+  rowOf(dl, "出版日期", fmtDate(d && d.publish_date), true);
+  rowOf(dl, "ISBN", d && d.isbn, true);
+  rowOf(dl, "语言", d && d.language, true);
+  rowOf(dl, "页数", d && d.page_count, true);
+  rowOf(dl, "格式", formatLabel(b.fmt), true);
+  rowOf(dl, "大小", sizeText(b.size), true);
+  rowOf(dl, "状态", stateText(b.state), true);
   if (d && d.favorite) rowOf(dl, "收藏", "已收藏");
-  rowOf(dl, "元数据来源", metaSourceLabel(d));
-  rowOf(dl, "更新时间", d && (d.updated_at || d.added_at));
+  rowOf(dl, "元数据来源", metaSourceLabel(d), true);
+  rowOf(dl, "更新时间", d && (d.updated_at || d.added_at), true);
   box.appendChild(dl);
 
   // 0.1.78：书内版权页 / CIP 页解析（纯本地，不联网；只补空字段）
@@ -2563,9 +2760,27 @@ async function openBook(b) {
   }
 }
 
+// 0.1.79：书名/作者/封面只在侧栏顶部卡片展示（顶栏书脊条已按反馈移除）
+function setReaderBookMeta(b) {
+  const title = (b && b.title) || "(无标题)";
+  const author = (b && b.author) || "";
+  const key = b && b.key;
+  if ($("rsbTitle")) $("rsbTitle").textContent = title;
+  if ($("rsbAuthor")) $("rsbAuthor").textContent = author || "未知作者";
+  const cv = $("rsbCover");
+  if (cv) {
+    if (key) {
+      cv.src = `${BASE}/thumb/${encodeURIComponent(key)}?v=${Date.now()}`;
+      cv.onerror = () => cv.removeAttribute("src");
+    } else {
+      cv.removeAttribute("src");
+    }
+  }
+}
+
 async function openBookInPlace(b) {
-  $("rtitle").textContent = b.title || "(无标题)";
-  $("rauthor").textContent = b.author || "";
+  setReaderBookMeta(b);
+  bindReaderInfo();
   $("rstat").textContent = b.key.slice(0, 8);
   $("reader").classList.add("on");
   showReaderBars();
@@ -3442,6 +3657,27 @@ async function closePdf() {
 }
 
 // ---- 搜索
+// 把命中片段安全地渲染成「文本节点 + <mark>」，不拼接 innerHTML（N-13）
+function appendHighlighted(parent, text, query) {
+  const q = String(query || "");
+  if (!q) {
+    parent.appendChild(document.createTextNode(text));
+    return;
+  }
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const mark = document.createElement("mark");
+    mark.textContent = m[0];
+    parent.appendChild(mark);
+    last = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
 async function pxSearch(q) {
   if (!pdfx) return;
   q = (q || "").trim();
@@ -3509,11 +3745,14 @@ async function pxSearch(q) {
   head.appendChild(label);
   head.appendChild(x);
   out.appendChild(head);
-  const escRe = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   results.slice(0, 200).forEach((r, i) => {
+    // N-13：片段不再拼 innerHTML，用 DOM 文本节点 + <mark> 构建，天然免疫注入
     const b = document.createElement("button");
-    const raw = r.snippet.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
-    b.innerHTML = `<span class="pg">第 ${r.page} 页</span>` + raw.replace(escRe, (m) => `<mark>${m}</mark>`);
+    const pg = document.createElement("span");
+    pg.className = "pg";
+    pg.textContent = `第 ${r.page} 页`;
+    b.appendChild(pg);
+    appendHighlighted(b, String(r.snippet || ""), q);
     b.onclick = () => {
       pdfx.resIdx = i;
       pxGoto(r.page);
@@ -3602,7 +3841,7 @@ const FLOW_CSS = `
       padding: max(var(--r-pt, 34px), 32px) max(var(--r-px, 30px), 34px) 140px;
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
-      font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9);
+      font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9); letter-spacing: var(--r-ls, 0);
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
@@ -3657,7 +3896,7 @@ const PAGE_CSS = `
       transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
-      font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9);
+      font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9); letter-spacing: var(--r-ls, 0);
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
@@ -4003,11 +4242,12 @@ function measurePaged() {
   const flow = root.querySelector(".flow");
   if (!flow) return;
   const cols = rset.mode === "double" ? 2 : 1;
+  const gap = Math.max(0, Number(rset.gap) || PAGED_GAP);
   const contentW = Math.max(120, flow.clientWidth);
-  const colW = (contentW - (cols - 1) * PAGED_GAP) / cols;
-  const step = cols * (colW + PAGED_GAP);
+  const colW = (contentW - (cols - 1) * gap) / cols;
+  const step = cols * (colW + gap);
   const sw = flow.scrollWidth;
-  const ncols = Math.max(1, Math.round((sw + PAGED_GAP) / (colW + PAGED_GAP)));
+  const ncols = Math.max(1, Math.round((sw + gap) / (colW + gap)));
   const total = Math.max(1, Math.ceil(ncols / cols));
   paged.step = step;
   paged.total = total;
@@ -4021,6 +4261,8 @@ function goPage(p, instant) {
   const root = $("bookHost").shadowRoot;
   const flow = root && root.querySelector(".flow");
   if (flow) {
+    const anim = rset.turnAnim || "slide";
+    if (anim === "none") flow.style.transition = "none";
     if (instant) {
       flow.style.transition = "none";
       flow.style.transform = `translateX(${-p * paged.step}px)`;
@@ -4028,6 +4270,13 @@ function goPage(p, instant) {
       flow.style.transition = "";
     } else {
       flow.style.transform = `translateX(${-p * paged.step}px)`;
+      // 「覆盖」动画：滑动的同时纸面轻微淡入，接近翻页的观感
+      if (anim === "cover") {
+        const host = $("bookHost");
+        if (host && host.animate) {
+          host.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+        }
+      }
     }
   }
   updatePageUi();
@@ -4059,25 +4308,37 @@ function updateReadingProgress() {
     $("pctText").textContent = "0%";
     $("chapLeft").textContent = "";
     if ($("ftLeft")) $("ftLeft").textContent = "";
+    if ($("ftPage")) $("ftPage").textContent = "—";
     return;
   }
   let pct = 0;
+  let pgNow = 0, pgTot = 0;
   if (isPaged()) {
-    const done = paged.idx + (paged.page + 1) / Math.max(1, paged.total);
+    const per = Math.max(1, paged.total);
+    const done = paged.idx + (paged.page + 1) / per;
     pct = done / chapters.length;
     const left = Math.max(0, paged.total - paged.page - 1);
-    $("chapLeft").textContent = left ? `本章剩 ${left} 页` : "本章最后一页";
+    const leftCh = Math.max(0, chapters.length - paged.idx - 1);
+    $("chapLeft").textContent = leftCh ? `剩 ${leftCh} 章` : (left ? `最后一章 · 剩 ${left} 页` : "最后一页");
+    pgNow = paged.idx * per + paged.page + 1;
+    pgTot = chapters.length * per;
   } else {
     const idx = Math.max(0, chapters.findIndex((c) => c.href === curHref));
     const ratio = scrollRatio();
     pct = (idx + ratio) / chapters.length;
-    $("chapLeft").textContent = `本章剩 ${Math.round((1 - ratio) * 100)}%`;
+    const leftCh = Math.max(0, chapters.length - idx - 1);
+    $("chapLeft").textContent = leftCh ? `剩 ${leftCh} 章` : "最后一章";
     $("pnav").classList.remove("on");
+    const pg = $("pages");
+    const screens = Math.max(1, Math.round(pg.scrollHeight / Math.max(1, pg.clientHeight)));
+    pgTot = screens;
+    pgNow = Math.min(screens, Math.max(1, Math.round(pct * screens)));
   }
   pct = Math.min(1, Math.max(0, pct));
+  if ($("ftPage")) $("ftPage").textContent = pgTot > 1 ? `第 ${pgNow} / ${pgTot} 页` : "—";
   $("rProg").style.setProperty("--rp", pct.toFixed(4));
   $("pctText").textContent = Math.round(pct * 100) + "%";
-  // 剩余页数：分页模式按「本章总页数」外推后面每章，够用且不瞎猜；连续模式交给 chapLeft
+  // 剩余页数：分页模式按「本章总页数」外推后面每章，够用且不瞎猜；连续模式按屏数折算
   const ft = $("ftLeft");
   if (ft) {
     if (isPaged()) {
@@ -4094,6 +4355,36 @@ function updateReadingProgress() {
   const pane = document.querySelector("#rsb .rsb-pane.on");
   if (pane && (pane.dataset.pane === "bm" || pane.dataset.pane === "np")) markSideCurrent();
   markFindCurrent();
+}
+
+// 0.1.79：底栏时钟 + 电量占位。桌面壳读不到电池，先显示 100%，
+// App 版（Tauri mobile / 原生壳）接上电量接口后只改 setFtBatt 即可。
+function tickFtClock() {
+  const el = $("ftClock");
+  if (!el) return;
+  const d = new Date();
+  el.textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function setFtBatt(pct) {
+  const box = $("ftBatt");
+  if (!box) return;
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  const cell = box.querySelector("b");
+  const num = box.querySelector("em");
+  if (cell) cell.style.width = Math.max(4, v) + "%";
+  if (num) num.textContent = Math.round(v) + "%";
+  box.classList.toggle("low", v <= 20);
+}
+tickFtClock();
+setInterval(tickFtClock, 30000);
+if (navigator.getBattery) {
+  navigator.getBattery().then((bt) => {
+    const upd = () => setFtBatt(bt.level * 100);
+    upd();
+    bt.addEventListener("levelchange", upd);
+  }).catch(() => setFtBatt(100));
+} else {
+  setFtBatt(100);
 }
 
 let pagedSaveTimer = null;
@@ -4209,7 +4500,7 @@ function savePagedPosition() {
   if (!curKey || !isPaged()) return;
   clearTimeout(pagedSaveTimer);
   pagedSaveTimer = setTimeout(() => {
-    invoke("save_position", posArgs(curHref, pagedRatio())).catch(() => {});
+    invoke("save_position", posArgs(curHref, pagedRatio())).catch((e) => console.warn("进度保存失败", e));
   }, 700);
 }
 
@@ -4319,10 +4610,10 @@ $("pages").addEventListener(
 window.addEventListener("keydown", (ev) => {
   if (!$("reader").classList.contains("on") || !isPaged()) return;
   if (ev.target && ev.target.closest && ev.target.closest("input,textarea")) return;
-  if (ev.key === "ArrowRight" || ev.key === "PageDown") {
+  if (ev.key === "ArrowRight" || ev.key === "PageDown" || ev.key === "ArrowDown") {
     ev.preventDefault();
     turnPage(1);
-  } else if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
+  } else if (ev.key === "ArrowLeft" || ev.key === "PageUp" || ev.key === "ArrowUp") {
     ev.preventDefault();
     turnPage(-1);
   } else if (ev.key === "Home") {
@@ -5397,7 +5688,7 @@ function onPagesScroll() {
   updateReadingProgress();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    invoke("save_position", posArgs(curHref, ratio)).catch(() => {});
+    invoke("save_position", posArgs(curHref, ratio)).catch((e) => console.warn("进度保存失败", e));
   }, 700);
   scheduleSectionMark();
 }
@@ -5412,6 +5703,8 @@ const PAPERS = [
   { id: "rose", label: "樱粉", bg: "#fbeeef", fg: "#3a252a", link: "#a35d6a" },
   { id: "azure", label: "天青", bg: "#e8f0f5", fg: "#21313a", link: "#3f6f8c" },
   { id: "dawn", label: "日晖", bg: "#f7ecd6", fg: "#3a2d1b", link: "#a67a36" },
+  { id: "sand", label: "暖沙", bg: "#ece1cb", fg: "#3a3021", link: "#9a6b34" },
+  { id: "navy", label: "墨蓝", bg: "#1e2733", fg: "#c3c9d1", link: "#8aa7c4" },
   { id: "night", label: "夜间", bg: "#1c1c1e", fg: "#c8c4ba", link: "#8fa6c4" },
 ];
 const BLACK_PAPER = { id: "black", label: "纯黑", bg: "#000", fg: "#aaaaaa", link: "#7a94b3" };
@@ -5434,19 +5727,32 @@ const RS_DEF = {
   fs: 17,
   lh: 1.9,
   pg: 0.85,
+  ls: 0,
   margin: 30,
+  mT: 38,
+  mB: 46,
+  mL: 26,
+  mR: 26,
+  gap: 44,
   pagew: 780,
   align: "justify",
   paper: "paper",
   oled: false,
+  autoTheme: false,
   hl: "gold",
   weight: 400,
   indent: true,
   mode: "single",
   sheet: "sheet",
   wheel: true,
+  clickTurn: true,
+  turnAnim: "slide",
   tex: "none",
   texA: 0.55,
+  hdrPage: true,
+  hdrLeft: true,
+  hdrTime: true,
+  hdrBatt: true,
   ruler: false,
   rulerMode: "band",
   rulerCol: "accent",
@@ -5576,6 +5882,10 @@ $("rsBookOnly").onchange = (ev) => setRsetScope(ev.target.checked);
 $("rsResetGlobal").onclick = () => setRsetScope(false);
 
 function activePaper() {
+  if (rset.autoTheme) {
+    const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return PAPERS.find((p) => p.id === (dark ? "night" : "paper")) || PAPERS[0];
+  }
   if (rset.oled) return BLACK_PAPER;
   return PAPERS.find((p) => p.id === rset.paper) || PAPERS[0];
 }
@@ -5657,6 +5967,11 @@ function applyRset(save = true) {
   const paper = activePaper();
   const rd = $("reader");
   rd.dataset.theme = paper.id;
+  // 顶栏 / 底栏 / 详情弹层跟阅读主题同色（Readest 无边框窗口的做法）
+  rd.style.setProperty("--r-paper", paper.bg);
+  rd.style.setProperty("--r-fg", paper.fg);
+  document.documentElement.style.setProperty("--r-paper", paper.bg);
+  document.documentElement.style.setProperty("--r-fg", paper.fg);
   pages.style.setProperty("--r-fs", rset.fs + "px");
   pages.style.setProperty("--r-lh", String(rset.lh));
   pages.style.setProperty("--r-pg", rset.pg + "em");
@@ -5669,6 +5984,8 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-fw", String(rset.weight));
   pages.style.setProperty("--r-align", rset.align);
   pages.style.setProperty("--r-indent", rset.indent ? "2em" : "0em");
+  pages.style.setProperty("--r-ls", (Number(rset.ls) || 0) + "em");
+  pages.style.setProperty("--r-gap", Math.max(0, Number(rset.gap) || 44) + "px");
   pages.style.setProperty("--r-cols", rset.mode === "double" ? "2" : "1");
   pages.style.setProperty("--r-ink", paper.fg);
   pages.style.setProperty("--r-hl", (HLS[rset.hl] || HLS.gold).color);
@@ -5676,7 +5993,39 @@ function applyRset(save = true) {
   pages.classList.toggle("paged", isPaged());
   // 书页呈现：满版 / 纸页 / 书本（双页时再加一道书缝）
   rd.dataset.sheet = rset.sheet || "off";
+  rd.dataset.mode = rset.mode || "single";
   pages.classList.toggle("spread", rset.mode === "double" && (rset.sheet || "off") === "book");
+  // 0.1.79：纸页宽度用 JS 直接落到 #bookHost 上 —— 双页必须是两张单页宽并排，
+  // 不依赖 CSS 变量链，切换模式立刻生效。
+  const host = $("bookHost");
+  if (host) {
+    const mT = Math.max(0, Number(rset.mT ?? 38));
+    const mB = Math.max(0, Number(rset.mB ?? 46));
+    const mL = Math.max(0, Number(rset.mL ?? 26));
+    const mR = Math.max(0, Number(rset.mR ?? 26));
+    host.style.padding = `${mT}px ${mR}px ${mB}px ${mL}px`;
+    if (rset.mode === "scroll") {
+      host.style.maxWidth = "";
+      host.style.margin = "";
+    } else {
+      const pw = Math.max(320, Number(rset.pagew) || 780);
+      // 双页直接铺满正文区，两栏各占一半（窗口够宽时就是两张单页并排）；
+      // 单页仍然按设定页宽居中。
+      host.style.maxWidth = rset.mode === "double" ? "none" : `${pw + 52}px`;
+      host.style.margin = "0 auto";
+    }
+  }
+  // 页眉页脚：剩余章节 / 页数 / 时间 / 电量各自可关
+  const vis = (id, on) => {
+    const el = $(id);
+    if (el) el.style.display = on ? "" : "none";
+  };
+  vis("ftPage", rset.hdrPage !== false);
+  vis("chapLeft", rset.hdrLeft !== false);
+  vis("ftLeft", rset.hdrLeft !== false);
+  vis("ftClock", rset.hdrTime !== false);
+  vis("ftBatt", rset.hdrBatt !== false);
+  pages.dataset.turn = rset.turnAnim || "slide";
   if (!isPaged()) {
     const flow = $("bookHost").shadowRoot && $("bookHost").shadowRoot.querySelector(".flow");
     if (flow) flow.style.transform = "";
@@ -5707,12 +6056,17 @@ function syncRsetUi() {
   $("rsFsV").textContent = rset.fs + " px";
   $("rsLh").value = rset.lh;
   $("rsLhV").textContent = Number(rset.lh).toFixed(2);
+  $("rsLs").value = rset.ls;
+  $("rsLsV").textContent = Number(rset.ls).toFixed(2) + " em";
   $("rsPw").value = rset.pagew;
   $("rsPwV").textContent = rset.pagew + " px";
   $("rsPg").value = rset.pg;
   $("rsPgV").textContent = Number(rset.pg).toFixed(2) + " em";
-  $("rsMg").value = rset.margin;
-  $("rsMgV").textContent = rset.margin + " px";
+  $("rsMt").value = rset.mT; $("rsMtV").textContent = rset.mT + " px";
+  $("rsMb").value = rset.mB; $("rsMbV").textContent = rset.mB + " px";
+  $("rsMl").value = rset.mL; $("rsMlV").textContent = rset.mL + " px";
+  $("rsMr").value = rset.mR; $("rsMrV").textContent = rset.mR + " px";
+  $("rsGap").value = rset.gap; $("rsGapV").textContent = rset.gap + " px";
   for (const b of $("rsetAlign").children) b.classList.toggle("on", b.dataset.val === rset.align);
   for (const b of $("rsetTheme").children) b.classList.toggle("on", b.dataset.val === rset.paper);
   for (const b of $("rsetHl").children) b.classList.toggle("on", b.dataset.val === rset.hl);
@@ -5722,6 +6076,13 @@ function syncRsetUi() {
   $("rsTexV").textContent = Number(rset.texA).toFixed(2);
   $("rsTex").classList.toggle("dim", (rset.tex || "none") === "none");
   $("rsOled").checked = !!rset.oled;
+  if ($("rsAutoTheme")) $("rsAutoTheme").checked = !!rset.autoTheme;
+  $("rsHdrPage").checked = rset.hdrPage !== false;
+  $("rsHdrLeft").checked = rset.hdrLeft !== false;
+  $("rsHdrTime").checked = rset.hdrTime !== false;
+  $("rsHdrBatt").checked = rset.hdrBatt !== false;
+  for (const b of $("rsetTurnAnim").children) b.classList.toggle("on", b.dataset.val === (rset.turnAnim || "slide"));
+  $("rsClickTurn").checked = rset.clickTurn !== false;
   $("rsIndent").checked = !!rset.indent;
   for (const b of $("rsetMode").children) b.classList.toggle("on", b.dataset.val === rset.mode);
   $("rsWheel").checked = !!rset.wheel;
@@ -5759,6 +6120,7 @@ function syncRsetUi() {
     sample.style.fontFamily = RS_FONT[rset.font] || RS_FONT.wenkai;
     sample.style.textAlign = rset.align;
     sample.style.textIndent = rset.indent ? "2em" : "0";
+    sample.style.letterSpacing = (Number(rset.ls) || 0) + "em";
     sample.style.color = paper.fg;
     sample.style.background = paper.bg;
   }
@@ -5820,6 +6182,18 @@ $("rsOled").onchange = () => {
   rset.oled = $("rsOled").checked;
   applyRset();
 };
+$("rsAutoTheme").onchange = () => { rset.autoTheme = $("rsAutoTheme").checked; applyRset(); };
+$("rsHdrPage").onchange = () => { rset.hdrPage = $("rsHdrPage").checked; applyRset(); };
+$("rsHdrLeft").onchange = () => { rset.hdrLeft = $("rsHdrLeft").checked; applyRset(); };
+$("rsHdrTime").onchange = () => { rset.hdrTime = $("rsHdrTime").checked; applyRset(); };
+$("rsHdrBatt").onchange = () => { rset.hdrBatt = $("rsHdrBatt").checked; applyRset(); };
+$("rsClickTurn").onchange = () => { rset.clickTurn = $("rsClickTurn").checked; applyRset(); };
+$("rsetTurnAnim").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  rset.turnAnim = b.dataset.val;
+  applyRset();
+};
 $("rsetTex").onclick = (ev) => {
   const b = ev.target.closest("button[data-val]");
   if (!b) return;
@@ -5835,9 +6209,14 @@ $("rsetSheet").onclick = (ev) => {
 $("rsTex").oninput = () => { rset.texA = +$("rsTex").value; applyRset(); };
 $("rsFs").oninput = () => { rset.fs = +$("rsFs").value; applyRset(); };
 $("rsLh").oninput = () => { rset.lh = +$("rsLh").value; applyRset(); };
+$("rsLs").oninput = () => { rset.ls = +$("rsLs").value; applyRset(); };
 $("rsPw").oninput = () => { rset.pagew = +$("rsPw").value; applyRset(); };
 $("rsPg").oninput = () => { rset.pg = +$("rsPg").value; applyRset(); };
-$("rsMg").oninput = () => { rset.margin = +$("rsMg").value; applyRset(); };
+$("rsMt").oninput = () => { rset.mT = +$("rsMt").value; applyRset(); };
+$("rsMb").oninput = () => { rset.mB = +$("rsMb").value; applyRset(); };
+$("rsMl").oninput = () => { rset.mL = +$("rsMl").value; applyRset(); };
+$("rsMr").oninput = () => { rset.mR = +$("rsMr").value; applyRset(); };
+$("rsGap").oninput = () => { rset.gap = +$("rsGap").value; applyRset(); };
 $("rsIndent").onchange = () => { rset.indent = $("rsIndent").checked; applyRset(); };
 $("rsWheel").onchange = () => { rset.wheel = $("rsWheel").checked; applyRset(); };
 $("rsRuler").onchange = () => { rset.ruler = $("rsRuler").checked; applyRset(); };
@@ -5871,6 +6250,12 @@ $("rsetReset").onclick = () => {
 };
 renderPapers();
 applyRset(false);
+// 自动主题：跟随系统深色 / 浅色
+try {
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (rset.autoTheme) applyRset();
+  });
+} catch (e) {}
 
 // ---------- R5-08 阅读尺 / R7 B1-07 色带 · 单线 · 线宽 · 浓度 ----------
 let rulerY = 0;
@@ -6021,7 +6406,7 @@ function showReaderBars() {
   }
 }
 
-function armReaderBars(ms = 2600) {
+function armReaderBars(ms = 2000) {
   clearTimeout(barTimer);
   const rd = $("reader");
   if (!rd || !rd.classList.contains("on")) return;
@@ -6084,7 +6469,18 @@ document.addEventListener("mousemove", (ev) => {
 });
 let immersChromeTimer = null;
 document.querySelector("#reader header").addEventListener("mouseenter", showReaderBars);
-document.querySelector("#reader header").addEventListener("mouseleave", () => armReaderBars(1800));
+document.querySelector("#reader header").addEventListener("mouseleave", () => armReaderBars(2000));
+// 0.1.79：点正文任意处直接收起悬浮栏，不用等计时（和 Readest 一致）
+document.addEventListener("pointerdown", (ev) => {
+  const rd = $("reader");
+  if (!rd || !rd.classList.contains("show-chrome")) return;
+  const t = ev.target;
+  if (!t || !t.closest) return;
+  if (t.closest("#reader header") || t.closest("#reader .status")) return;
+  if (t.closest("#rsetPanel") || t.closest("#selBar") || t.closest("#rJump") || t.closest("#moreDrop")) return;
+  if (t.closest("#rInfoPanel") || t.closest("#rInfoMask")) return;
+  rd.classList.remove("show-chrome");
+});
 function closeMoreMenu() {
   $("moreDrop").classList.remove("on");
   document.querySelector("#reader header").classList.remove("menu-open");
@@ -6817,9 +7213,11 @@ async function clearRecent() {
 // R7 B2-04：作者按拼音首字母分组，右侧 A–Z 面板直接跳
 const ABC_ALL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").concat(["#"]);
 let authorGroups = {};
+let lastAuthors = [];
 
 function fillAuthors(items) {
   const box = $("list-authors");
+  lastAuthors = items || [];
   box.innerHTML = "";
   authorGroups = {};
   if (!items || !items.length) {
@@ -6828,8 +7226,10 @@ function fillAuthors(items) {
     return;
   }
   box.classList.remove("empty");
+  const expanded = !!facetMore["list-authors"];
+  const shown = expanded ? items : items.slice(0, FACET_LIMIT);
   let cur = "";
-  for (const it of items) {
+  for (const it of shown) {
     const L = it.letter || "#";
     if (L !== cur) {
       cur = L;
@@ -6860,7 +7260,11 @@ function fillAuthors(items) {
     };
     box.appendChild(b);
   }
-  renderAbcBar(new Set(Object.keys(authorGroups)));
+  if (items.length > FACET_LIMIT) {
+    facetMoreBtn(box, "list-authors", items, () => fillAuthors(lastAuthors));
+  }
+  // A–Z 按全量作者启用；点未展开的字母时 jumpAuthor 会自动展开
+  renderAbcBar(new Set(items.map((it) => it.letter || "#")));
 }
 
 function renderAbcBar(has) {
@@ -6882,6 +7286,11 @@ function renderAbcBar(has) {
 }
 
 function jumpAuthor(L) {
+  // Top5 收起时先展开，再定位到字母分组
+  if (!authorGroups[L] && !facetMore["list-authors"] && lastAuthors.length) {
+    facetMore["list-authors"] = true;
+    fillAuthors(lastAuthors);
+  }
   const h = authorGroups[L];
   if (!h) return;
   const box = $("list-authors");
@@ -6906,6 +7315,25 @@ const FACET_RENAME = {
   author: "author", series: "series", series_set: "series",
   tag: "tag", language: "language", publisher: "publisher",
 };
+// 0.1.80：分面默认只显示 Top5，其余收进「显示其余 N 项」
+const FACET_LIMIT = 5;
+const facetMore = Object.create(null);
+
+function facetMoreBtn(box, id, items, rerender) {
+  const more = document.createElement("button");
+  more.className = "facet-more";
+  const expanded = !!facetMore[id];
+  more.textContent = expanded
+    ? "收起 ▴"
+    : `显示其余 ${items.length - FACET_LIMIT} 项 ▾`;
+  more.onclick = (ev) => {
+    ev.stopPropagation();
+    facetMore[id] = !expanded;
+    rerender();
+  };
+  box.appendChild(more);
+}
+
 function fillSide(id, items, kind) {
   const box = $(id);
   box.innerHTML = "";
@@ -6914,7 +7342,8 @@ function fillSide(id, items, kind) {
     return;
   }
   box.classList.remove("empty");
-  for (const it of items) {
+  const shown = facetMore[id] ? items : items.slice(0, FACET_LIMIT);
+  for (const it of shown) {
     const b = document.createElement("button");
     b.className = "row";
     b.dataset.kind = kind;
@@ -6938,6 +7367,9 @@ function fillSide(id, items, kind) {
     }
     box.appendChild(b);
   }
+  if (items.length > FACET_LIMIT) {
+    facetMoreBtn(box, id, items, () => fillSide(id, items, kind));
+  }
 }
 
 function renderSide() {
@@ -6956,8 +7388,7 @@ function renderSide() {
   fillSide("list-languages", facetsData.languages, "language");
   fillSide("list-formats", facetsData.formats, "format");
   fillSide("list-publishers", facetsData.publishers, "publisher");
-  fillSide("list-sizes", facetsData.size_ranges, "size");
-  fillSide("list-pages", facetsData.page_ranges, "pages");
+  // 0.1.79：分类栏移除「大小 / 页数」两个分面（实用性低），对应列在列表视图里仍可见
   // 0.1.71：折叠状态下也要看得到每组有多少项
   const setCnt = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
   setCnt("cnt-authors", (facetsData.authors || []).length);
@@ -6968,8 +7399,6 @@ function renderSide() {
   setCnt("cnt-languages", (facetsData.languages || []).length);
   setCnt("cnt-formats", (facetsData.formats || []).length);
   setCnt("cnt-publishers", (facetsData.publishers || []).length);
-  setCnt("cnt-sizes", (facetsData.size_ranges || []).length);
-  setCnt("cnt-pages", (facetsData.page_ranges || []).length);
   renderLibraries(); // 0.1.74：书库目录分组跟着书库刷新（每库计数会变）
   markActive();
 }
@@ -7074,7 +7503,7 @@ function warmFirstScreen() {
 // ---------- 0.1.71 左栏分组折叠（对标 Calibre 的标签浏览器） ----------
 const NAV_OPEN_KEY = "bookshelf.navOpen";
 const NAV_GROUPS = ["libraries", "recent", "authors", "series", "seriesSets", "folders",
-  "languages", "formats", "publishers", "tags", "sizes", "pages"];
+  "languages", "formats", "publishers", "tags"];
 // 0.1.77：四段折叠（书库 / 分类 / 视图 / 工具），段状态单独存
 const NAV_SEG_KEY = "bookshelf.navSeg";
 const NAV_SEGS = ["libraries", "cats", "views", "tools"];
@@ -7170,6 +7599,9 @@ function markActive() {
 }
 
 async function applyFilter(kind, value) {
+  closeHome();
+  closeStats();
+  closeNotes();
   activeFilter = { kind, value };
   closeAbcPop();
   markActive();
@@ -7263,6 +7695,7 @@ async function openStats() {
   closeHome();
   $("statPage").hidden = false;
   $("grid").style.display = "none";
+  $("shell") && $("shell").classList.add("no-detail"); // 统计页不展示右侧书籍详情
   $("navStats").classList.add("on");
   await loadStats();
 }
@@ -7272,6 +7705,7 @@ function closeStats() {
   statsOpen = false;
   $("statPage").hidden = true;
   $("grid").style.display = "";
+  $("shell") && $("shell").classList.remove("no-detail");
   $("navStats").classList.remove("on");
 }
 
@@ -7428,6 +7862,7 @@ async function openHome() {
   closeNotes();
   $("homePage").hidden = false;
   $("grid").style.display = "none";
+  $("shell") && $("shell").classList.add("no-detail"); // 主页不展示右侧书籍详情
   $("navHome").classList.add("on");
   await loadHome();
 }
@@ -7437,6 +7872,7 @@ function closeHome() {
   homeOpen = false;
   $("homePage").hidden = true;
   $("grid").style.display = "";
+  $("shell") && $("shell").classList.remove("no-detail");
   $("navHome").classList.remove("on");
 }
 
@@ -7605,6 +8041,7 @@ async function openNotes() {
   closeHome();
   $("notePage").hidden = false;
   $("grid").style.display = "none";
+  $("shell") && $("shell").classList.add("no-detail"); // 笔记页不展示右侧书籍详情
   $("navNotes").classList.add("on");
   await loadNotesPage();
 }
@@ -7614,6 +8051,7 @@ function closeNotes() {
   notesOpen = false;
   $("notePage").hidden = true;
   $("grid").style.display = "";
+  $("shell") && $("shell").classList.remove("no-detail");
   $("navNotes").classList.remove("on");
 }
 
@@ -7817,7 +8255,7 @@ function flushPosition() {
   const pct = Math.min(1, (a.idx + a.ratio) / chapters.length);
   const args = posArgs(href, a.ratio);
   args.index = a.idx;
-  invoke("save_position", args).catch(() => {});
+  invoke("save_position", args).catch((e) => console.warn("进度保存失败", e));
   // 同一 quick_hash 可能有重复记录，一起更新，免得书架两行显示不一致
   for (const b of baseBooks.filter((x) => x.key === curKey)) {
     if (pct > b.percent) b.percent = pct;
@@ -7927,7 +8365,29 @@ window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     setMenuOpen("addMenu", "addBtn", false);
     setMenuOpen("libMenu", "libBtn", false);
+    setToolsOpen(false);
   }
+});
+
+// ---------- 关于：版本 / 更新检查 / 版权 ----------
+$("aboutBtn") && ($("aboutBtn").onclick = () => {
+  $("aboutMsg").textContent = "";
+  $("aboutModal").classList.add("on");
+});
+// 0.1.80：关于收进「书库▾」，菜单项转调隐藏按钮
+$("miAbout") && ($("miAbout").onclick = () => $("aboutBtn").click());
+$("aboutClose") && ($("aboutClose").onclick = () => $("aboutModal").classList.remove("on"));
+$("aboutModal") && ($("aboutModal").onclick = (ev) => {
+  if (ev.target === $("aboutModal")) $("aboutModal").classList.remove("on");
+});
+$("aboutCheck") && ($("aboutCheck").onclick = () => {
+  const btn = $("aboutCheck");
+  btn.disabled = true;
+  $("aboutMsg").textContent = "正在检查…";
+  setTimeout(() => {
+    btn.disabled = false;
+    $("aboutMsg").textContent = "已是最新版本 0.1.79（本地离线版，不连更新服务器）";
+  }, 600);
 });
 
 // 添加书籍三项
@@ -8011,7 +8471,8 @@ $("miDataDir").onclick = async () => {
   }
 };
 // 0.1.71：路径行独立出来，回车/「读取」都能按当前输入重新读书库
-$("rootGo").onclick = () => loadLibrary();
+// 0.1.79：顶栏「书库目录 + 读取」行已移除，根目录改由「添加书籍 / 书库▾」设置
+
 $("root").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") loadLibrary();
 });
@@ -8296,37 +8757,75 @@ function fmtDuration(sec) {
   return h ? `${h} 小时 ${m % 60} 分` : `${m} 分钟`;
 }
 async function openReaderInfo() {
-  const panel = $("rInfoPanel"), box = $("rInfoBody");
+  const panel = $("rInfoPanel"), box = $("rInfoBody"), mask = $("rInfoMask");
   if (!panel || !box) return;
+  const key = READER_KEY || curKey || "";
+  if (!readerDetail && key) {
+    try { readerDetail = await invoke("book_detail", { key }); } catch (e) {}
+  }
   panel.classList.remove("off");
   panel.setAttribute("aria-hidden", "false");
+  if (mask) mask.classList.remove("off");
   box.innerHTML = '<div class="ri-sub">正在读取详情…</div>';
   const d = readerDetail || {};
   const b = {
-    title: $("rtitle") ? $("rtitle").textContent : "",
-    author: $("rauthor") ? $("rauthor").textContent : "",
+    title: d.title || ($("rsbTitle") ? $("rsbTitle").textContent : ""),
+    author: d.author || ($("rsbAuthor") ? $("rsbAuthor").textContent : ""),
     fmt: d.format || "",
     size: d.file_size || 0,
   };
   let st = { total_seconds: 0, total_pages: 0, sessions: 0, last_read_at: null };
   try {
-    st = (await invoke("book_reading_stats", { key: READER_KEY })) || st;
+    st = (await invoke("book_reading_stats", { key })) || st;
   } catch (e) {}
   box.innerHTML = "";
+  // 0.1.79：改成居中弹层，左边封面 + 进度，右边元数据与阅读记录
+  const cols = document.createElement("div");
+  cols.className = "ri-cols";
+  const left = document.createElement("div");
+  left.className = "ri-left";
   const cv = document.createElement("img");
   cv.className = "ri-cover";
-  cv.src = `${BASE}/thumb/${encodeURIComponent(READER_KEY)}?v=${Date.now()}`;
+  if (key) cv.src = `${BASE}/thumb/${encodeURIComponent(key)}?v=${Date.now()}`;
   cv.onerror = () => cv.remove();
-  box.appendChild(cv);
+  left.appendChild(cv);
+  const pct = Math.min(100, Math.max(0, Math.round(parseFloat(($("pctText") || {}).textContent) || 0)));
+  const pos = document.createElement("div");
+  pos.className = "ri-pos";
+  pos.innerHTML = `<b>${pct}%</b><span>已读</span>`;
+  left.appendChild(pos);
+  const bar = document.createElement("div");
+  bar.className = "ri-bar";
+  const barFill = document.createElement("i");
+  barFill.style.width = pct + "%";
+  bar.appendChild(barFill);
+  left.appendChild(bar);
+  const pageTxt = document.createElement("div");
+  pageTxt.className = "ri-sub";
+  pageTxt.textContent = ($("ftPage") && $("ftPage").textContent) || "—";
+  left.appendChild(pageTxt);
+
+  const main = document.createElement("div");
+  main.className = "ri-main";
   const t = document.createElement("div");
   t.className = "ri-title";
   t.textContent = b.title || "(无标题)";
-  box.appendChild(t);
+  main.appendChild(t);
   const sub = document.createElement("div");
   sub.className = "ri-sub";
   sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
-  box.appendChild(sub);
-  riSec(box, "出版与文件");
+  main.appendChild(sub);
+  // 阅读进度放在最前面，打开弹层就能看到，不用往下滚
+  riSec(main, "阅读进度");
+  const dl0 = document.createElement("dl");
+  riRow(dl0, "当前进度", ($("ftPage") && $("ftPage").textContent) || "—");
+  riRow(dl0, "已读页数", (st.total_pages || 0) + " 页");
+  riRow(dl0, "阅读时长", fmtDuration(st.total_seconds));
+  riRow(dl0, "阅读次数", (st.sessions || 0) + " 次");
+  riRow(dl0, "最近阅读", st.last_read_at ? String(st.last_read_at).slice(0, 16).replace("T", " ") : "—");
+  riRow(dl0, "状态", d.read_state ? stateText(d.read_state) : "—");
+  main.appendChild(dl0);
+  riSec(main, "出版与文件");
   const dl = document.createElement("dl");
   riRow(dl, "出版社", d.publisher);
   riRow(dl, "出版日期", fmtDate(d.publish_date));
@@ -8336,42 +8835,109 @@ async function openReaderInfo() {
   riRow(dl, "页数", d.page_count);
   riRow(dl, "ISBN", d.isbn);
   riRow(dl, "系列", [d.series, d.volume].filter(Boolean).join(" · "));
-  box.appendChild(dl);
-  riSec(box, "阅读记录");
-  const dl2 = document.createElement("dl");
-  riRow(dl2, "阅读时长", fmtDuration(st.total_seconds));
-  riRow(dl2, "阅读页数", (st.total_pages || 0) + " 页");
-  riRow(dl2, "阅读次数", (st.sessions || 0) + " 次");
-  riRow(dl2, "最近阅读", st.last_read_at ? String(st.last_read_at).slice(0, 16).replace("T", " ") : "—");
-  riRow(dl2, "状态", d.read_state ? stateText(d.read_state) : "—");
-  box.appendChild(dl2);
-  riSec(box, "简介");
+  main.appendChild(dl);
+  riSec(main, "简介");
   const desc = document.createElement("div");
   desc.className = "ri-desc";
   desc.textContent = d.description || "库里没有记简介。";
-  box.appendChild(desc);
+  main.appendChild(desc);
+
+  cols.append(left, main);
+  box.appendChild(cols);
+}
+
+/// 在详情弹层里直接编辑元数据（阅读窗口里没有书库那套编辑弹窗）
+async function openReaderInfoEditor() {
+  const box = $("rInfoBody");
+  if (!box) return;
+  const key = READER_KEY || curKey || "";
+  const d = readerDetail || {};
+  box.innerHTML = "";
+  const form = document.createElement("div");
+  form.className = "ri-form";
+  const FIELDS = [
+    ["title", "书名"], ["author", "作者"], ["publisher", "出版社"],
+    ["publish_date", "出版日期"], ["isbn", "ISBN"], ["language", "语言"],
+  ];
+  const inputs = {};
+  for (const [k, label] of FIELDS) {
+    const row = document.createElement("label");
+    row.className = "ri-f";
+    const sp = document.createElement("span");
+    sp.textContent = label;
+    const inp = document.createElement("input");
+    inp.value = d[k] || "";
+    row.append(sp, inp);
+    form.appendChild(row);
+    inputs[k] = inp;
+  }
+  const rowDesc = document.createElement("label");
+  rowDesc.className = "ri-f tall";
+  const spD = document.createElement("span");
+  spD.textContent = "简介";
+  const ta = document.createElement("textarea");
+  ta.rows = 6;
+  ta.value = d.description || "";
+  rowDesc.append(spD, ta);
+  form.appendChild(rowDesc);
+  const foot = document.createElement("div");
+  foot.className = "ri-f-foot";
+  const save = document.createElement("button");
+  save.className = "primary";
+  save.textContent = "保存";
+  const cancel = document.createElement("button");
+  cancel.textContent = "取消";
+  cancel.onclick = () => openReaderInfo();
+  save.onclick = async () => {
+    const patch = {};
+    for (const [k] of FIELDS) patch[k] = inputs[k].value.trim();
+    patch.description = ta.value.trim();
+    save.disabled = true;
+    try {
+      await invoke("save_metadata", { key, patch });
+      toast("元数据已保存");
+      try { readerDetail = await invoke("book_detail", { key }); } catch (e) {}
+      setReaderBookMeta({ key, title: (readerDetail || {}).title, author: (readerDetail || {}).author });
+      await openReaderInfo();
+    } catch (e) {
+      save.disabled = false;
+      toast("保存失败：" + e);
+    }
+  };
+  foot.append(save, cancel);
+  form.appendChild(foot);
+  box.appendChild(form);
+  const first = form.querySelector("input");
+  if (first) first.focus();
 }
 function closeReaderInfo() {
   const panel = $("rInfoPanel");
   if (!panel) return;
   panel.classList.add("off");
   panel.setAttribute("aria-hidden", "true");
+  const mask = $("rInfoMask");
+  if (mask) mask.classList.add("off");
 }
 function bindReaderInfo() {
-  const btn = $("rInfoBtn");
-  if (btn) btn.onclick = () => {
+  if (document.body.dataset.riBound) return;
+  document.body.dataset.riBound = "1";
+  const btn = $("rsbInfoBtn");
+  if (btn) btn.onclick = (ev) => {
+    if (ev) ev.stopPropagation();
     const p = $("rInfoPanel");
     if (p && !p.classList.contains("off")) closeReaderInfo();
     else openReaderInfo();
   };
   const x = $("rInfoClose");
   if (x) x.onclick = closeReaderInfo;
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeReaderInfo(); });
-  document.addEventListener("mousedown", (ev) => {
+  const ed = $("rInfoEdit");
+  if (ed) ed.onclick = () => openReaderInfoEditor();
+  const mask = $("rInfoMask");
+  if (mask) mask.onclick = closeReaderInfo;
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
     const p = $("rInfoPanel");
-    if (!p || p.classList.contains("off")) return;
-    if (ev.target.closest && (ev.target.closest("#rInfoPanel") || ev.target.closest("#rInfoBtn"))) return;
-    closeReaderInfo();
+    if (p && !p.classList.contains("off")) closeReaderInfo();
   });
 }
 
@@ -8379,6 +8945,8 @@ async function bootReaderWindow() {
   document.body.classList.add("win-reader");
   const rd = $("reader");
   rd.classList.add("windows-mode");
+  // 默认打开不自动翻页（用户可能上次开着，阅读窗口一律从关闭态开始）
+  rset.auto = false;
   // 0.1.72 第三轮：默认展示左侧目录栏（正文让出 268px，不遮字也不挤偏书页）
   rd.classList.remove("sb-off");
   autoChrome = true;
@@ -8410,11 +8978,7 @@ async function bootReaderWindow() {
   } catch (e) {
     console.warn("详情读不出来，按 key 直接开", e);
   }
-  const cv = $("rCover");
-  if (cv) {
-    cv.src = `${BASE}/thumb/${encodeURIComponent(READER_KEY)}?v=${Date.now()}`;
-    cv.onerror = () => cv.removeAttribute("src");
-  }
+  setReaderBookMeta({ key: READER_KEY, title: b.title, author: b.author });
   bindReaderInfo();
   await openBook(b);
   // 默认切到目录 tab
@@ -8422,9 +8986,7 @@ async function bootReaderWindow() {
     const tocTab = document.querySelector('#rsbTabs button[data-tab="toc"]');
     if (tocTab) tocTab.click();
   } catch (e) {}
-  // 首次进来让工具栏露一下，告诉用户「鼠标移到屏幕上下边缘能唤出控件」
-  showReaderBars();
-  armReaderBars(3600);
+  // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
 }
 
 /// 结算位置并把自己这个窗口关掉
@@ -8711,8 +9273,16 @@ async function setWinFull(on) {
   });
 }
 
-$("rdClose").onclick = () => closeReaderWindow();
 $("rdFull").onclick = () => setWinFull(!winFull);
+// 无边框窗口：关闭入口收进「更多」（书库内嵌阅读没有这个窗口，直接不显示）
+const rdCloseMenu = $("rdCloseMenu");
+if (rdCloseMenu) {
+  if (READER_MODE) {
+    rdCloseMenu.onclick = () => { closeMoreMenu(); closeReaderWindow(); };
+  } else {
+    rdCloseMenu.remove();
+  }
+}
 
 // ---------------------------------------------------------------- 鼠标 / 键盘：点两侧翻页
 let lastPageClick = 0;
@@ -8727,6 +9297,8 @@ $("pages").addEventListener("click", (ev) => {
   // 正在选字（准备高亮）就别翻页
   const sel = window.getSelection && window.getSelection();
   if (sel && sel.rangeCount && String(sel).trim().length) return;
+  // 关掉「单击/点两侧翻页」后只保留键盘与滚动，但链接/按钮照常可点
+  if (rset.clickTurn === false) return;
   const now = Date.now();
   if (now - lastPageClick < 220) return;
   lastPageClick = now;
@@ -8929,13 +9501,17 @@ let dupConfirm = false;
 
 async function scanDup() {
   $("dupSub").textContent = "正在扫描…";
-  $("dupBody").innerHTML = '<div class="dempty">正在按文件指纹和书名比对…</div>';
+    $("dupBody").innerHTML = '<div class="dempty">正在按文件指纹和书名比对…</div>';
   dupConfirm = false;
   try {
     dupGroups = await invoke("dup_scan");
   } catch (e) {
     dupGroups = [];
-    $("dupBody").innerHTML = `<div class="dempty">扫描失败：${e}</div>`;
+    // N-13：错误文案走 textContent，避免把 Rust 报错串当 HTML 解析
+    const err = document.createElement("div");
+    err.className = "dempty";
+    err.textContent = `扫描失败：${e}`;
+    $("dupBody").replaceChildren(err);
     $("dupSub").textContent = "扫描失败";
     return;
   }
@@ -9293,7 +9869,7 @@ $("bmModal").addEventListener("click", (ev) => {
   if (ev.target === $("bmModal") && !bmRunning) $("bmModal").classList.remove("on");
 });
 
-// ---------- 设置弹层（主题 / 强调色 / 启动视图 / 书库目录） ----------
+// ---------- 设置中心（九组：书库 / 导入 / 命名 / 元数据 / 阅读 / 朗读 / 同步 / 性能 / 关于） ----------
 const UI_THEME_LABEL = { paper: "纸白", sand: "米黄", gray: "灰调", eye: "护眼", night: "夜读", black: "纯黑" };
 const UI_ACCENT_COLOR = { bronze: "#a8794a", blue: "#4f8cf7", green: "#3fa06a", purple: "#8a72d8", amber: "#d99a2b", rose: "#d4607f" };
 const UI_ACCENT_LABEL = { bronze: "棕", blue: "蓝", green: "绿", purple: "紫", amber: "琥珀", rose: "玫红" };
@@ -9346,8 +9922,22 @@ function fillUiModal() {
   for (const b of $("uiCvFx").children) b.classList.toggle("on", cv[b.dataset.fx] === "on");
   $("uiRoot").value = $("root").value.trim() || DEFAULT_ROOT;
 }
+// 0.1.80：设置中心九组，左侧切换分组
+let uiPane = "lib";
+function switchUiPane(p) {
+  uiPane = p;
+  for (const b of $("uiTree").querySelectorAll("button[data-p]"))
+    b.classList.toggle("on", b.dataset.p === p);
+  for (const s of $("uiModal").querySelectorAll(".uipane"))
+    s.classList.toggle("on", s.dataset.p === p);
+}
+$("uiTree").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-p]");
+  if (b) switchUiPane(b.dataset.p);
+});
 function openUiSettings() {
   fillUiModal();
+  switchUiPane(uiPane);
   $("uiModal").classList.add("on");
 }
 function closeUiSettings() {
@@ -9401,6 +9991,18 @@ $("uiRootBrowse").onclick = async () => {
     if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
   }
 };
+// 0.1.80：设置中心里的动作统一「先关设置，再转调既有入口」
+const uiThen = (fn) => { closeUiSettings(); fn(); };
+$("setScan").onclick = () => uiThen(() => $("rescan").click());
+$("setDataDir").onclick = () => uiThen(() => $("miDataDir").click());
+$("setArchive").onclick = () => uiThen(() => $("miArchiveImport").click());
+$("setNaming").onclick = () => uiThen(() => $("namingBtn").click());
+$("setBackup").onclick = () => uiThen(() => $("miBackup").click());
+$("setRestore").onclick = () => uiThen(() => $("miRestore").click());
+$("setRestoreExt").onclick = () => uiThen(() => $("miRestoreExternal").click());
+$("setMaint").onclick = () => uiThen(() => $("maintNav").click());
+$("setAbout").onclick = () => uiThen(() => $("aboutBtn").click());
+
 // B2-05：封面显示即时生效，不必等「保存」
 $("uiCvFit").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");

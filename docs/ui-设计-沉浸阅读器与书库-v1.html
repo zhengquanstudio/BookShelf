@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>书格 0.1.79 · 沉浸阅读器与书库 UI 设计</title>
+<style>
+/* 配色取自 apps/desktop/ui/styles/base.css:6-206 与 reader.css:5-24，未新造色值 */
+:root {
+  --bg: #f6f4ef; --panel: #fbf9f5; --panel-2: #f1eee6; --panel-3: #edeae1;
+  --card: #ffffff; --soft: #faf7f0;
+  --line: #e2dcd0; --line-2: #efe9dc; --line-3: #d5cec1; --line-strong: #c2b9a8;
+  --ink: #2b2721; --ink-2: #4a4438; --ink-3: #6a6152; --muted: #8c8474; --muted-2: #a9a294;
+  --hover: #e7e1d3; --hover-2: #efe9dd; --selected: #ded5c2;
+  --accent: #7a5c3a; --accent-fg: #ffffff; --accent-soft: #f0e8dd;
+  --ok: #2f9e6e; --warn: #c88a2a; --danger: #c95f7a;
+  --r-s: 7px; --r-m: 10px; --r-l: 13px; --r-pill: 999px;
+  --shadow: 0 1px 2px rgba(28,22,14,.05), 0 8px 26px rgba(28,22,14,.09);
+  --shadow-pop: 0 10px 34px rgba(12,10,8,.18);
+  --dur: 240ms; --ease: cubic-bezier(.22,.61,.36,1);
+  --serif: "LXGW WenKai", "Source Han Serif SC", "Songti SC", serif;
+  --sans: "Microsoft YaHei UI", system-ui, sans-serif;
+}
+html[data-t="night"] {
+  --bg:#18181a; --panel:#1f1f22; --panel-2:#242427; --panel-3:#2a2a2e; --card:#26262a;
+  --soft:#202024; --line:#38383d; --line-2:#2f2f34; --line-3:#45454b; --line-strong:#5a5a62;
+  --ink:#e8e3d9; --ink-2:#c8c3b8; --ink-3:#9f9a90; --muted:#8b8880; --muted-2:#6f6c66;
+  --hover:#2d2d31; --hover-2:#303034; --selected:#3a3a3e;
+  --accent:#c0a078; --accent-fg:#18181a; --accent-soft:#332c22;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 26px rgba(0,0,0,.5); --shadow-pop:0 12px 36px rgba(0,0,0,.6);
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:26px 26px 70px; background:#e9e5dc; font:13px/1.55 var(--sans); color:#2b2721; }
+.wrap { width:1420px; margin:0 auto; }
+h1 { font:600 22px/1.3 var(--serif); margin:0 0 4px; }
+.lead { font-size:12.5px; color:#6b6153; margin-bottom:22px; }
+.lead code { font-family:"Cascadia Mono",Consolas,monospace; font-size:11.5px; background:#fff; padding:1px 5px; border-radius:4px; border:1px solid #d9d2c6; }
+.cap { display:flex; align-items:baseline; gap:10px; margin:30px 0 12px; flex-wrap:wrap; }
+.cap b { font:600 15px/1 var(--serif); }
+.cap span { font-size:12px; color:#6b6153; }
+.cap .tag { font-size:11px; padding:2px 9px; border-radius:var(--r-pill); background:#3b5a3f; color:#eaf3e9; }
+.cap .tag.fix { background:#7a3a3a; }
+.toolbar-note { font-size:11.5px; color:#6b6153; margin:8px 0 0; }
+
+/* ============ 通用小控件 ============ */
+.btn { height:30px; padding:0 12px; border-radius:var(--r-s); border:1px solid var(--line-3); background:var(--card); color:var(--ink-2); cursor:pointer; font:inherit; }
+.btn:hover { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
+.btn.on { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+.btn.ghost { border-color:transparent; background:transparent; color:var(--muted); }
+.chip { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 8px; border-radius:var(--r-pill); font-size:11px; background:var(--panel-2); color:var(--ink-3); }
+.chip.acc { background:var(--accent-soft); color:var(--accent); }
+kbd { font:11px/1.5 "Cascadia Mono",Consolas,monospace; background:var(--panel-2); border:1px solid var(--line-3); border-bottom-width:2px; border-radius:4px; padding:1px 5px; color:var(--ink-3); }
+
+/* ============ 窗口外框（模拟无边框窗口） ============ */
+.win { position:relative; border-radius:var(--r-l); overflow:hidden; box-shadow:var(--shadow-pop); border:1px solid var(--line-3); }
+.win-title { position:absolute; top:8px; left:12px; z-index:9; font-size:11px; color:var(--muted-2); background:rgba(0,0,0,.06); border-radius:var(--r-pill); padding:2px 8px; }
+html[data-t="night"] .win-title { color:#9f9a90; background:rgba(255,255,255,.08); }
+
+/* 自绘窗口三键 */
+.winctl { display:flex; gap:3px; }
+.winctl button { width:30px; height:26px; border:0; border-radius:6px; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; display:grid; place-items:center; }
+.winctl button:hover { background:var(--hover); color:var(--ink); }
+.winctl button.x:hover { background:var(--danger); color:#fff; }
+
+/* 8 向缩放手柄 */
+.rz { position:absolute; z-index:12; }
+.rz.n{top:0;left:10px;right:10px;height:4px;cursor:ns-resize} .rz.s{bottom:0;left:10px;right:10px;height:4px;cursor:ns-resize}
+.rz.w{left:0;top:10px;bottom:10px;width:4px;cursor:ew-resize} .rz.e{right:0;top:10px;bottom:10px;width:4px;cursor:ew-resize}
+.rz.nw{left:0;top:0;width:11px;height:11px;cursor:nwse-resize} .rz.ne{right:0;top:0;width:11px;height:11px;cursor:nesw-resize}
+.rz.sw{left:0;bottom:0;width:11px;height:11px;cursor:nesw-resize} .rz.se{right:0;bottom:0;width:13px;height:13px;cursor:nwse-resize}
+.rz.hl { background:rgba(122,92,58,.22); }
+.rz.se::after{content:"";position:absolute;right:3px;bottom:3px;width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted)}
+
+/* ============ ① 沉浸阅读器 ============ */
+.reader { position:relative; height:760px; background:var(--bg); display:flex; }
+.rd-pages { flex:1; min-width:0; position:relative; display:flex; justify-content:center; overflow:hidden; }
+.sheet { width:660px; max-width:100%; padding:96px 0 76px; background:var(--bg); }
+.sheet h2 { font:600 24px/1.5 var(--serif); margin:0 0 4px; color:var(--ink); }
+.sheet .by { font-size:12px; color:var(--muted); margin-bottom:30px; }
+.sheet p { font-family:var(--serif); font-size:17px; line-height:1.9; color:var(--ink); margin:0 0 18px; text-align:justify; }
+.sheet p.drop::first-letter { font-size:34px; float:left; line-height:1; padding:4px 8px 0 0; color:var(--accent); }
+.sheet .fn { background:var(--accent-soft); border-left:2px solid var(--accent); padding:2px 8px; font-size:13px; color:var(--ink-2); border-radius:0 4px 4px 0; }
+.mark { background:linear-gradient(transparent 62%, #f2c14e 62%); }
+
+/* 悬浮胶囊顶栏：可拖区标注 */
+.floatbar { position:absolute; top:10px; left:50%; transform:translateX(-50%); width:min(1180px,calc(100% - 26px)); z-index:20;
+  display:flex; align-items:center; gap:10px; padding:7px 10px 7px 14px;
+  border:1px solid color-mix(in srgb, var(--line) 72%, transparent); border-radius:var(--r-l);
+  background:color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter:blur(18px) saturate(1.25);
+  box-shadow:var(--shadow-pop); }
+.floatbar .dragzone { position:absolute; inset:0; z-index:0; pointer-events:none;
+  background:repeating-linear-gradient(45deg, rgba(122,92,58,.055) 0 7px, transparent 7px 14px); border-radius:var(--r-l); }
+.floatbar .draglabel { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:1; font-size:10.5px; color:var(--muted-2); background:color-mix(in srgb,var(--panel) 88%,transparent); border:1px dashed var(--line-3); border-radius:var(--r-pill); padding:2px 10px; white-space:nowrap; }
+.floatbar > *:not(.dragzone):not(.draglabel) { position:relative; z-index:2; }
+.rbook { display:flex; align-items:center; gap:9px; min-width:0; flex:none; }
+.rbook .cv { width:30px; height:41px; border-radius:3px; flex:none; background:linear-gradient(150deg,#e8dcc6,#cdbb99); border:1px solid var(--line); }
+.rbook .tt { font:600 13px/1.25 var(--serif); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:210px; }
+.rbook .sb { font-size:10.5px; color:var(--muted); }
+.grp { display:flex; gap:2px; background:var(--panel-2); border:1px solid var(--line); border-radius:8px; padding:2px; }
+.grp button { height:24px; padding:0 9px; border:0; border-radius:6px; background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:11.5px; }
+.grp button.on { background:var(--card); color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.07); }
+.iconbtn { width:28px; height:28px; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--ink-3); cursor:pointer; font-size:13px; display:grid; place-items:center; }
+.iconbtn:hover { background:var(--hover); color:var(--ink); }
+.iconbtn.on { background:var(--accent-soft); color:var(--accent); border-color:color-mix(in srgb,var(--accent) 40%,transparent); }
+.sp { flex:1; }
+
+/* 底部胶囊 */
+.floatfoot { position:absolute; bottom:10px; left:50%; transform:translateX(-50%); width:min(1180px,calc(100% - 26px)); z-index:20;
+  border:1px solid color-mix(in srgb, var(--line) 72%, transparent); border-radius:12px; padding:6px 12px 7px;
+  background:color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter:blur(18px) saturate(1.2);
+  box-shadow:var(--shadow-pop); }
+.bar3 { height:3px; border-radius:2px; background:var(--line); overflow:hidden; margin-bottom:5px; }
+.bar3 i { display:block; height:100%; width:38%; background:var(--accent); border-radius:2px; }
+.frow { display:flex; align-items:center; gap:10px; font-size:11px; color:var(--muted); }
+.frow .num { font-variant-numeric:tabular-nums; color:var(--ink-2); }
+.frow .sep { width:1px; height:11px; background:var(--line-3); }
+
+/* 边缘热区（设计标注） */
+.hz { position:absolute; left:0; right:0; z-index:18; pointer-events:none; }
+.hz.top { top:0; height:14px; background:linear-gradient(180deg, rgba(122,92,58,.20), transparent); }
+.hz.bot { bottom:0; height:14px; background:linear-gradient(0deg, rgba(122,92,58,.20), transparent); }
+.hz-lb { position:absolute; top:26px; left:14px; z-index:19; font-size:10px; color:var(--accent); background:color-mix(in srgb,var(--card) 82%, transparent); border-radius:var(--r-pill); padding:1px 8px; }
+.hz-lb.b { top:auto; bottom:26px; }
+
+/* 侧栏浮层 dock */
+.dock { position:absolute; top:0; bottom:0; left:0; width:268px; z-index:22; background:color-mix(in srgb,var(--panel) 96%, transparent);
+  backdrop-filter:blur(16px); border-right:1px solid var(--line); box-shadow:14px 0 34px rgba(12,10,8,.10); display:flex; flex-direction:column; }
+.dock .tabs { display:flex; border-bottom:1px solid var(--line); }
+.dock .tabs button { flex:1; height:34px; border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:12px; border-bottom:2px solid transparent; }
+.dock .tabs button.on { color:var(--accent); border-bottom-color:var(--accent); background:var(--soft); }
+.toc { flex:1; overflow:auto; padding:8px; }
+.toc .t { display:flex; align-items:center; gap:6px; height:29px; padding:0 8px; border-radius:6px; color:var(--ink-2); cursor:pointer; font-size:12.5px; }
+.toc .t:hover { background:var(--hover-2); }
+.toc .t.on { background:var(--selected); color:var(--ink); font-weight:600; }
+.toc .t .pg { margin-left:auto; font-size:10.5px; color:var(--muted-2); font-variant-numeric:tabular-nums; }
+.toc .sub { padding-left:16px; }
+.toc .tw { color:var(--muted-2); font-size:9px; width:10px; flex:none; }
+.dock-resize { position:absolute; right:-3px; top:0; bottom:0; width:6px; cursor:ew-resize; z-index:2; }
+.dock-resize:hover { background:color-mix(in srgb,var(--accent) 30%,transparent); }
+.dock .foot { border-top:1px solid var(--line); padding:8px; display:flex; gap:6px; }
+
+/* 对比卡片 */
+.compare { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:14px; }
+.cbox { border-radius:var(--r-m); overflow:hidden; border:1px solid var(--line-3); background:var(--card); }
+.cbox .hd { padding:9px 13px; font-size:12px; font-weight:600; display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--line); }
+.cbox.bad .hd { background:#fdeef0; color:#95405a; } .cbox.good .hd { background:#eaf5ef; color:#1d6f4c; }
+.cbox .bd { padding:13px; }
+.cbox .hd .no { width:18px; height:18px; border-radius:9px; display:grid; place-items:center; font-size:11px; color:#fff; }
+.cbox.bad .hd .no { background:var(--danger); } .cbox.good .hd .no { background:var(--ok); }
+.mini { position:relative; height:150px; border-radius:8px; overflow:hidden; background:var(--bg); border:1px solid var(--line); display:flex; }
+.mini .side { width:78px; background:var(--panel-2); border-right:1px solid var(--line); flex:none; }
+.mini .side.gone { width:0; border:0; background:repeating-linear-gradient(45deg,rgba(201,95,122,.13) 0 6px,transparent 6px 12px); }
+.mini .body { flex:1; padding:11px; }
+.mini .ln { height:6px; border-radius:3px; background:var(--line-3); margin-bottom:6px; }
+.mini .ln.a{width:92%} .mini .ln.b{width:78%} .mini .ln.c{width:86%} .mini .ln.d{width:60%}
+.mini .side.float { position:absolute; left:0; top:0; bottom:0; width:78px; z-index:2; background:color-mix(in srgb,var(--panel) 92%,transparent); backdrop-filter:blur(6px); box-shadow:8px 0 18px rgba(12,10,8,.12); }
+.cbox p { font-size:11.5px; color:var(--ink-3); margin:10px 0 0; line-height:1.65; }
+.cbox code { font-family:"Cascadia Mono",Consolas,monospace; font-size:11px; background:var(--panel-2); padding:1px 4px; border-radius:3px; }
+
+/* 设置浮层 */
+.pop { width:344px; background:var(--card); border:1px solid var(--line); border-radius:var(--r-m); box-shadow:var(--shadow-pop); overflow:hidden; }
+.pop .ph { display:flex; border-bottom:1px solid var(--line); background:var(--panel-2); }
+.pop .ph button { flex:1; height:33px; border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:11.5px; border-bottom:2px solid transparent; }
+.pop .ph button.on { color:var(--accent); border-bottom-color:var(--accent); background:var(--card); }
+.pop .pb { padding:12px 14px; }
+.srow { display:flex; align-items:center; gap:10px; min-height:34px; }
+.srow .lb { width:64px; font-size:12px; color:var(--muted); flex:none; }
+.srow .ct { flex:1; display:flex; align-items:center; gap:8px; }
+.stp { display:inline-flex; align-items:center; height:26px; border:1px solid var(--line-3); border-radius:var(--r-s); background:var(--card); overflow:hidden; }
+.stp button { width:24px; height:24px; border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:14px; line-height:1; }
+.stp button:hover { background:var(--accent-soft); color:var(--accent); }
+.stp .v { min-width:44px; text-align:center; font-variant-numeric:tabular-nums; font-size:12px; color:var(--ink); font-family:"Cascadia Mono",Consolas,monospace; }
+.sw { width:34px; height:19px; border-radius:10px; background:var(--line-3); position:relative; cursor:pointer; flex:none; }
+.sw.on { background:var(--accent); }
+.sw::after { content:""; position:absolute; top:2.5px; left:2.5px; width:14px; height:14px; border-radius:50%; background:#fff; transition:var(--dur) var(--ease); }
+.sw.on::after { left:17.5px; }
+.rng { flex:1; height:4px; border-radius:2px; background:var(--line); position:relative; }
+.rng i { position:absolute; left:0; top:0; bottom:0; background:var(--accent); border-radius:2px; }
+.rng b { position:absolute; top:50%; width:13px; height:13px; margin:-6.5px 0 0 -6.5px; border-radius:50%; background:var(--card); border:2px solid var(--accent); box-shadow:0 1px 3px rgba(0,0,0,.2); }
+.scope { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-pill); padding:3px 9px; cursor:pointer; }
+.scope b { color:var(--accent); font-weight:600; }
+
+/* ============ ② 书库 ============ */
+.shelf { position:relative; height:660px; background:var(--bg); display:flex; flex-direction:column; }
+.top { display:flex; align-items:center; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+.top .dragzone { position:absolute; left:0; right:0; top:0; height:46px; z-index:0; pointer-events:none;
+  background:repeating-linear-gradient(45deg, rgba(122,92,58,.05) 0 7px, transparent 7px 14px); }
+.top > *:not(.dragzone) { position:relative; z-index:1; }
+.tool { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; width:62px; height:56px; border:0; border-radius:var(--r-m); background:transparent; color:var(--ink-2); cursor:pointer; font:inherit; }
+.tool:hover { background:var(--hover); }
+.tool .ic { width:22px; height:22px; border-radius:6px; display:grid; place-items:center; font-size:13px; }
+.tool.s .ic { background:#e5eefc; color:#2b56c4; } .tool.m .ic { background:#f3ecdf; color:#7a5c3a; }
+.tool.o .ic { background:#e6f3ec; color:#1d6f4c; } .tool.w .ic { background:#fbf0e0; color:#8f5f13; }
+.tool span { font-size:11px; }
+.tool .caret { position:absolute; }
+.toolmenu { position:relative; }
+.toolmenu .dd { position:absolute; top:calc(100% + 4px); left:0; z-index:30; width:170px; background:var(--card); border:1px solid var(--line); border-radius:var(--r-m); box-shadow:var(--shadow-pop); padding:5px; display:none; }
+.toolmenu.open .dd { display:block; }
+.toolmenu .dd a { display:flex; align-items:center; gap:8px; height:29px; padding:0 9px; border-radius:6px; color:var(--ink-2); font-size:12px; text-decoration:none; cursor:pointer; }
+.toolmenu .dd a:hover { background:var(--hover-2); color:var(--ink); }
+.toolmenu .dd hr { border:0; border-top:1px solid var(--line); margin:4px 6px; }
+.toolmenu .dd .kb { margin-left:auto; font-size:10px; color:var(--muted-2); font-family:"Cascadia Mono",monospace; }
+.body3 { flex:1; display:flex; min-height:0; }
+.nav { width:224px; flex:none; background:var(--panel-2); border-right:1px solid var(--line); overflow:auto; padding:8px; }
+.nav h5 { margin:12px 6px 5px; font-size:10.5px; font-weight:600; color:var(--muted-2); letter-spacing:.08em; display:flex; align-items:center; gap:6px; }
+.nav h5 .fold { margin-left:auto; font-size:9px; color:var(--muted-2); }
+.nav h5:first-child { margin-top:2px; }
+.nv { display:flex; align-items:center; gap:8px; height:29px; padding:0 8px; border-radius:7px; color:var(--ink-2); cursor:pointer; font-size:12.5px; position:relative; }
+.nv:hover { background:var(--hover-2); }
+.nv.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.nv.on::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:3px; border-radius:2px; background:var(--accent); }
+.nv .c { margin-left:auto; font-size:10.5px; color:var(--muted-2); font-variant-numeric:tabular-nums; }
+.nv.on .c { color:var(--accent); }
+.nv .c.hot { color:var(--warn); }
+.main { flex:1; min-width:0; display:flex; flex-direction:column; }
+.list { flex:1; overflow:auto; padding:12px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:16px; }
+.cd { cursor:pointer; }
+.cd .f { position:relative; aspect-ratio:3/4; border-radius:6px; overflow:hidden; border:1px solid var(--line); box-shadow:0 1px 3px rgba(28,22,14,.10); }
+.cd .f .sp { position:absolute; left:0; top:0; bottom:0; width:5px; }
+.cd .f .bt { position:absolute; inset:0; padding:12px 10px; display:flex; flex-direction:column; justify-content:space-between; }
+.cd .f .b1 { font:600 14px/1.4 var(--serif); } .cd .f .b2 { font-size:10.5px; opacity:.72; }
+.cd .f .inf { position:absolute; right:5px; top:5px; width:19px; height:19px; border-radius:10px; background:rgba(24,20,14,.62); color:#fff; font-size:10.5px; display:grid; place-items:center; opacity:0; transition:var(--dur); }
+.cd:hover .f .inf { opacity:1; }
+.cd .f .pb { position:absolute; left:0; right:0; bottom:0; height:3px; background:rgba(0,0,0,.14); }
+.cd .f .pb i { display:block; height:100%; background:var(--accent); }
+.cd .n { margin-top:6px; font-size:12px; color:var(--ink); line-height:1.35; max-height:2.7em; overflow:hidden; }
+.cd .m { font-size:10.5px; color:var(--muted); }
+.c1 { background:linear-gradient(150deg,#f2e6d2,#d9c8ae); color:#5a4c37; } .c1 .sp { background:#8c6f4a; }
+.c2 { background:linear-gradient(150deg,#dfe9f2,#bacbd9); color:#39485a; } .c2 .sp { background:#5d7a94; }
+.c3 { background:linear-gradient(150deg,#e4ecdf,#c3d4bc); color:#3c4f38; } .c3 .sp { background:#6d8a66; }
+.c4 { background:linear-gradient(150deg,#f0e2e6,#d5bcc4); color:#5c4149; } .c4 .sp { background:#94666f; }
+.c5 { background:linear-gradient(150deg,#e8e6ee,#cbc8da); color:#4b4762; } .c5 .sp { background:#75709a; }
+.c6 { background:linear-gradient(150deg,#f6ecd8,#e3d3ae); color:#6a5935; } .c6 .sp { background:#a8874a; }
+.c7 { background:linear-gradient(150deg,#e2ecec,#bdd2d2); color:#3c5252; } .c7 .sp { background:#6b8c8c; }
+.c8 { background:linear-gradient(150deg,#efe6dc,#d8c8b8); color:#5b4a3c; } .c8 .sp { background:#937963; }
+.cd.sel .f { outline:2px solid var(--accent); outline-offset:1px; }
+.detail { width:340px; flex:none; border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+.detail .dh { padding:14px; border-bottom:1px solid var(--line); display:flex; gap:12px; }
+.detail .db { flex:1; overflow:auto; padding:14px; }
+.detail .df { border-top:1px solid var(--line); background:var(--panel-2); padding:10px 14px; display:grid; gap:7px; }
+.kv { display:grid; grid-template-columns:60px 1fr; gap:6px 10px; font-size:12px; }
+.kv dt { color:var(--muted); } .kv dd { margin:0; color:var(--ink); }
+.sec { margin-top:16px; } .sec h6 { margin:0 0 6px; font-size:10.5px; font-weight:600; color:var(--muted-2); letter-spacing:.08em; }
+.ph { background:repeating-linear-gradient(45deg,var(--panel-2) 0 6px,var(--soft) 6px 12px); border:1px dashed var(--line-3); border-radius:6px; min-height:76px; display:grid; place-items:center; font-size:11.5px; color:var(--muted-2); }
+.stat { display:flex; align-items:center; gap:9px; padding:0 14px; height:28px; border-top:1px solid var(--line); background:var(--panel); font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.stat b { color:var(--ink-2); font-weight:600; } .stat .sep { width:1px; height:11px; background:var(--line-3); }
+.stat .grow { flex:1; }
+.batch { position:absolute; left:50%; bottom:52px; transform:translateX(-50%); z-index:14; display:flex; align-items:center; gap:10px; height:40px; padding:0 8px 0 14px; border-radius:var(--r-m); background:#2b2721; color:#f3efe7; box-shadow:var(--shadow-pop); font-size:12px; }
+.batch b { font-variant-numeric:tabular-nums; color:#fff; font-size:13px; }
+.batch .ba { border:0; background:transparent; color:#d6cfc2; cursor:pointer; font:inherit; font-size:12px; padding:4px 7px; border-radius:6px; }
+.batch .ba:hover { background:rgba(255,255,255,.12); color:#fff; }
+.batch .ba.rm { color:#f0b3bd; } .batch .cl { margin-left:4px; width:24px; height:24px; border-radius:6px; border:0; background:rgba(255,255,255,.1); color:#e6e0d5; cursor:pointer; }
+.annot { position:absolute; z-index:26; font-size:10.5px; color:var(--accent); background:color-mix(in srgb,var(--card) 90%,transparent); border:1px solid color-mix(in srgb,var(--accent) 45%,transparent); border-radius:var(--r-pill); padding:2px 9px; }
+.themebar { display:flex; align-items:center; gap:8px; margin-bottom:18px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>书格 BookShelf · 沉浸阅读器与书库 UI 设计 v1</h1>
+<div class="lead">
+  配套 <code>docs/书格-Rust现状盘点与优化借鉴-v1-2026-12-07.md</code> §3 / §4。全部配色与尺寸取自
+  <code>ui/styles/base.css</code>、<code>ui/styles/reader.css</code> 现有变量，未新造色值。
+  按你们规矩「先设计稿 → 截图对照 → 再改代码」，本页仅供对照，<strong>未改动 <code>apps/desktop/</code> 任何文件</strong>。
+</div>
+
+<div class="themebar">
+  <button class="btn on" onclick="document.documentElement.dataset.t='paper'">纸白</button>
+  <button class="btn" onclick="document.documentElement.dataset.t='night'">夜间</button>
+  <span style="font-size:11.5px;color:#6b6153">（切换验证 dark 下 <code>--line</code> 与文字对比度，见文档 §4-8）</span>
+</div>
+
+<!-- ==================== ① 沉浸阅读器 ==================== -->
+<div class="cap">
+  <b>① 沉浸阅读窗口（目标形态）</b>
+  <span>无系统标题栏 · 悬浮胶囊顶栏/底栏 · 目录改浮层 dock · 边缘热区唤出</span>
+  <span class="tag fix">前置：先修 N-1 拖拽区 + N-2 三键</span>
+</div>
+
+<div class="win" style="background:var(--bg)">
+  <div class="win-title">无 decorations 窗口（Readest 式：装饰创建时定死，不由 set_immersive 切换）</div>
+  <div class="rz n hl"></div><div class="rz s hl"></div><div class="rz w hl"></div><div class="rz e hl"></div>
+  <div class="rz nw hl"></div><div class="rz ne hl"></div><div class="rz sw hl"></div><div class="rz se"></div>
+
+  <div class="reader">
+    <!-- 边缘热区 -->
+    <div class="hz top"></div><div class="hz bot"></div>
+    <div class="hz-lb">热区 A · 顶部 14px，pointermove 命中 → .show-chrome</div>
+    <div class="hz-lb b">热区 B · 底部 14px，离开 1.5–2s 收起</div>
+
+    <!-- 悬浮胶囊顶栏 -->
+    <div class="floatbar">
+      <div class="dragzone"></div>
+      <div class="draglabel">← 可拖区 data-tauri-drag-region（双击 = toggleMaximize） →</div>
+      <div class="rbook">
+        <div class="cv"></div>
+        <div style="min-width:0">
+          <div class="tt">尘埃落定</div>
+          <div class="sb">阿来 · 第三章</div>
+        </div>
+      </div>
+      <div class="sp"></div>
+      <div class="grp">
+        <button>连续</button><button class="on">分页</button><button>双页</button>
+      </div>
+      <button class="iconbtn" title="目录 / 书签 / 笔记 / 划线">☰</button>
+      <button class="iconbtn" title="查找 (Ctrl+F)">🔍</button>
+      <button class="iconbtn on" title="自动阅读（rAF 积分，已有实现 app.js:6240）">▶ 自动</button>
+      <button class="iconbtn" title="翻译（预留入口，当前为复制降级 app.js:5129）">文A</button>
+      <button class="iconbtn" title="阅读设置 (Aa)">Aa</button>
+      <div class="sp"></div>
+      <div class="winctl">
+        <button title="最小化">─</button>
+        <button title="最大化 / 还原（双击顶栏等效）">□</button>
+        <button class="x" title="关闭 (Ctrl+W)">✕</button>
+      </div>
+    </div>
+
+    <!-- 目录：浮层 dock（不再 display:none） -->
+    <div class="dock">
+      <div class="tabs"><button class="on">目录</button><button>书签</button><button>划线</button><button>笔记</button></div>
+      <div class="toc">
+        <div class="t"><span class="tw">▾</span>第一部<span class="pg">1–38</span></div>
+        <div class="t sub on"><span class="tw"></span>黄土地<span class="pg">3</span></div>
+        <div class="t sub"><span class="tw"></span>红裙子<span class="pg">11</span></div>
+        <div class="t sub"><span class="tw"></span>银项圈<span class="pg">19</span></div>
+        <div class="t sub"><span class="tw">▸</span>本鸟渡<span class="pg">27</span></div>
+        <div class="t sub"><span class="tw">▸</span>金色酥油<span class="pg">33</span></div>
+        <div class="t"><span class="tw">▸</span>第二部<span class="pg">39–74</span></div>
+        <div class="t"><span class="tw">▸</span>第三部<span class="pg">75–102</span></div>
+        <div class="t"><span class="tw">▸</span>第四部<span class="pg">103–131</span></div>
+        <div class="t"><span class="tw">▸</span>尾 声<span class="pg">132</span></div>
+      </div>
+      <div class="foot">
+        <button class="btn ghost" style="flex:1">收起 (Ctrl+S)</button>
+        <button class="btn ghost">跳转章首</button>
+      </div>
+      <div class="dock-resize"></div>
+    </div>
+
+    <!-- 正文（列宽恒定，不被侧栏挤压） -->
+    <div class="rd-pages">
+      <div class="sheet">
+        <h2>黄土地</h2>
+        <div class="by">第一部 · 第三章</div>
+        <p class="drop">那时我还只是一个少爷。我父亲大人管得到的是土地上的事，管不到我脑子里的事。我记得很清楚，那天太阳很好，麦场上一片金黄，麦场边上的桑树把影子投得很长。</p>
+        <p>我哥哥 <span class="mark">当上了未来的土司</span>，这件事在寨子里引起了不小的震动。他们说，我哥哥是个傻子，傻子怎么能当土司呢？我父亲说，正因为他是傻子，所以他不会算计人。</p>
+        <p>我不这样想。我觉得我哥哥不傻，他只是<span class="fn">不愿意像聪明人那样想事情</span>。后来我才知道，这在一个即将失去一切的家庭里，是多么难得的一种品质。</p>
+        <p>麦场上的人渐渐散去了。留下成堆的麦秸，在夕阳里发出暗红的光。我坐在桑树下，看着那些光影一寸一寸地移过土地，心里第一次生出一种说不清的感觉。</p>
+        <p>那种感觉，后来我在很多个下午里都遇到过。它跟土地有关，跟季节有关，跟我终将继承又终将失去的那片土地有关。</p>
+      </div>
+    </div>
+
+    <!-- 底部胶囊 -->
+    <div class="floatfoot">
+      <div class="bar3"><i></i></div>
+      <div class="frow">
+        <span>第 3 / 132 页 · 全章</span>
+        <span class="sep"></span>
+        <span class="num">38%</span>
+        <span class="grow" style="flex:1"></span>
+        <span>本章剩 6 页</span>
+        <span class="sep"></span>
+        <span>全书剩 1 时 42 分</span>
+        <span class="sep"></span>
+        <span>14:38</span>
+        <span class="sep"></span>
+        <button class="btn ghost" style="height:22px;font-size:11px;padding:0 8px">退出沉浸 Esc</button>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="toolbar-note">
+  改动映射：<code>main.rs:4340 decorations(true)</code> → <code>false</code>（macOS 用 <code>TitleBarStyle::Overlay</code> 保留红绿灯）；
+  <code>main.rs:4277 set_immersive</code> 的 fullscreen+decorations 捆绑拆为 <code>set_frameless</code> / <code>set_fullscreen</code> 两命令；
+  <code>index.html:771 #winActions</code> 补最小化与最大化；
+  <code>reader.css:424 .immers .toc{display:none}</code> → 绝对定位浮层（见下）；
+  <code>reader.css:485 -webkit-app-region</code> → <code>data-tauri-drag-region</code>（<code>reader.css:487</code> 的子件排除同步改 <code>="false"</code>）。
+</p>
+
+<!-- ==================== 侧栏对比 ==================== -->
+<div class="cap">
+  <b>② 沉浸时侧栏：现状 vs 建议（N-3）</b>
+  <span>核心差别是「版心是否重排」——Readest 的侧栏/笔记/词典都是独立 store 的浮层 dock</span>
+</div>
+<div class="compare">
+  <div class="cbox bad">
+    <div class="hd"><span class="no">1</span>现状 <code>reader.css:424</code> — display:none</div>
+    <div class="bd">
+      <div class="mini">
+        <div class="side gone"></div>
+        <div class="body" style="padding-left:14px">
+          <div class="ln a" style="width:100%"></div><div class="ln b" style="width:95%"></div>
+          <div class="ln c" style="width:98%"></div><div class="ln d" style="width:72%"></div>
+          <div class="ln b" style="width:94%"></div>
+        </div>
+      </div>
+      <p>进入沉浸时侧栏从布局里被移除，正文宽度从 <strong>660 → 928px</strong>，所有行重新折行，<strong>阅读位置视觉上跳位</strong>；退出沉浸再跳回去。同一份文件里 <code>app.js:8383</code> 已经有「让宽不隐藏」的 <code>.sb-off</code> 机制，两条路不一致。</p>
+    </div>
+  </div>
+  <div class="cbox good">
+    <div class="hd"><span class="no">✓</span>建议 — 浮层 dock，版心恒定</div>
+    <div class="bd">
+      <div class="mini">
+        <div class="body">
+          <div class="ln a"></div><div class="ln b"></div><div class="ln c"></div><div class="ln d"></div><div class="ln a" style="width:80%"></div>
+        </div>
+        <div class="side float"></div>
+      </div>
+      <p><code>position:absolute</code> + <code>transform:translateX(-100%)</code> + <code>backdrop-filter</code> 浮在正文之上，<code>show-chrome</code> 一样能唤回。正文列宽恒定 → 不掉字；拖 <code>.dock-resize</code> 调栏宽与栏宽解耦（对应 Readest <code>usePanelResize.ts</code>）。宽度值持久化进 <code>book_prefs</code>。</p>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 设置浮层 ==================== -->
+<div class="cap">
+  <b>③ 阅读设置浮层（沿用现有 6 页签 + 补「全局｜本书」作用域）</b>
+  <span>书格已有 <code>book_prefs</code> 表（0.1.73），缺 Readest <code>ScopeSwitch.tsx</code> 那个入口</span>
+</div>
+<div class="compare" style="grid-template-columns:344px 1fr">
+  <div class="pop">
+    <div class="ph"><button class="on">版面</button><button>字体</button><button>颜色</button><button>翻页</button><button>辅助</button><button>高级</button></div>
+    <div class="pb">
+      <div class="srow" style="margin-bottom:8px">
+        <span class="scope">应用范围：<b>本书</b>　（点切换 全局｜本书）</span>
+        <span style="margin-left:auto;font-size:11px;color:var(--muted-2)">已覆盖 4 项</span>
+      </div>
+      <div class="srow"><span class="lb">字号</span><div class="ct"><span class="stp"><button>−</button><span class="v">17</span><button>+</button></span><span style="font-size:11px;color:var(--muted-2)">14–32</span></div></div>
+      <div class="srow"><span class="lb">行距</span><div class="ct"><span class="stp"><button>−</button><span class="v">1.90</span><button>+</button></span><span style="font-size:11px;color:var(--muted-2)">1.4–3.0</span></div></div>
+      <div class="srow"><span class="lb">页边距</span><div class="ct"><span class="rng"><i style="width:36%"></i><b style="left:36%"></b></span><span style="font-size:11px;color:var(--muted-2);font-variant-numeric:tabular-nums">30px</span></div></div>
+      <div class="srow"><span class="lb">栏宽</span><div class="ct"><span class="rng"><i style="width:52%"></i><b style="left:52%"></b></span><span style="font-size:11px;color:var(--muted-2)">780px</span></div></div>
+      <div class="srow"><span class="lb">段距</span><div class="ct"><span class="rng"><i style="width:44%"></i><b style="left:44%"></b></span></div></div>
+      <div class="srow"><span class="lb">两端对齐</span><div class="ct"><span class="sw on"></span></div></div>
+      <div class="srow"><span class="lb">首行缩进</span><div class="ct"><span class="sw on"></span></div></div>
+      <div class="srow"><span class="lb">自动滚动</span><div class="ct"><span class="sw on"></span><span class="stp"><button>−</button><span class="v">中</span><button>+</button></span></div></div>
+      <div class="srow"><span class="lb">RSVP 速读</span><div class="ct"><span class="sw"></span><span style="font-size:10.5px;color:var(--muted-2)">与自动滚动互斥</span></div></div>
+      <div class="srow"><span class="lb">允许脚本</span><div class="ct"><span class="sw"></span><span style="font-size:10.5px;color:var(--danger)">本书未信任</span></div></div>
+    </div>
+  </div>
+  <div class="card" style="padding:16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-m)">
+    <div class="sec" style="margin-top:0"><h6>这一页对应文档的哪几条</h6>
+      <div class="kv" style="font-size:12px">
+        <dt>作用域</dt><dd>Readest <code>primitives/ScopeSwitch.tsx</code>：同一控件带「全局 / 本书」双写目标，落到已有的 <code>book_prefs</code> 表</dd>
+        <dt>自动滚动</dt><dd>书格 <code>app.js:6240-6317 autoFrame</code> <strong>已实现</strong>，此处只是把参数搬进面板（文档 §3.4）</dd>
+        <dt>RSVP 互斥</dt><dd>照 Readest <code>RSVPInPage.tsx:216-226</code>：开一个自动关另一个，避免两套 rAF 打架</dd>
+        <dt>允许脚本</dt><dd>照 Readest <code>types/book.ts:599 allowScript</code>：N-4 的正解不是死堵，而是默认关 + 按书显式信任</dd>
+        <dt>控件形态</dt><dd>步进器 / 滑杆 / 开关三类统一在 <code>ui/js/</code> 里做一次，别再各页各写一份（文档 §2 前端重复实现）</dd>
+        <dt>即时生效</dt><dd>0.1.76 已做「主题即生效」，设置项沿用同一条 <code>applyRset()</code> 通道，不要留「确定」按钮</dd>
+      </div>
+    </div>
+    <div class="sec"><h6>翻译预留入口（不在本期实现）</h6>
+      <p style="font-size:12px;color:var(--ink-3);margin:0;line-height:1.7">
+        顶栏 <code>文A</code> 按钮点开两形态：<strong>①选区浮层</strong>（划词/整段，就地替换或并排小条）<strong>②双语对照视图</strong>（照 Readest <code>parallelViewStore.ts</code> 的整页左右对照，独立 store，不与目录 dock 抢位）。<br>
+        代码侧只需先落 <code>TranslationProvider</code> trait + 注册表 + <code>translate_text</code> 命令签名，注册一个返回「未配置」的占位实现；CSP 的 <code>connect-src</code> 将来按域名逐个加白，<strong>不要放开整个 <code>https:</code></strong>。
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== ④ 书库 ==================== -->
+<div class="cap">
+  <b>④ 书库主界面（0.1.77 骨架保留 + 顶栏溢出折叠 + 三段计数）</b>
+  <span>三栏 224 / 自适应 / 340、顶栏 70px 大图标沿用；新增的是「窄窗自动收纳」与「选中数信号驱动」</span>
+</div>
+
+<div class="win" style="background:var(--bg)">
+  <div class="win-title">主窗口（有系统标题栏；本页只画内容区）</div>
+  <div class="shelf">
+    <div class="top">
+      <div class="dragzone"></div>
+      <div class="tool s"><span class="ic">⤓</span><span>添加书籍</span></div>
+      <div class="toolmenu open">
+        <div class="tool m"><span class="ic">✎</span><span>元数据</span></div>
+        <div class="dd">
+          <a>识别当前书（联网）<span class="kb">Ctrl+M</span></a>
+          <a>批量重新识别…</a>
+          <a>从版权页 (CIP) 读取</a>
+          <hr>
+          <a>编辑 10 字段…</a>
+          <a>替换封面…</a>
+          <a>写回 OPF</a>
+        </div>
+      </div>
+      <div class="tool o"><span class="ic">⇄</span><span>整理</span></div>
+      <div class="tool w"><span class="ic">▦</span><span>书库</span></div>
+      <div style="width:1px;height:28px;background:var(--line);margin:0 4px"></div>
+      <div class="tool"><span class="ic" style="background:var(--panel-2);color:var(--muted)">⋯</span><span>更多</span></div>
+      <div class="annot" style="left:auto;right:180px;top:50px">窗口变窄时后续图标自动折进这里（Calibre <code>configure_toolbar_extension_button</code>）</div>
+      <div class="sp"></div>
+      <div class="grp"><button class="on">网格</button><button>列表</button></div>
+      <div style="position:relative">
+        <input class="btn" style="width:200px;text-align:left;padding-left:10px" placeholder="搜索书名 / 作者 / ISBN">
+      </div>
+      <div class="chip acc">⌗ 已存检索 ▾</div>
+    </div>
+
+    <div class="body3">
+      <div class="nav">
+        <h5>视图<span class="fold">▾</span></h5>
+        <div class="nv on">全部书籍<span class="c">1,284</span></div>
+        <div class="nv">在读<span class="c">37</span></div>
+        <div class="nv">已读完<span class="c">118</span></div>
+        <div class="nv">收藏<span class="c">42</span></div>
+        <div class="nv">待整理<span class="c hot">63</span></div>
+        <div class="nv">回收站<span class="c">9</span></div>
+        <h5>作者<span class="fold">▾</span></h5>
+        <div class="nv">阿来<span class="c">9</span></div>
+        <div class="nv">曹雪芹<span class="c">6</span></div>
+        <div class="nv">东野圭吾<span class="c">18</span></div>
+        <div class="nv">村上春树<span class="c">16</span></div>
+        <div class="nv">鲁迅<span class="c">24</span></div>
+        <h5>系列 · 标签<span class="fold">▸</span></h5>
+        <h5>文件夹<span class="fold">▸</span></h5>
+      </div>
+
+      <div class="main">
+        <div class="list">
+          <div class="grid">
+            <div class="cd sel"><div class="f c1"><div class="sp"></div><div class="bt"><div class="b1">尘埃落定</div><div class="b2">阿来</div></div><div class="inf">i</div><div class="pb"><i style="width:100%"></i></div></div><div class="n">尘埃落定</div><div class="m">EPUB · 已读完</div></div>
+            <div class="cd"><div class="f c6"><div class="sp"></div><div class="bt"><div class="b1">空山</div><div class="b2">阿来</div></div><div class="inf">i</div><div class="pb"><i style="width:62%"></i></div></div><div class="n">空山</div><div class="m">EPUB · 62%</div></div>
+            <div class="cd"><div class="f c3"><div class="sp"></div><div class="bt"><div class="b1">格萨尔王</div><div class="b2">阿来</div></div><div class="inf">i</div></div><div class="n">格萨尔王</div><div class="m">MOBI · 未读</div></div>
+            <div class="cd"><div class="f c2"><div class="sp"></div><div class="bt"><div class="b1">云中记</div><div class="b2">阿来</div></div><div class="inf">i</div></div><div class="n">云中记</div><div class="m">EPUB · 未读</div></div>
+            <div class="cd"><div class="f c4"><div class="sp"></div><div class="bt"><div class="b1">红楼梦</div><div class="b2">曹雪芹</div></div><div class="inf">i</div><div class="pb"><i style="width:28%"></i></div></div><div class="n">红楼梦</div><div class="m">EPUB · 28%</div></div>
+            <div class="cd"><div class="f c5"><div class="sp"></div><div class="bt"><div class="b1">呐喊</div><div class="b2">鲁迅</div></div><div class="inf">i</div></div><div class="n">呐喊</div><div class="m">PDF · 未读</div></div>
+            <div class="cd"><div class="f c7"><div class="sp"></div><div class="bt"><div class="b1">白夜行</div><div class="b2">东野圭吾</div></div><div class="inf">i</div><div class="pb"><i style="width:81%"></i></div></div><div class="n">白夜行</div><div class="m">EPUB · 81%</div></div>
+            <div class="cd"><div class="f c8"><div class="sp"></div><div class="bt"><div class="b1">挪威的森林</div><div class="b2">村上春树</div></div><div class="inf">i</div></div><div class="n">挪威的森林</div><div class="m">AZW3 · 未读</div></div>
+          </div>
+        </div>
+        <div class="batch">
+          <b>2</b> 项已选<span style="opacity:.3">|</span>
+          <button class="ba">添加标签</button><button class="ba">移入书架</button><button class="ba">批量编辑</button>
+          <button class="ba">重新识别</button><button class="ba">导出清单</button><button class="ba rm">移入回收站</button>
+          <button class="cl">✕</button>
+        </div>
+        <div class="stat">
+          <span>选中 <b>2</b></span><span class="sep"></span>
+          <span>匹配 <b>1,284</b></span><span class="sep"></span>
+          <span>库总数 <b>1,284</b></span>
+          <span class="grow"></span>
+          <span>E:\BookShelf · 增量扫描 3 分钟前</span>
+        </div>
+      </div>
+
+      <div class="detail">
+        <div class="dh">
+          <div style="width:70px;height:94px;flex:none;border-radius:5px;background:linear-gradient(150deg,#f2e6d2,#d9c8ae);border:1px solid var(--line)"></div>
+          <div style="min-width:0">
+            <div style="font:600 16px/1.3 var(--serif)">尘埃落定</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:3px">阿来 · 人民文学出版社 · 2000</div>
+            <div style="display:flex;gap:5px;margin-top:7px;flex-wrap:wrap">
+              <span class="chip acc">EPUB</span><span class="chip" style="background:#eaf5ef;color:#1d6f4c">已读完</span><span class="chip">茅盾文学奖</span>
+            </div>
+          </div>
+        </div>
+        <div class="db">
+          <dl class="kv">
+            <dt>ISBN</dt><dd>9787020030067</dd>
+            <dt>页数</dt><dd>354 页</dd>
+            <dt>大小</dt><dd>1.2 MB</dd>
+            <dt>系列</dt><dd>茅盾文学奖 · 第 1 卷</dd>
+            <dt>来源</dt><dd>书内 OPF · 置信 92</dd>
+            <dt>字段锁</dt><dd><span class="chip">书名</span> <span class="chip">作者</span> <span style="font-size:11px;color:var(--muted-2)">（其余可覆盖）</span></dd>
+          </dl>
+          <div class="sec"><h6>简介</h6>
+            <p style="font-size:12px;color:var(--ink-2);margin:0;line-height:1.7">以藏族土司家族的兴衰为背景，通过一个"傻子"少爷的视角，展现了一个时代的终结……</p>
+          </div>
+          <div class="sec"><h6>文件路径</h6>
+            <div class="ph">未归档 · 点「整理」按命名模板生成目标路径</div>
+          </div>
+        </div>
+        <div class="df">
+          <div style="display:flex;gap:7px"><button class="btn on" style="flex:1">继续阅读</button><button class="btn" style="flex:1">编辑元数据</button></div>
+          <div style="display:flex;gap:7px"><button class="btn ghost">重新识别</button><button class="btn ghost">打开所在文件夹</button><button class="btn ghost" style="margin-left:auto">取消收藏</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="toolbar-note">
+  本节新增的只有两处：<strong>①「更多 ⋯」溢出容器</strong>——顶栏 70px 大图标在 1366 宽下最先挤爆，现在是 media query 硬隐藏（<code>reader.css:48-59</code> 同类做法），改成按顺序折进下拉，任何窗口宽度都不丢功能；<strong>②状态栏三段计数信号驱动</strong>——选中 / 匹配 / 库总数随选择实时变（照 Calibre <code>ui.py:426-427</code> 接 <code>selectionChanged</code> + <code>count_changed</code>），批量操作前能确认影响面。工具栏按钮建议提炼成一张 <code>TOOLBAR_ACTIONS</code> 描述表，让顶栏、溢出菜单、右键菜单、快捷键共用同一份定义（文档 §4-1）。
+</p>
+
+<div class="cap" style="margin-top:34px">
+  <b>⑤ 落地顺序</b>
+  <span>对应文档 §6 的 A 阶段第 1–5 项，全部纯前端 + 1 个新命令，零数据库迁移</span>
+</div>
+<div style="background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);padding:14px 16px">
+  <div class="kv" style="font-size:12px;grid-template-columns:96px 1fr">
+    <dt>第 1 步</dt><dd>顶栏/侧栏拖拽区改 <code>data-tauri-drag-region</code>，交互子件加 <code>="false"</code>；顶栏双击 → <code>toggleMaximize()</code>（<strong>现在写 <code>-webkit-app-region</code> 在 Tauri 里完全无效</strong>，这是切无边框的硬前提）</dd>
+    <dt>第 2 步</dt><dd><code>#winActions</code> 补最小化/最大化两键，加 8 向缩放手柄；<code>visible(false)</code> 建窗 → 前端上色后再 show（防闪白）</dd>
+    <dt>第 3 步</dt><dd>沉浸侧栏 <code>display:none</code> → 绝对定位浮层 dock，复用已有 <code>.sb-off</code>；栏宽存 <code>book_prefs</code></dd>
+    <dt>第 4 步</dt><dd>补顶部/底部 invisible 热区与 1.5–2s 收起；自动滚动进行中抑制浮层弹出</dd>
+    <dt>第 5 步</dt><dd>顶栏溢出折叠 + 状态栏三段计数 + <code>TOOLBAR_ACTIONS</code> 描述表</dd>
+    <dt>第 6 步</dt><dd>默认形态切换：<code>open_reader_window</code> 的 <code>decorations(true)→false</code>，<code>set_immersive</code> 拆成 <code>set_frameless</code> / <code>set_fullscreen</code>；macOS 分支用 <code>TitleBarStyle::Overlay</code></dd>
+  </div>
+  <p style="font-size:11.5px;color:var(--muted);margin:12px 0 0">
+    第 6 步放最后，是因为前 5 步没做完就切无边框会得到一个<strong>拖不动、不能最小化、进沉浸就掉字</strong>的阅读器。
+    注意这一步会推翻 <code>规约 §5</code> 定的"默认带标题栏"，需你确认后我再动代码。
+  </p>
+</div>
+
+</div>
+</body>
+</html>

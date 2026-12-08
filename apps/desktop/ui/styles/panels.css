@@ -3,9 +3,12 @@
 
   /* ---------- 筛选与排序条 ---------- */
   .filters {
-    display: flex; align-items: center; gap: 8px; padding: 7px 26px;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 6px;
+    /* 0.1.80：与三栏对齐——左侧让出导航栏，右侧让出详情栏（viewbar 只覆盖中间栏） */
+    padding: 7px calc(var(--detail-w, 280px) + 26px) 7px calc(var(--nav-w, 250px) + 26px);
     border-bottom: 1px solid var(--line); background: var(--bg); font-size: 12px;
   }
+  body:has(.shell.no-detail) .filters { padding-right: 26px; }
   .filters label { color: var(--ink-3); }
   .filters select {
     border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink);
@@ -159,8 +162,38 @@
   .logpop .lempty { color: var(--muted-2); text-align: center; padding: 22px 0; }
 
   /* ---------- R7 B2：设置弹层 ---------- */
-  .modalbox.uibox { width: min(560px, calc(100vw - 40px)); }
+  .modalbox.uibox {
+    width: min(860px, calc(100vw - 40px));
+    height: min(640px, calc(100vh - 48px));
+  }
   .uibox .mb { padding: 14px 18px 18px; }
+  /* 0.1.80：设置中心——左九组、右分页 */
+  .uibody { display: grid; grid-template-columns: 190px minmax(0, 1fr); flex: 1; min-height: 0; }
+  .uitree { border-right: 1px solid var(--line); background: var(--soft); padding: 8px; overflow: auto; }
+  .uitree .g { padding: 10px 10px 4px; font-size: 10.5px; letter-spacing: .08em; color: var(--muted-2); }
+  .uitree button {
+    display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--ink-2); font-size: 12.5px; text-align: left;
+  }
+  .uitree button:hover { background: var(--hover); }
+  .uitree button.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+  .uipanes { overflow: auto; padding: 16px 20px 20px; min-height: 0; }
+  .uipane { display: none; }
+  .uipane.on { display: block; }
+  .uipane h4 { margin: 0 0 4px; font-size: 14px; }
+  .uipane .pd { margin: 0 0 12px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+  .uiset {
+    display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px 16px;
+    align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line-2);
+  }
+  .uiset .k b { font-size: 12.5px; }
+  .uiset .k div { margin-top: 2px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .uiset select {
+    width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px;
+    background: var(--card); color: var(--ink); font: inherit; font-size: 12.5px;
+  }
+  .uiset select:disabled { opacity: .55; }
+  .uiact { display: flex; gap: 8px; flex-wrap: wrap; }
   .uibox .uilbl { font-size: 12px; color: var(--ink-3); margin: 14px 0 8px; }
   .uibox .uilbl:first-child { margin-top: 0; }
   .uibox .uigrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

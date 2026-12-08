@@ -9,34 +9,36 @@
     padding: 14px 26px;
     border-bottom: 1px solid var(--line);
     background: var(--panel);
-    -webkit-app-region: drag;
   }
-  header > * { -webkit-app-region: no-drag; }
+  /* 拖拽交给 Tauri：由 index.html 的 header[data-tauri-drag-region] 处理。
+     -webkit-app-region 是 Electron 专有属性，Tauri 的 WebView2/WKWebView 不认。 */
   header.topbar {
-    padding: 6px 18px 6px 20px;
+    padding: 0 14px;
     gap: 8px;
-    min-height: 70px;
+    min-height: 48px;
     background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
   }
-  .tb-acts { display: flex; align-items: center; gap: 2px; }
-  .tbsep { width: 1px; height: 34px; background: var(--line); margin: 0 6px; }
+  .tb-acts { display: flex; align-items: center; gap: 4px; }
+  .tbsep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
   .bigbtn {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    min-width: 62px; height: 56px; padding: 4px 8px 3px;
-    border: 1px solid transparent; border-radius: 8px; background: transparent;
-    color: var(--ink-2); font: inherit; font-size: 11px; line-height: 1.1; cursor: pointer;
+    display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px;
+    min-width: 0; height: 32px; padding: 0 10px;
+    border: 1px solid transparent; border-radius: 7px; background: transparent;
+    color: var(--ink-2); font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer;
     white-space: nowrap;
   }
   .bigbtn svg {
-    width: 22px; height: 22px; flex: none;
+    width: 18px; height: 18px; flex: none;
     fill: none; stroke: currentColor; stroke-width: 1.6;
     stroke-linecap: round; stroke-linejoin: round;
   }
+  /* 0.1.80：收进下拉/保留绑定的旧按钮 */
+  .tb-hide { display: none !important; }
   .bigbtn:hover { background: var(--hover-bg-2); border-color: var(--line-2); color: var(--ink); }
   .bigbtn:active { background: var(--selected); }
   .bigbtn.accent { color: var(--accent); }
   .bigbtn.accent:hover { background: var(--hover-bg-2); }
-  .bigbtn .badge { margin-left: 3px; font-size: 10.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .bigbtn .badge, .tmenu .badge { margin-left: 3px; font-size: 10.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 
   /* 书库路径行：目录是书格的核心配置，单独一行常驻可见 */
   .rootbar {
@@ -71,9 +73,9 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-  .search { position: relative; }
+  .search { position: relative; flex: 1; max-width: 520px; margin-left: auto; }
   .search input {
-    width: 210px; padding: 6px 26px 6px 28px; border: 1px solid var(--line); border-radius: 7px;
+    width: 100%; padding: 6px 26px 6px 28px; border: 1px solid var(--line); border-radius: 7px;
     background: var(--card); color: var(--ink); font: inherit; font-size: 12.5px;
   }
   .search input:focus { outline: none; border-color: var(--line-strong); }
@@ -85,20 +87,22 @@
   .search.has .clr { display: block; }
 
   /* ---------- 三栏外壳：左分类 / 中书架 / 右详情 ---------- */
+  /* 0.1.80：三栏宽度提到 body，筛选条也能对齐中间栏（shellA：250 / 1fr / 280） */
+  body { --nav-w: 250px; --detail-w: 280px; }
   .shell {
     flex: 1; display: grid; min-height: 0;
-    grid-template-columns: var(--nav-w, 224px) minmax(0, 1fr) var(--detail-w, 366px);
+    grid-template-columns: var(--nav-w) minmax(0, 1fr) var(--detail-w);
     transition: grid-template-columns .18s ease;
   }
-  .shell.no-detail { grid-template-columns: var(--nav-w, 224px) minmax(0, 1fr) 0px; }
+  .shell.no-detail { grid-template-columns: var(--nav-w) minmax(0, 1fr) 0px; }
   .shell.no-detail .detail { display: none; }
-  @media (max-width: 1180px) { .shell { --nav-w: 206px; --detail-w: 320px; } }
+  @media (max-width: 1180px) { body { --nav-w: 236px; --detail-w: 300px; } }
   @media (max-width: 1040px) {
-    .shell { --detail-w: 0px; }
+    body { --detail-w: 0px; }
     .shell .detail { display: none; }
     /* 窄窗放不下第三栏：详情改成右侧浮层，点「详情」才出来，不占书架宽度 */
     .shell.force-detail:not(.no-detail) .detail {
-      display: flex; position: fixed; top: 146px; right: 0; bottom: 28px;
+      display: flex; position: fixed; top: 92px; right: 0; bottom: 28px;
       width: min(360px, 88vw); z-index: 35;
       border-left: 1px solid var(--line); box-shadow: var(--shadow-drawer);
     }
@@ -107,7 +111,14 @@
   aside.nav {
     width: auto; flex: none; overflow: auto; padding: 12px 10px 40px;
     border-right: 1px solid var(--line); background: var(--panel-2);
+    display: flex; flex-direction: column;
   }
+  /* 0.1.80：主导航排在分面前面（书库 → 视图 → 工具 → 分面） */
+  aside.nav .nav-seg { flex: none; }
+  aside.nav .nav-seg[data-seg="libraries"] { order: 1; }
+  aside.nav .nav-seg[data-seg="views"] { order: 2; }
+  aside.nav .nav-seg[data-seg="tools"] { order: 3; }
+  aside.nav .nav-seg[data-seg="cats"] { order: 4; }
   aside.nav .side-h { font-size: 11px; letter-spacing: .12em; color: var(--muted); padding: 0 10px 8px; }
   aside.nav .row {
     display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px;
@@ -244,10 +255,59 @@
   .list .muted { color: var(--muted); }
   .list .path { color: var(--muted-2); font-size: 11.5px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  /* ---------- 0.1.80：封面流视图 ---------- */
+  #grid.flowwrap { padding-top: 4px; }
+  .flowscroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
+  .flowtrack {
+    display: flex; align-items: center; gap: 14px; padding: 16px 20px 10px; width: max-content;
+  }
+  .flc {
+    position: relative; flex: none; width: 132px; aspect-ratio: 2 / 3; border-radius: 8px;
+    overflow: hidden; cursor: pointer; background: linear-gradient(160deg, var(--cover-a), var(--cover-b));
+    box-shadow: var(--shadow-sm); transform: scale(.86); opacity: .55;
+    transition: transform .18s ease, opacity .18s ease, box-shadow .18s ease;
+  }
+  .flc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .flc .fph {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 10px; text-align: center; font-size: 12px; color: var(--muted-2);
+  }
+  .flc .fcap {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 6px;
+    font-size: 11.5px; font-weight: 600; color: #fff;
+    background: linear-gradient(180deg, transparent, rgba(0,0,0,.72));
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .flc .fprog { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.25); }
+  .flc .fprog i { display: block; height: 100%; background: var(--accent); }
+  .flc.on { transform: scale(1.08); opacity: 1; box-shadow: 0 12px 30px rgba(0, 0, 0, .28); }
+  .flc.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .flowinfo {
+    position: sticky; left: 0;
+    display: flex; align-items: baseline; justify-content: center; gap: 10px; flex-wrap: wrap;
+    padding: 6px 20px 22px; font-size: 12px; color: var(--muted);
+  }
+  .flowinfo b { font-size: 13.5px; color: var(--ink); }
+  .flowinfo em { font-style: normal; font-size: 11px; color: var(--muted-2); }
+
+  /* 0.1.80：列表行高密度 */
+  html[data-density="compact"] .list td { padding-top: 4px; padding-bottom: 4px; }
+  html[data-density="compact"] .list .cover { width: 30px; height: 45px; }
+  html[data-density="loose"] .list td { padding-top: 12px; padding-bottom: 12px; }
+  html[data-density="loose"] .list .cover { width: 42px; height: 63px; }
+  .lbar .ldens {
+    padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--card); color: var(--ink-2); font: inherit; font-size: 12px;
+  }
+
   #selmode.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   /* ---------- 批量选择 ---------- */
   .grid.selmode .card { cursor: pointer; }
-  .grid.selmode .card.sel, #grid.selmode tbody tr.sel { box-shadow: 0 0 0 2px var(--accent) inset; }
+  .grid.selmode .card.sel, #grid.selmode tbody tr.sel {
+    /* 选中改成整条色带（背景高亮），比描边更容易一眼分辨 */
+    background: color-mix(in srgb, var(--accent) 14%, var(--card));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent) inset;
+  }
   .card .tick {
     position: absolute; top: 6px; left: 6px; z-index: 3; width: 20px; height: 20px;
     border-radius: 50%; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--line-3);
@@ -526,18 +586,15 @@
 
   /* ---------- 窄窗口：工具栏收窄，右详情栏先让位 ---------- */
   @media (max-width: 1240px) {
-    header.topbar { padding: 6px 12px; gap: 6px; }
-    .bigbtn { min-width: 54px; height: 50px; font-size: 10.5px; }
-    .bigbtn svg { width: 19px; height: 19px; }
-    .brand small { display: none; }
-    .search input { width: 160px; }
+    header.topbar { padding: 0 10px; gap: 6px; }
+    .bigbtn { padding: 0 8px; font-size: 12px; }
+    .search { max-width: 320px; }
     .rootbar .rb-tip { display: none; }
   }
   @media (max-width: 1080px) {
     .tbsep { display: none; }
-    .bigbtn { min-width: 48px; font-size: 10px; }
-    .bigbtn svg { width: 17px; height: 17px; }
-    .search input { width: 130px; }
+    .bigbtn span { display: none; }
+    .search { max-width: 220px; }
   }
 
   /* 分组展开但内容为空时给一行说明，不然看不出这组是开着的 */
@@ -559,27 +616,41 @@
   aside.nav .libbtn:hover { background: var(--hover); color: var(--ink); }
   aside.nav .libempty { padding: 4px 10px 8px; font-size: 11px; color: var(--muted-2); line-height: 1.5; }
 
-  /* ---------- 0.1.77：左栏四段折叠（书库 / 分类 / 视图 / 工具） ----------
-     段头是独立的 .seg-h，不复用 .grp-t；折叠态由 .nav-seg.collapsed 控制，
-     段状态存 bookshelf.navSeg（会被 settings 同步层镜像进 app_settings）。 */
+  /* ---------- 0.1.80：左栏收敛为两级 ----------
+     隐藏外层「书库 / 分类 / 视图 / 工具」段头，段内容常显；
+     真正可折叠的只有分面分组头（.grp-t），层级 = 分组头 + 值。 */
   aside.nav .nav-seg { margin: 0; }
   aside.nav .nav-seg + .nav-seg {
     margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-2);
   }
-  aside.nav .seg-h {
-    display: flex; align-items: center; gap: 7px; width: 100%;
-    padding: 5px 8px; border: 0; border-radius: 6px; background: transparent;
-    color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .1em;
-    text-align: left; cursor: pointer; white-space: nowrap;
+  aside.nav .seg-h { display: none; }
+  aside.nav .seg-b { display: block; padding: 0; }
+  /* 分面 Top5：末尾的「显示其余 N 项」 */
+  aside.nav .facet-more {
+    display: block; width: 100%; margin-top: 2px; padding: 4px 10px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--accent); font-size: 11.5px; text-align: left;
+    cursor: pointer; white-space: nowrap;
   }
-  aside.nav .seg-h:hover { background: var(--hover); color: var(--ink-2); }
-  aside.nav .seg-h .caret { opacity: .85; }
-  /* 展开时 caret 转 90°；.grp 内那条规则管不到 .seg-h，这里单独写 */
-  aside.nav .nav-seg:not(.collapsed) .seg-h .caret { transform: rotate(90deg); }
-  aside.nav .seg-b { padding: 2px 0 4px; }
-  aside.nav .nav-seg.collapsed .seg-b { display: none; }
-  /* 段头右侧留个展开项数的小标记位，和 .grp-t .gnum 视觉对齐 */
-  aside.nav .seg-h .gnum {
-    margin-left: auto; font-size: 10.5px; font-weight: 400; letter-spacing: 0;
-    color: var(--muted-2); font-variant-numeric: tabular-nums;
-  }
+  aside.nav .facet-more:hover { background: var(--hover); }
+
+/* ---------- 0.1.79：关于书格 ---------- */
+.aboutbox { width: min(430px, calc(100vw - 40px)); }
+.aboutbody { text-align: center; padding: 24px 26px 26px; }
+.ablogo {
+  width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 16px;
+  background: var(--accent-soft); color: var(--accent-ink);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 30px; font-weight: 700; font-family: "Songti SC", serif;
+}
+.abname { font-size: 18px; font-weight: 600; }
+.abver { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.abcheck {
+  margin: 16px auto 8px; display: block; padding: 6px 20px; border-radius: 8px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
+  font-size: 12.5px; cursor: pointer;
+}
+.abcheck:disabled { opacity: .6; cursor: default; }
+.abmsg { min-height: 16px; color: var(--muted); font-size: 11.5px; }
+.absep { height: 1px; background: var(--line); margin: 14px 0 12px; }
+.abcopy { font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
+.abdesc { font-size: 11.5px; color: var(--muted); line-height: 1.75; }

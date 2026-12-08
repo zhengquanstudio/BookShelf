@@ -4,11 +4,11 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.77**（[Release 471384773](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.77)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.78**（[Release 472209253](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.78)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.77）
+## 现在能做什么（v0.1.78）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -33,10 +33,10 @@
 | 列表扩 5 列、书籍 / 分面右键菜单、从行起拖连选 | ✅ 0.1.77 |
 | 分面重命名合并、批量编辑只改一列、新建书库文件夹 | ✅ 0.1.77 |
 | Windows NSIS 安装包 | ✅ |
-| 列表视图 / 分类 / 搜索 / 筛选 / 排序 | 🚧 |
-| 元数据抓取与编辑、OPF 写回 | 🚧 |
-| 阅读设置、书签、笔记、朗读、统计 | 🚧 |
-| PDF / MOBI / AZW3 渲染 | 🚧 |
+| 列表视图 / 分类 / 搜索 / 筛选 / 排序 | ✅ 0.1.77 |
+| 元数据抓取与编辑、OPF 写回 | ✅ 0.1.78（4 源在线抓取 + 打分合并，写回留备份） |
+| 阅读设置、书签、笔记、朗读、统计 | ✅ 0.1.75–0.1.78（朗读走系统语音，保持离线） |
+| PDF / MOBI / AZW3 渲染 | ✅（PDF 走前端 pdf.js；MOBI / AZW3 正文由 Rust 解析） |
 
 完整路线见 [docs/路线图.md](docs/路线图.md)。
 
@@ -45,12 +45,12 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.77.exe
+BookShelf-Setup-Windows-0.1.78.exe
 ```
 
-> 0.1.77 已发布（[Release 471384773](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.77)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。历史版本 0.1.76 见 [Release 471325544](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.76)。
+> 0.1.78 已发布（[Release 472209253](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.78)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。历史版本 0.1.77 见 [Release 471384773](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.77)。
 
-安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，按用户安装，不需要管理员权限。
+安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 
 ## 从源码构建
 
