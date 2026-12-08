@@ -1928,16 +1928,60 @@ struct ImportedBook {
     message: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+struct ImportOptions {
+    root: Option<String>,
+    mode: String,
+    unknown: String,
+    conflict: String,
+    template: String,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            root: None,
+            mode: "copy".into(),
+            unknown: "pending".into(),
+            conflict: "rename".into(),
+            template: "{作者} [{国家}] - {书名}{卷号} ({年份}).{扩展名}".into(),
+        }
+    }
+}
+
+fn import_failure(path: &Path, message: impl Into<String>) -> ImportedBook {
+    ImportedBook {
+        key: String::new(),
+        title: path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("未知文件")
+            .to_string(),
+        author: String::new(),
+        format: path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string(),
+        readable: false,
+        missing: Vec::new(),
+        message: message.into(),
+    }
+}
+
 /// 按路径导入一个文件（`--open=` / 双击关联 / 以后的「导入文件」都走这里）。
 #[tauri::command]
 fn import_file(path: String) -> Result<ImportedBook, String> {
     import_file_inner(Path::new(&path))
 }
 
-/// 0.1.76：「添加书籍▾ → 从本地文件导入」。一次可多选，逐个走 `import_file_inner`，
-/// 单本失败不影响其余，失败原因随结果返回给前端提示。
+/// 0.1.81：文件选择后直接进入统一导入管线，不再先登记原路径、再让用户归档一次。
 #[tauri::command]
-async fn pick_files(app: tauri::AppHandle) -> Result<Vec<ImportedBook>, String> {
+async fn pick_files(
+    app: tauri::AppHandle,
+    options: Option<ImportOptions>,
+) -> Result<Vec<ImportedBook>, String> {
     use tauri_plugin_dialog::DialogExt;
     let picked =
         tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_files())
@@ -1951,28 +1995,9 @@ async fn pick_files(app: tauri::AppHandle) -> Result<Vec<ImportedBook>, String> 
     if paths.is_empty() {
         return Err("没有选择文件".into());
     }
-    // 导入要解析 EPUB / 算指纹，放阻塞线程批量做，不卡 UI。
+    // 导入要复制、解析 EPUB / 算指纹，放阻塞线程批量做，不卡 UI。
     tauri::async_runtime::spawn_blocking(move || {
-        let mut out = Vec::with_capacity(paths.len());
-        for p in paths {
-            match import_file_inner(&p) {
-                Ok(b) => out.push(b),
-                Err(e) => out.push(ImportedBook {
-                    key: String::new(),
-                    title: p
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("未知文件")
-                        .to_string(),
-                    author: String::new(),
-                    format: String::new(),
-                    readable: false,
-                    missing: Vec::new(),
-                    message: format!("导入失败: {e}"),
-                }),
-            }
-        }
-        Ok(out)
+        Ok(import_paths(paths, options.unwrap_or_default()))
     })
     .await
     .map_err(|e| format!("导入线程失败: {e:#}"))?
@@ -2064,6 +2089,9 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     if is_opf_book(&path) {
         return import_opf_inner(&path);
     }
+    if is_epub_book(&path) {
+        return import_epub_inner(&path);
+    }
     if is_fb2_book(&path) {
         return import_fb2_inner(&path);
     }
@@ -2095,6 +2123,36 @@ fn find_same_content(path: &Path, quick: &str) -> Option<(String, String)> {
     }
     let conn = db::open_readonly(&db_path).ok()?;
     find_same_content_conn(&conn, path, quick)
+}
+
+/// quick_hash 不是唯一键。全文不同却共用这个 key 时，自动导入会覆盖内存路径，
+/// 所以宁可拦下，也不能让两本书串成一本。
+fn quick_hash_conflict(path: &Path, quick: &str) -> bool {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return false;
+    }
+    let Ok(conn) = db::open_readonly(&db_path) else {
+        return false;
+    };
+    quick_hash_conflict_conn(&conn, path, quick)
+}
+
+fn quick_hash_conflict_conn(conn: &rusqlite::Connection, path: &Path, quick: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT file_path FROM books
+         WHERE quick_hash = ?1 AND COALESCE(status, 'active') <> 'trash'",
+    ) else {
+        return false;
+    };
+    let rows = match stmt.query_map([quick], |r| r.get::<_, String>(0)) {
+        Ok(rows) => rows,
+        Err(_) => return false,
+    };
+    let conflict = rows
+        .flatten()
+        .any(|p| norm_path(Path::new(&p)).as_path() != path);
+    conflict
 }
 
 /// `find_same_content` 的连接版：扫描时复用已打开的写库连接。
@@ -2135,6 +2193,510 @@ fn find_same_content_conn(
         }
     }
     None
+}
+
+fn fill_meta_blank(target: &mut Option<String>, value: Option<String>) {
+    if target.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        *target = value.filter(|v| !v.trim().is_empty());
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    norm_path(a).to_string_lossy().to_lowercase() == norm_path(b).to_string_lossy().to_lowercase()
+}
+
+/// 源文件先复制到主库同卷暂存目录；`.part` 校验完整后才能改成书文件。
+fn stage_import_source(source: &Path, dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("建暂存目录失败: {e:#}"))?;
+    let name = source
+        .file_name()
+        .ok_or_else(|| "源文件没有文件名".to_string())?;
+    let staged = dir.join(name);
+    let partial = dir.join("upload.part");
+    std::fs::copy(source, &partial).map_err(|e| format!("复制到暂存目录失败: {e:#}"))?;
+    let source_len = std::fs::metadata(source)
+        .map_err(|e| format!("读源文件失败: {e:#}"))?
+        .len();
+    let staged_len = std::fs::metadata(&partial)
+        .map_err(|e| format!("校验暂存文件失败: {e:#}"))?
+        .len();
+    if source_len != staged_len {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("暂存校验失败（{source_len} → {staged_len}）"));
+    }
+    std::fs::rename(&partial, &staged).map_err(|e| format!("暂存提交失败: {e:#}"))?;
+    Ok(staged)
+}
+
+/// 原子落位且绝不覆盖：Windows 的 `MoveFileExW` 不带替换标志；Unix 用
+/// hard_link 的 create-if-absent 语义补上同一保证，再移除暂存链接。
+fn commit_staged_import(staged: &Path, target: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+        let from: Vec<u16> = staged.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        // 路径缓冲区以 NUL 结尾，调用期间保持存活；flags=0 禁止覆盖且只允许同卷移动。
+        let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+        if ok == 0 {
+            let e = std::io::Error::last_os_error();
+            Err(format!("原子提交失败: {e:#}"))
+        } else {
+            Ok(())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::hard_link(staged, target).map_err(|e| format!("原子提交失败: {e:#}"))?;
+        if let Err(e) = std::fs::remove_file(staged) {
+            let rollback = std::fs::remove_file(target);
+            return Err(match rollback {
+                Ok(()) => format!("暂存链接清理失败，已回滚目标：{e:#}"),
+                Err(re) => format!("暂存链接清理失败：{e:#}；目标回滚也失败：{re:#}"),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn import_staging_batch() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}-{seq}", db::new_batch_id(), std::process::id())
+}
+
+fn import_preview_item(
+    source: &Path,
+    staged: &Path,
+    meta: &bookshelf_core::Metadata,
+    quick: &str,
+) -> PreviewItem {
+    let language = meta.language.clone().unwrap_or_default();
+    let author = meta.author_raw.clone().unwrap_or_default();
+    PreviewItem {
+        key: quick.into(),
+        path: staged.to_string_lossy().to_string(),
+        title: meta.title.clone().unwrap_or_default(),
+        subtitle: meta.subtitle.clone().unwrap_or_default(),
+        country: bookshelf_core::naming::infer_country(&author, &language),
+        author,
+        series: meta.series.clone().unwrap_or_default(),
+        volume: meta.volume,
+        year: meta
+            .publish_date
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(4)
+            .filter(|c| c.is_ascii_digit())
+            .collect(),
+        publisher: meta.publisher.clone().unwrap_or_default(),
+        isbn: meta.isbn.clone().unwrap_or_default(),
+        extension: source
+            .extension()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+enum ImportTarget {
+    Ready(PathBuf),
+    Skip(String),
+}
+
+fn import_target(
+    source: &Path,
+    staged: &Path,
+    meta: &bookshelf_core::Metadata,
+    quick: &str,
+    root: &Path,
+    options: &ImportOptions,
+    used: &HashSet<String>,
+) -> Result<ImportTarget, String> {
+    let rules = NamingRules::default();
+    let recognized = meta.confidence >= 60.0
+        && !meta
+            .title
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        && !meta
+            .author_raw
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+    let item = import_preview_item(source, staged, meta, quick);
+    let desired = if recognized {
+        let rows = archive_preview_names(
+            &options.template,
+            std::slice::from_ref(&item),
+            &rules,
+            root,
+            Path::new(""),
+            "author",
+            &HashSet::new(),
+        );
+        let row = rows.first().ok_or_else(|| "无法计算目标路径".to_string())?;
+        if row.status == "blocked" || row.proposed_path.is_empty() {
+            return Err(row.message.clone());
+        }
+        PathBuf::from(&row.proposed_path)
+    } else {
+        let dir = if options.unknown == "pending" {
+            root.join("待整理")
+        } else {
+            root.to_path_buf()
+        };
+        let raw_name = source
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "未命名".into());
+        let name = bookshelf_core::naming::clean_segment(
+            &raw_name,
+            rules.max_title_len + 80,
+            &rules.illegal_char_replacement,
+        );
+        dir.join(if name.is_empty() { raw_name } else { name })
+    };
+    if same_path(source, &desired) {
+        return Ok(ImportTarget::Ready(desired));
+    }
+    let collision = desired.exists() || used.contains(&desired.to_string_lossy().to_lowercase());
+    if collision && options.conflict == "skip" {
+        return Ok(ImportTarget::Skip(format!(
+            "目标已存在，已跳过：{}",
+            desired.display()
+        )));
+    }
+    if !collision {
+        return Ok(ImportTarget::Ready(desired));
+    }
+    let parent = desired
+        .parent()
+        .ok_or_else(|| "目标没有父目录".to_string())?
+        .to_path_buf();
+    let mut reserved = disk_names([parent.clone()]);
+    reserved.extend(used.iter().cloned());
+    if recognized {
+        let rows = archive_preview_names(
+            &options.template,
+            &[item],
+            &rules,
+            root,
+            Path::new(""),
+            "author",
+            &reserved,
+        );
+        return rows
+            .first()
+            .filter(|r| r.status != "blocked" && !r.proposed_path.is_empty())
+            .map(|r| ImportTarget::Ready(PathBuf::from(&r.proposed_path)))
+            .ok_or_else(|| "同名冲突后仍无法生成目标名".into());
+    }
+    let name = desired
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .ok_or_else(|| "目标没有文件名".to_string())?;
+    Ok(ImportTarget::Ready(parent.join(
+        bookshelf_core::naming::unique_name(&name, &parent, &reserved),
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_one_staged(
+    raw_source: &Path,
+    index: usize,
+    root: &Path,
+    staging_root: &Path,
+    options: &ImportOptions,
+    used: &mut HashSet<String>,
+) -> ImportedBook {
+    let result = (|| -> Result<ImportedBook, String> {
+        let source = norm_path(
+            &raw_source
+                .canonicalize()
+                .map_err(|e| format!("路径打不开: {e:#}"))?,
+        );
+        if !source.is_file() {
+            return Err("文件不存在".into());
+        }
+        if bookshelf_core::is_within(&platform::data_dir(), &source) {
+            return Err("不能导入应用数据目录里的文件".into());
+        }
+        if is_opf_book(&source) {
+            return Err("OPF 依赖同目录资源，请用「添加文件夹」导入完整目录".into());
+        }
+        let quick = hash::quick_hash(&source).map_err(|e| format!("算指纹失败: {e:#}"))?;
+        if let Some((title, path)) = find_same_content(&source, &quick) {
+            return Ok(import_failure(
+                &source,
+                format!("书库里已有同一文件《{title}》（{path}），已跳过"),
+            ));
+        }
+        if quick_hash_conflict(&source, &quick) {
+            return Ok(import_failure(
+                &source,
+                "与库中书籍的快速指纹相同、但全文未确认一致；为避免串书，已跳过自动导入",
+            ));
+        }
+        let item_dir = staging_root.join(format!("{index:04}"));
+        let staged = stage_import_source(&source, &item_dir)?;
+        let mut meta = match parser::default_registry().parse(&staged) {
+            Ok(manifest) => manifest.metadata,
+            Err(_) => {
+                let inferred = bookshelf_core::naming::infer_from_filename(
+                    &source.file_name().unwrap_or_default().to_string_lossy(),
+                );
+                bookshelf_core::Metadata {
+                    title: inferred.title,
+                    author_raw: inferred.author,
+                    volume: inferred.volume,
+                    meta_source: Some("filename".into()),
+                    confidence: 30.0,
+                    ..Default::default()
+                }
+            }
+        };
+        let needs_copyright = meta.confidence < 60.0
+            || meta
+                .title
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            || meta
+                .author_raw
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
+        let copyright = if is_epub_book(&staged) && needs_copyright {
+            bookshelf_core::copyright::scan_epub_copyright(&staged)
+                .ok()
+                .filter(|info| info.matched)
+        } else {
+            None
+        };
+        if let Some(info) = &copyright {
+            if meta.meta_source.as_deref() == Some("filename") {
+                if info.title.is_some() {
+                    meta.title = info.title.clone();
+                }
+                if info.author.is_some() {
+                    meta.author_raw = info.author.clone();
+                }
+            }
+            fill_meta_blank(&mut meta.title, info.title.clone());
+            fill_meta_blank(&mut meta.author_raw, info.author.clone());
+            fill_meta_blank(&mut meta.isbn, info.isbn.clone());
+            fill_meta_blank(&mut meta.publisher, info.publisher.clone());
+            fill_meta_blank(&mut meta.publish_date, info.publish_date.clone());
+            meta.meta_source = Some("copyright-page".into());
+            meta.confidence = meta.confidence.max(85.0);
+        }
+        let target = match import_target(&source, &staged, &meta, &quick, root, options, used)? {
+            ImportTarget::Ready(path) => path,
+            ImportTarget::Skip(message) => {
+                let _ = std::fs::remove_dir_all(&item_dir);
+                return Ok(import_failure(&source, message));
+            }
+        };
+        let target = bookshelf_core::ensure_within(root, &target)
+            .map_err(|e| format!("目标越出主库: {e:#}"))?;
+        if same_path(&source, &target) {
+            let _ = std::fs::remove_dir_all(&item_dir);
+            let mut book = import_file_inner(&source)?;
+            if let Some(info) = &copyright {
+                let conn =
+                    db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+                db::apply_copyright_metadata_at(&conn, &book.key, &source.to_string_lossy(), info)
+                    .map_err(|e| format!("版权页写回失败: {e:#}"))?;
+            }
+            book.message.push_str("；文件已在默认主库，未复制");
+            return Ok(book);
+        }
+        if target.exists() {
+            let _ = std::fs::remove_dir_all(&item_dir);
+            return Err(format!("目标已存在，未覆盖：{}", target.display()));
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("建作者目录失败: {e:#}"))?;
+        }
+        // 暂存与目标同卷；提交本身拒绝已存在目标，关闭 exists 检查后的竞态窗口。
+        commit_staged_import(&staged, &target)?;
+        let expected = std::fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
+        let actual = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        if expected != actual {
+            let rollback = std::fs::rename(&target, &staged);
+            let _ = std::fs::remove_dir_all(&item_dir);
+            return Err(match rollback {
+                Ok(()) => "提交后大小不一致，已回滚".to_string(),
+                Err(e) => format!("提交后大小不一致，且回滚失败：{}：{e:#}", target.display()),
+            });
+        }
+        let mut book = match import_file_inner(&target) {
+            Ok(book) if !book.key.is_empty() => book,
+            Ok(book) => {
+                let _ = std::fs::rename(&target, &staged);
+                let _ = std::fs::remove_dir_all(&item_dir);
+                return Ok(import_failure(&source, book.message));
+            }
+            Err(e) => {
+                let rollback = std::fs::rename(&target, &staged);
+                let _ = std::fs::remove_dir_all(&item_dir);
+                return Err(match rollback {
+                    Ok(()) => format!("入库失败，已回滚目标文件：{e}"),
+                    Err(re) => format!(
+                        "入库失败：{e}；目标回滚也失败：{}：{re:#}",
+                        target.display()
+                    ),
+                });
+            }
+        };
+        if let Some(info) = &copyright {
+            match db::open_readwrite(&library_db())
+                .map_err(|e| format!("库打不开: {e:#}"))
+                .and_then(|conn| {
+                    db::apply_copyright_metadata_at(
+                        &conn,
+                        &book.key,
+                        &target.to_string_lossy(),
+                        info,
+                    )
+                    .map_err(|e| format!("版权页写回失败: {e:#}"))
+                }) {
+                Ok(_) => {
+                    book.title = meta.title.clone().unwrap_or(book.title);
+                    book.author = meta.author_raw.clone().unwrap_or(book.author);
+                }
+                Err(e) => book.message.push_str(&format!("；{e}")),
+            }
+        }
+        used.insert(target.to_string_lossy().to_lowercase());
+        if options.mode == "move" {
+            if let Err(e) = std::fs::remove_file(&source) {
+                book.message
+                    .push_str(&format!("；新文件已入库，但源文件删除失败，已保留：{e:#}"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&item_dir);
+        book.message = format!("已导入《{}》到 {}", book.title, target.display()) + &book.message;
+        Ok(book)
+    })();
+    result.unwrap_or_else(|e| import_failure(raw_source, format!("导入失败：{e}")))
+}
+
+fn import_paths(paths: Vec<PathBuf>, options: ImportOptions) -> Vec<ImportedBook> {
+    if !matches!(options.mode.as_str(), "copy" | "move")
+        || !matches!(options.unknown.as_str(), "pending" | "original")
+        || !matches!(options.conflict.as_str(), "rename" | "skip")
+    {
+        return paths
+            .iter()
+            .map(|p| import_failure(p, "导入设置无效"))
+            .collect();
+    }
+    let root = match options
+        .root
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
+        Some(path) => accept_root(path, "默认主库"),
+        None => default_import_root(),
+    };
+    let root = match root {
+        Ok(root) => root,
+        Err(e) => {
+            return paths
+                .iter()
+                .map(|p| import_failure(p, format!("导入失败：{e}")))
+                .collect()
+        }
+    };
+    let staging_root = root.join(".bookshelf-import").join(import_staging_batch());
+    if let Err(e) = std::fs::create_dir_all(&staging_root) {
+        return paths
+            .iter()
+            .map(|p| import_failure(p, format!("建导入暂存目录失败：{e:#}")))
+            .collect();
+    }
+    let mut used = HashSet::new();
+    let mut out = Vec::with_capacity(paths.len());
+    for (index, path) in paths.iter().enumerate() {
+        out.push(import_one_staged(
+            path,
+            index,
+            &root,
+            &staging_root,
+            &options,
+            &mut used,
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&staging_root);
+    out
+}
+
+/// EPUB 直接导入与目录扫描共用默认解析器；内嵌 OPF 优先，文件名只作回退。
+fn import_epub_inner(path: &Path) -> Result<ImportedBook, String> {
+    let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e:#}"))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let manifest = parser::default_registry()
+        .parse(path)
+        .map_err(|e| format!("EPUB 元数据解析失败: {e:#}"))?;
+    let chapters = manifest.chapters.len();
+    let format = manifest.format.as_str().to_string();
+    let info = manifest.metadata;
+    let title = info.title.clone().unwrap_or_else(|| "未命名".into());
+    let author = info.author_raw.clone().unwrap_or_default();
+    let input = db::BookInput {
+        file_path: path.to_string_lossy().to_string(),
+        quick_hash: key.clone(),
+        full_hash: None,
+        file_size: meta.len() as i64,
+        file_mtime: Some(mtime),
+        format,
+        title: info.title,
+        subtitle: info.subtitle,
+        author_raw: info.author_raw,
+        isbn: info.isbn,
+        publisher: info.publisher,
+        publish_date: info.publish_date,
+        language: info.language,
+        description: info.description,
+        cover_path: None,
+        page_count: info.page_count.or(Some(chapters as i64)),
+        meta_source: info.meta_source,
+        confidence: info.confidence,
+    };
+    store_import(&input, &key, path)?;
+    append_scan_log(serde_json::json!({
+        "at": chrono::Local::now().to_rfc3339(),
+        "mode": "import-file",
+        "path": path.to_string_lossy(),
+        "format": "epub",
+        "bytes": input.file_size,
+        "meta_source": input.meta_source,
+    }));
+    Ok(ImportedBook {
+        key,
+        title: title.clone(),
+        author,
+        format: "epub".into(),
+        readable: chapters > 0,
+        missing: Vec::new(),
+        message: format!("已把《{title}》加进书库，{chapters} 个章节"),
+    })
 }
 
 /// R7 B6：PDF 入库。优先读取内嵌 `/Info`，页数与封面仍可由前端 pdf.js 补全。
@@ -3106,6 +3668,30 @@ fn roots_remove(path: String) -> Result<Vec<bookshelf_core::roots::LibraryRoot>,
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     bookshelf_core::roots::remove(&conn, &path).map_err(|e| format!("移除书库目录失败: {e:#}"))?;
     bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+/// 显式设置默认主库。只有首次引导 / 设置页确认时才创建目录，启动本身绝不隐式建目录。
+#[tauri::command]
+fn roots_set_default(path: String) -> Result<Vec<bookshelf_core::roots::LibraryRoot>, String> {
+    let dir = bookshelf_core::checked_dir(path.trim(), "电子书主目录")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("主目录创建失败: {e:#}"))?;
+    let dir = norm_path(&dir.canonicalize().unwrap_or(dir));
+    register_root(&dir);
+    let raw = dir.to_string_lossy().to_string();
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::roots::add(&conn, &raw, "").map_err(|e| format!("登记主目录失败: {e:#}"))?;
+    bookshelf_core::roots::set_default(&conn, &raw)
+        .map_err(|e| format!("设置默认主库失败: {e:#}"))?;
+    remember_root(&raw);
+    bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
+}
+
+fn default_import_root() -> Result<PathBuf, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let path = bookshelf_core::roots::default_path(&conn)
+        .map_err(|e| format!("读默认主库失败: {e:#}"))?
+        .ok_or_else(|| "请先设置电子书主目录".to_string())?;
+    accept_root(&path, "默认主库")
 }
 
 /// 0.1.77「＋新建书库」：在父目录下建一个独立文件夹，并登记为一个书库根。
@@ -4242,6 +4828,14 @@ fn is_text_book(path: &std::path::Path) -> bool {
     )
 }
 
+/// EPUB 与 OPF 分开：EPUB 是单文件包，OPF 还依赖同目录资源。
+fn is_epub_book(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|e| e.eq_ignore_ascii_case("epub") || e.eq_ignore_ascii_case("kepub"))
+        .unwrap_or(false)
+}
+
 /// R7 B4-02：`.opf` 是 EPUB 的包描述，不是独立书，只在导入/打开时识别。
 fn is_opf_book(path: &std::path::Path) -> bool {
     path.extension()
@@ -4836,6 +5430,156 @@ mod tests {
     }
 
     #[test]
+    fn staged_import_preserves_source_and_can_roll_back_target() {
+        let dir = test_dir("import-stage");
+        let source = dir.join("source.epub");
+        let staging = dir.join("root/.bookshelf-import/batch/0000");
+        let target = dir.join("root/作者/书名.epub");
+        std::fs::write(&source, b"complete-book").unwrap();
+        let staged = stage_import_source(&source, &staging).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"complete-book");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"complete-book");
+        assert!(!staging.join("upload.part").exists());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        assert_ne!(import_staging_batch(), import_staging_batch());
+        commit_staged_import(&staged, &target).unwrap();
+        // 模拟入库失败：目标逆序退回暂存，源文件从头到尾不变。
+        std::fs::rename(&target, &staged).unwrap();
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), b"complete-book");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"complete-book");
+        std::fs::write(&target, b"user-owned").unwrap();
+        assert!(commit_staged_import(&staged, &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"user-owned");
+        assert!(staged.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_target_handles_batch_conflicts_and_unknown_books() {
+        let dir = test_dir("import-plan");
+        let source = dir.join("incoming.epub");
+        let staged = dir.join("stage.epub");
+        std::fs::write(&source, b"x").unwrap();
+        std::fs::write(&staged, b"x").unwrap();
+        let meta = bookshelf_core::Metadata {
+            title: Some("书名".into()),
+            author_raw: Some("作者".into()),
+            confidence: 90.0,
+            ..Default::default()
+        };
+        let options = ImportOptions::default();
+        let first = import_target(
+            &source,
+            &staged,
+            &meta,
+            "k1",
+            &dir,
+            &options,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let ImportTarget::Ready(first) = first else {
+            panic!("expected target")
+        };
+        let used: HashSet<String> = [first.to_string_lossy().to_lowercase()]
+            .into_iter()
+            .collect();
+        let second = import_target(&source, &staged, &meta, "k2", &dir, &options, &used).unwrap();
+        let ImportTarget::Ready(second) = second else {
+            panic!("expected conflict target")
+        };
+        assert_ne!(first, second);
+        assert!(second.to_string_lossy().contains("(2)"));
+
+        let skip_options = ImportOptions {
+            conflict: "skip".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            import_target(&source, &staged, &meta, "k3", &dir, &skip_options, &used).unwrap(),
+            ImportTarget::Skip(_)
+        ));
+        let unknown = bookshelf_core::Metadata {
+            confidence: 30.0,
+            ..Default::default()
+        };
+        let pending = import_target(
+            &source,
+            &staged,
+            &unknown,
+            "k4",
+            &dir,
+            &options,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let ImportTarget::Ready(pending) = pending else {
+            panic!("expected pending target")
+        };
+        assert_eq!(pending, dir.join("待整理").join("incoming.epub"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_batch_content_duplicate_uses_full_hash() {
+        let dir = test_dir("import-dup");
+        let a = dir.join("a.epub");
+        let b = dir.join("b.epub");
+        std::fs::write(&a, b"same-content").unwrap();
+        std::fs::write(&b, b"same-content").unwrap();
+        let quick = hash::quick_hash(&a).unwrap();
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let input = db::BookInput {
+            file_path: a.to_string_lossy().to_string(),
+            quick_hash: quick.clone(),
+            full_hash: Some(hash::full_md5(&a).unwrap()),
+            file_size: 12,
+            format: "epub".into(),
+            title: Some("已有书".into()),
+            ..Default::default()
+        };
+        db::upsert_books(&mut conn, &[input]).unwrap();
+        assert!(find_same_content_conn(&conn, &b, &quick).is_some());
+        assert!(find_same_content_conn(&conn, &a, &quick).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_hash_collision_is_blocked_when_full_content_differs() {
+        let dir = test_dir("quick-collision");
+        let a = dir.join("a.epub");
+        let b = dir.join("b.epub");
+        let file_size = 64 * 1024 + 128;
+        let first = vec![b'a'; file_size];
+        let mut second = first.clone();
+        second[64 * 1024] = b'b';
+        std::fs::write(&a, &first).unwrap();
+        std::fs::write(&b, &second).unwrap();
+        let quick = hash::quick_hash(&a).unwrap();
+        assert_eq!(quick, hash::quick_hash(&b).unwrap());
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        db::upsert_books(
+            &mut conn,
+            &[db::BookInput {
+                file_path: a.to_string_lossy().to_string(),
+                quick_hash: quick.clone(),
+                full_hash: Some(hash::full_md5(&a).unwrap()),
+                file_size: file_size as i64,
+                format: "epub".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        assert!(find_same_content_conn(&conn, &b, &quick).is_none());
+        assert!(quick_hash_conflict_conn(&conn, &b, &quick));
+        assert!(!quick_hash_conflict_conn(&conn, &a, &quick));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn pdf_import_input_prefers_embedded_metadata() {
         let dir = test_dir("pdf-meta");
         let path = dir.join("fallback.pdf");
@@ -4863,8 +5607,8 @@ mod tests {
 }
 
 fn default_root() -> String {
-    // 优先级：--root= 参数 → 上次打开过的库（<数据目录>/last-root.txt）
-    // → 文档\书格 → 当前目录。不再把某个人的盘符写死在代码里。
+    // 优先级：--root= 参数 → 上次打开过的库 → 默认根 → 老库反推 → 已存在的文档\书格。
+    // 全新安装返回空串，由前端显示主目录引导；启动流程不再擅自创建目录。
     if let Some(arg) =
         std::env::args().find_map(|a| a.strip_prefix("--root=").map(|s| s.to_string()))
     {
@@ -4877,18 +5621,21 @@ fn default_root() -> String {
             return saved.to_string();
         }
     }
+    if let Ok(conn) = db::open_readwrite(&library_db()) {
+        if let Ok(Some(path)) = bookshelf_core::roots::default_path(&conn) {
+            return path;
+        }
+    }
     // 老用户升级上来：没有 last-root，但从库里反推（书的父目录出现最多的那个）
     if let Some(from_db) = root_from_library_db() {
         return from_db;
     }
     if let Some(docs) = dirs_documents().map(|d| d.join("书格")) {
-        if docs.is_dir() || std::fs::create_dir_all(&docs).is_ok() {
+        if docs.is_dir() {
             return docs.display().to_string();
         }
     }
-    std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| ".".to_string())
+    String::new()
 }
 
 /// `%USERPROFILE%\Documents`（找不到就用 `%USERPROFILE%`）。
@@ -5919,6 +6666,7 @@ fn main() {
             roots_add_many,
             roots_rename,
             roots_remove,
+            roots_set_default,
             create_library_root,
             facet_rename,
             batch_set_field,

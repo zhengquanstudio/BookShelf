@@ -105,6 +105,9 @@
   .uibox .uirootrow input { flex: 1; min-width: 0; }
   .uibox .uirootrow button { flex: none; }
   .uibox .uiseg.uiname button { font-size: 11px; }
+  .uibox #uiNamingTemplate { margin-top: 10px; }
+  .uibox .uiseg.uinamevars { flex-wrap: wrap; margin-top: 7px; gap: 5px; }
+  .uibox .uiseg.uinamevars button { flex: none; padding: 5px 8px; font-size: 11px; }
   /* 0.1.76：粘贴文本导入弹窗 */
   .modalbox.pastebox { width: min(640px, calc(100vw - 40px)); }
   .pastebox .mb { padding: 14px 18px 18px; }

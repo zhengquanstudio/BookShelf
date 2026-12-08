@@ -601,7 +601,9 @@
   aside.nav .grp-empty { padding: 3px 10px 8px; font-size: 11px; color: var(--muted-2); }
 
   /* ---------- 0.1.74 左栏「书库目录」分组 ---------- */
-  aside.nav .librow { position: relative; padding-right: 48px; }
+  aside.nav .librow { position: relative; padding-right: 68px; }
+  aside.nav .librow.offline .nm { opacity: .62; }
+  aside.nav .libsect { padding: 8px 10px 3px; color: var(--muted-2); font-size: 10px; letter-spacing: .08em; }
   aside.nav .librow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   aside.nav .libops {
     position: absolute; right: 6px; top: 50%; transform: translateY(-50%);

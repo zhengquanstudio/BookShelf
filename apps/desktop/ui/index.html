@@ -365,6 +365,23 @@
   </div>
 </div>
 
+<!-- 0.1.81：首次启动主目录引导；取消时不创建任何目录 -->
+<div class="modal" id="rootOnboardModal">
+  <div class="modalbox pastebox">
+    <div class="mh"><b>欢迎使用书格</b></div>
+    <div class="mb">
+      <div class="uihint">先选择电子书主目录。之后导入的书默认复制到这里，按作者分文件夹整理；原文件保持不变。</div>
+      <label class="paste-lbl" for="rootOnboardPath">电子书主目录</label>
+      <div class="uirootrow"><input id="rootOnboardPath" type="text" spellcheck="false" placeholder="选择已有文件夹，或输入要新建的路径"><button id="rootOnboardBrowse">浏览…</button></div>
+      <div class="uihint">取消不会创建目录。可稍后在「设置 → 书库与扫描」中设置。</div>
+    </div>
+    <div class="mf">
+      <button id="rootOnboardCancel">稍后设置</button>
+      <button class="primary" id="rootOnboardOk">设为默认主库</button>
+    </div>
+  </div>
+</div>
+
 <!-- 0.1.77：新建书库文件夹 -->
 <div class="modal" id="newlibModal">
   <div class="modalbox pastebox">
@@ -374,7 +391,7 @@
       <input id="newlibName" type="text" placeholder="例如：科幻小说（会建一个同名独立文件夹）">
       <label class="paste-lbl" for="newlibParent">父目录</label>
       <div class="uirootrow"><input id="newlibParent" type="text" spellcheck="false" placeholder="点「浏览…」选择存放位置"><button id="newlibBrowse">浏览…</button></div>
-      <div class="uihint">只创建空文件夹并登记为书库根；导入书籍归档到 0.1.78 提供。</div>
+      <div class="uihint">只创建空文件夹并登记为书库根；第一个目录自动成为默认主库，导入书籍可在「添加书籍」中一步完成。</div>
     </div>
     <div class="mf">
       <button id="newlibCancel">取消</button>
@@ -523,15 +540,15 @@
           <p class="pd">添加书籍后默认归档进书库；识别失败的书进「待整理」。</p>
           <div class="uiset">
             <div class="k"><b>导入方式</b><div>添加文件后如何处理源文件</div></div>
-            <div><select disabled><option>复制到书库并归档（推荐）</option></select></div>
+            <div><select id="setImportMode"><option value="copy">复制到主库并归档（推荐）</option><option value="move">移动到主库并归档</option></select></div>
           </div>
           <div class="uiset">
             <div class="k"><b>无法识别时</b><div>书名或作者缺失的书</div></div>
-            <div><select disabled><option>移入「待整理」，稍后补录</option></select></div>
+            <div><select id="setImportUnknown"><option value="pending">移入「待整理」，保留原文件名</option><option value="original">放主库根目录，保留原文件名</option></select></div>
           </div>
           <div class="uiset">
             <div class="k"><b>同名冲突</b><div>目标路径已存在文件</div></div>
-            <div><select disabled><option>跳过并记入报告</option></select></div>
+            <div><select id="setImportConflict"><option value="rename">自动追加序号（不覆盖）</option><option value="skip">跳过并记入报告</option></select></div>
           </div>
           <div class="uiset">
             <div class="k"><b>导入即归档</b><div>预览目标名 → 复制 / 移动 → 校验 → 可选删源</div></div>
@@ -551,9 +568,12 @@
           </div>
           <div class="uihint">外国作者显示中文国籍如 [美]，中文作者不加。</div>
           <div class="uiset" style="margin-top:10px">
-            <div class="k"><b>自定义模板</b><div>变量、条件段与冲突检查在命名面板里编辑</div></div>
-            <div class="uiact"><button id="setNaming">打开命名面板…</button></div>
+            <div class="k"><b>自定义模板</b><div>点变量插入；示例实时预览，不会改动文件</div></div>
+            <div class="uiact"><button id="setNaming">批量命名与预览…</button></div>
           </div>
+          <input id="uiNamingTemplate" type="text" spellcheck="false" placeholder="{作者} [{国家}] - {书名}{卷号} ({年份}).{扩展名}">
+          <div class="uiseg uinamevars" id="uiNamingVars"></div>
+          <div class="uihint" id="uiNamingPreview"></div>
         </section>
 
         <section class="uipane" data-p="meta">

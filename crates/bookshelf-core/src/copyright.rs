@@ -16,6 +16,9 @@ use std::path::Path;
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct CopyrightInfo {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub translator: Option<String>,
     pub isbn: Option<String>,
     pub publisher: Option<String>,
     pub publish_date: Option<String>,
@@ -51,6 +54,10 @@ pub fn parse_copyright_text(text: &str) -> CopyrightInfo {
         return out;
     }
     out.excerpt = flat.chars().take(EXCERPT_CHARS).collect();
+    let (cip_title, cip_author, cip_translator) = find_cip_credits(&flat);
+    out.title = cip_title.or_else(|| find_labeled(&flat, &["书名：", "书名:"], 120));
+    out.author = cip_author.or_else(|| find_labeled(&flat, &["作者：", "作者:"], 80));
+    out.translator = cip_translator.or_else(|| find_labeled(&flat, &["译者：", "译者:"], 80));
     out.isbn = find_isbn(&flat);
     out.publisher = find_publisher(&flat);
     out.publish_date = find_year(&flat);
@@ -293,6 +300,76 @@ fn find_year(text: &str) -> Option<String> {
     None
 }
 
+fn clean_credit(value: &str, max_len: usize) -> Option<String> {
+    let value = value
+        .trim_matches(|c: char| c.is_whitespace() || "，,。；;：:（）()[]【】.—-·".contains(c))
+        .trim();
+    if value.is_empty() || value.chars().count() > max_len {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// 「书名：某某 / 作者：某某」常见于普通版权页；到下一个字段或句读为止。
+fn find_labeled(text: &str, labels: &[&str], max_len: usize) -> Option<String> {
+    for label in labels {
+        let Some(pos) = text.find(label) else {
+            continue;
+        };
+        let rest = &text[pos + label.len()..];
+        let end = rest
+            .char_indices()
+            .find(|(_, c)| matches!(c, '\n' | '\r' | '。' | '；' | ';' | '，' | ',' | '/'))
+            .map(|(i, _)| i)
+            .unwrap_or(rest.len());
+        let value = rest[..end].trim();
+        // 空格后的「译者 / 出版社 / ISBN」是下一字段，不是人名的一部分。
+        let value = [" 译者", " 作者", " 出版社", " ISBN", " 出版"]
+            .iter()
+            .find_map(|mark| value.find(mark).map(|i| &value[..i]))
+            .unwrap_or(value);
+        if let Some(value) = clean_credit(value, max_len) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// CIP 典型格式：「三体 / 刘慈欣著；王某某译」。只有明确命中 CIP 才采用，
+/// 避免把正文里任意的「甲 / 乙」当成书名和作者。
+fn find_cip_credits(text: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let Some(start) = text.find("图书在版编目") else {
+        return (None, None, None);
+    };
+    let mut tail = &text[start..];
+    if let Some(pos) = tail.find("数据") {
+        tail = &tail[pos + "数据".len()..];
+    }
+    let Some(slash) = tail.find('/') else {
+        return (None, None, None);
+    };
+    let title = clean_credit(&tail[..slash], 120);
+    let credits = tail[slash + 1..]
+        .split("ISBN")
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect::<String>();
+    let author = credits
+        .split_once("著")
+        .and_then(|(name, _)| clean_credit(name, 80));
+    let translator = credits.split_once('译').and_then(|(before, _)| {
+        let name = before
+            .rsplit(|c: char| c.is_whitespace() || "，,。；;：:（）()[]【】".contains(c))
+            .next()
+            .unwrap_or("");
+        clean_credit(name.trim_end_matches('著'), 80)
+    });
+    (title, author, translator)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,12 +380,15 @@ mod tests {
         let check = crate::isbn::isbn13_check_digit("978753660000").unwrap();
         let t = format!(
             "图书在版编目（CIP）数据\n\
-             三体 / 刘慈欣著 . — 重庆：重庆出版社，2006年5月\n\
+             三体 / 刘慈欣著；王某某译 . — 重庆：重庆出版社，2006年5月\n\
              ISBN 978-7-5366-0000-{check}\n\
              Ⅰ. 三… Ⅱ. 刘… Ⅲ. 科学幻想小说 Ⅳ. I247.55"
         );
         let i = parse_copyright_text(&t);
         assert!(i.matched);
+        assert_eq!(i.title.as_deref(), Some("三体"));
+        assert_eq!(i.author.as_deref(), Some("刘慈欣"));
+        assert_eq!(i.translator.as_deref(), Some("王某某"));
         assert_eq!(i.publisher.as_deref(), Some("重庆出版社"));
         assert_eq!(i.publish_date.as_deref(), Some("2006-05"));
         assert_eq!(

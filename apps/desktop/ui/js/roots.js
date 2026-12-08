@@ -57,6 +57,8 @@ export async function hydrateRoots() {
       name: "",
       added_at: "",
       book_count: 0,
+      is_default: i === 0,
+      online: true,
     }));
     return roots;
   }
@@ -77,6 +79,13 @@ export async function renameRoot(path, name) {
 export async function removeRoot(path) {
   const list = await invoke("roots_remove", { path });
   return adopt(list);
+}
+export async function setDefaultRoot(path) {
+  const list = await invoke("roots_set_default", { path });
+  return adopt(list);
+}
+export function defaultRoot() {
+  return roots.find((r) => r.is_default) || roots[0] || null;
 }
 
 /** 首屏封面预热：只把前 60 个 key 交给后端生成磁盘缓存，命中即跳过。

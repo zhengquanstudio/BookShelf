@@ -27,8 +27,9 @@ pub const DDL: &str = "
 CREATE TABLE IF NOT EXISTS library_roots (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   path     TEXT NOT NULL UNIQUE,
-  name     TEXT NOT NULL DEFAULT '',
-  added_at TEXT NOT NULL
+  name       TEXT NOT NULL DEFAULT '',
+  added_at   TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_roots_path ON library_roots(path);
 ";
@@ -41,10 +42,27 @@ pub struct LibraryRoot {
     pub added_at: String,
     /// 该目录下（含子目录）的书本数
     pub book_count: i64,
+    /// 导入默认落点；列表始终只会有一个默认根。
+    #[serde(default)]
+    pub is_default: bool,
+    /// 外接磁盘 / 网络目录离线时仍保留登记和缓存列表，不在 UI 崩溃。
+    #[serde(default)]
+    pub online: bool,
 }
 
 pub fn ensure_table(conn: &Connection) -> Result<()> {
     conn.execute_batch(DDL)?;
+    let has_default = conn
+        .prepare("PRAGMA table_info(library_roots)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .flatten()
+        .any(|name| name == "is_default");
+    if !has_default {
+        conn.execute(
+            "ALTER TABLE library_roots ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -93,19 +111,22 @@ pub fn list(conn: &Connection) -> Result<Vec<LibraryRoot>> {
     if !table_exists(conn) {
         return Ok(Vec::new());
     }
-    let mut st =
-        conn.prepare("SELECT id, path, name, added_at FROM library_roots ORDER BY added_at, id")?;
+    ensure_table(conn)?;
+    let mut st = conn.prepare(
+        "SELECT id, path, name, added_at, is_default FROM library_roots ORDER BY added_at, id",
+    )?;
     let rows = st.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows.flatten() {
-        let (id, path, name, added_at) = row;
+        let (id, path, name, added_at, is_default) = row;
         out.push(LibraryRoot {
             id,
             name: if name.is_empty() {
@@ -114,9 +135,19 @@ pub fn list(conn: &Connection) -> Result<Vec<LibraryRoot>> {
                 name
             },
             book_count: count_books(conn, &path),
+            online: std::path::Path::new(&path).is_dir(),
             path,
             added_at,
+            is_default: is_default != 0,
         });
+    }
+    // 0.1.80 及更早版本没有默认根字段：升级后把最早登记的目录设为默认。
+    if !out.is_empty() && !out.iter().any(|r| r.is_default) {
+        conn.execute(
+            "UPDATE library_roots SET is_default = 1 WHERE id = ?1",
+            [out[0].id],
+        )?;
+        out[0].is_default = true;
     }
     Ok(out)
 }
@@ -136,8 +167,13 @@ pub fn add(conn: &Connection, raw_path: &str, name: &str) -> Result<LibraryRoot>
            name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE library_roots.name END",
         params![path, name.trim(), now],
     )?;
+    conn.execute(
+        "UPDATE library_roots SET is_default = 1 WHERE path = ?1
+           AND NOT EXISTS (SELECT 1 FROM library_roots WHERE is_default = 1)",
+        params![path],
+    )?;
     let row = conn.query_row(
-        "SELECT id, path, name, added_at FROM library_roots WHERE path = ?1",
+        "SELECT id, path, name, added_at, is_default FROM library_roots WHERE path = ?1",
         params![path],
         |r| {
             Ok((
@@ -145,6 +181,7 @@ pub fn add(conn: &Connection, raw_path: &str, name: &str) -> Result<LibraryRoot>
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
             ))
         },
     )?;
@@ -156,8 +193,10 @@ pub fn add(conn: &Connection, raw_path: &str, name: &str) -> Result<LibraryRoot>
             row.2
         },
         book_count: count_books(conn, &row.1),
+        online: std::path::Path::new(&row.1).is_dir(),
         path: row.1,
         added_at: row.3,
+        is_default: row.4 != 0,
     })
 }
 
@@ -184,6 +223,44 @@ pub fn add_many(conn: &Connection, raw_paths: &[String]) -> Result<usize> {
         add(conn, p, "")?;
     }
     Ok(added)
+}
+
+/// 设置唯一默认根。单条 UPDATE 保证切换原子，不会短暂出现两个默认根。
+pub fn set_default(conn: &Connection, raw_path: &str) -> Result<bool> {
+    ensure_table(conn)?;
+    let path = norm(raw_path);
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM library_roots WHERE path = ?1",
+            params![path],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE library_roots SET is_default = CASE WHEN path = ?1 THEN 1 ELSE 0 END",
+        params![path],
+    )?;
+    Ok(true)
+}
+
+/// 导入使用的默认主库；旧库缺标记时取最早登记项。
+pub fn default_path(conn: &Connection) -> Result<Option<String>> {
+    if !table_exists(conn) {
+        return Ok(None);
+    }
+    ensure_table(conn)?;
+    conn.query_row(
+        "SELECT path FROM library_roots
+         ORDER BY is_default DESC, added_at, id LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
 }
 
 pub fn rename(conn: &Connection, raw_path: &str, name: &str) -> Result<bool> {
@@ -227,6 +304,12 @@ pub fn remove(conn: &Connection, raw_path: &str) -> Result<usize> {
     for id in ids {
         n += conn.execute("DELETE FROM library_roots WHERE id = ?1", params![id])?;
     }
+    conn.execute(
+        "UPDATE library_roots SET is_default = 1
+         WHERE NOT EXISTS (SELECT 1 FROM library_roots WHERE is_default = 1)
+           AND id = (SELECT id FROM library_roots ORDER BY added_at, id LIMIT 1)",
+        [],
+    )?;
     Ok(n)
 }
 
@@ -238,7 +321,13 @@ pub fn import_legacy(conn: &Connection, raw_paths: &[String]) -> Result<usize> {
     if n > 0 {
         return Ok(0);
     }
-    add_many(conn, raw_paths)
+    let added = add_many(conn, raw_paths)?;
+    // 调用方把旧的当前目录放在最后（bookshelf.root / last-root / --root）。
+    // 有多个旧根时优先沿用这个当前目录，不能误取 roots 数组第一项。
+    if let Some(current) = raw_paths.last() {
+        set_default(conn, current)?;
+    }
+    Ok(added)
 }
 
 /// 从 `app_settings` 读 0.1.73 镜像进去的 `bookshelf.roots` / `bookshelf.root`。
@@ -369,6 +458,24 @@ mod tests {
     }
 
     #[test]
+    fn default_root_switch_and_remove_stay_consistent() {
+        let c = conn();
+        add(&c, r"E:\Main", "").unwrap();
+        add(&c, r"E:\External", "").unwrap();
+        let all = list(&c).unwrap();
+        assert!(all[0].is_default);
+        assert!(!all[1].is_default);
+        assert_eq!(default_path(&c).unwrap().as_deref(), Some(r"E:\Main"));
+        assert!(set_default(&c, r"E:\External").unwrap());
+        let all = list(&c).unwrap();
+        assert_eq!(all.iter().filter(|r| r.is_default).count(), 1);
+        assert_eq!(default_path(&c).unwrap().as_deref(), Some(r"E:\External"));
+        remove(&c, r"E:\External").unwrap();
+        assert_eq!(default_path(&c).unwrap().as_deref(), Some(r"E:\Main"));
+        assert!(!set_default(&c, r"Z:\Missing").unwrap());
+    }
+
+    #[test]
     fn import_legacy_only_when_table_empty() {
         let c = conn();
         ensure_table(&c).unwrap();
@@ -377,6 +484,40 @@ mod tests {
         // 用户已经在表里管理过目录后，旧快照不再覆盖
         assert_eq!(import_legacy(&c, &["E:/C".into()]).unwrap(), 0);
         assert_eq!(list(&c).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn offline_root_stays_registered() {
+        let c = conn();
+        let dir = std::env::temp_dir().join(format!("bs-root-offline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        add(&c, &dir.to_string_lossy(), "移动硬盘").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let all = list(&c).unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(!all[0].online);
+        assert!(all[0].is_default);
+        assert_eq!(default_path(&c).unwrap(), Some(all[0].path.clone()));
+    }
+
+    #[test]
+    fn legacy_table_is_upgraded_with_one_default() {
+        let c = conn();
+        c.execute_batch(
+            "CREATE TABLE library_roots (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               path TEXT NOT NULL UNIQUE,
+               name TEXT NOT NULL DEFAULT '',
+               added_at TEXT NOT NULL
+             );
+             INSERT INTO library_roots(path, added_at) VALUES ('E:/Legacy', '2026-01-01');",
+        )
+        .unwrap();
+        let all = list(&c).unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(all[0].is_default);
+        assert_eq!(default_path(&c).unwrap().as_deref(), Some("E:/Legacy"));
     }
 
     #[test]
@@ -391,5 +532,7 @@ mod tests {
         .unwrap();
         let p = legacy_paths_from_settings(&c);
         assert_eq!(p, vec!["E:/A", "E:/B", "E:/C"]);
+        import_legacy(&c, &p).unwrap();
+        assert_eq!(default_path(&c).unwrap().as_deref(), Some(r"E:\C"));
     }
 }

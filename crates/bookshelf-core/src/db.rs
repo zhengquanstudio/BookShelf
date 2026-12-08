@@ -1675,22 +1675,50 @@ pub fn apply_copyright_metadata(
     quick_hash: &str,
     info: &crate::copyright::CopyrightInfo,
 ) -> Result<usize> {
+    apply_copyright_metadata_impl(conn, quick_hash, None, info)
+}
+
+/// 统一导入只写回当前文件，避免 quick_hash 碰撞时把另一本书一起改掉。
+pub fn apply_copyright_metadata_at(
+    conn: &Connection,
+    quick_hash: &str,
+    file_path: &str,
+    info: &crate::copyright::CopyrightInfo,
+) -> Result<usize> {
+    apply_copyright_metadata_impl(conn, quick_hash, Some(file_path), info)
+}
+
+fn apply_copyright_metadata_impl(
+    conn: &Connection,
+    quick_hash: &str,
+    file_path: Option<&str>,
+    info: &crate::copyright::CopyrightInfo,
+) -> Result<usize> {
     let n = conn.execute(
         "UPDATE books SET
-            isbn = COALESCE(NULLIF(TRIM(isbn), ''), ?2),
-            publisher = COALESCE(NULLIF(TRIM(publisher), ''), ?3),
-            publish_date = COALESCE(NULLIF(TRIM(publish_date), ''), ?4),
+            title = CASE
+                WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'filename') AND ?2 IS NOT NULL THEN ?2
+                ELSE COALESCE(NULLIF(TRIM(title), ''), ?2) END,
+            author_raw = CASE
+                WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'filename') AND ?3 IS NOT NULL THEN ?3
+                ELSE COALESCE(NULLIF(TRIM(author_raw), ''), ?3) END,
+            isbn = COALESCE(NULLIF(TRIM(isbn), ''), ?4),
+            publisher = COALESCE(NULLIF(TRIM(publisher), ''), ?5),
+            publish_date = COALESCE(NULLIF(TRIM(publish_date), ''), ?6),
             meta_source = CASE
-                WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'embedded')
+                WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'embedded', 'filename')
                 THEN 'copyright-page' ELSE meta_source END,
             confidence = MAX(COALESCE(confidence, 0), 85.0),
             updated_at = datetime('now', 'localtime')
-         WHERE quick_hash = ?1",
+         WHERE quick_hash = ?1 AND (?7 IS NULL OR file_path = ?7)",
         rusqlite::params![
             quick_hash,
+            info.title,
+            info.author,
             info.isbn,
             info.publisher,
             normalize_publish_date(info.publish_date.clone()),
+            file_path,
         ],
     )?;
     Ok(n)
@@ -3950,6 +3978,7 @@ mod tests {
             matched: true,
             excerpt: String::new(),
             scanned_files: 3,
+            ..Default::default()
         };
         apply_copyright_metadata(&conn, "c", &info).unwrap();
         type FiveCols = (
@@ -3976,6 +4005,48 @@ mod tests {
         assert_eq!(date.as_deref(), Some("2006-05"));
         assert_eq!(src.as_deref(), Some("copyright-page"));
         assert_eq!(conf, Some(85.0));
+    }
+
+    #[test]
+    fn copyright_write_at_path_does_not_touch_quick_hash_collision() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let books = [
+            BookInput {
+                file_path: r"D:\lib\one.epub".into(),
+                quick_hash: "shared".into(),
+                format: "epub".into(),
+                title: Some("第一本".into()),
+                ..Default::default()
+            },
+            BookInput {
+                file_path: r"D:\lib\two.epub".into(),
+                quick_hash: "shared".into(),
+                format: "epub".into(),
+                title: Some("第二本".into()),
+                ..Default::default()
+            },
+        ];
+        upsert_books(&mut conn, &books).unwrap();
+        let info = crate::copyright::CopyrightInfo {
+            title: Some("版权页书名".into()),
+            isbn: Some("9787536600001".into()),
+            matched: true,
+            ..Default::default()
+        };
+        apply_copyright_metadata_at(&conn, "shared", r"D:\lib\one.epub", &info).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT title, isbn FROM books ORDER BY file_path")
+            .unwrap();
+        let rows: Vec<(String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(rows[0].0, "版权页书名");
+        assert_eq!(rows[0].1.as_deref(), Some("9787536600001"));
+        assert_eq!(rows[1].0, "第二本");
+        assert_eq!(rows[1].1, None);
     }
 
     #[test]

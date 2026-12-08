@@ -14,7 +14,7 @@ import {
 } from "./js/constants.js";
 import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
 import {
-  currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, warmThumbs,
+  currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, setDefaultRoot, defaultRoot, warmThumbs,
 } from "./js/roots.js";
 import {
   scanSections, noteIdFromHref, isFootnoteRef, isNoteContainer, findNoteInHtml,
@@ -689,7 +689,7 @@ function allRootsMode() {
 function curRoot() {
   const v = $("root").value.trim();
   if (v) return v;
-  return allRootsMode() ? "" : DEFAULT_ROOT;
+  return allRootsMode() ? "" : (defaultRoot()?.path || DEFAULT_ROOT);
 }
 
 async function loadLibrary() {
@@ -2410,7 +2410,7 @@ async function showDetail(b) {
   cpBtn.textContent = "扫描书内版权页 / CIP";
   const cpInfo = document.createElement("div");
   cpInfo.className = "sub";
-  cpInfo.textContent = "读 EPUB 前几章抽 ISBN / 出版方 / 出版年；不联网，已有字段不会被覆盖。";
+  cpInfo.textContent = "读 EPUB 前几章抽书名 / 作者 / 译者 / ISBN / 出版信息；不联网，内嵌与手填字段优先。";
   cpBtn.onclick = async () => {
     cpBtn.disabled = true;
     cpInfo.textContent = "正在解析…";
@@ -2421,6 +2421,9 @@ async function showDetail(b) {
         return;
       }
       const parts = [];
+      if (info.title) parts.push("书名 " + info.title);
+      if (info.author) parts.push("作者 " + info.author);
+      if (info.translator) parts.push("译者 " + info.translator);
       if (info.isbn) parts.push("ISBN " + info.isbn);
       if (info.publisher) parts.push("出版方 " + info.publisher);
       if (info.publish_date) parts.push("出版年 " + info.publish_date);
@@ -2428,7 +2431,7 @@ async function showDetail(b) {
         title: "版权页解析结果",
         text: parts.length ? parts.join(" · ") : "命中版权页，但没抽到可用字段。",
         paths: info.excerpt ? [info.excerpt] : [],
-        warn: "只补库里的空字段，不会覆盖书内 / 手填的已有值。",
+        warn: "内嵌与手填字段优先；只替换文件名推测值或补空缺，不修改 EPUB 文件。",
         okText: "写回空缺字段",
         danger: false,
         onOk: async () => {
@@ -7434,23 +7437,48 @@ function renderLibraries() {
     box.appendChild(tip);
     return;
   }
-  for (const r of list) {
+  const ordered = list.slice().sort((a, b) => Number(b.is_default) - Number(a.is_default));
+  let section = "";
+  for (const r of ordered) {
+    const nextSection = r.is_default ? "主库" : "外部源";
+    if (nextSection !== section) {
+      section = nextSection;
+      const head = document.createElement("div");
+      head.className = "libsect";
+      head.textContent = section;
+      box.appendChild(head);
+    }
     const short = r.path.split(/[\\/]/).filter(Boolean).pop() || r.path;
     const label = r.name || short;
     const row = document.createElement("button");
-    row.className = "row librow";
+    row.className = "row librow" + (r.online === false ? " offline" : "");
     row.dataset.path = r.path;
-    row.title = r.path;
+    row.title = r.path + (r.online === false ? "（离线，仅显示已入库缓存）" : "");
 
     const nm = document.createElement("span");
     nm.className = "nm";
-    nm.textContent = label;
+    nm.textContent = (r.online === false ? "［离线］ " : "") + label;
     const c = document.createElement("span");
     c.className = "c";
     c.textContent = r.book_count != null ? String(r.book_count) : "—";
 
     const ops = document.createElement("span");
     ops.className = "libops";
+    const def = document.createElement("i");
+    def.className = "libbtn";
+    def.textContent = r.is_default ? "★" : "☆";
+    def.title = r.is_default ? "默认主库" : "设为默认主库";
+    def.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (r.is_default) return;
+      try {
+        await setDefaultRoot(r.path);
+        renderLibraries();
+        toast(`默认主库已改为「${label}」`);
+      } catch (e) {
+        toast("设置默认主库失败：" + e);
+      }
+    };
     const ren = document.createElement("i");
     ren.className = "libbtn";
     ren.textContent = "✎";
@@ -7484,7 +7512,7 @@ function renderLibraries() {
         toast("移除失败：" + e);
       }
     };
-    ops.append(ren, del);
+    ops.append(def, ren, del);
     row.append(nm, c, ops);
     row.onclick = () => {
       $("root").value = r.path;
@@ -8394,14 +8422,66 @@ $("aboutCheck") && ($("aboutCheck").onclick = () => {
 });
 
 // 添加书籍三项
+function currentImportOptions() {
+  return {
+    root: defaultRoot()?.path || "",
+    mode: localStorage.getItem("bookshelf.import.mode") || "copy",
+    unknown: localStorage.getItem("bookshelf.import.unknown") || "pending",
+    conflict: localStorage.getItem("bookshelf.import.conflict") || "rename",
+    template: localStorage.getItem("bookshelf.naming.template") || NM_DEFAULT,
+  };
+}
+function renderRootNeeded() {
+  const grid = $("grid");
+  grid.className = "";
+  grid.innerHTML = '<div class="emptybox"><b>还没有电子书主目录</b><div>选择主目录后，导入的书会默认复制进去；取消不会创建任何目录。</div><button id="rootEmptyPick" class="primary">设置主目录</button></div>';
+  $("rootEmptyPick").onclick = openRootOnboarding;
+}
+function openRootOnboarding() {
+  $("rootOnboardPath").value = defaultRoot()?.path || "";
+  $("rootOnboardModal").classList.add("on");
+}
+$("rootOnboardBrowse").onclick = async () => {
+  try {
+    const picked = await invoke("pick_folders");
+    if (picked && picked.length) $("rootOnboardPath").value = picked[0];
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+  }
+};
+$("rootOnboardCancel").onclick = () => {
+  $("rootOnboardModal").classList.remove("on");
+  renderRootNeeded();
+};
+$("rootOnboardOk").onclick = async () => {
+  const path = $("rootOnboardPath").value.trim();
+  if (!path) { toast("先选择电子书主目录"); return; }
+  $("rootOnboardOk").disabled = true;
+  try {
+    await setDefaultRoot(path);
+    rootsView = currentRoots();
+    renderLibraries();
+    $("root").value = defaultRoot()?.path || path;
+    $("rootOnboardModal").classList.remove("on");
+    await loadLibrary();
+  } catch (e) {
+    toast("设置主目录失败：" + e);
+  } finally {
+    $("rootOnboardOk").disabled = false;
+  }
+};
 $("miFolder").onclick = () => browseFolders();
 $("miFile").onclick = async () => {
+  if (!defaultRoot()) {
+    openRootOnboarding();
+    return;
+  }
   try {
-    const rows = await invoke("pick_files");
+    const rows = await invoke("pick_files", { options: currentImportOptions() });
     if (!Array.isArray(rows)) return;
     const ok = rows.filter((r) => r && r.key);
     if (ok.length) {
-      toast(`已导入 ${ok.length} 本`);
+      toast(`已导入 ${ok.length} 本到默认主库`);
       await reloadCurrent();
     }
     for (const r of rows.filter((x) => x && !x.key)) toast(r.message || "导入失败");
@@ -9358,9 +9438,11 @@ $("pages").addEventListener("click", (ev) => {
   await loadFormatSpecs();
   let wantDetail = false;
   let wantSel = 0;
+  let needsRoot = false;
   try {
     const info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
+    needsRoot = !libRoots().length && !(info && info.root);
     // 命令行 --root 优先，其次多目录模式，最后上次输入的目录
     if (info && info.root) {
       $("root").value = info.root;
@@ -9368,7 +9450,7 @@ $("pages").addEventListener("click", (ev) => {
       $("root").value = "";
       $("root").placeholder = `全部书库（${libRoots().length} 个目录）`;
     } else {
-      $("root").value = localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
+      $("root").value = localStorage.getItem("bookshelf.root") || defaultRoot()?.path || DEFAULT_ROOT;
     }
     // --search 预填搜索词
     if (info && info.search) {
@@ -9383,9 +9465,15 @@ $("pages").addEventListener("click", (ev) => {
     if (info && info.selmode) wantSel = Math.max(1, info.select || 1);
   } catch (e) {
     console.warn("app_info 失败", e);
-    $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || DEFAULT_ROOT;
+    $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || defaultRoot()?.path || DEFAULT_ROOT;
+    needsRoot = !libRoots().length && !$("root").value.trim();
   }
-  await loadLibrary();
+  if (needsRoot) {
+    renderRootNeeded();
+    openRootOnboarding();
+  } else {
+    await loadLibrary();
+  }
   // 0.1.72 补全：阅读窗口在另一个 WebView 里写进度，这里订阅后局部改进度条
   try {
     await listen("reader-progress", (e) => applyReaderProgress(e.payload));
@@ -9908,6 +9996,38 @@ const UI_THEME_LABEL = { paper: "纸白", sand: "米黄", gray: "灰调", eye: "
 const UI_ACCENT_COLOR = { bronze: "#a8794a", blue: "#4f8cf7", green: "#3fa06a", purple: "#8a72d8", amber: "#d99a2b", rose: "#d4607f" };
 const UI_ACCENT_LABEL = { bronze: "棕", blue: "蓝", green: "绿", purple: "紫", amber: "琥珀", rose: "玫红" };
 
+function renderUiNamingPreview() {
+  const box = $("uiNamingPreview");
+  if (!box) return;
+  const values = {
+    作者: "Michael Crichton", 书名: "侏罗纪公园", 副标题: "", 系列: "侏罗纪公园",
+    卷号: "", 年份: "1990", 国家: "美", 出版社: "Example Press", ISBN: "9780000000002",
+    作者全: "Michael Crichton", 扩展名: "epub",
+  };
+  let text = $("uiNamingTemplate").value.trim() || NM_DEFAULT;
+  for (const [key, value] of Object.entries(values)) text = text.replaceAll(`{${key}}`, value);
+  text = text.replace(/\{[^{}]+\}/g, "").replace(/\[\s*\]|\(\s*\)|（\s*）|【\s*】/g, "");
+  text = text.replace(/\s{2,}/g, " ").replace(/\s+-\s+\./g, ".").trim();
+  box.textContent = "实时预览：" + (text || "（模板为空）");
+}
+function initUiNamingVars() {
+  const box = $("uiNamingVars");
+  if (!box || box.children.length) return;
+  for (const name of NM_VARS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `{${name}}`;
+    b.onclick = () => {
+      const input = $("uiNamingTemplate");
+      const at = input.selectionStart ?? input.value.length;
+      input.value = input.value.slice(0, at) + `{${name}}` + input.value.slice(input.selectionEnd ?? at);
+      input.focus();
+      input.selectionStart = input.selectionEnd = at + name.length + 2;
+      renderUiNamingPreview();
+    };
+    box.appendChild(b);
+  }
+}
 function fillUiModal() {
   const cur = getUITheme();
   const themes = $("uiThemes");
@@ -9951,10 +10071,16 @@ function fillUiModal() {
   for (const b of $("uiCardSize").children) b.classList.toggle("on", b.dataset.size === cs);
   const nk = localStorage.getItem("bookshelf.naming.preset") || "author-year";
   for (const b of $("uiNameTpl").children) b.classList.toggle("on", b.dataset.tpl === nk);
+  $("setImportMode").value = localStorage.getItem("bookshelf.import.mode") || "copy";
+  $("setImportUnknown").value = localStorage.getItem("bookshelf.import.unknown") || "pending";
+  $("setImportConflict").value = localStorage.getItem("bookshelf.import.conflict") || "rename";
+  $("uiNamingTemplate").value = localStorage.getItem("bookshelf.naming.template") || nmTpl;
+  initUiNamingVars();
+  renderUiNamingPreview();
   const cv = getCvOpt();
   for (const b of $("uiCvFit").children) b.classList.toggle("on", b.dataset.fit === cv.fit);
   for (const b of $("uiCvFx").children) b.classList.toggle("on", cv[b.dataset.fx] === "on");
-  $("uiRoot").value = $("root").value.trim() || DEFAULT_ROOT;
+  $("uiRoot").value = $("root").value.trim() || defaultRoot()?.path || DEFAULT_ROOT;
 }
 // 0.1.80：设置中心九组，左侧切换分组
 let uiPane = "lib";
@@ -10013,9 +10139,12 @@ $("uiNameTpl").addEventListener("click", (ev) => {
     localStorage.setItem("bookshelf.naming.template", tpl);
     // 命名面板的输入框同步（若已渲染）
     if ($("nmTpl")) $("nmTpl").value = tpl;
+    if ($("uiNamingTemplate")) $("uiNamingTemplate").value = tpl;
+    renderUiNamingPreview();
   }
   toast("命名模板已设为「" + b.textContent + "」");
 });
+$("uiNamingTemplate").addEventListener("input", renderUiNamingPreview);
 // 0.1.76：书库目录浏览按钮
 $("uiRootBrowse").onclick = async () => {
   try {
@@ -10076,11 +10205,28 @@ $("uiSave").onclick = async () => {
     for (const b of sw.children) b.classList.toggle("on", b.dataset.view === view);
     refresh();
   }
+  localStorage.setItem("bookshelf.import.mode", $("setImportMode").value);
+  localStorage.setItem("bookshelf.import.unknown", $("setImportUnknown").value);
+  localStorage.setItem("bookshelf.import.conflict", $("setImportConflict").value);
+  nmTpl = $("uiNamingTemplate").value.trim() || NM_DEFAULT;
+  localStorage.setItem("bookshelf.naming.template", nmTpl);
+  $("nmTpl").value = nmTpl;
   const root = $("uiRoot").value.trim();
-  const changedRoot = root && root !== ($("root").value.trim() || DEFAULT_ROOT);
-  if (root) $("root").value = root;
+  const oldDefault = defaultRoot()?.path || $("root").value.trim() || DEFAULT_ROOT;
+  const changedRoot = root && root !== oldDefault;
+  if (changedRoot) {
+    try {
+      await setDefaultRoot(root);
+      rootsView = currentRoots();
+      renderLibraries();
+    } catch (e) {
+      toast("保存主目录失败：" + e);
+      return;
+    }
+  }
+  if (root) $("root").value = defaultRoot()?.path || root;
   closeUiSettings();
-  logLine("设置已保存" + (changedRoot ? "，按新目录重读书库" : ""));
+  logLine("设置已保存" + (changedRoot ? "，按新主目录重读书库" : ""));
   if (changedRoot) {
     activeFilter = null;
     bookView = null;
@@ -10468,9 +10614,9 @@ function syncArchOpts() {
   if (!copy) $("archiveDelSrc").checked = false;
 }
 function openArchiveModal() {
-  // 默认放到当前书库根下的「归档」子目录：既在授权目录内，又不会和源文件撞名
-  const base = (curRoot() || "").replace(/[\\/]+$/, "");
-  $("archiveRoot").value = base ? base + "\\归档" : "";
+  // 已入库书籍默认整理进默认主库，按作者 / 系列聚合；源目录不重复登记为书库。
+  const base = (defaultRoot()?.path || curRoot() || "").replace(/[\\/]+$/, "");
+  $("archiveRoot").value = base;
   $("archiveTpl").value = nmTpl;
   $("archivePreset").value = "custom";
   $("archiveDelSrc").checked = false;
@@ -10539,7 +10685,7 @@ $("archivePreviewBtn").onclick = async () => {
   if (!keys.length) { toast("没有可归档的书"); return; }
   $("archivePreviewBtn").disabled = true;
   try {
-    archivePreviewRows = await invoke("archive_import_preview", { root, template, keys, layout: "flat" });
+    archivePreviewRows = await invoke("archive_import_preview", { root, template, keys, layout: "author" });
     renderArchPrev(archivePreviewRows);
   } catch (e) {
     toast("预览失败：" + e);
@@ -10567,7 +10713,7 @@ $("archiveOk").onclick = () => {
           root: $("archiveRoot").value.trim(),
           template: $("archiveTpl").value.trim(),
           keys: archKeys(),
-          layout: "flat",
+          layout: "author",
           mode,
           deleteSource: del,
         });

@@ -3,7 +3,8 @@
 // 只放「定义后不再改」的字面量。会变的全局状态（FORMAT_SPECS / filterState /
 // baseBooks 等）留在 app.js，否则模块化会让赋值语义变味。
 
-export const DEFAULT_ROOT = "F:\\E-book";
+// 主目录由 Rust 的 library_roots 给出；全新安装保持空值并显示首次启动引导。
+export const DEFAULT_ROOT = "";
 
 export const UI_THEMES = ["paper", "sand", "gray", "eye", "night", "black"];
 export const UI_ACCENTS = ["bronze", "blue", "green", "purple", "amber", "rose"];
