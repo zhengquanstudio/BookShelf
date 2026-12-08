@@ -647,6 +647,10 @@
             <div class="uiact"><button id="setMaint">打开维护…</button></div>
           </div>
           <div class="uiset">
+            <div class="k"><b>撤销上次批量操作</b><div>写回 EPUB 时用同目录 .bak 备份恢复原文件；整理 / 回收站批次也能撤销</div></div>
+            <div class="uiact"><button id="setUndoWrite">撤销上次操作</button></div>
+          </div>
+          <div class="uiset">
             <div class="k"><b>列表性能</b><div>大书库分页与虚拟滚动</div></div>
             <div class="uihint">后续版本接入；当前按窗口宽度自适应封面尺寸。</div>
           </div>
@@ -656,7 +660,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.79</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.80</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -768,7 +772,7 @@
         <label for="fVolume">卷</label><input id="fVolume" />
         <label for="fDesc">简介</label><textarea id="fDesc"></textarea>
       </div>
-      <label class="opfopt"><input id="mWriteOpf" type="checkbox" /> 同时写回 EPUB 文件（会改原文件，自动留 3 份带时间戳的备份）</label>
+      <label class="opfopt"><input id="mWriteOpf" type="checkbox" /> 同时写回 EPUB 文件（会改原文件，自动留 3 份带时间戳的备份；可在「设置 → 性能与缓存」撤销）</label>
       <div class="sub" id="mOpfHint"></div>
     </div>
     <div class="mf">
@@ -1339,7 +1343,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.79</div>
+      <div class="abver" id="aboutVer">版本 0.1.80</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <div class="abmsg" id="aboutMsg"></div>
       <div class="absep"></div>

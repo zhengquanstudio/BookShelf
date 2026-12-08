@@ -751,6 +751,18 @@ fn trash_root() -> PathBuf {
     platform::trash_dir()
 }
 
+/// S0-3：一次 OPF 写回的文件级回滚记录。
+///
+/// 写回时原文件已经被 `opf_write` 备份成同目录的 `.bak-<时间戳>`，
+/// 撤销只需要把备份复制回原路径，并把书号从 `new_key` 还原成 `old_key`。
+#[derive(Serialize, Deserialize)]
+struct OpfUndoItem {
+    old_key: String,
+    new_key: String,
+    path: String,
+    backup: String,
+}
+
 /// 一次批量动作的回滚记录：要么是库里的字段快照，要么是回收站的搬运清单。
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data")]
@@ -759,6 +771,8 @@ enum UndoAction {
     Trash(Vec<batch::TrashItem>),
     /// B-06：批量识别写回的元数据快照
     Meta(Vec<db::MetaSnapshot>),
+    /// S0-3：EPUB 元数据写回后的文件回滚
+    Opf(Vec<OpfUndoItem>),
 }
 
 fn save_undo(action: &UndoAction) -> Result<(), String> {
@@ -951,6 +965,7 @@ fn batch_undo() -> Result<batch::BatchOutcome, String> {
                     message: format!("已撤销 {n} 本的元数据写回"),
                 })
             }
+            UndoAction::Opf(items) => undo_opf_writeback(&mut conn, &items),
         };
     }
     undo_from_db(&mut conn)
@@ -1018,6 +1033,75 @@ fn undo_from_db(conn: &mut rusqlite::Connection) -> Result<batch::BatchOutcome, 
         out.message = format!("已撤销批次 {batch_id}");
     }
     Ok(out)
+}
+
+/// S0-3：把 OPF 写回前的文件备份复制回原路径，并把书号/封面缓存还原。
+fn undo_opf_writeback(
+    conn: &mut rusqlite::Connection,
+    items: &[OpfUndoItem],
+) -> Result<batch::BatchOutcome, String> {
+    let mut back = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for it in items.iter().rev() {
+        let path = Path::new(&it.path);
+        let backup = Path::new(&it.backup);
+        if !path.is_file() || !backup.is_file() {
+            failed.push(format!("{}：原文件或备份不存在", path.display()));
+            continue;
+        }
+        if let Err(e) = std::fs::copy(backup, path) {
+            failed.push(format!("{}：{e}", path.display()));
+            continue;
+        }
+        let meta = std::fs::metadata(path).map_err(|e| format!("读文件属性失败: {e:#}"))?;
+        let size = meta.len() as i64;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        db::rekey_book(conn, &it.new_key, &it.old_key, size, mtime)
+            .map_err(|e| format!("还原书号失败: {e:#}"))?;
+        // 封面缓存跟着换回旧 key
+        let covers = platform::data_dir().join("covers");
+        let from = covers.join(format!("{}.jpg", it.new_key));
+        let to = covers.join(format!("{}.jpg", it.old_key));
+        if from.is_file() {
+            let _ = std::fs::rename(&from, &to);
+        }
+        if to.is_file() {
+            let _ = db::set_cover_path(conn, &it.old_key, &to.display().to_string());
+        }
+        rekey_position(&it.new_key, &it.old_key);
+        if let Ok(mut map) = books().lock() {
+            if let Some(mut ent) = map.remove(&it.new_key) {
+                ent.path = path.to_path_buf();
+                map.insert(it.old_key.clone(), ent);
+            }
+        }
+        invalidate_thumb(&it.new_key);
+        invalidate_thumb(&it.old_key);
+        back += 1;
+    }
+    let mut msg = format!("已撤销上一次写回，还原 {back} 本");
+    if !failed.is_empty() {
+        msg.push_str(&format!("，{} 本失败（{}）", failed.len(), failed[0]));
+    }
+    Ok(batch::BatchOutcome {
+        affected: back,
+        message: msg,
+    })
+}
+
+/// 把一条写回回滚记录追加进撤销记录（同一轮批量写回会累积）。
+fn append_opf_undo(item: OpfUndoItem) -> Result<(), String> {
+    let mut items = match take_undo() {
+        Some(UndoAction::Opf(v)) => v,
+        _ => Vec::new(),
+    };
+    items.push(item);
+    save_undo(&UndoAction::Opf(items))
 }
 
 #[tauri::command]
@@ -1215,6 +1299,17 @@ fn write_epub_metadata_inner(key: String, patch: db::BookPatch) -> Result<OpfWri
     invalidate_thumb(&key);
     rekey_position(&key, &new_key);
 
+    // S0-3：记下这次写回的文件备份，供「撤销上次写回」恢复原文件。
+    // 撤销记录写失败不影响写回本身（文件已改完），只记一条日志。
+    if let Err(e) = append_opf_undo(OpfUndoItem {
+        old_key: key.clone(),
+        new_key: new_key.clone(),
+        path: path.display().to_string(),
+        backup: out.backup_path.clone(),
+    }) {
+        eprintln!("写回撤销记录失败: {e}");
+    }
+
     Ok(OpfWriteResult {
         key: new_key,
         old_key: key,
@@ -1353,6 +1448,8 @@ struct RescanReport {
     scanned: usize,
     added: usize,
     changed: usize,
+    /// S0：扫描新增的文件里，与库里已有文件全文一致而被跳过的数量
+    duplicates: usize,
     removed: usize,
     unchanged: usize,
     hashed: usize,
@@ -1431,8 +1528,33 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
         .map_err(|e| format!("扫描失败: {e:#}"))?;
 
     let mut inputs = Vec::with_capacity(inc.added.len() + inc.changed.len());
-    for entry in inc.added.iter().chain(inc.changed.iter()) {
+    let mut duplicates = 0usize;
+    let added_n = inc.added.len();
+    // 本轮扫描已接收的 quick_hash → (路径, 全文哈希)；用于抓同一批里的重复文件
+    let mut seen: HashMap<String, (String, Option<String>)> = HashMap::new();
+    for (n, entry) in inc.added.iter().chain(inc.changed.iter()).enumerate() {
         let path = Path::new(&entry.path);
+        // S0：新增路径先查重——与库里已有文件全文一致就跳过，不再插一条。
+        // changed 是同路径内容变更，不参与查重。
+        if n < added_n {
+            if find_same_content_conn(&conn, path, &entry.quick_hash).is_some() {
+                duplicates += 1;
+                continue;
+            }
+            if let Some((prev_path, prev_full)) = seen.get(&entry.quick_hash) {
+                let new_full = hash::full_md5(path).ok();
+                let old_full = match prev_full {
+                    Some(f) => Some(f.clone()),
+                    None => hash::full_md5(Path::new(prev_path)).ok(),
+                };
+                if new_full.is_some() && new_full == old_full {
+                    duplicates += 1;
+                    continue;
+                }
+            }
+            seen.entry(entry.quick_hash.clone())
+                .or_insert_with(|| (entry.path.clone(), None));
+        }
         let meta = parser::default_registry()
             .parse(path)
             .map(|m| m.metadata)
@@ -1469,7 +1591,8 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
 
     let report = RescanReport {
         scanned: inc.scanned,
-        added: inc.added.len(),
+        added: inc.added.len().saturating_sub(duplicates),
+        duplicates,
         changed: inc.changed.len(),
         removed: trashed,
         unchanged: inc.unchanged,
@@ -1485,6 +1608,7 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
         "mode": "incremental",
         "scanned": report.scanned,
         "added": report.added,
+        "duplicates": report.duplicates,
         "changed": report.changed,
         "removed": report.removed,
         "unchanged": report.unchanged,
@@ -1615,6 +1739,34 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
         return Err("不能导入应用数据目录里的文件".into());
     }
     ensure_library_schema();
+    // S0：导入查重——同一份文件（full MD5 一致）已在库里的其他路径，直接跳过，不再入一条。
+    // 只看 quick_hash 可能误伤（前 64KB 相同、后文不同），所以必须拿到全文哈希才算数。
+    let quick = hash::quick_hash(&path).map_err(|e| format!("算指纹失败: {e:#}"))?;
+    if let Some((dup_title, dup_path)) = find_same_content(&path, &quick) {
+        let name = dup_title
+            .trim()
+            .is_empty()
+            .then(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("未命名")
+                    .to_string()
+            })
+            .unwrap_or(dup_title);
+        return Ok(ImportedBook {
+            key: String::new(),
+            title: name.clone(),
+            author: String::new(),
+            format: path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string(),
+            readable: true,
+            missing: Vec::new(),
+            message: format!("书库里已有同一文件《{name}》（{dup_path}），已跳过"),
+        });
+    }
     if is_opf_book(&path) {
         return import_opf_inner(&path);
     }
@@ -1636,6 +1788,59 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
         return import_pdf_inner(&path);
     }
     import_text_inner(&path)
+}
+
+/// S0：在库里找与 `path` 内容完全相同的另一份文件（全文 MD5 一致）。
+///
+/// 只按 quick_hash（大小 + 前 64KB）会误判，所以桶内还要比全文哈希；
+/// 同一路径属于「重新导入 / 覆盖更新」，不算重复。返回 `(书名, 路径)`。
+fn find_same_content(path: &Path, quick: &str) -> Option<(String, String)> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return None;
+    }
+    let conn = db::open_readonly(&db_path).ok()?;
+    find_same_content_conn(&conn, path, quick)
+}
+
+/// `find_same_content` 的连接版：扫描时复用已打开的写库连接。
+fn find_same_content_conn(
+    conn: &rusqlite::Connection,
+    path: &Path,
+    quick: &str,
+) -> Option<(String, String)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT COALESCE(file_path, ''), COALESCE(full_hash, ''), COALESCE(title, '')
+               FROM books
+              WHERE quick_hash = ?1 AND COALESCE(status, 'active') <> 'trash'",
+        )
+        .ok()?;
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([quick], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok()?
+        .flatten()
+        .collect();
+    let others: Vec<(String, String, String)> = rows
+        .into_iter()
+        .filter(|(p, _, _)| norm_path(Path::new(p)).as_path() != path)
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    // 全文哈希算不出来（文件超大 / 读失败）就不拦，避免误伤
+    let new_full = hash::full_md5(path).ok()?;
+    for (p, full, title) in others {
+        let other_full = if full.is_empty() {
+            hash::full_md5(Path::new(&p)).ok()
+        } else {
+            Some(full)
+        };
+        if other_full.as_deref() == Some(new_full.as_str()) {
+            return Some((title, p));
+        }
+    }
+    None
 }
 
 /// R7 B6：PDF 入库。Rust 不解析 PDF，先只登记文件和指纹，

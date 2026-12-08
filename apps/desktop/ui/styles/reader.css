@@ -512,7 +512,7 @@ body.win-reader { background: #191817; overflow: hidden; }
 .reader.windows-mode.bar-idle header { max-height: none; padding: 8px 14px; opacity: 0; }
 .reader.windows-mode header .more .mdd { top: calc(100% + 10px); }
 
-/* ---------- 底栏：进度条 + 读数，鼠标触底才升起 ---------- */
+/* ---------- 底栏：进度条 + 读数，阅读窗口里常显 ---------- */
 .reader.windows-mode .status {
   position: fixed; left: 50%; right: auto; bottom: 0; z-index: 56;
   width: min(1180px, calc(100vw - 28px));
@@ -520,14 +520,20 @@ body.win-reader { background: #191817; overflow: hidden; }
   border-radius: 12px; background: color-mix(in srgb, var(--panel) 96%, transparent);
   backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 8px 28px rgba(12, 10, 8, .16);
-  transform: translate(-50%, calc(100% + 18px)); opacity: 0;
+  /* 0.1.80：阅读进度常显，不再跟顶栏一起自动隐藏 */
+  transform: translate(-50%, 0); opacity: 1;
   transition: transform .24s cubic-bezier(.22,.61,.36,1), opacity .18s ease;
 }
 .reader.windows-mode.show-chrome .status { transform: translate(-50%, 0); opacity: 1; }
+/* 侧栏展开时底栏右移，不压住目录 / 书签列表 */
+.reader.windows-mode:not(.sb-off) .status {
+  left: calc(50% + 134px);
+  width: min(1180px, calc(100vw - 296px));
+}
 .reader.windows-mode .immers-btn { display: none; }
-/* 正文给底栏留出一条窄带，滑出时不盖住最后一行 */
-.reader.windows-mode .pages { padding-bottom: 30px; }
-.reader.windows-mode .pages.paged { padding-bottom: 22px; }
+/* 正文给常驻底栏留出空间，最后一行不被盖住 */
+.reader.windows-mode .pages { padding-bottom: 56px; }
+.reader.windows-mode .pages.paged { padding-bottom: 50px; }
 
 /* 阅读窗口里的「返回书库」只是把书库窗口提上来，自己留着（文案由 JS 改） */
 .win-reader .reader.windows-mode #back {

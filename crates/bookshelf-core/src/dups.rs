@@ -1,8 +1,11 @@
 //! 重复书扫描：把"同一本书在库里出现多次"的情况分组列出来。
 //!
-//! 两档判定，分开呈现：
-//! 1. **文件相同**（`full_hash` 一致）：字节级同一份文件，通常是复制粘贴或重复导入；
-//! 2. **同名同作者**（书名 + 作者归一化后一致）：不同版本 / 不同格式，未必该删，但要让人看见。
+//! S0-2：五档判定，只有第一档允许批量清理：
+//! 1. **文件相同**（`full_hash` 一致）：字节级同一份文件，可移入回收站；
+//! 2. **同书多格式**（同名同作者、格式不同）：保留全部文件，不删；
+//! 3. **不同版本**（同名同作者、ISBN/出版方/日期/卷次不同）：保留独立书籍，不删；
+//! 4. **标题相似**（同作者下相似度 ≥ 0.9）：仅提示，人工确认；
+//! 5. **证据不足**（只有 quick_hash，或同名同作者但无更多差异）：不提供批量入口。
 //!
 //! 口径：
 //! - 已进回收站的书不参与，`archived` 参与（归档不等于删掉）；
@@ -90,6 +93,66 @@ pub fn norm_text(s: &str) -> String {
         .collect()
 }
 
+/// S0-2：标题相似度（字符二元组 Dice），只用于「疑似重复」提示。
+fn title_sim(a: &str, b: &str) -> f64 {
+    let (na, nb) = (norm_text(a), norm_text(b));
+    if na.is_empty() || nb.is_empty() {
+        return 0.0;
+    }
+    if na == nb {
+        return 1.0;
+    }
+    let grams = |s: &str| -> HashMap<(char, char), usize> {
+        let cs: Vec<char> = s.chars().collect();
+        let mut m: HashMap<(char, char), usize> = HashMap::new();
+        if cs.len() < 2 {
+            m.insert((cs[0], cs[0]), 1);
+            return m;
+        }
+        for w in cs.windows(2) {
+            *m.entry((w[0], w[1])).or_insert(0) += 1;
+        }
+        m
+    };
+    let (ga, gb) = (grams(&na), grams(&nb));
+    let inter: usize = ga.iter().map(|(k, v)| v.min(gb.get(k).unwrap_or(&0))).sum();
+    let total: usize = ga.values().sum::<usize>() + gb.values().sum::<usize>();
+    if total == 0 {
+        return 0.0;
+    }
+    (2.0 * inter as f64 / total as f64).min(1.0)
+}
+
+/// 同书不同版本：ISBN / 出版方 / 出版日期 / 卷次任一不同。
+fn same_version(a: &Raw, b: &Raw) -> bool {
+    norm_text(&a.isbn) == norm_text(&b.isbn)
+        && norm_text(&a.publisher) == norm_text(&b.publisher)
+        && norm_text(&a.publish_date) == norm_text(&b.publish_date)
+        && (a.volume - b.volume).abs() < 0.001
+}
+
+fn clone_raw(all: &[Raw], idxs: &[usize]) -> Vec<Raw> {
+    idxs.iter()
+        .map(|&i| Raw {
+            id: all[i].id,
+            key: all[i].key.clone(),
+            full_hash: all[i].full_hash.clone(),
+            title: all[i].title.clone(),
+            author: all[i].author.clone(),
+            format: all[i].format.clone(),
+            size: all[i].size,
+            path: all[i].path.clone(),
+            updated: all[i].updated.clone(),
+            percent: all[i].percent,
+            read_state: all[i].read_state.clone(),
+            isbn: all[i].isbn.clone(),
+            publisher: all[i].publisher.clone(),
+            publish_date: all[i].publish_date.clone(),
+            volume: all[i].volume,
+        })
+        .collect()
+}
+
 struct Raw {
     id: i64,
     key: String,
@@ -102,6 +165,11 @@ struct Raw {
     updated: String,
     percent: f64,
     read_state: String,
+    /// S0-2：区分「同书多格式 / 不同版本」用的元数据
+    isbn: String,
+    publisher: String,
+    publish_date: String,
+    volume: f64,
 }
 
 fn load(conn: &Connection) -> Result<Vec<Raw>> {
@@ -109,7 +177,9 @@ fn load(conn: &Connection) -> Result<Vec<Raw>> {
         "SELECT b.id, b.quick_hash, COALESCE(b.full_hash, ''), COALESCE(b.title, ''),
                 COALESCE(b.author_raw, ''), COALESCE(b.format, ''), COALESCE(b.file_size, 0),
                 b.file_path, COALESCE(b.updated_at, b.added_at, ''),
-                COALESCE(rs.percent, 0), COALESCE(b.read_state, 'unread')
+                COALESCE(rs.percent, 0), COALESCE(b.read_state, 'unread'),
+                COALESCE(b.isbn, ''), COALESCE(b.publisher, ''),
+                COALESCE(b.publish_date, ''), COALESCE(b.volume, 0)
            FROM books b
            LEFT JOIN reading_state rs ON rs.book_id = b.id
           WHERE COALESCE(b.status, 'active') <> 'trash'
@@ -128,6 +198,10 @@ fn load(conn: &Connection) -> Result<Vec<Raw>> {
             updated: r.get(8)?,
             percent: r.get(9)?,
             read_state: r.get(10)?,
+            isbn: r.get(11)?,
+            publisher: r.get(12)?,
+            publish_date: r.get(13)?,
+            volume: r.get(14)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -242,6 +316,10 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
                 updated: all[i].updated.clone(),
                 percent: all[i].percent,
                 read_state: all[i].read_state.clone(),
+                isbn: all[i].isbn.clone(),
+                publisher: all[i].publisher.clone(),
+                publish_date: all[i].publish_date.clone(),
+                volume: all[i].volume,
             })
             .collect();
         for &i in &idxs {
@@ -256,7 +334,7 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         groups.push(to_group("file", label, list, exact));
     }
 
-    // ② 同名同作者：标题和作者都非空，归一化后相同
+    // ② 同名同作者：再细分「同书多格式 / 不同版本 / 只是同名」
     let mut by_meta: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (i, b) in all.iter().enumerate() {
         if used.contains_key(&b.id) {
@@ -273,26 +351,73 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         by_meta.into_iter().filter(|(_, v)| v.len() > 1).collect();
     meta_groups.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for ((_, _), idxs) in meta_groups {
-        let list: Vec<Raw> = idxs
-            .iter()
-            .map(|&i| Raw {
-                id: all[i].id,
-                key: all[i].key.clone(),
-                full_hash: all[i].full_hash.clone(),
-                title: all[i].title.clone(),
-                author: all[i].author.clone(),
-                format: all[i].format.clone(),
-                size: all[i].size,
-                path: all[i].path.clone(),
-                updated: all[i].updated.clone(),
-                percent: all[i].percent,
-                read_state: all[i].read_state.clone(),
-            })
-            .collect();
+        let list = clone_raw(&all, &idxs);
+        let formats: std::collections::HashSet<String> =
+            list.iter().map(|b| b.format.to_lowercase()).collect();
+        // 多格式 → 同一条目的多个文件，不删；
+        // 同格式但 ISBN / 出版方 / 日期 / 卷次不同 → 不同版本，也不删；
+        // 其余只有「同名同作者」这一条证据，按疑似处理。
+        let kind = if formats.len() > 1 {
+            "format"
+        } else if list.iter().any(|b| !same_version(&list[0], b)) {
+            "version"
+        } else {
+            "meta"
+        };
+        for &i in &idxs {
+            used.insert(all[i].id, true);
+        }
         let label = format!("{} · {}", list[0].title, list[0].author);
-        // 同名同作者只是「看起来是同书的不同版本/格式」，不是字节级同一份，
-        // 永远不给一键处理（exact = false）
-        groups.push(to_group("meta", label, list, false));
+        groups.push(to_group(kind, label, list, false));
+    }
+
+    // ③ 疑似：同一作者下标题相似度 ≥ 0.9（去掉完全相同的情况），只提示不清理。
+    let mut by_author: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (i, b) in all.iter().enumerate() {
+        if used.contains_key(&b.id) {
+            continue;
+        }
+        let t = norm_text(&b.title);
+        let a = norm_text(&b.author);
+        if t.is_empty() || a.is_empty() {
+            continue;
+        }
+        // 用「作者 + 标题前两字」分桶，避免大作者下 O(n²) 全量比较
+        let prefix: String = t.chars().take(2).collect();
+        by_author.entry((a, prefix)).or_default().push(i);
+    }
+    let mut sim_groups: Vec<Vec<usize>> = Vec::new();
+    for bucket in by_author.into_values().filter(|v| v.len() > 1) {
+        let mut taken = vec![false; bucket.len()];
+        for i in 0..bucket.len() {
+            if taken[i] {
+                continue;
+            }
+            let mut g = vec![i];
+            taken[i] = true;
+            for j in (i + 1)..bucket.len() {
+                if taken[j] {
+                    continue;
+                }
+                let (ta, tb) = (&all[bucket[i]].title, &all[bucket[j]].title);
+                if norm_text(ta) != norm_text(tb) && title_sim(ta, tb) >= 0.9 {
+                    g.push(j);
+                    taken[j] = true;
+                }
+            }
+            if g.len() > 1 {
+                sim_groups.push(g.into_iter().map(|k| bucket[k]).collect());
+            }
+        }
+    }
+    sim_groups.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    for idxs in sim_groups {
+        let list = clone_raw(&all, &idxs);
+        for &i in &idxs {
+            used.insert(all[i].id, true);
+        }
+        let label = format!("{} · {}", list[0].title, list[0].author);
+        groups.push(to_group("similar", label, list, false));
     }
 
     groups.sort_by(|a, b| {
@@ -507,6 +632,56 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert!(groups[0].exact, "现算 full_hash 一致，应升级为字节级相同");
         let _ = std::fs::remove_dir_all(a.parent().unwrap());
+    }
+
+    /// S0-2：同一本书的不同格式 → `format`；同格式但版本字段不同 → `version`。
+    #[test]
+    fn classifies_multi_format_and_versions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mut add_meta = |path: &str, key: &str, full: &str, title: &str, fmt: &str, isbn: &str| {
+            let input = BookInput {
+                file_path: path.to_string(),
+                quick_hash: key.to_string(),
+                full_hash: Some(full.to_string()),
+                file_size: 1000,
+                file_mtime: Some(0.0),
+                format: fmt.to_string(),
+                title: Some(title.to_string()),
+                subtitle: None,
+                author_raw: Some("刘慈欣".to_string()),
+                isbn: Some(isbn.to_string()),
+                publisher: Some("重庆出版社".to_string()),
+                publish_date: Some("2008".to_string()),
+                language: None,
+                description: None,
+                cover_path: None,
+                page_count: None,
+                meta_source: Some("embedded".to_string()),
+                confidence: 0.9,
+            };
+            upsert_books(&mut conn, std::slice::from_ref(&input)).unwrap();
+        };
+        // 同书多格式
+        add_meta(r"D:\b\a.epub", "KA", "FA", "三体", "epub", "9787536692930");
+        add_meta(r"D:\b\a.pdf", "KB", "FB", "三体", "pdf", "9787536692930");
+        // 同格式不同版本（ISBN 不同）
+        add_meta(r"D:\b\v1.epub", "KC", "FC", "三体2", "epub", "9787536692947");
+        add_meta(r"D:\b\v2.epub", "KD", "FD", "三体2", "epub", "9787536692948");
+
+        let groups = scan(&conn).unwrap();
+        assert!(
+            groups.iter().any(|g| g.kind == "format" && g.books.len() == 2),
+            "EPUB + PDF 应归为同书多格式：{groups:?}"
+        );
+        assert!(
+            groups.iter().any(|g| g.kind == "version" && g.books.len() == 2),
+            "同格式但 ISBN 不同应归为不同版本：{groups:?}"
+        );
+        assert!(
+            groups.iter().all(|g| !g.exact),
+            "多格式和版本组都不能标记为可一键清理"
+        );
     }
 
     #[test]

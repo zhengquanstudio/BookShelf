@@ -836,17 +836,18 @@ async function rescan() {
   if (root) localStorage.setItem("bookshelf.root", root);
   // 多目录模式：每个目录各跑一次增量扫描，汇总一行提示
   if (!root && allRootsMode()) {
-    let added = 0, changed = 0, removed = 0, scanned = 0, failed = 0;
+    let added = 0, changed = 0, removed = 0, scanned = 0, failed = 0, dup = 0;
     for (const r of libRoots()) {
       try {
         const x = await invoke("rescan_library", { root: r });
         added += x.added; changed += x.changed; removed += x.removed; scanned += x.scanned;
+        dup += x.duplicates || 0;
       } catch (e) {
         failed += 1;
         logLine(`增量扫描失败：${r} · ${e}`, "err");
       }
     }
-    toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
+    toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added}${dup ? ` · 跳过重复 ${dup}` : ""} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
     await loadLibrary();
     return;
   }
@@ -861,7 +862,7 @@ async function rescan() {
     const r = await invoke("rescan_library", { root });
     libInfo = { kind: "增量扫描", ms: r.ms };
     if (boot) boot.remove();
-    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · 跳过 ${r.skip_total}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · ${r.ms} ms`);
+    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added}${r.duplicates ? ` · 跳过重复 ${r.duplicates}` : ""} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · 跳过 ${r.skip_total}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · ${r.ms} ms`);
     await loadLibrary();
   } catch (e) {
     console.warn("rescan_library 失败，退回全量扫描", e);
@@ -2731,6 +2732,8 @@ $("mSave").onclick = async () => {
       const r = await invoke("write_epub_metadata", { key: b.key, patch });
       target = { ...b, key: r.key };
       coverV += 1;
+      // S0-3：写回后可撤销（批量栏 / 设置中心都读这个状态）
+      undoAvail = await invoke("batch_undo_available").catch(() => undoAvail);
     }
     closeMetaEditor();
     toast(target.key === b.key ? "元数据已保存" : "元数据已保存并写回 EPUB");
@@ -8386,7 +8389,7 @@ $("aboutCheck") && ($("aboutCheck").onclick = () => {
   $("aboutMsg").textContent = "正在检查…";
   setTimeout(() => {
     btn.disabled = false;
-    $("aboutMsg").textContent = "已是最新版本 0.1.79（本地离线版，不连更新服务器）";
+    $("aboutMsg").textContent = "已是最新版本 0.1.80（本地离线版，不连更新服务器）";
   }, 600);
 });
 
@@ -9534,7 +9537,7 @@ function renderDup() {
   const manual = dupGroups.length - exactGroups.length;
   $("dupSub").textContent = dupGroups.length
     ? `${dupGroups.length} 组 · ${total} 本｜可一键清 ${exactExtra} 本` +
-      (manual ? `，另 ${manual} 组需逐组确认` : "")
+      (manual ? `，另 ${manual} 组仅提示 / 合并` : "")
     : "没有发现重复书";
   $("dupAuto").disabled = !exactGroups.length;
   $("dupAuto").textContent = "全部按建议处理";
@@ -9544,7 +9547,7 @@ function renderDup() {
 
   if (!dupGroups.length) {
     body.innerHTML =
-      '<div class="dempty">没有发现重复书 🎉<br><small>「同名同作者」要书名和作者都不为空才参与比对，只有指纹相同的书进「文件指纹相同」那一档。</small></div>';
+      '<div class="dempty">没有发现重复书 🎉<br><small>判定分五档：文件指纹相同（可清理）、同书多格式、不同版本、标题相似、指纹不足；只有第一档允许批量清理。</small></div>';
     return;
   }
 
@@ -9557,8 +9560,15 @@ function renderDup() {
     const title = document.createElement("b");
     title.textContent = g.label;
     const tag = document.createElement("span");
-    tag.className = "dgtag" + (g.kind === "file" ? " file" : "");
-    tag.textContent = g.kind === "file" ? "文件指纹相同" : "同名同作者";
+    tag.className = "dgtag" + (g.kind === "file" && g.exact ? " file" : "");
+    const KIND_LABEL = {
+      file: g.exact ? "文件指纹相同" : "只有前 64KB 指纹相同",
+      format: "同书多格式",
+      version: "同书不同版本",
+      meta: "同名同作者",
+      similar: "标题相似",
+    };
+    tag.textContent = KIND_LABEL[g.kind] || "疑似重复";
     const cnt = document.createElement("span");
     cnt.className = "dgcount";
     cnt.textContent = `${g.books.length} 本`;
@@ -9566,11 +9576,22 @@ function renderDup() {
     if (!g.exact) {
       const guess = document.createElement("span");
       guess.className = "dgtag guess";
-      guess.textContent = "疑似 · 需人工确认";
+      const GUESS = {
+        file: "疑似 · 指纹不完整，需人工确认",
+        format: "同书多格式 · 保留全部",
+        version: "不同版本 · 可能都要留",
+        meta: "仅同名同作者 · 需人工确认",
+        similar: "标题相似 · 仅提示",
+      };
+      guess.textContent = GUESS[g.kind] || "疑似 · 需人工确认";
       guess.title =
         g.kind === "file"
           ? "这组里有的文件算不出完整指纹（文件不在盘上或超过 1 GB），只能算「前 64KB 相同」，可能内容并不一样"
-          : "同名同作者只是看起来像同一本书（不同版本 / 不同格式），不等于内容相同";
+          : g.kind === "format"
+            ? "同一本书的不同格式（EPUB / PDF / AZW3 等），应保留为多个文件，不做批量删除"
+            : g.kind === "version"
+              ? "书名和作者相同，但 ISBN / 出版方 / 出版日期 / 卷次不同，可能是不同版本"
+              : "只有标题/作者层面的相似证据，不足以判定内容相同";
       head.append(guess);
     }
     head.append(cnt);
@@ -9583,6 +9604,7 @@ function renderDup() {
       }
       const keepId = dupKeepId(g, gi);
       const btn = box.querySelector(".dgf button");
+      if (!btn) return;
       const n = g.books.filter((b) => b.id !== keepId).length;
       btn.textContent = `保留这本，其余 ${n} 本移入回收站`;
     };
@@ -9631,17 +9653,29 @@ function renderDup() {
 
     const foot = document.createElement("div");
     foot.className = "dgf";
-    const btn = document.createElement("button");
-    btn.textContent = g.exact
-      ? `保留这本，其余 ${g.books.length - 1} 本移入回收站`
-      : `保留这本，其余 ${g.books.length - 1} 本移入回收站（先确认内容真的一样）`;
-    if (!g.exact) btn.classList.add("warn");
-    btn.onclick = () => {
-      const keepId = dupKeepId(g, gi);
-      const ids = g.books.filter((b) => b.id !== keepId).map((b) => b.id);
-      trashDup(ids, `${g.label} 留一本，清掉 ${ids.length} 本`);
-    };
-    foot.appendChild(btn);
+    if (g.kind === "file" && g.exact) {
+      const btn = document.createElement("button");
+      btn.textContent = `保留这本，其余 ${g.books.length - 1} 本移入回收站`;
+      btn.onclick = () => {
+        const keepId = dupKeepId(g, gi);
+        const ids = g.books.filter((b) => b.id !== keepId).map((b) => b.id);
+        trashDup(ids, `${g.label} 留一本，清掉 ${ids.length} 本`);
+      };
+      foot.appendChild(btn);
+    } else {
+      // S0-2：证据不足 / 多格式 / 不同版本 / 疑似相似，都不提供批量删除入口
+      const note = document.createElement("span");
+      note.className = "dgnote";
+      note.textContent =
+        g.kind === "format"
+          ? "同书多格式：保留全部文件，不提供批量删除"
+          : g.kind === "version"
+            ? "不同版本：请保留需要的版本，不提供批量删除"
+            : g.kind === "similar"
+              ? "标题相似：仅提示，确认后再到书架里手动处理"
+              : "证据不足：不提供批量删除，请在书架里逐本确认";
+      foot.appendChild(note);
+    }
 
     box.append(head, rows, foot);
     body.appendChild(box);
@@ -10001,6 +10035,17 @@ $("setBackup").onclick = () => uiThen(() => $("miBackup").click());
 $("setRestore").onclick = () => uiThen(() => $("miRestore").click());
 $("setRestoreExt").onclick = () => uiThen(() => $("miRestoreExternal").click());
 $("setMaint").onclick = () => uiThen(() => $("maintNav").click());
+// S0-3：撤销上一次 OPF 写回（恢复 .bak 备份并还原书号）
+$("setUndoWrite").onclick = () => uiThen(async () => {
+  try {
+    const out = await invoke("batch_undo");
+    toast((out && out.message) || "已撤销");
+    undoAvail = false;
+    await loadLibrary();
+  } catch (e) {
+    toast("撤销失败：" + e);
+  }
+});
 $("setAbout").onclick = () => uiThen(() => $("aboutBtn").click());
 
 // B2-05：封面显示即时生效，不必等「保存」
