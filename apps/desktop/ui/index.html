@@ -278,6 +278,11 @@
         <div class="sph">近 6 个月 <span class="sph-sub" id="spMonSum"></span></div>
         <div class="bars" id="spMonths"></div>
       </div>
+      <div class="spcard sp-library">
+        <div class="sph">书库与阅读总览 <span class="sph-sub">藏书指标与阅读行为分开统计</span></div>
+        <div class="sp-libmetrics" id="spLibrary"></div>
+        <div class="sp-formats" id="spFormats"></div>
+      </div>
       <div class="spcard sp-miles">
         <div class="sph">里程碑</div>
         <div class="miles" id="spMiles"></div>
@@ -295,7 +300,9 @@
           <button data-only="1">带备注</button>
         </span>
         <input id="np2Query" type="text" placeholder="搜笔记 / 备注 / 书名" spellcheck="false">
+        <button class="np2-exp" id="np2ClearSel" hidden>清除选书</button>
         <button class="np2-exp" id="np2Md" title="导出 Markdown">导出 MD</button>
+        <button class="np2-exp" id="np2Office" title="导出 Word DOCX">导出 Office</button>
         <button class="np2-exp" id="np2Json" title="导出 JSON">导出 JSON</button>
         <button class="x" id="np2Close" title="关闭">✕</button>
       </div>
@@ -304,6 +311,7 @@
   </section>
 </main>
 <aside class="detail" id="detail" aria-label="书籍详情">
+  <div class="d-resize" id="dResize" role="separator" aria-label="调整详情栏宽度" aria-orientation="vertical" title="左右拖动调整详情栏宽度"></div>
   <div class="dh">
     <div class="dt" id="dTitle">未选择书籍</div>
     <button class="x" id="dClose" title="收起详情栏（点任意书可再打开）">»</button>

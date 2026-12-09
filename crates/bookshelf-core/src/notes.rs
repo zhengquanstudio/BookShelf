@@ -4,10 +4,11 @@
 //! 按 `quick_hash` 归到一本书下，重复文件（同一 quick_hash 多条 books 记录）上的同一处
 //! 标记只留一条，判重口径跟 `bookmarks::list` 一致（同章、比例差 < 0.002）。
 //!
-//! 只读，不写库；导出 MD / JSON 由调用方把字符串落盘。
+//! 只读，不写库；导出 MD / JSON / DOCX 由调用方把返回内容落盘。
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::io::{Cursor, Write};
 
 /// 同一处的判定精度，与 `bookmarks.rs` 保持一致。
 const SAME_SPOT: f64 = 0.002;
@@ -48,7 +49,7 @@ pub struct NotesOverview {
     pub books: Vec<NoteBook>,
 }
 
-/// 筛选条件，三个都能单独用。
+/// 筛选条件；`keys` 为空表示全部书，非空时只导出选中的书。
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     /// `excerpt` / `bookmark` / 其它=不过滤
@@ -57,6 +58,8 @@ pub struct Filter {
     pub only_note: bool,
     /// 正文 / 备注 / 章名 / 书名 / 作者 里找这段话
     pub query: String,
+    /// 选中的书籍 quick_hash；不影响同书重复副本的去重口径
+    pub keys: Vec<String>,
 }
 
 impl Filter {
@@ -135,10 +138,15 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
     })?;
 
     // key → 书（保持首次出现的顺序，也就是最新时间在前）
+    let selected: std::collections::HashSet<&str> =
+        filter.keys.iter().map(String::as_str).collect();
     let mut order: Vec<String> = Vec::new();
     let mut books: std::collections::HashMap<String, NoteBook> = Default::default();
     for row in rows {
         let (it, key, title, author) = row?;
+        if !selected.is_empty() && !selected.contains(key.as_str()) {
+            continue;
+        }
         if !filter.matches(&it, &title, &author) {
             continue;
         }
@@ -312,6 +320,137 @@ pub fn export_json(conn: &Connection, filter: &Filter) -> rusqlite::Result<Strin
         );
     }
     Ok(serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".to_string()))
+}
+
+/// XML 1.0 文本转义，同时去掉笔记里可能混入的非法控制字符。
+fn xml_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if (c as u32) >= 0x20 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 最小 WordprocessingML 段落。只承诺文字、标题与换行，不冒充复杂排版。
+fn docx_paragraph(text: &str, bold: bool, size: u32) -> String {
+    let mut value = String::new();
+    for (idx, line) in text.split('\n').enumerate() {
+        if idx > 0 {
+            value.push_str("<w:br/>");
+        }
+        value.push_str(&xml_text(line));
+    }
+    format!(
+        "<w:p><w:r><w:rPr>{}<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{value}</w:t></w:r></w:p>",
+        if bold { "<w:b/>" } else { "" }
+    )
+}
+
+/// 生成最小合法 DOCX（OOXML ZIP），与 MD / JSON 共用 `overview()` 的筛选与排序。
+pub fn export_docx(conn: &Connection, filter: &Filter) -> anyhow::Result<Vec<u8>> {
+    let o = overview(conn, filter)?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    let mut body = String::new();
+    body.push_str(&docx_paragraph("书格 笔记与高亮", true, 36));
+    body.push_str(&docx_paragraph(
+        &format!(
+            "共 {} 条 · 摘录 {} · 书签 {} · 带备注 {} · 导出于 {}",
+            o.total, o.excerpt, o.bookmark, o.with_note, now
+        ),
+        false,
+        20,
+    ));
+    if o.books.is_empty() {
+        body.push_str(&docx_paragraph("（当前筛选下没有笔记）", false, 22));
+    }
+    for b in &o.books {
+        let title = if b.author.trim().is_empty() {
+            format!("《{}》", b.title)
+        } else {
+            format!("《{}》 — {}", b.title, b.author)
+        };
+        body.push_str(&docx_paragraph(&title, true, 30));
+        body.push_str(&docx_paragraph(
+            &format!(
+                "摘录 {} · 书签 {} · 带备注 {}",
+                b.excerpt, b.bookmark, b.with_note
+            ),
+            false,
+            19,
+        ));
+        let mut last_chapter = "\u{0}";
+        for it in &b.items {
+            if it.chapter != last_chapter {
+                let chapter = if it.chapter.trim().is_empty() {
+                    "（未分章）"
+                } else {
+                    it.chapter.trim()
+                };
+                body.push_str(&docx_paragraph(chapter, true, 25));
+                last_chapter = &it.chapter;
+            }
+            let text = it
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("（第 {}% 处）", (it.ratio * 100.0).round() as i64));
+            body.push_str(&docx_paragraph(
+                &format!("【{}】{}", kind_tag(&it.kind), text),
+                false,
+                22,
+            ));
+            if let Some(note) = it.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                body.push_str(&docx_paragraph(&format!("备注：{note}"), false, 21));
+            }
+            body.push_str(&docx_paragraph(
+                &format!(
+                    "位置：{} @ {:.0}%{}",
+                    it.href,
+                    it.ratio * 100.0,
+                    if it.created_at.len() >= 10 {
+                        format!(" · {}", &it.created_at[..10])
+                    } else {
+                        String::new()
+                    }
+                ),
+                false,
+                18,
+            ));
+        }
+    }
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"/></w:sectPr></w:body></w:document>"
+    );
+    let entries = [
+        (
+            "[Content_Types].xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        ),
+        ("word/document.xml", document.as_str()),
+    ];
+    let cursor = Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(cursor);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in entries {
+        zip.start_file(name, options)?;
+        zip.write_all(text.as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
 }
 
 #[cfg(test)]
@@ -526,5 +665,60 @@ mod tests {
         assert!(md.contains("备注：批注"));
         assert!(md.contains("【书签】"));
         assert!(md.contains("2026-12-01"));
+    }
+
+    #[test]
+    fn selected_books_are_shared_by_md_json_and_real_docx() {
+        let conn = db();
+        ins(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "甲书摘录",
+            "",
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "bbb",
+            "c1.xhtml",
+            0.1,
+            "心理 <边界> & 判断",
+            "备注 & 想法",
+            "excerpt",
+            "2026-12-03T10:00:00+08:00",
+        );
+        let filter = Filter {
+            keys: vec!["bbb".into()],
+            ..Default::default()
+        };
+        assert_eq!(overview(&conn, &filter).unwrap().total, 1);
+        let md = export_markdown(&conn, &filter).unwrap();
+        assert!(md.contains("乙书"));
+        assert!(!md.contains("甲书摘录"));
+        let json = export_json(&conn, &filter).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["books"].as_array().unwrap().len(), 1);
+        assert_eq!(value["books"][0]["key"], "bbb");
+
+        let bytes = export_docx(&conn, &filter).unwrap();
+        assert!(bytes.starts_with(b"PK"), "DOCX 必须是真 OOXML ZIP");
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        for name in ["[Content_Types].xml", "_rels/.rels", "word/document.xml"] {
+            assert!(archive.by_name(name).is_ok(), "缺少 {name}");
+        }
+        let mut document = String::new();
+        use std::io::Read as _;
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        assert!(document.contains("乙书"));
+        assert!(document.contains("心理 &lt;边界&gt; &amp; 判断"));
+        assert!(document.contains("备注 &amp; 想法"));
+        assert!(!document.contains("甲书摘录"));
     }
 }

@@ -4545,6 +4545,7 @@ fn notes_overview(
     kind: Option<String>,
     only_note: Option<bool>,
     query: Option<String>,
+    keys: Option<Vec<String>>,
 ) -> Result<bookshelf_core::notes::NotesOverview, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -4555,17 +4556,40 @@ fn notes_overview(
         kind,
         only_note: only_note.unwrap_or(false),
         query: query.unwrap_or_default(),
+        keys: keys.unwrap_or_default(),
     };
     bookshelf_core::notes::overview(&conn, &filter).map_err(|e| format!("读笔记失败: {e:#}"))
 }
 
-/// R7 B3-03：把当前筛选下的笔记导出成 MD 或 JSON，返回文件路径。
+fn write_note_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    let tmp = path.with_extension(format!(
+        "{}.tmp-{}-{}",
+        ext,
+        std::process::id(),
+        chrono::Local::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_default()
+    ));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写临时文件失败: {e:#}"))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("提交导出文件失败: {e:#}"));
+    }
+    Ok(())
+}
+
+/// R7 B3-03：把当前筛选或选中书籍的笔记导出成 MD / DOCX / JSON，返回文件路径。
 #[tauri::command]
 fn export_notes_all(
     format: Option<String>,
     kind: Option<String>,
     only_note: Option<bool>,
     query: Option<String>,
+    keys: Option<Vec<String>>,
 ) -> Result<String, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -4576,24 +4600,39 @@ fn export_notes_all(
         kind,
         only_note: only_note.unwrap_or(false),
         query: query.unwrap_or_default(),
+        keys: keys.unwrap_or_default(),
     };
-    let json = format.as_deref() == Some("json");
-    let text = if json {
-        bookshelf_core::notes::export_json(&conn, &filter)
-    } else {
-        bookshelf_core::notes::export_markdown(&conn, &filter)
-    }
-    .map_err(|e| format!("导出失败: {e:#}"))?;
+    let (bytes, ext) = match format.as_deref().unwrap_or("md") {
+        "md" => (
+            bookshelf_core::notes::export_markdown(&conn, &filter)
+                .map_err(|e| format!("导出失败: {e:#}"))?
+                .into_bytes(),
+            "md",
+        ),
+        "json" => (
+            bookshelf_core::notes::export_json(&conn, &filter)
+                .map_err(|e| format!("导出失败: {e:#}"))?
+                .into_bytes(),
+            "json",
+        ),
+        "docx" | "office" => (
+            bookshelf_core::notes::export_docx(&conn, &filter)
+                .map_err(|e| format!("导出失败: {e:#}"))?,
+            "docx",
+        ),
+        other => return Err(format!("不支持的笔记导出格式：{other}")),
+    };
 
     let dir = platform::data_dir().join("exports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败: {e:#}"))?;
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let path = dir.join(format!(
-        "书格-笔记-{}.{}",
-        stamp,
-        if json { "json" } else { "md" }
-    ));
-    std::fs::write(&path, text).map_err(|e| format!("写文件失败: {e:#}"))?;
+    let now = chrono::Local::now();
+    let stamp = format!(
+        "{}-{:03}",
+        now.format("%Y%m%d-%H%M%S"),
+        now.timestamp_subsec_millis()
+    );
+    let path = dir.join(format!("书格-笔记-{stamp}.{ext}"));
+    write_note_export(&path, &bytes)?;
     Ok(path.display().to_string())
 }
 

@@ -100,6 +100,7 @@
   @media (max-width: 1040px) {
     body { --detail-w: 0px; }
     .shell .detail { display: none; }
+    .shell .detail .d-resize { display: none; }
     /* 窄窗放不下第三栏：详情改成右侧浮层，点「详情」才出来，不占书架宽度 */
     .shell.force-detail:not(.no-detail) .detail {
       display: flex; position: fixed; top: 92px; right: 0; bottom: 28px;
@@ -189,6 +190,9 @@
     grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
     gap: 26px 22px;
   }
+  #grid.virtual-grid { display: block; position: relative; min-width: 0; }
+  #grid.virtual-grid .card { position: absolute; box-sizing: border-box; }
+  #grid.virtual-grid .card .a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html[data-cardsize="s"] .grid { --card-min: 104px; gap: 18px 14px; }
   html[data-cardsize="m"] .grid { --card-min: 160px; }
   html[data-cardsize="l"] .grid { --card-min: 240px; gap: 32px 28px; }
@@ -251,9 +255,9 @@
   .list td { padding: 7px 12px; vertical-align: middle; }
   .list .cover { width: 36px; height: 54px; border-radius: 3px; overflow: hidden; background: var(--cover-bg); }
   .list .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .list .t { font-weight: 600; max-width: 26vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list .muted { color: var(--muted); }
-  .list .path { color: var(--muted-2); font-size: 11.5px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .path { color: var(--muted-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ---------- 0.1.80：封面流视图 ---------- */
   #grid.flowwrap { padding-top: 4px; }
@@ -321,7 +325,9 @@
   tbody .tick { position: static; margin: 0 auto; }
 
   /* ---------- R7 B2-03 列表列设置 / 网格框选 ---------- */
-  .list table { table-layout: fixed; width: max-content; min-width: 100%; }
+  .list table { table-layout: fixed; width: max-content; min-width: 0; }
+  /* 虚拟列表的上下占位行：只负责撑高度，不参与边框与内边距 */
+  .list tbody tr.vsp td { padding: 0; border: 0; line-height: 0; }
   .list thead th { position: relative; }
   .list thead th .hn { display: block; overflow: hidden; text-overflow: ellipsis; }
   .list thead th .grip {
@@ -394,6 +400,18 @@
     border-left: 1px solid var(--line); background: var(--card);
     display: flex; flex-direction: column; overflow: hidden;
   }
+  .detail .d-resize {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 7px; z-index: 6;
+    cursor: col-resize; touch-action: none;
+  }
+  .detail .d-resize::after {
+    content: ""; position: absolute; left: 2px; top: 50%; width: 2px; height: 32px;
+    border-radius: 2px; background: var(--line-3); transform: translateY(-50%);
+  }
+  .detail .d-resize:hover, .detail .d-resize.on { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .detail .d-resize:hover::after, .detail .d-resize.on::after { background: var(--accent); width: 3px; }
+  body.detail-resizing, body.detail-resizing * { cursor: col-resize !important; user-select: none !important; }
+  body.detail-resizing .shell { transition: none; }
   .detail .dempty {
     color: var(--muted); font-size: 12px; text-align: center;
     padding: 48px 18px; line-height: 1.9;
@@ -408,10 +426,10 @@
     border-radius: 5px;
   }
   .dh .x:hover { background: var(--hover); color: var(--ink); }
-  .db { flex: 1; overflow: auto; padding: 14px; }
+  .db { flex: 1; overflow: auto; padding: 16px; }
   .db .big {
-    width: 168px; aspect-ratio: 2 / 3; margin: 0 auto 14px; border-radius: 6px; overflow: hidden;
-    background: var(--cover-bg); box-shadow: var(--shadow-sm); position: relative;
+    width: min(184px, 72%); aspect-ratio: 2 / 3; margin: 0 auto 14px; border-radius: 8px; overflow: hidden;
+    background: var(--cover-bg); box-shadow: var(--shadow-md); position: relative;
   }
   .db .big img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
@@ -438,9 +456,13 @@
     background: linear-gradient(160deg, var(--cover-a), var(--cover-b));
   }
   .db .sub { text-align: center; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
-  .db dl { margin: 0; display: grid; grid-template-columns: 74px 1fr; gap: 7px 10px; font-size: 12.5px; }
+  .db dl {
+    margin: 0; display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px 10px;
+    padding: 12px; font-size: 12.5px; background: var(--soft);
+    border: 1px solid var(--line-2); border-radius: 9px;
+  }
   .db dt { color: var(--muted); }
-  .db dd { margin: 0; word-break: break-all; }
+  .db dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .db .sec-h {
     margin: 18px 0 7px; font-size: 11.5px; letter-spacing: .08em; color: var(--ink-3); font-weight: 600;
   }

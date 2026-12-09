@@ -304,7 +304,20 @@
     min-height: 96px;
   }
   .spcard.sp-week, .spcard.sp-months { grid-column: span 1; }
-  .spcard.sp-miles { grid-column: 1 / -1; }
+  .spcard.sp-library, .spcard.sp-miles { grid-column: 1 / -1; }
+  .sp-libmetrics { display: grid; grid-template-columns: repeat(6, minmax(110px, 1fr)); gap: 9px; }
+  .sp-libmetric { padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--soft); }
+  .sp-libmetric span { display: block; font-size: 11px; color: var(--muted); }
+  .sp-libmetric b { display: block; margin-top: 4px; font-size: 18px; color: var(--ink); }
+  .sp-libmetric small { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted-2); line-height: 1.45; }
+  .sp-formats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 18px; margin-top: 14px; }
+  .spfmt { display: grid; grid-template-columns: 62px minmax(60px, 1fr) 52px; align-items: center; gap: 8px; font-size: 11.5px; }
+  .spfmt .name { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spfmt .track { height: 5px; border-radius: 4px; overflow: hidden; background: var(--track); }
+  .spfmt .track i { display: block; height: 100%; background: var(--accent); }
+  .spfmt .n { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  @media (max-width: 1120px) { .sp-libmetrics { grid-template-columns: repeat(3, minmax(110px, 1fr)); } }
+  @media (max-width: 720px) { .sp-libmetrics { grid-template-columns: repeat(2, minmax(110px, 1fr)); } }
   .sph { font-size: 12.5px; color: var(--ink-3); display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
   .sph-sub { font-size: 11.5px; color: var(--muted-2); }
 
@@ -383,10 +396,13 @@
   .hm-card.clickable { cursor: pointer; }
   .hm-card.clickable:hover { border-color: var(--accent-line); }
   .hm-sec { margin-top: 18px; }
-  .hm-shelf { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
-  .hm-bk { width: 104px; flex: 0 0 auto; cursor: pointer; }
+  .hm-shelf {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 16px 12px; padding-bottom: 6px; overflow: visible;
+  }
+  .hm-bk { width: auto; min-width: 0; cursor: pointer; }
   .hm-bk .cv {
-    width: 104px; height: 148px; border-radius: 5px; overflow: hidden; background: var(--soft);
+    width: 100%; height: auto; aspect-ratio: 2 / 2.85; border-radius: 5px; overflow: hidden; background: var(--soft);
     border: 1px solid var(--line); box-shadow: 0 2px 6px rgba(60,45,20,.10);
   }
   .hm-bk .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -429,10 +445,12 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 12px;
     padding: 12px 16px 8px;
   }
-  .np2-bh { display: flex; align-items: baseline; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line-2); }
-  .np2-bh b { font-size: 14px; }
-  .np2-bh .au { font-size: 12px; color: var(--muted); }
-  .np2-bh .cnt { margin-left: auto; font-size: 11.5px; color: var(--muted-2); }
+  .np2-bh { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line-2); }
+  .np2-bh b { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np2-bh .np2-pick { display: flex; align-items: center; gap: 4px; flex: none; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+  .np2-bh .np2-pick input { margin: 0; accent-color: var(--accent); }
+  .np2-bh .au { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np2-bh .cnt { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); }
   .np2-bh .open {
     padding: 3px 10px; font-size: 12px; border-radius: 7px;
     border: 1px solid var(--line); background: var(--btn-soft); color: var(--accent);
@@ -699,7 +717,8 @@
   .modalbox .mf button.danger,
   .modalbox .mf button.primary.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
   .cpbox { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); }
-  .cpbox .btn { margin-bottom: 6px; }
+  .cpbox .btn { margin: 0 6px 6px 0; }
+  .cpbox .btn:disabled { opacity: .45; cursor: default; }
   .cpbox .sub { font-size: 11px; color: var(--muted); line-height: 1.5; }
   .archopts { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; font-size: 12px; color: var(--ink); }
   .archopts label { display: flex; gap: 7px; align-items: center; cursor: pointer; }

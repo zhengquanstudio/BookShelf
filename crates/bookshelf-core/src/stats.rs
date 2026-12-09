@@ -34,6 +34,12 @@ pub struct Milestone {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FormatStat {
+    pub format: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct StatsOverview {
     pub today: i64,
     pub today_auto: i64,
@@ -51,6 +57,15 @@ pub struct StatsOverview {
     pub books_finished: i64,
     pub best_day: DayStat,
     pub milestones: Vec<Milestone>,
+    /// 藏书指标与上面的阅读行为指标分开，避免把“翻页数”混成“藏书页数”。
+    pub library_books: i64,
+    pub library_pages: i64,
+    pub books_with_pages: i64,
+    pub notes_total: i64,
+    pub notes_with_note: i64,
+    /// 已由完整内容哈希确认的精确重复组；缺失哈希不猜。
+    pub duplicate_groups: i64,
+    pub formats: Vec<FormatStat>,
 }
 
 /// 里程碑阈值：(id, 标签, 目标, 单位)。
@@ -189,6 +204,42 @@ pub fn overview(
         [],
         |r| r.get(0),
     )?;
+    let (library_books, library_pages, books_with_pages): (i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN page_count > 0 THEN page_count ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN page_count > 0 THEN 1 ELSE 0 END), 0)
+           FROM books WHERE COALESCE(status,'') <> 'trash'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (notes_total, notes_with_note): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN TRIM(COALESCE(bm.note,'')) <> '' THEN 1 ELSE 0 END), 0)
+           FROM bookmarks bm JOIN books b ON b.id = bm.book_id
+          WHERE COALESCE(b.status,'') <> 'trash'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let duplicate_groups: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (
+             SELECT full_hash FROM books
+              WHERE COALESCE(status,'') <> 'trash' AND TRIM(COALESCE(full_hash,'')) <> ''
+              GROUP BY full_hash HAVING COUNT(*) > 1
+         )",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut format_stmt = conn.prepare(
+        "SELECT LOWER(TRIM(COALESCE(NULLIF(format,''), 'unknown'))) AS fmt, COUNT(*)
+           FROM books WHERE COALESCE(status,'') <> 'trash'
+          GROUP BY fmt ORDER BY COUNT(*) DESC, fmt",
+    )?;
+    let formats = format_stmt
+        .query_map([], |r| {
+            Ok(FormatStat {
+                format: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let milestones = MILESTONES
         .iter()
@@ -226,6 +277,13 @@ pub fn overview(
             seconds: best_seconds,
         },
         milestones,
+        library_books,
+        library_pages,
+        books_with_pages,
+        notes_total,
+        notes_with_note,
+        duplicate_groups,
+        formats,
     })
 }
 
@@ -388,6 +446,57 @@ mod tests {
         assert_eq!(
             overview(&conn, d("2026-12-04"), 45).unwrap().goal_seconds,
             2700
+        );
+    }
+
+    #[test]
+    fn library_dimensions_are_aggregated_without_guessing_duplicates() {
+        let conn = db();
+        conn.execute(
+            "UPDATE books SET full_hash='same', page_count=120, format='EPUB' WHERE id=1",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books (file_path,quick_hash,full_hash,format,title,page_count)
+             VALUES ('C:/b.epub','bbb','same','epub','B',200),
+                    ('C:/c.pdf','ccc',NULL,'pdf','C',NULL),
+                    ('C:/trash.epub','ddd','same','epub','Trash',999)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE books SET status='trash' WHERE quick_hash='ddd'", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (book_id,locator_json,chapter,text,note,kind)
+             VALUES (1,'{}','一章','摘录','读后感','excerpt'),
+                    (1,'{}','二章',NULL,NULL,'bookmark'),
+                    (4,'{}','废章','不计',NULL,'excerpt')",
+            [],
+        )
+        .unwrap();
+        // 只有 quick_hash 的 PDF 不构成精确重复组。
+        conn.execute(
+            "INSERT INTO books (file_path,quick_hash,format,title) VALUES ('C:/c2.pdf','ccc','pdf','C2')",
+            [],
+        )
+        .unwrap();
+
+        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        assert_eq!(o.library_books, 4);
+        assert_eq!(o.library_pages, 320);
+        assert_eq!(o.books_with_pages, 2);
+        assert_eq!(o.notes_total, 2);
+        assert_eq!(o.notes_with_note, 1);
+        assert_eq!(o.duplicate_groups, 1);
+        assert_eq!(o.formats.iter().map(|f| f.count).sum::<i64>(), 4);
+        assert_eq!(
+            o.formats.iter().find(|f| f.format == "epub").unwrap().count,
+            2
+        );
+        assert_eq!(
+            o.formats.iter().find(|f| f.format == "pdf").unwrap().count,
+            2
         );
     }
 }

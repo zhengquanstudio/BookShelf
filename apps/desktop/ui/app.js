@@ -56,6 +56,8 @@ function applyCardSize(v) {
   const size = ["auto", "s", "m", "l"].includes(v) ? v : "auto";
   document.documentElement.dataset.cardsize = size;
   try { localStorage.setItem("bookshelf.view.cardSize", size); } catch (e) {}
+  // 卡片档位改变会改列宽，虚拟网格要重算窗口；延迟到本轮脚本执行完，避开 TDZ
+  setTimeout(() => scheduleVirtualRender(true), 0);
   return size;
 }
 applyCardSize(getCardSize());
@@ -872,6 +874,8 @@ async function rescan() {
 
 function render(list) {
   currentList = list;
+  // 切视图 / 重渲染前先摘掉旧的虚拟窗口，避免引用已移除的表格或网格
+  resetVirtualView();
   if (viewMode === "list") {
     renderList(list);
   } else if (viewMode === "flow") {
@@ -884,6 +888,7 @@ function render(list) {
 
 // R7 B2：首屏骨架屏，按网格或列表给占位块，读库期间不空着
 function renderSkeleton(n) {
+  resetVirtualView();
   const grid = $("grid");
   const count = n || 12;
   if (viewMode === "list") {
@@ -903,6 +908,7 @@ function renderSkeleton(n) {
 
 // R7 B2：错误态：一句话原因 + 至少一个能点的按钮
 function renderError(title, detail, actions) {
+  resetVirtualView();
   const grid = $("grid");
   grid.className = "";
   // 按钮文字走 textContent / DOM 构建，不再拼进 innerHTML（N-13）
@@ -927,6 +933,7 @@ function renderError(title, detail, actions) {
 
 // R7 B2：空库 / 当前视图没有书时的引导态
 function renderEmpty(kind) {
+  resetVirtualView();
   const grid = $("grid");
   grid.className = "";
   const info = {
@@ -969,83 +976,173 @@ function renderEmpty(kind) {
   }
 }
 
-function renderGrid(list) {
+// 大书库只挂载可视区与少量 overscan；选择仍以书籍 key 保存，不依赖 DOM。
+const VIRTUAL_MIN = 120;
+let virtualState = null;
+let virtualRaf = 0;
+let virtualForce = false;
+
+function resetVirtualView() {
+  virtualState = null;
+  virtualForce = false;
+  if (virtualRaf) cancelAnimationFrame(virtualRaf);
+  virtualRaf = 0;
   const grid = $("grid");
-  grid.innerHTML = "";
-  grid.onwheel = null;
-  grid.className = "grid";
-  if (!list.length) {
-    const filtering = !!($("q").value.trim()) || hasAnyFilter();
-    renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
-    return;
+  if (grid) {
+    grid.style.height = "";
+    delete grid.dataset.virtual;
+    delete grid.dataset.rendered;
   }
-  for (let i = 0; i < list.length; i++) {
-    const b = list[i];
-    const card = document.createElement("div");
-    card.className = "card";
-    card.dataset.key = b.key;
-    const tick = document.createElement("span");
-    tick.className = "tick";
-    tick.textContent = "";
-    card.appendChild(tick);
-    const frame = document.createElement("div");
-    frame.className = "frame";
-    if (b.cover) {
-      const img = document.createElement("img");
-      img.loading = "lazy";
-      img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
-      // 缺封面 / 文件不在盘上时退化成占位块，不留破图
-      img.onerror = () => {
-        img.remove();
-        const ph = document.createElement("div");
-        ph.className = "ph";
-        ph.textContent = b.title.slice(0, 18);
-        frame.appendChild(ph);
-      };
-      frame.appendChild(img);
-    } else {
+}
+
+function scheduleVirtualRender(force = false) {
+  if (!virtualState) return;
+  virtualForce = virtualForce || force;
+  if (virtualRaf) return;
+  virtualRaf = requestAnimationFrame(() => {
+    virtualRaf = 0;
+    const forceNow = virtualForce;
+    virtualForce = false;
+    if (!virtualState) return;
+    if (virtualState.kind === "grid") updateVirtualGrid(forceNow);
+    else if (virtualState.kind === "list") updateVirtualList(forceNow);
+  });
+}
+
+const mainScroller = document.querySelector("main");
+if (mainScroller) mainScroller.addEventListener("scroll", () => scheduleVirtualRender(false), { passive: true });
+
+function gridCard(b, i) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.key = b.key;
+  const tick = document.createElement("span");
+  tick.className = "tick";
+  tick.textContent = "";
+  card.appendChild(tick);
+  const frame = document.createElement("div");
+  frame.className = "frame";
+  if (b.cover) {
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+    img.onerror = () => {
+      img.remove();
       const ph = document.createElement("div");
       ph.className = "ph";
       ph.textContent = b.title.slice(0, 18);
       frame.appendChild(ph);
-    }
-    const t = document.createElement("div");
-    t.className = "t";
-    t.textContent = b.title || "(无标题)";
-    const a = document.createElement("div");
-    a.className = "a";
-    const vol = volText(b);
-    a.textContent = vol ? `${vol} · ${b.author || "未知作者"}` : b.author || "未知作者";
-    card.append(frame, t, a);
-    // R5-06：有书签就在封面右上角标个数
-    const bmN = bmCounts.get(b.key);
-    if (bmN) {
-      const badge = document.createElement("span");
-      badge.className = "bmk";
-      badge.textContent = "★ " + bmN;
-      frame.appendChild(badge);
-    }
-    // R5-05：读过就在卡片下方带一条进度
-    if (b.percent > 0) {
-      const prog = document.createElement("div");
-      prog.className = "prog";
-      const done = b.percent >= 0.99 || b.state === "finished";
-      const fill = document.createElement("i");
-      fill.style.width = `${done ? 100 : Math.round(b.percent * 100)}%`;
-      prog.appendChild(fill);
-      const pct = document.createElement("div");
-      pct.className = "pct" + (done ? " done" : "");
-      pct.textContent = done ? "✓ 已读完" : b.percent >= 0.01 ? `已读 ${Math.round(b.percent * 100)}%` : "在读";
-      card.append(prog, pct);
-    }
-    // 单击看详情（批量模式下改勾选），双击直接进阅读器
-    card.onclick = (ev) => handleItemClick(b, i, card, ev);
-    card.ondblclick = () => {
-      if (!selMode) openBook(b);
     };
-    if (selection.has(b.key)) card.classList.add("sel");
-    grid.appendChild(card);
+    frame.appendChild(img);
+  } else {
+    const ph = document.createElement("div");
+    ph.className = "ph";
+    ph.textContent = b.title.slice(0, 18);
+    frame.appendChild(ph);
   }
+  const t = document.createElement("div");
+  t.className = "t";
+  t.textContent = b.title || "(无标题)";
+  const a = document.createElement("div");
+  a.className = "a";
+  const vol = volText(b);
+  a.textContent = vol ? `${vol} · ${b.author || "未知作者"}` : b.author || "未知作者";
+  card.append(frame, t, a);
+  const bmN = bmCounts.get(b.key);
+  if (bmN) {
+    const badge = document.createElement("span");
+    badge.className = "bmk";
+    badge.textContent = "★ " + bmN;
+    frame.appendChild(badge);
+  }
+  if (b.percent > 0) {
+    const prog = document.createElement("div");
+    prog.className = "prog";
+    const done = b.percent >= 0.99 || b.state === "finished";
+    const fill = document.createElement("i");
+    fill.style.width = `${done ? 100 : Math.round(b.percent * 100)}%`;
+    prog.appendChild(fill);
+    const pct = document.createElement("div");
+    pct.className = "pct" + (done ? " done" : "");
+    pct.textContent = done ? "✓ 已读完" : b.percent >= 0.01 ? `已读 ${Math.round(b.percent * 100)}%` : "在读";
+    card.append(prog, pct);
+  }
+  card.onclick = (ev) => handleItemClick(b, i, card, ev);
+  card.ondblclick = () => {
+    if (!selMode) openBook(b);
+  };
+  if (selection.has(b.key)) card.classList.add("sel");
+  return card;
+}
+
+function updateVirtualGrid(force = false) {
+  const v = virtualState;
+  if (!v || v.kind !== "grid") return;
+  const grid = v.grid;
+  const main = document.querySelector("main");
+  if (!main || !grid.isConnected || grid.offsetParent === null) return;
+  const width = grid.clientWidth;
+  if (width <= 0) return;
+  const css = getComputedStyle(grid);
+  const gapX = parseFloat(css.columnGap) || 0;
+  const gapY = parseFloat(css.rowGap) || 0;
+  const min = parseFloat(css.getPropertyValue("--card-min")) || 160;
+  const cols = Math.max(1, Math.floor((width + gapX) / (min + gapX)));
+  const cardW = (width - gapX * (cols - 1)) / cols;
+  // 卡片高度 = 封面 3:2 比例 + 两行书名/作者；有进度条的书再留一条的高度
+  const extra = v.list.some((b) => b.percent > 0) ? 96 : 72;
+  const rowH = Math.ceil(cardW * 1.5 + extra);
+  const rows = Math.ceil(v.list.length / cols);
+  const changed = force || v.cols !== cols || Math.abs(v.cardW - cardW) > 0.5 || v.rowH !== rowH || v.gapY !== gapY;
+  if (changed) {
+    v.cols = cols; v.cardW = cardW; v.rowH = rowH; v.gapY = gapY;
+    grid.style.height = `${Math.max(0, rows * rowH + (rows - 1) * gapY)}px`;
+  }
+  const gridTop = grid.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+  const stride = rowH + gapY;
+  const firstRow = Math.max(0, Math.min(rows - 1, Math.floor((main.scrollTop - gridTop) / stride) - 3));
+  const lastRow = Math.max(0, Math.min(rows - 1, Math.ceil((main.scrollTop + main.clientHeight - gridTop) / stride) + 3));
+  const start = Math.min(v.list.length - 1, firstRow * cols);
+  const end = Math.min(v.list.length, (lastRow + 1) * cols);
+  if (!changed && start === v.start && end === v.end) return;
+  const next = new Map();
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const card = (v.nodes && v.nodes.get(i)) || gridCard(v.list[i], i);
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    card.style.width = `${cardW}px`;
+    card.style.left = `${col * (cardW + gapX)}px`;
+    card.style.top = `${row * stride}px`;
+    next.set(i, card);
+    frag.appendChild(card);
+  }
+  grid.replaceChildren(frag);
+  v.nodes = next;
+  v.start = start; v.end = end;
+  grid.dataset.rendered = String(end - start);
+}
+
+function renderGrid(list) {
+  resetVirtualView();
+  const grid = $("grid");
+  grid.innerHTML = "";
+  grid.onwheel = null;
+  if (!list.length) {
+    grid.className = "grid";
+    const filtering = !!($("q").value.trim()) || hasAnyFilter();
+    renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
+    return;
+  }
+  if (list.length >= VIRTUAL_MIN) {
+    grid.className = "grid virtual-grid";
+    grid.dataset.virtual = "grid";
+    virtualState = { kind: "grid", list, grid, nodes: new Map(), start: -1, end: -1, cols: 0, cardW: 0, rowH: 0, gapY: 0 };
+    updateVirtualGrid(true);
+    return;
+  }
+  grid.className = "grid";
+  for (let i = 0; i < list.length; i++) grid.appendChild(gridCard(list[i], i));
 }
 
 // ---------- 0.1.80：封面流视图（横向封面墙，中间项放大） ----------
@@ -1255,8 +1352,8 @@ function loadCols() {
       if (!def || seen.has(def.key)) continue;
       seen.add(def.key);
       const w = Math.round(Number(it.w) || def.w);
-      // 书名/路径最早被拖宽过，会把后面的列全挤出屏幕；给它们更紧的上限
-      const maxW = def.key === "title" || def.key === "path" ? 360 : 520;
+      // 与拖拽共用同一上限；长书名只省略显示，不把整表撑破。
+      const maxW = 520;
       // 核心列无论旧配置怎么写都强制显示，避免某个目录只剩三列
       out.push({ key: def.key, w: Math.max(def.min, Math.min(w, maxW)), hidden: CORE_COLS.has(def.key) ? false : !!it.hidden });
     }
@@ -1438,16 +1535,23 @@ function afterColChange() {
   if (currentList) renderList(currentList);
 }
 
+// 表格使用明确像素宽度：向右拖加宽，向左拖也能真实缩窄，不被 min-width 重新分配掉。
+function syncListTableWidth(table) {
+  if (!table) return;
+  const width = 30 + visibleCols().reduce((sum, c) => sum + c.w, 0);
+  table.style.width = `${width}px`;
+}
+
 // 表头拖拽调宽：用 pointer capture，保证每一列的竖线都能拖（不只是第一列）
 function bindColGrip(th, col) {
   const grip = document.createElement("span");
   grip.className = "grip";
-  grip.title = "拖动调宽";
+  grip.title = "左右拖动调宽";
   grip.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     const x0 = ev.clientX;
-    const w0 = th.getBoundingClientRect().width;
+    const w0 = col.w;
     const table = th.closest("table");
     const colEl = table && table.querySelector(`colgroup col[data-col="${col.key}"]`);
     grip.classList.add("on");
@@ -1457,6 +1561,7 @@ function bindColGrip(th, col) {
       col.w = Math.max(def.min, Math.min(520, Math.round(w0 + (e2.clientX - x0))));
       if (colEl) colEl.style.width = `${col.w}px`;
       th.style.width = `${col.w}px`;
+      syncListTableWidth(table);
     };
     const up = () => {
       grip.classList.remove("on");
@@ -1474,7 +1579,96 @@ function bindColGrip(th, col) {
 
 // 表格宽度由 colgroup 决定（CSS max-content + min-width:100%），列宽变化会自动跟着走
 
+// 列表行高随密度固定，虚拟滚动才能按行号直接算出可视窗口
+function listRowHeight() {
+  const d = getDensity();
+  return d === "compact" ? 54 : d === "loose" ? 88 : 69;
+}
+
+function listRow(b, i, cols, rowH) {
+  const tr = document.createElement("tr");
+  tr.dataset.key = b.key;
+  if (rowH) tr.style.height = `${rowH}px`;
+
+  const tdTick = document.createElement("td");
+  tdTick.className = "tickcell";
+  const tick = document.createElement("span");
+  tick.className = "tick";
+  tick.textContent = "";
+  tdTick.appendChild(tick);
+  tr.appendChild(tdTick);
+
+  for (const c of cols) {
+    const td = document.createElement("td");
+    if (c.key === "cover") {
+      td.className = "covercell";
+      const thumb = document.createElement("div");
+      thumb.className = "cover";
+      if (b.cover) {
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+        img.onerror = () => img.remove();
+        thumb.appendChild(img);
+      }
+      td.appendChild(thumb);
+    } else {
+      if (c.key === "title") td.className = "t";
+      else if (c.key === "path") td.className = "path";
+      else if (["fmt", "size", "state", "percent", "updated", "publisher", "publish_date", "page_count", "language", "tags"].includes(c.key)) td.className = "muted";
+      td.textContent = colText(c.key, b);
+      if (c.key === "title") {
+        const v = volText(b);
+        if (v) td.textContent = `${v} · ${td.textContent}`;
+      }
+      td.title = td.textContent;
+    }
+    tr.appendChild(td);
+  }
+
+  tr.onclick = (ev) => handleItemClick(b, i, tr, ev);
+  tr.ondblclick = () => {
+    if (!selMode) openBook(b);
+  };
+  if (selection.has(b.key)) tr.classList.add("sel");
+  return tr;
+}
+
+// 可视区窗口渲染：上下用占位行撑出总高度，中间只挂当前窗口的行
+function updateVirtualList(force = false) {
+  const v = virtualState;
+  if (!v || v.kind !== "list") return;
+  const grid = v.grid;
+  if (!grid.isConnected || grid.offsetParent === null) return;
+  const main = document.querySelector("main");
+  if (!main) return;
+  if (!v.headH) v.headH = v.thead.getBoundingClientRect().height || 38;
+  const n = v.list.length;
+  const tableTop = v.table.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+  const rowsTop = tableTop + v.headH;
+  let start = Math.floor((main.scrollTop - rowsTop) / v.rowH) - 4;
+  let end = Math.ceil((main.scrollTop + main.clientHeight - rowsTop) / v.rowH) + 4;
+  start = Math.max(0, Math.min(n, start));
+  end = Math.max(start, Math.min(n, end));
+  if (!force && start === v.start && end === v.end) return;
+  const next = new Map();
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const tr = v.nodes.get(i) || listRow(v.list[i], i, v.cols, v.rowH);
+    next.set(i, tr);
+    frag.appendChild(tr);
+  }
+  v.topRow.firstChild.style.height = `${start * v.rowH}px`;
+  v.bottomRow.firstChild.style.height = `${(n - end) * v.rowH}px`;
+  v.tbody.replaceChildren(v.topRow, frag, v.bottomRow);
+  v.nodes = next;
+  v.start = start;
+  v.end = end;
+  grid.dataset.rendered = String(end - start);
+}
+
 function renderList(list) {
+  resetVirtualView();
   const grid = $("grid");
   grid.innerHTML = "";
   grid.onwheel = null;
@@ -1502,7 +1696,7 @@ function renderList(list) {
     if (!$("colPop").hidden) closeColPop();
     else openColPop(cbtn);
   };
-  // 0.1.80：行高密度
+  // 0.1.80：行高密度；虚拟列表下要同步重算行高
   const dens = document.createElement("select");
   dens.className = "ldens";
   dens.title = "列表行高";
@@ -1512,11 +1706,17 @@ function renderList(list) {
   dens.onchange = () => {
     applyDensity(dens.value);
     localStorage.setItem("bookshelf.density", dens.value);
+    if (virtualState && virtualState.kind === "list") {
+      virtualState.rowH = listRowHeight();
+      for (const tr of virtualState.nodes.values()) tr.style.height = `${virtualState.rowH}px`;
+      updateVirtualList(true);
+    }
   };
   bar.append(hint, sp, dens, cbtn);
 
   const table = document.createElement("table");
   const cols = visibleCols();
+  syncListTableWidth(table);
 
   // 列宽靠 colgroup 定，拖拽只改这一列的宽度
   const cg = document.createElement("colgroup");
@@ -1547,57 +1747,31 @@ function renderList(list) {
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  for (let i = 0; i < list.length; i++) {
-    const b = list[i];
-    const tr = document.createElement("tr");
-    tr.dataset.key = b.key;
-
-    const tdTick = document.createElement("td");
-    tdTick.className = "tickcell";
-    const tick = document.createElement("span");
-    tick.className = "tick";
-    tick.textContent = "";
-    tdTick.appendChild(tick);
-    tr.appendChild(tdTick);
-
-    for (const c of cols) {
-      const td = document.createElement("td");
-      if (c.key === "cover") {
-        td.className = "covercell";
-        const thumb = document.createElement("div");
-        thumb.className = "cover";
-        if (b.cover) {
-          const img = document.createElement("img");
-          img.loading = "lazy";
-          img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
-          img.onerror = () => img.remove();
-          thumb.appendChild(img);
-        }
-        td.appendChild(thumb);
-      } else {
-        if (c.key === "title") td.className = "t";
-        else if (c.key === "path") td.className = "path";
-        else if (["fmt", "size", "state", "percent", "updated", "publisher", "publish_date", "page_count", "language", "tags"].includes(c.key)) td.className = "muted";
-        td.textContent = colText(c.key, b);
-        if (c.key === "title") {
-          const v = volText(b);
-          if (v) td.textContent = `${v} · ${td.textContent}`;
-        }
-        td.title = td.textContent;
-      }
-      tr.appendChild(td);
-    }
-
-    tr.onclick = (ev) => handleItemClick(b, i, tr, ev);
-    tr.ondblclick = () => {
-      if (!selMode) openBook(b);
-    };
-    if (selection.has(b.key)) tr.classList.add("sel");
-    tbody.appendChild(tr);
-  }
   table.appendChild(tbody);
   box.append(bar, table);
   grid.appendChild(box);
+
+  if (list.length >= VIRTUAL_MIN) {
+    const topRow = document.createElement("tr");
+    topRow.className = "vsp";
+    const topTd = document.createElement("td");
+    topTd.colSpan = cols.length + 1;
+    topRow.appendChild(topTd);
+    const bottomRow = document.createElement("tr");
+    bottomRow.className = "vsp";
+    const bottomTd = document.createElement("td");
+    bottomTd.colSpan = cols.length + 1;
+    bottomRow.appendChild(bottomTd);
+    tbody.append(topRow, bottomRow);
+    virtualState = {
+      kind: "list", list, grid, table, thead, tbody, topRow, bottomRow,
+      rowH: listRowHeight(), headH: 0, nodes: new Map(), start: -1, end: -1, cols,
+    };
+    updateVirtualList(true);
+    return;
+  }
+
+  for (let i = 0; i < list.length; i++) tbody.appendChild(listRow(list[i], i, cols, 0));
 }
 
 // ---------- 批量操作 ----------
@@ -1723,9 +1897,11 @@ function marqMove(ev) {
   // 每次移动按「起点集合 ∪ 框内」重算，拖出去的条件会自己退掉
   const next = marquee.additive ? new Set(marquee.base) : new Set();
   for (const node of document.querySelectorAll("#grid .card, #grid tbody tr")) {
+    const key = node.dataset.key;
+    // 虚拟滚动的占位行没有 key，不参与框选
+    if (!key) continue;
     const q = node.getBoundingClientRect();
     const hit = !(q.right < box.l || q.left > box.r || q.bottom < box.t || q.top > box.b);
-    const key = node.dataset.key;
     if (hit) {
       next.add(key);
       node.classList.add("sel");
@@ -2300,6 +2476,50 @@ function rowOf(dl, k, v, always) {
   dl.append(dt, dd);
 }
 
+// 0.1.81：详情栏可左右拖宽，宽度跨启动保存；窄窗仍是浮层，不挤压列表。
+const DETAIL_W_KEY = "bookshelf.detailWidth";
+let detailWidth = Math.max(240, Math.min(560, Number(localStorage.getItem(DETAIL_W_KEY)) || 320));
+function clampDetailWidth(w) {
+  const nav = window.innerWidth <= 1180 ? 236 : 250;
+  const max = Math.max(240, Math.min(560, window.innerWidth - nav - 360));
+  return Math.max(240, Math.min(max, Math.round(w)));
+}
+function applyDetailWidth() {
+  const w = window.innerWidth <= 1040 ? 0 : clampDetailWidth(detailWidth);
+  document.body.style.setProperty("--detail-w", `${w}px`);
+}
+applyDetailWidth();
+window.addEventListener("resize", () => {
+  applyDetailWidth();
+  scheduleVirtualRender(true);
+});
+$("dResize").addEventListener("pointerdown", (ev) => {
+  if (window.innerWidth <= 1040) return;
+  ev.preventDefault();
+  const grip = $("dResize");
+  const x0 = ev.clientX;
+  const w0 = $("detail").getBoundingClientRect().width;
+  grip.classList.add("on");
+  document.body.classList.add("detail-resizing");
+  try { grip.setPointerCapture(ev.pointerId); } catch (e) {}
+  const move = (e2) => {
+    detailWidth = clampDetailWidth(w0 - (e2.clientX - x0));
+    applyDetailWidth();
+    scheduleVirtualRender(true);
+  };
+  const up = () => {
+    grip.classList.remove("on");
+    document.body.classList.remove("detail-resizing");
+    grip.removeEventListener("pointermove", move);
+    grip.removeEventListener("pointerup", up);
+    grip.removeEventListener("pointercancel", up);
+    localStorage.setItem(DETAIL_W_KEY, String(detailWidth));
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up);
+  grip.addEventListener("pointercancel", up);
+});
+
 // 0.1.71：详情栏从抽屉改成 Calibre 式常驻第三栏 —— 显示/收起只切 shell 的 class，
 // 不再用 transform 把面板滑到书架上面去。
 function showDetailPane() {
@@ -2408,6 +2628,10 @@ async function showDetail(b) {
   const cpBtn = document.createElement("button");
   cpBtn.className = "btn";
   cpBtn.textContent = "扫描书内版权页 / CIP";
+  const cpRename = document.createElement("button");
+  cpRename.className = "btn";
+  cpRename.textContent = "写回并预览重命名 / 移动";
+  cpRename.disabled = true;
   const cpInfo = document.createElement("div");
   cpInfo.className = "sub";
   cpInfo.textContent = "读 EPUB 前几章抽书名 / 作者 / 译者 / ISBN / 出版信息；不联网，内嵌与手填字段优先。";
@@ -2427,6 +2651,18 @@ async function showDetail(b) {
       if (info.isbn) parts.push("ISBN " + info.isbn);
       if (info.publisher) parts.push("出版方 " + info.publisher);
       if (info.publish_date) parts.push("出版年 " + info.publish_date);
+      cpRename.disabled = false;
+      cpRename.onclick = async () => {
+        cpRename.disabled = true;
+        try {
+          await invoke("apply_copyright", { key: b.key, info });
+          toast("版权页字段已写回；确认命名预览后才会移动文件");
+          openNaming([b.key]);
+        } catch (e) {
+          toast("写回失败：" + e);
+          cpRename.disabled = false;
+        }
+      };
       openConfirm({
         title: "版权页解析结果",
         text: parts.length ? parts.join(" · ") : "命中版权页，但没抽到可用字段。",
@@ -2448,7 +2684,7 @@ async function showDetail(b) {
       cpBtn.disabled = false;
     }
   };
-  cpBox.append(cpBtn, cpInfo);
+  cpBox.append(cpBtn, cpRename, cpInfo);
   box.appendChild(cpBox);
 
   if (d && d.tags && d.tags.length) {
@@ -7788,6 +8024,52 @@ function statMiles(host, miles) {
   }
 }
 
+function renderLibraryStats(o) {
+  const host = $("spLibrary");
+  host.innerHTML = "";
+  const metrics = [
+    ["藏书", `${o.library_books || 0} 本`, "不含回收站"],
+    ["书记载页数", (o.library_pages || 0).toLocaleString(), `${o.books_with_pages || 0} 本有页数 · 单位：页`],
+    ["累计阅读", fmtDurLong(o.total_seconds || 0), `${o.total_sessions || 0} 次阅读记录`],
+    ["累计翻页", `${o.total_pages || 0} 页`, "阅读行为，不等于藏书页数"],
+    ["笔记与高亮", `${o.notes_total || 0} 条`, `带备注 ${o.notes_with_note || 0} 条`],
+    ["精确重复组", `${o.duplicate_groups || 0} 组`, "仅完整内容哈希已确认"],
+  ];
+  for (const [name, value, detail] of metrics) {
+    const card = document.createElement("div");
+    card.className = "sp-libmetric";
+    const s = document.createElement("span");
+    s.textContent = name;
+    const b = document.createElement("b");
+    b.textContent = value;
+    const sm = document.createElement("small");
+    sm.textContent = detail;
+    card.append(s, b, sm);
+    host.appendChild(card);
+  }
+  const formats = $("spFormats");
+  formats.innerHTML = "";
+  const rows = o.formats || [];
+  const max = Math.max(1, ...rows.map((f) => f.count || 0));
+  for (const f of rows) {
+    const row = document.createElement("div");
+    row.className = "spfmt";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = (f.format || "unknown").toUpperCase();
+    const track = document.createElement("div");
+    track.className = "track";
+    const fill = document.createElement("i");
+    fill.style.width = `${Math.round((f.count / max) * 100)}%`;
+    track.appendChild(fill);
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = `${f.count} 本`;
+    row.append(name, track, n);
+    formats.appendChild(row);
+  }
+}
+
 async function loadStats() {
   const goal = statGoal();
   for (const b of $("statPage").querySelectorAll(".sp-goal button")) {
@@ -7812,6 +8094,7 @@ async function loadStats() {
   $("spMeta").textContent = bits.join(" · ");
   $("spSub").textContent = `累计 ${fmtDurLong(o.total_seconds)} · ${o.total_days} 天有记录 · 读完 ${o.books_finished} 本`;
   $("statStreak").textContent = `${o.streak} 天`;
+  renderLibraryStats(o);
 
   const weekLabels = ["一", "二", "三", "四", "五", "六", "日"];
   const todayKey = new Date().toLocaleDateString("sv-SE");
@@ -8065,6 +8348,7 @@ let np2Kind = "";
 let np2OnlyNote = false;
 let np2Query = "";
 let np2Last = null;
+let np2Selected = new Set();
 
 async function openNotes() {
   notesOpen = true;
@@ -8086,11 +8370,12 @@ function closeNotes() {
   $("navNotes").classList.remove("on");
 }
 
-function np2Args() {
+function np2Args(forExport = false) {
   return {
     kind: np2Kind || null,
     onlyNote: np2OnlyNote,
     query: np2Query.trim() || null,
+    keys: forExport && np2Selected.size ? [...np2Selected] : null,
   };
 }
 
@@ -8128,6 +8413,18 @@ function renderNotesPage(o) {
 
     const head = document.createElement("div");
     head.className = "np2-bh";
+    const pick = document.createElement("label");
+    pick.className = "np2-pick";
+    pick.title = "选中后，三种导出格式都只包含这本书";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = np2Selected.has(b.key);
+    cb.onchange = () => {
+      if (cb.checked) np2Selected.add(b.key);
+      else np2Selected.delete(b.key);
+      updateNp2Summary();
+    };
+    pick.append(cb, document.createTextNode("导出"));
     const t = document.createElement("b");
     t.textContent = `《${b.title}》`;
     const au = document.createElement("span");
@@ -8149,7 +8446,7 @@ function renderNotesPage(o) {
       closeNotes();
       openBook(bk);
     };
-    head.append(t, au, cnt, open);
+    head.append(pick, t, au, cnt, open);
     card.appendChild(head);
 
     for (const it of b.items) {
@@ -8198,6 +8495,16 @@ async function refreshNoteBadge() {
   } catch (e) {}
 }
 
+function updateNp2Summary() {
+  const o = np2Last;
+  let sub = o && o.total
+    ? `共 ${o.total} 条 · 摘录 ${o.excerpt} · 书签 ${o.bookmark} · 带备注 ${o.with_note} · ${o.books.length} 本书`
+    : "共 0 条";
+  if (np2Selected.size) sub += ` · 已选 ${np2Selected.size} 本用于导出`;
+  $("np2Sub").textContent = sub;
+  $("np2ClearSel").hidden = np2Selected.size === 0;
+}
+
 async function loadNotesPage() {
   syncNp2Filters();
   let o;
@@ -8209,17 +8516,14 @@ async function loadNotesPage() {
     return;
   }
   np2Last = o;
-  const sub = o.total
-    ? `共 ${o.total} 条 · 摘录 ${o.excerpt} · 书签 ${o.bookmark} · 带备注 ${o.with_note} · ${o.books.length} 本书`
-    : "共 0 条";
-  $("np2Sub").textContent = sub;
   $("noteCount").textContent = o.total ? `${o.total}` : "0";
+  updateNp2Summary();
   renderNotesPage(o);
 }
 
 async function np2Export(fmt) {
   try {
-    const path = await invoke("export_notes_all", { format: fmt, ...np2Args() });
+    const path = await invoke("export_notes_all", { format: fmt, ...np2Args(true) });
     toast(`已导出到 ${path}`);
   } catch (e) {
     toast("导出失败：" + e);
@@ -8252,7 +8556,13 @@ $("np2Query").addEventListener("keydown", (ev) => {
   }
 });
 $("np2Md").onclick = () => np2Export("md");
+$("np2Office").onclick = () => np2Export("docx");
 $("np2Json").onclick = () => np2Export("json");
+$("np2ClearSel").onclick = () => {
+  np2Selected.clear();
+  for (const cb of $("np2Books").querySelectorAll(".np2-pick input")) cb.checked = false;
+  updateNp2Summary();
+};
 
 // ---------- 搜索框事件 ----------
 $("q").addEventListener("input", refresh);
@@ -8619,7 +8929,9 @@ $("nmRoot").value = localStorage.getItem("bookshelf.naming.root") || "";
 $("nmLayout").value = localStorage.getItem("bookshelf.naming.layout") || "author";
 $("nmAction").value = localStorage.getItem("bookshelf.naming.action") || "rename";
 
+let nmContextKeys = null;
 function nmKeys() {
+  if (nmContextKeys) return nmContextKeys;
   if (selection.size) return [...selection].slice(0, 40);
   return books.slice(0, 24).map((b) => b.key);
 }
@@ -8727,7 +9039,8 @@ function scheduleNmPreview() {
   nmTimer = setTimeout(renderNmPreview, 350);
 }
 
-function openNaming() {
+function openNaming(keys) {
+  nmContextKeys = Array.isArray(keys) ? keys : null;
   if ($("nmTpl").value !== nmTpl) $("nmTpl").value = nmTpl;
   $("nmModal").classList.add("on");
   renderNmPreview();
@@ -8735,6 +9048,7 @@ function openNaming() {
 
 function closeNaming() {
   $("nmModal").classList.remove("on");
+  nmContextKeys = null;
 }
 
 $("namingBtn").onclick = openNaming;
