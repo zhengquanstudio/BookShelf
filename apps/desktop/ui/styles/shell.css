@@ -649,15 +649,66 @@
   aside.nav .libbtn:hover { background: var(--hover); color: var(--ink); }
   aside.nav .libempty { padding: 4px 10px 8px; font-size: 11px; color: var(--muted-2); line-height: 1.5; }
 
-  /* ---------- 0.1.80：左栏收敛为两级 ----------
-     隐藏外层「书库 / 分类 / 视图 / 工具」段头，段内容常显；
-     真正可折叠的只有分面分组头（.grp-t），层级 = 分组头 + 值。 */
+  /* ---------- 0.1.82：左栏分组、图标与分页器 ---------- */
   aside.nav .nav-seg { margin: 0; }
   aside.nav .nav-seg + .nav-seg {
     margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-2);
   }
-  aside.nav .seg-h { display: none; }
-  aside.nav .seg-b { display: block; padding: 0; }
+  aside.nav .seg-h {
+    display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 9px;
+    border: 0; border-radius: 6px; background: transparent; color: var(--ink-2);
+    font-size: 13px; font-weight: 700; text-align: left; letter-spacing: .04em;
+  }
+  aside.nav .seg-h:hover { background: var(--hover); }
+  aside.nav .seg-h::before { content: "▦"; width: 17px; color: var(--muted); text-align: center; }
+  aside.nav .nav-seg[data-seg="libraries"] .seg-h::before { content: "▤"; }
+  aside.nav .nav-seg[data-seg="views"] .seg-h::before { content: "◫"; }
+  aside.nav .nav-seg[data-seg="tools"] .seg-h::before { content: "◇"; }
+  aside.nav .nav-seg .seg-b { display: block; padding: 2px 0 0; }
+  aside.nav .nav-seg.collapsed .seg-b { display: none; }
+  aside.nav .nav-seg.collapsed .seg-h .caret { transform: none; }
+  aside.nav .nav-seg:not(.collapsed) .seg-h .caret { transform: rotate(90deg); }
+  aside.nav .row { min-height: 32px; font-size: 13.5px; }
+  aside.nav .grp-t { font-size: 12.5px; }
+  aside.nav .grp-t::before {
+    content: "·"; width: 15px; flex: none; color: var(--muted); text-align: center; font-size: 15px;
+  }
+  aside.nav .grp-t[data-grp="libraries"]::before { content: "▤"; }
+  aside.nav .grp-t[data-grp="external"]::before { content: "↗"; }
+  aside.nav .grp-t[data-grp="recent"]::before { content: "◷"; }
+  aside.nav .grp-t[data-grp="authors"]::before { content: "♙"; }
+  aside.nav .grp-t[data-grp="series"]::before,
+  aside.nav .grp-t[data-grp="seriesSets"]::before { content: "≣"; }
+  aside.nav .grp-t[data-grp="folders"]::before { content: "▱"; }
+  aside.nav .grp-t[data-grp="languages"]::before { content: "文"; font-size: 11px; }
+  aside.nav .grp-t[data-grp="formats"]::before { content: "◇"; }
+  aside.nav .grp-t[data-grp="publishers"]::before { content: "⌂"; }
+  aside.nav .grp-t[data-grp="tags"]::before { content: "#"; }
+  aside.nav .row.view .nm::before,
+  aside.nav .row.view.on .nm::before {
+    display: inline-block; width: 18px; height: auto; border-radius: 0; background: transparent;
+    margin-right: 5px; vertical-align: baseline;
+  }
+  aside.nav .row .nm::before {
+    display: inline-block; width: 18px; margin-right: 5px; color: var(--muted); text-align: center;
+  }
+  aside.nav #navHome .nm::before { content: "⌂"; }
+  aside.nav #navAll .nm::before { content: "▦"; }
+  aside.nav #navFav .nm::before { content: "☆"; }
+  aside.nav #navPending .nm::before { content: "…"; }
+  aside.nav #navArchived .nm::before { content: "▣"; }
+  aside.nav #navFailed .nm::before { content: "!"; }
+  aside.nav #navStats .nm::before { content: "▥"; }
+  aside.nav #navNotes .nm::before { content: "✎"; }
+  aside.nav #list-external { max-height: 180px; }
+  aside.nav #list-libraries .librow .nm::before { content: "▤"; }
+  aside.nav #list-external .librow .nm::before { content: "↗"; }
+  .list-pager { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .list-pager[hidden] { display: none; }
+  .list-pager button { min-width: 26px; padding: 3px 6px; font-size: 15px; line-height: 18px; }
+  .list-pager button:disabled { opacity: .38; cursor: default; }
+  .list-pager span { min-width: 48px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .flowtrack, .flowinfo { justify-content: flex-start; }
   /* 分面 Top5：末尾的「显示其余 N 项」 */
   aside.nav .facet-more {
     display: block; width: 100%; margin-top: 2px; padding: 4px 10px; border: 0; border-radius: 6px;

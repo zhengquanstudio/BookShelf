@@ -225,8 +225,10 @@ struct BookCard {
     state: String,
     /// 盘上绝对路径，列表视图用
     path: String,
-    /// 最近更新时间（秒），排序用
+    /// 最近更新时间（秒），默认列表排序用
     updated: i64,
+    /// 加入书库时间（秒），“加入时间”排序用
+    added: i64,
     /// 库里是否记了封面（详情/筛选用）
     cover_meta: bool,
     /// R5-05：整本阅读进度 0–1，没读过是 0
@@ -790,6 +792,7 @@ fn cards_from_rows(
             state: row.read_state.clone(),
             path: row.file_path.clone(),
             updated: row.updated,
+            added: row.added,
             cover_meta: row.cover_path.is_some(),
             percent: row.percent,
             last_read: row.last_read,

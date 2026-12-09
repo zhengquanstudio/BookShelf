@@ -4,11 +4,11 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.78**（[Release 472209253](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.78)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.82**（[书格-BookShelf-v0.1.82](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.82)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.78）
+## 现在能做什么（v0.1.82）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -45,21 +45,22 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.78.exe
+BookShelf-Setup-Windows-0.1.82.exe
 ```
 
-> 0.1.78 已发布（[Release 472209253](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.78)），安装包与便携包均在 Releases 页；本机 `audit/_audit/` 留有同 SHA 的副本。历史版本 0.1.77 见 [Release 471384773](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.77)。
+> 0.1.82 发布页：[书格-BookShelf-v0.1.82](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.82)。历史版本 0.1.81 见 [Release 475238101](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.81)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 
 ## 从源码构建
 
-需要 Rust 1.85+、Node.js（只为 Tauri CLI）。
+需要 Rust 1.85+、Node.js（Tauri CLI 与静态前端重建）。
 
 ```powershell
 npm i -g @tauri-apps/cli@2
 
 cd apps/desktop
+node ui/build.mjs
 tauri build --bundles nsis
 # 产物：target/release/bundle/nsis/BookShelf_<版本>_x64-setup.exe
 ```
@@ -103,7 +104,8 @@ cargo build --release
 ├── apps/
 │   └── desktop/               # Tauri 2 桌面壳
 │       ├── src/main.rs        # 命令 + 自定义协议（thumb / res / chapter）
-│       ├── ui/index.html      # 纯静态前端（无构建步骤）
+│       ├── ui/index.html      # 静态前端源码入口
+│       ├── ui/build.mjs       # 无依赖前端重建脚本，生成 ui/dist
 │       ├── ui/js/reader-extras.js  # 0.1.75 脚注 / 章内小节纯函数
 │       ├── ui/js/constants.js      # 0.1.76 排序 10 项等常量
 │       └── tauri.conf.json
@@ -125,7 +127,7 @@ cargo build --release
 ## 架构要点
 
 - **三层分工**：解析归一化（Rust，`bookshelf-core`）→ 渲染呈现（Web 前端，iframe + 自定义协议）→ 扩展能力（Rust trait 插件化，后续）。
-- **零前端构建**：`frontendDist: "ui"` 直接吃静态 HTML，不引 npm 依赖、不需要 dev server、不会因为 node_modules 炸掉安装包。
+- **静态前端、无 npm 业务依赖**：`node ui/build.mjs` 每次删除并重建 `frontendDist: "ui/dist"`，仅复制静态资源并调整 ES Module 入口路径；不需要 dev server。
 - **自定义协议**：`/thumb/<key>`、`/res/<key>/<包内路径>`、`/chapter/<key>/<href>`，章节里的相对图片引用在读取时被重写成绝对资源 URL。
 - **只读优先**：扫描、解析、渲染全部无副作用；写库走显式命令（`bookshelf-cli import`），不碰历史库。
 

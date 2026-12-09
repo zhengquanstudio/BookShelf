@@ -17,6 +17,7 @@ apps/desktop/gen/
 # ---------- 前端构建依赖（Tauri CLI，走镜像本地安装） ----------
 /apps/desktop/node_modules/
 /apps/desktop/package-lock.json
+/apps/desktop/ui/dist/
 
 # ---------- 系统与编辑器 ----------
 .DS_Store

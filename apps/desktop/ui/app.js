@@ -145,6 +145,9 @@ let baseBooks = [];   // 当前分类（或全库）下的书，搜索在这堆�
 let FORMAT_SPECS = []; // B0-02：格式注册表，由 Rust format_specs 命令下发
 let bmCounts = new Map(); // R5-06：每本书的书签数，卡片角标用
 let books = [];       // 搜索之后真正渲染的书
+let pageNo = 1;       // 书库当前页（所有视图共用）
+const storedPageSize = localStorage.getItem("bookshelf.pageSize");
+let pageSize = storedPageSize === null ? 48 : Math.max(0, Number(storedPageSize) || 0);
 let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 // 上次取数的来源与耗时，只用于顶栏提示
 let libInfo = { kind: "库", ms: 0 };
@@ -208,13 +211,14 @@ function refresh() {
   if (filterState.state.length) parts.push(filterState.state.map(stateText).join("/"));
   if (filterState.cover) parts.push(filterState.cover === "yes" ? "有封面" : "无封面");
   if (filterState.tags.length) parts.push(`标签 ${filterState.tags.length}`);
-  if (filterState.sort !== "recent") parts.push(`按${SORT_LABEL[filterState.sort]}`);
+  if (filterState.sort !== "lastread") parts.push(`按${SORT_LABEL[filterState.sort]}`);
   parts.push(`${books.length} 本`);
   parts.push(`筛 ${ms} ms`);
   $("stat").textContent = parts.join(" · ");
   $("fCount").textContent = `显示 ${books.length} / ${baseBooks.length} 本`;
   renderChips();
   updateStatus(ms);
+  pageNo = 1;
   render(books);
   // 0.1.71：右栏常驻后，列表变化要让右栏跟着走（默认展示第一本）
   syncDetailToList();
@@ -343,7 +347,7 @@ function updateStatus(ms) {
 
 // ---------- 筛选与排序 ----------
 // R7 B2-02：格式 / 状态 / 标签是多选数组，封面是单选，排序单独
-let filterState = { fmt: [], state: [], cover: "", tags: [], sort: "recent" };
+let filterState = { fmt: [], state: [], cover: "", tags: [], sort: "lastread" };
 function hasAnyFilter() {
   return !!(filterState.fmt.length || filterState.state.length || filterState.cover || filterState.tags.length);
 }
@@ -381,16 +385,9 @@ function sortBooks(list) {
     case "format":
       return arr.sort((a, b) => collator.compare(a.fmt || "", b.fmt || "") || collator.compare(a.title || "", b.title || ""));
     case "added":
-      // BookCard 没有单独 added_at，用 updated 近似（未改动时等于添加时间）
-      return arr.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-    case "progress":
-      return arr.sort((a, b) => (b.percent || 0) - (a.percent || 0) || collator.compare(a.title || "", b.title || ""));
+      return arr.sort((a, b) => (b.added || 0) - (a.added || 0) || collator.compare(a.title || "", b.title || ""));
     case "lastread":
       return arr.sort((a, b) => (b.last_read || 0) - (a.last_read || 0) || collator.compare(a.title || "", b.title || ""));
-    case "favorite":
-      return arr.sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || (b.updated || 0) - (a.updated || 0));
-    case "confidence":
-      return arr.sort((a, b) => (b.confidence || 0) - (a.confidence || 0) || collator.compare(a.title || "", b.title || ""));
     default:
       return arr.sort((a, b) => (b.updated || 0) - (a.updated || 0) || collator.compare(a.title || "", b.title || ""));
   }
@@ -479,7 +476,7 @@ function loadFilters() {
     state: arr(saved.state),
     cover: ["yes", "no"].includes(saved.cover) ? saved.cover : "",
     tags: arr(saved.tags),
-    sort: SORT_LABEL[saved.sort] ? saved.sort : "recent",
+    sort: ["lastread", "title", "author", "added", "format", "size"].includes(saved.sort) ? saved.sort : "lastread",
   };
 }
 
@@ -637,6 +634,20 @@ function bindFilters() {
     filterState.sort = $("fSort").value;
     saveFilters();
     refresh();
+  };
+  $("fPageSize").value = String(pageSize);
+  $("fPageSize").onchange = () => {
+    pageSize = Math.max(0, Number($("fPageSize").value) || 0);
+    localStorage.setItem("bookshelf.pageSize", String(pageSize));
+    pageNo = 1;
+    render(books);
+  };
+  $("fPrev").onclick = () => {
+    if (pageNo > 1) { pageNo--; render(books); }
+  };
+  $("fNext").onclick = () => {
+    const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(books.length / pageSize)) : 1;
+    if (pageNo < totalPages) { pageNo++; render(books); }
   };
   for (const btn of document.querySelectorAll(".filters .fgroup")) {
     btn.onclick = (ev) => {
@@ -872,16 +883,31 @@ async function rescan() {
   }
 }
 
+function syncListPager(total, totalPages) {
+  const pager = $("listPager");
+  if (!pager) return;
+  pager.hidden = totalPages <= 1;
+  $("fPageLabel").textContent = `${pageNo} / ${totalPages}`;
+  $("fPrev").disabled = pageNo <= 1;
+  $("fNext").disabled = pageNo >= totalPages;
+  $("fCount").textContent = `显示 ${total} / ${baseBooks.length} 本`;
+}
+
 function render(list) {
-  currentList = list;
+  const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(list.length / pageSize)) : 1;
+  pageNo = Math.max(1, Math.min(totalPages, pageNo));
+  const start = pageSize > 0 ? (pageNo - 1) * pageSize : 0;
+  const pageList = pageSize > 0 ? list.slice(start, start + pageSize) : list;
+  currentList = pageList;
+  syncListPager(list.length, totalPages);
   // 切视图 / 重渲染前先摘掉旧的虚拟窗口，避免引用已移除的表格或网格
   resetVirtualView();
   if (viewMode === "list") {
-    renderList(list);
+    renderList(pageList);
   } else if (viewMode === "flow") {
-    renderFlow(list);
+    renderFlow(pageList);
   } else {
-    renderGrid(list);
+    renderGrid(pageList);
   }
   applySelMode();
 }
@@ -2666,6 +2692,129 @@ function setDetailActions(on) {
   }
 }
 
+function ratingFor(key) {
+  try {
+    const all = JSON.parse(localStorage.getItem("bookshelf.ratings") || "{}") || {};
+    return Math.max(0, Math.min(5, Number(all[key]) || 0));
+  } catch (e) { return 0; }
+}
+
+function saveRating(key, value) {
+  try {
+    const all = JSON.parse(localStorage.getItem("bookshelf.ratings") || "{}") || {};
+    if (value) all[key] = value;
+    else delete all[key];
+    localStorage.setItem("bookshelf.ratings", JSON.stringify(all));
+  } catch (e) {}
+}
+
+async function buildBookDetailModel(key, fallback = {}, detail = {}) {
+  const d = detail || {};
+  const defaults = { total_seconds: 0, total_pages: 0, sessions: 0, last_read_at: null };
+  const [st, annots] = await Promise.all([
+    invoke("book_reading_stats", { key }).catch(() => defaults),
+    invoke("list_bookmarks", { key }).catch(() => []),
+  ]);
+  const items = Array.isArray(annots) ? annots : [];
+  const livePct = key === curKey ? parseFloat(($("pctText") || {}).textContent) : NaN;
+  const percent = Number.isFinite(livePct) ? livePct / 100 : Math.max(0, Number(fallback.percent) || 0);
+  return {
+    key, d, st: st || defaults,
+    percent,
+    title: d.title || fallback.title || "(无标题)",
+    author: d.author || fallback.author || "未知作者",
+    fmt: d.format || fallback.fmt || "epub",
+    size: d.file_size || fallback.size || 0,
+    pageText: key === curKey && $("ftPage") ? $("ftPage").textContent : `${Math.round(percent * 100)}%`,
+    bookmarks: items.filter((x) => x.kind === "bookmark").length,
+    notes: items.filter((x) => x.kind === "excerpt" || String(x.note || "").trim()).length,
+  };
+}
+
+// 阅读器 i 弹窗与书库右侧详情共用的书籍概览。
+function renderBookDetailOverview(m) {
+  const d = m.d || {};
+  const cols = document.createElement("div");
+  cols.className = "ri-cols";
+  const left = document.createElement("div");
+  left.className = "ri-left";
+  const cv = document.createElement("img");
+  cv.className = "ri-cover";
+  cv.alt = m.title;
+  cv.src = `${BASE}/thumb/${encodeURIComponent(m.key)}?v=${coverV}`;
+  cv.onerror = () => cv.remove();
+  const pos = document.createElement("div");
+  pos.className = "ri-pos";
+  const pct = Math.round(Math.min(1, m.percent) * 100);
+  const pctB = document.createElement("b");
+  pctB.textContent = `${pct}%`;
+  const pctS = document.createElement("span");
+  pctS.textContent = "已读";
+  pos.append(pctB, pctS);
+  const bar = document.createElement("div");
+  bar.className = "ri-bar";
+  const fill = document.createElement("i");
+  fill.style.width = `${pct}%`;
+  bar.appendChild(fill);
+  const page = document.createElement("div");
+  page.className = "ri-sub";
+  page.textContent = m.pageText || "—";
+  left.append(cv, pos, bar, page);
+
+  const main = document.createElement("div");
+  main.className = "ri-main";
+  const title = document.createElement("div");
+  title.className = "ri-title";
+  title.textContent = m.title;
+  const sub = document.createElement("div");
+  sub.className = "ri-sub";
+  sub.textContent = [m.author, formatLabel(m.fmt), sizeText(m.size)].join(" · ");
+  main.append(title, sub);
+
+  riSec(main, "阅读进度与笔记");
+  const progress = document.createElement("dl");
+  riRow(progress, "当前进度", m.pageText || `${pct}%`);
+  riRow(progress, "已读页数", `${m.st.total_pages || 0} 页`);
+  riRow(progress, "阅读时长", fmtDuration(m.st.total_seconds));
+  riRow(progress, "阅读次数", `${m.st.sessions || 0} 次`);
+  riRow(progress, "最近阅读", m.st.last_read_at ? String(m.st.last_read_at).slice(0, 16).replace("T", " ") : "—");
+  riRow(progress, "书签", `${m.bookmarks} 条`);
+  riRow(progress, "笔记", `${m.notes} 条`);
+  const ratingDt = document.createElement("dt");
+  ratingDt.textContent = "评分";
+  const ratingDd = document.createElement("dd");
+  const rating = document.createElement("select");
+  rating.className = "ri-rating";
+  rating.setAttribute("aria-label", "个人评分");
+  for (let n = 0; n <= 5; n++) rating.add(new Option(n ? `${n} 星` : "未评分", String(n)));
+  rating.value = String(ratingFor(m.key));
+  rating.onchange = () => saveRating(m.key, Number(rating.value) || 0);
+  ratingDd.appendChild(rating);
+  progress.append(ratingDt, ratingDd);
+  main.appendChild(progress);
+
+  riSec(main, "出版与文件");
+  const meta = document.createElement("dl");
+  riRow(meta, "文件大小", sizeText(m.size));
+  riRow(meta, "格式", formatLabel(m.fmt));
+  riRow(meta, "语言", d.language);
+  riRow(meta, "页数", d.page_count);
+  riRow(meta, "出版社", d.publisher);
+  riRow(meta, "出版日期", fmtDate(d.publish_date));
+  riRow(meta, "ISBN", d.isbn);
+  riRow(meta, "系列", [d.series, d.volume].filter(Boolean).join(" · "));
+  const copyright = [d.publisher, fmtDate(d.publish_date), d.isbn].filter(Boolean).join(" · ");
+  riRow(meta, "版权页", copyright || "尚未读取");
+  main.appendChild(meta);
+  riSec(main, "简介");
+  const desc = document.createElement("div");
+  desc.className = "ri-desc";
+  desc.textContent = d.description || "库里没有记简介。";
+  main.appendChild(desc);
+  cols.append(left, main);
+  return cols;
+}
+
 async function showDetail(b) {
   detailBook = b;
   setDetailActions(true);
@@ -2684,54 +2833,17 @@ async function showDetail(b) {
   detailData = d;
 
   const box = $("dBody");
+  const model = await buildBookDetailModel(b.key, b, d || {});
+  if (detailBook !== b) return;
   box.innerHTML = "";
-
-  const big = document.createElement("div");
-  big.className = "big";
-  const img = document.createElement("img");
-  img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
-  img.onerror = () => {
-    img.remove();
-    const ph = document.createElement("div");
-    ph.className = "ph";
-    ph.textContent = (b.title || "").slice(0, 20);
-    big.appendChild(ph);
-  };
-  big.appendChild(img);
-  box.appendChild(big);
-
-  const sub = document.createElement("div");
-  sub.className = "sub";
-  sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
-  box.appendChild(sub);
-
-  // 0.1.71：顺序对齐 Calibre —— 封面 → 一句话信息 → 简介 → 元数据表 → 标签 → 文件
-  const hs = document.createElement("div");
-  hs.className = "sec-h";
-  hs.textContent = "简介";
-  box.appendChild(hs);
-  const desc = document.createElement("div");
-  desc.className = "desc";
-  desc.textContent = (d && d.description) || "库里没有记简介（R4 抓取元数据时补）";
-  box.appendChild(desc);
-
-  const dl = document.createElement("dl");
-  rowOf(dl, "作者", (d && d.author) || b.author, true);
-  rowOf(dl, "副标题", d && d.subtitle);
-  rowOf(dl, "系列", d && d.series);
-  rowOf(dl, "卷次", d && d.volume);
-  rowOf(dl, "出版社", d && d.publisher, true);
-  rowOf(dl, "出版日期", fmtDate(d && d.publish_date), true);
-  rowOf(dl, "ISBN", d && d.isbn, true);
-  rowOf(dl, "语言", d && d.language, true);
-  rowOf(dl, "页数", d && d.page_count, true);
-  rowOf(dl, "格式", formatLabel(b.fmt), true);
-  rowOf(dl, "大小", sizeText(b.size), true);
-  rowOf(dl, "状态", stateText(b.state), true);
-  if (d && d.favorite) rowOf(dl, "收藏", "已收藏");
-  rowOf(dl, "元数据来源", metaSourceLabel(d), true);
-  rowOf(dl, "更新时间", d && (d.updated_at || d.added_at), true);
-  box.appendChild(dl);
+  box.appendChild(renderBookDetailOverview(model));
+  const extra = document.createElement("dl");
+  rowOf(extra, "副标题", d && d.subtitle);
+  rowOf(extra, "状态", stateText(b.state), true);
+  if (d && d.favorite) rowOf(extra, "收藏", "已收藏");
+  rowOf(extra, "元数据来源", metaSourceLabel(d), true);
+  rowOf(extra, "更新时间", d && (d.updated_at || d.added_at), true);
+  box.appendChild(extra);
 
   // 0.1.78：书内版权页 / CIP 页解析（纯本地，不联网；只补空字段）
   const cpBox = document.createElement("div");
@@ -4249,8 +4361,18 @@ const FLOW_CSS = `
 `;
 
 const PAGE_CSS = `
-    :host { display:block; height:100%; }
+    :host { display:block; height:100%; position:relative; }
+    .paged-stage {
+      position:absolute; top:var(--page-mT,0px); right:var(--page-mR,0px);
+      bottom:var(--page-mB,0px); left:var(--page-mL,0px); z-index:0;
+      display:grid; grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
+      column-gap:var(--r-gap,28px); pointer-events:none;
+    }
+    .page { min-width:0; height:100%; box-sizing:border-box; background:var(--r-paper,#fbf8f1);
+      border:1px solid color-mix(in srgb,var(--line,#e2dcd0) 72%,transparent); border-radius:3px; }
+    :host([data-cols="1"]) .page-right { display:none; }
     .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%;
+      position:relative; z-index:1; background:transparent;
       padding: 0;
       column-count: var(--r-cols, 2); column-gap: var(--r-gap, 44px); column-fill: auto;
       transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
@@ -4572,7 +4694,11 @@ function sectionProgress(sec, pages) {
 
 let paged = { idx: 0, page: 0, total: 1, step: 0 };
 let changingMode = false;
-const PAGED_GAP = 44;
+const PAGED_GAP = 28;
+function spreadCols() {
+  const pages = $("pages");
+  return rset.mode === "double" && pages && pages.clientWidth >= 760 ? 2 : 1;
+}
 
 function pagedRatio() {
   return paged.total > 1 ? paged.page / (paged.total - 1) : 0;
@@ -4593,6 +4719,15 @@ function buildPagedChapter(idx, ratio, silent) {
   const flow = document.createElement("div");
   flow.className = "flow";
   flow.appendChild(makeSection(chapters[idx], idx, ctx));
+  // 双页的两张纸面各自独立；正文仍在同一分栏流中，选区与高亮不被复制。
+  const stage = document.createElement("div");
+  stage.className = "paged-stage";
+  const leftPage = document.createElement("div");
+  leftPage.className = "page page-left";
+  const rightPage = document.createElement("div");
+  rightPage.className = "page page-right";
+  stage.append(leftPage, rightPage);
+  ctx.root.appendChild(stage);
   ctx.root.appendChild(flow);
   $("pages").classList.add("paged");
   $("bookHost").style.height = "100%";
@@ -4621,8 +4756,8 @@ function measurePaged() {
   if (!root) return;
   const flow = root.querySelector(".flow");
   if (!flow) return;
-  const cols = rset.mode === "double" ? 2 : 1;
-  const gap = Math.max(0, Number(rset.gap) || PAGED_GAP);
+  const cols = spreadCols();
+  const gap = Math.min(32, Math.max(24, Number(rset.gap) || PAGED_GAP));
   const contentW = Math.max(120, flow.clientWidth);
   const colW = (contentW - (cols - 1) * gap) / cols;
   const step = cols * (colW + gap);
@@ -5015,6 +5150,13 @@ window.addEventListener("keydown", (ev) => {
 window.addEventListener("resize", () => {
   if (!isPaged() || !curKey) return;
   const p = paged.page;
+  const cols = spreadCols();
+  $("pages").style.setProperty("--r-cols", String(cols));
+  const host = $("bookHost");
+  host.dataset.cols = String(cols);
+  const pw = Math.max(320, Number(rset.pagew) || 780);
+  host.style.maxWidth = "none";
+  host.style.width = cols === 2 ? "100%" : `min(100%, ${pw}px)`;
   measurePaged();
   goPage(Math.min(p, paged.total - 1), true);
 });
@@ -5769,10 +5911,6 @@ $("selBar").onclick = (ev) => {
   if (!dot || !selSpot) return;
   addHighlight(selSpot, dot.dataset.color);
 };
-$("selExcerpt").onclick = () => {
-  if (!selSpot) return;
-  addExcerpt(selSpot);
-};
 $("selCopy").onclick = async () => {
   if (!selSpot) return;
   let ok = false;
@@ -5796,30 +5934,7 @@ $("selCopy").onclick = async () => {
   toast(ok ? "已复制" : "复制失败，请手动 Ctrl+C");
   hideSelBtn();
 };
-// ---------- 0.1.72 第三轮：选区菜单扩展（朗读 / 翻译 / 书签 / 札记） ----------
-$("selSpeak").onclick = () => {
-  if (!selSpot || !selSpot.text) return;
-  try {
-    if (window.speechSynthesis.speaking) {
-      window.speechSynthesis.cancel();
-      toast("已停止朗读");
-    } else {
-      const u = new SpeechSynthesisUtterance(selSpot.text);
-      u.lang = "zh-CN"; u.rate = 0.95;
-      window.speechSynthesis.speak(u);
-      toast("开始朗读（再点一次停止）");
-    }
-  } catch (e) { toast("系统语音不可用"); }
-  hideSelBtn();
-};
-$("selTranslate").onclick = async () => {
-  if (!selSpot || !selSpot.text) return;
-  // 规约 §5.4：CSP 不联外网，翻译不做在线 API。诚实降级为「复制 + 提示」，
-  // 预留本地词典接口，避免为了「移植 Readest 全部功能」破坏离线约束。
-  try { await navigator.clipboard.writeText(selSpot.text); } catch (e) {}
-  toast("离线版暂不提供在线翻译；选中文字已复制，可粘贴到翻译工具");
-  hideSelBtn();
-};
+// 选区浮层只保留复制、高亮、书签与笔记读后感。
 $("selBookmark").onclick = async () => {
   if (!selSpot) return;
   hideSelBtn();
@@ -6135,7 +6250,7 @@ const RS_DEF = {
   mB: 46,
   mL: 26,
   mR: 26,
-  gap: 44,
+  gap: 28,
   pagew: 780,
   align: "justify",
   paper: "paper",
@@ -6198,6 +6313,7 @@ try {
   if (!["ltr", "rtl", "vertical"].includes(rset.dir)) rset.dir = "ltr";
   if (rset.dir === "vertical" && rset.mode !== "scroll") rset.dir = "ltr";
   rset.pagew = Math.min(960, Math.max(560, +rset.pagew || 780));
+  rset.gap = Math.min(32, Math.max(24, +rset.gap || PAGED_GAP));
   // R7 B1-07 阅读尺新参数兜底
   if (!["band", "line", "both"].includes(rset.rulerMode)) rset.rulerMode = "band";
   if (!RULER_COL[rset.rulerCol]) rset.rulerCol = "accent";
@@ -6402,8 +6518,8 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-align", rset.align);
   pages.style.setProperty("--r-indent", rset.indent ? "2em" : "0em");
   pages.style.setProperty("--r-ls", (Number(rset.ls) || 0) + "em");
-  pages.style.setProperty("--r-gap", Math.max(0, Number(rset.gap) || 44) + "px");
-  pages.style.setProperty("--r-cols", rset.mode === "double" ? "2" : "1");
+  pages.style.setProperty("--r-gap", Math.min(32, Math.max(24, Number(rset.gap) || PAGED_GAP)) + "px");
+  pages.style.setProperty("--r-cols", String(spreadCols()));
   pages.style.setProperty("--r-ink", paper.fg);
   pages.style.setProperty("--r-hl", (HLS[rset.hl] || HLS.gold).color);
   pages.style.setProperty("--r-hla", paper.id === "night" || paper.id === "black" ? "0.28" : "0.45");
@@ -6424,19 +6540,25 @@ function applyRset(save = true) {
   const host = $("bookHost");
   if (host) {
     host.dataset.v = dir === "vertical" ? "1" : "";
+    host.dataset.cols = String(spreadCols());
     const mT = Math.max(0, Number(rset.mT ?? 38));
     const mB = Math.max(0, Number(rset.mB ?? 46));
     const mL = Math.max(0, Number(rset.mL ?? 26));
     const mR = Math.max(0, Number(rset.mR ?? 26));
     host.style.padding = `${mT}px ${mR}px ${mB}px ${mL}px`;
+    host.style.setProperty("--page-mT", `${mT}px`);
+    host.style.setProperty("--page-mR", `${mR}px`);
+    host.style.setProperty("--page-mB", `${mB}px`);
+    host.style.setProperty("--page-mL", `${mL}px`);
     if (rset.mode === "scroll") {
+      host.style.width = "";
       host.style.maxWidth = "";
       host.style.margin = "";
     } else {
       const pw = Math.max(320, Number(rset.pagew) || 780);
-      // 双页直接铺满正文区，两栏各占一半（窗口够宽时就是两张单页并排）；
-      // 单页仍然按设定页宽居中。
-      host.style.maxWidth = rset.mode === "double" ? "none" : `${pw + 52}px`;
+      // 双页铺满正文区；单页（含窄窗回退）按设定页宽居中。
+      host.style.width = spreadCols() === 2 ? "100%" : `min(100%, ${pw}px)`;
+      host.style.maxWidth = "none";
       host.style.margin = "0 auto";
     }
   }
@@ -6866,9 +6988,9 @@ function armReaderBars(ms = 2000) {
     clearTimeout(chromeTimer);
     chromeTimer = setTimeout(() => {
       if (!rd.classList.contains("on")) return;
-      // 设置面板 / 划词条 / 更多菜单 / 跳转框开着时就别收，免得改到一半工具栏没了
+      // 设置面板 / 划词条 / 跳转框开着时就别收，免得改到一半工具栏没了
       if ($("rsetPanel").classList.contains("on")) return;
-      if ($("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
+      if ($("selBar").classList.contains("on")) return;
       if ($("rJump") && $("rJump").classList.contains("on")) return;
       if (rd.querySelector("header:hover") || document.querySelector("#reader .status:hover")) return;
       rd.classList.remove("show-chrome");
@@ -6878,7 +7000,7 @@ function armReaderBars(ms = 2000) {
   if (rd.classList.contains("immers")) return;
   barTimer = setTimeout(() => {
     if (!rd.classList.contains("on") || rd.classList.contains("immers")) return;
-    if ($("rsetPanel").classList.contains("on") || $("selBar").classList.contains("on") || $("moreDrop").classList.contains("on")) return;
+    if ($("rsetPanel").classList.contains("on") || $("selBar").classList.contains("on")) return;
     const h = rd.querySelector("header");
     if (h && h.matches(":hover")) return;
     rd.classList.add("bar-idle");
@@ -6929,31 +7051,10 @@ document.addEventListener("pointerdown", (ev) => {
   const t = ev.target;
   if (!t || !t.closest) return;
   if (t.closest("#reader header") || t.closest("#reader .status")) return;
-  if (t.closest("#rsetPanel") || t.closest("#selBar") || t.closest("#rJump") || t.closest("#moreDrop")) return;
+  if (t.closest("#rsetPanel") || t.closest("#selBar") || t.closest("#rJump")) return;
   if (t.closest("#rInfoPanel") || t.closest("#rInfoMask")) return;
   rd.classList.remove("show-chrome");
 });
-function closeMoreMenu() {
-  $("moreDrop").classList.remove("on");
-  document.querySelector("#reader header").classList.remove("menu-open");
-}
-$("moreBtn").onclick = (ev) => {
-  ev.stopPropagation();
-  const on = $("moreDrop").classList.toggle("on");
-  document.querySelector("#reader header").classList.toggle("menu-open", on);
-  if (on) showReaderBars();
-};
-$("moreDrop").onclick = (ev) => {
-  const b = ev.target.closest("button[data-for]");
-  if (!b) return;
-  closeMoreMenu();
-  const target = $(b.dataset.for);
-  if (target) target.click();
-};
-document.addEventListener("mousedown", (ev) => {
-  if (!ev.target.closest || !ev.target.closest("#moreWrap")) closeMoreMenu();
-});
-
 $("immersBtn").onclick = () => setImmersive(!immers);
 $("immersExit").onclick = () => setImmersive(false);
 window.addEventListener("keydown", (ev) => {
@@ -7861,11 +7962,15 @@ function renderSide() {
 // 右侧计数是库里属于这个目录的书本数。✎ 改名、✕ 只移除目录登记（不删书文件）。
 function renderLibraries() {
   const box = $("list-libraries");
-  if (!box) return;
+  const extBox = $("list-external");
+  if (!box || !extBox) return;
   const list = currentRoots();
   rootsView = list;
+  const mainCount = list.filter((r) => r.is_default).length;
   const cnt = $("cnt-libraries");
-  if (cnt) cnt.textContent = list.length ? String(list.length) : "";
+  if (cnt) cnt.textContent = mainCount ? String(mainCount) : "";
+  const extCnt = $("cnt-external");
+  if (extCnt) extCnt.textContent = list.length - mainCount ? String(list.length - mainCount) : "";
   const addBtn = $("libAdd");
   if (addBtn && !addBtn.dataset.bound) {
     addBtn.dataset.bound = "1";
@@ -7875,7 +7980,9 @@ function renderLibraries() {
     };
   }
   box.replaceChildren();
+  extBox.replaceChildren();
   box.classList.remove("empty");
+  extBox.classList.add("empty");
   if (!list.length) {
     const tip = document.createElement("div");
     tip.className = "libempty";
@@ -7884,16 +7991,7 @@ function renderLibraries() {
     return;
   }
   const ordered = list.slice().sort((a, b) => Number(b.is_default) - Number(a.is_default));
-  let section = "";
   for (const r of ordered) {
-    const nextSection = r.is_default ? "主库" : "外部源";
-    if (nextSection !== section) {
-      section = nextSection;
-      const head = document.createElement("div");
-      head.className = "libsect";
-      head.textContent = section;
-      box.appendChild(head);
-    }
     const short = r.path.split(/[\\/]/).filter(Boolean).pop() || r.path;
     const label = r.name || short;
     const row = document.createElement("button");
@@ -7965,7 +8063,9 @@ function renderLibraries() {
       $("root").placeholder = "";
       loadLibrary();
     };
-    box.appendChild(row);
+    const target = r.is_default ? box : extBox;
+    target.classList.remove("empty");
+    target.appendChild(row);
   }
 }
 
@@ -7979,7 +8079,7 @@ function warmFirstScreen() {
 
 // ---------- 0.1.71 左栏分组折叠（对标 Calibre 的标签浏览器） ----------
 const NAV_OPEN_KEY = "bookshelf.navOpen";
-const NAV_GROUPS = ["libraries", "recent", "authors", "series", "seriesSets", "folders",
+const NAV_GROUPS = ["libraries", "external", "recent", "authors", "series", "seriesSets", "folders",
   "languages", "formats", "publishers", "tags"];
 // 0.1.77：四段折叠（书库 / 分类 / 视图 / 工具），段状态单独存
 const NAV_SEG_KEY = "bookshelf.navSeg";
@@ -8012,7 +8112,7 @@ function initNavGroups() {
   // 首次启动开「书库目录」和「最近打开」，作者/系列/文件夹/标签收起来，
   // 左栏一屏放得下；之后按用户自己折过的状态来。
   for (const name of NAV_GROUPS)
-    applyGrpOpen(name, name in st ? !!st[name] : (name === "recent" || name === "libraries"), false);
+    applyGrpOpen(name, name in st ? !!st[name] : (name === "recent" || name === "libraries" || name === "external"), false);
   for (const t of document.querySelectorAll("#nav .grp-t")) {
     t.onclick = () => {
       const name = t.dataset.grp;
@@ -8260,8 +8360,9 @@ function renderLibraryStats(o) {
   const formats = $("spFormats");
   formats.innerHTML = "";
   const rows = o.formats || [];
-  const max = Math.max(1, ...rows.map((f) => f.count || 0));
+  const totalFormats = Math.max(1, rows.reduce((sum, f) => sum + (f.count || 0), 0));
   for (const f of rows) {
+    const share = Math.round(((f.count || 0) / totalFormats) * 100);
     const row = document.createElement("div");
     row.className = "spfmt";
     const name = document.createElement("span");
@@ -8270,11 +8371,11 @@ function renderLibraryStats(o) {
     const track = document.createElement("div");
     track.className = "track";
     const fill = document.createElement("i");
-    fill.style.width = `${Math.round((f.count / max) * 100)}%`;
+    fill.style.width = `${share}%`;
     track.appendChild(fill);
     const n = document.createElement("span");
     n.className = "n";
-    n.textContent = `${f.count} 本`;
+    n.textContent = `${f.count} 本 · ${share}%`;
     row.append(name, track, n);
     formats.appendChild(row);
   }
@@ -9381,6 +9482,70 @@ function fmtDuration(sec) {
   const m = Math.floor(s / 60), h = Math.floor(m / 60);
   return h ? `${h} 小时 ${m % 60} 分` : `${m} 分钟`;
 }
+function appendReaderCopyrightTools(box, key) {
+  riSec(box, "版权页扫描");
+  const wrap = document.createElement("div");
+  wrap.className = "ri-copyright";
+  const scan = document.createElement("button");
+  scan.textContent = "扫描书内版权页 / CIP";
+  const rename = document.createElement("button");
+  rename.textContent = "写回并预览重命名 / 移动";
+  rename.disabled = true;
+  const out = document.createElement("div");
+  out.className = "ri-sub";
+  out.textContent = "本地读取前几章，不联网。";
+  scan.onclick = async () => {
+    scan.disabled = true;
+    out.textContent = "正在扫描…";
+    try {
+      const info = await invoke("scan_copyright", { key });
+      out.replaceChildren();
+      if (!info || !info.matched) {
+        out.textContent = `未找到版权页（扫描 ${info ? info.scanned_files : 0} 个文档）`;
+        return;
+      }
+      const parts = [
+        ["书名", info.title], ["作者", info.author], ["译者", info.translator],
+        ["ISBN", info.isbn], ["出版方", info.publisher], ["出版年", info.publish_date],
+      ].filter((x) => x[1]);
+      for (const [label, value] of parts) {
+        const row = document.createElement("div");
+        row.textContent = `${label}：${value}`;
+        out.appendChild(row);
+      }
+      if (info.excerpt) {
+        const excerpt = document.createElement("small");
+        excerpt.textContent = info.excerpt;
+        out.appendChild(excerpt);
+      }
+      rename.disabled = false;
+      rename.onclick = async () => {
+        rename.disabled = true;
+        try {
+          await invoke("apply_copyright", { key, info });
+          readerDetail = await invoke("book_detail", { key });
+          if (READER_MODE) {
+            toast("版权页字段已写回");
+            openReaderInfo();
+          } else {
+            toast("字段已写回；确认命名预览后才会移动或复制");
+            openNaming([key]);
+          }
+        } catch (e) {
+          toast("写回失败：" + e);
+          rename.disabled = false;
+        }
+      };
+    } catch (e) {
+      out.textContent = "扫描失败：" + e;
+    } finally {
+      scan.disabled = false;
+    }
+  };
+  wrap.append(scan, rename, out);
+  box.appendChild(wrap);
+}
+
 async function openReaderInfo() {
   const panel = $("rInfoPanel"), box = $("rInfoBody"), mask = $("rInfoMask");
   if (!panel || !box) return;
@@ -9392,83 +9557,13 @@ async function openReaderInfo() {
   panel.setAttribute("aria-hidden", "false");
   if (mask) mask.classList.remove("off");
   box.innerHTML = '<div class="ri-sub">正在读取详情…</div>';
-  const d = readerDetail || {};
-  const b = {
-    title: d.title || ($("rsbTitle") ? $("rsbTitle").textContent : ""),
-    author: d.author || ($("rsbAuthor") ? $("rsbAuthor").textContent : ""),
-    fmt: d.format || "",
-    size: d.file_size || 0,
-  };
-  let st = { total_seconds: 0, total_pages: 0, sessions: 0, last_read_at: null };
-  try {
-    st = (await invoke("book_reading_stats", { key })) || st;
-  } catch (e) {}
+  const model = await buildBookDetailModel(key, {
+    title: $("rsbTitle") ? $("rsbTitle").textContent : "",
+    author: $("rsbAuthor") ? $("rsbAuthor").textContent : "",
+  }, readerDetail || {});
   box.innerHTML = "";
-  // 0.1.79：改成居中弹层，左边封面 + 进度，右边元数据与阅读记录
-  const cols = document.createElement("div");
-  cols.className = "ri-cols";
-  const left = document.createElement("div");
-  left.className = "ri-left";
-  const cv = document.createElement("img");
-  cv.className = "ri-cover";
-  if (key) cv.src = `${BASE}/thumb/${encodeURIComponent(key)}?v=${Date.now()}`;
-  cv.onerror = () => cv.remove();
-  left.appendChild(cv);
-  const pct = Math.min(100, Math.max(0, Math.round(parseFloat(($("pctText") || {}).textContent) || 0)));
-  const pos = document.createElement("div");
-  pos.className = "ri-pos";
-  pos.innerHTML = `<b>${pct}%</b><span>已读</span>`;
-  left.appendChild(pos);
-  const bar = document.createElement("div");
-  bar.className = "ri-bar";
-  const barFill = document.createElement("i");
-  barFill.style.width = pct + "%";
-  bar.appendChild(barFill);
-  left.appendChild(bar);
-  const pageTxt = document.createElement("div");
-  pageTxt.className = "ri-sub";
-  pageTxt.textContent = ($("ftPage") && $("ftPage").textContent) || "—";
-  left.appendChild(pageTxt);
-
-  const main = document.createElement("div");
-  main.className = "ri-main";
-  const t = document.createElement("div");
-  t.className = "ri-title";
-  t.textContent = b.title || "(无标题)";
-  main.appendChild(t);
-  const sub = document.createElement("div");
-  sub.className = "ri-sub";
-  sub.textContent = [b.author || "未知作者", (b.fmt || "epub").toUpperCase(), sizeText(b.size)].join(" · ");
-  main.appendChild(sub);
-  // 阅读进度放在最前面，打开弹层就能看到，不用往下滚
-  riSec(main, "阅读进度");
-  const dl0 = document.createElement("dl");
-  riRow(dl0, "当前进度", ($("ftPage") && $("ftPage").textContent) || "—");
-  riRow(dl0, "已读页数", (st.total_pages || 0) + " 页");
-  riRow(dl0, "阅读时长", fmtDuration(st.total_seconds));
-  riRow(dl0, "阅读次数", (st.sessions || 0) + " 次");
-  riRow(dl0, "最近阅读", st.last_read_at ? String(st.last_read_at).slice(0, 16).replace("T", " ") : "—");
-  riRow(dl0, "状态", d.read_state ? stateText(d.read_state) : "—");
-  main.appendChild(dl0);
-  riSec(main, "出版与文件");
-  const dl = document.createElement("dl");
-  riRow(dl, "出版社", d.publisher);
-  riRow(dl, "出版日期", fmtDate(d.publish_date));
-  riRow(dl, "语言", d.language);
-  riRow(dl, "格式", formatLabel(b.fmt));
-  riRow(dl, "文件大小", sizeText(b.size));
-  riRow(dl, "页数", d.page_count);
-  riRow(dl, "ISBN", d.isbn);
-  riRow(dl, "系列", [d.series, d.volume].filter(Boolean).join(" · "));
-  main.appendChild(dl);
-  riSec(main, "简介");
-  const desc = document.createElement("div");
-  desc.className = "ri-desc";
-  desc.textContent = d.description || "库里没有记简介。";
-  main.appendChild(desc);
-
-  cols.append(left, main);
-  box.appendChild(cols);
+  box.appendChild(renderBookDetailOverview(model));
+  appendReaderCopyrightTools(box, key);
 }
 
 /// 在详情弹层里直接编辑元数据（阅读窗口里没有书库那套编辑弹窗）
@@ -9574,7 +9669,7 @@ async function bootReaderWindow() {
   rset.auto = false;
   // 0.1.72 第三轮：默认展示左侧目录栏（正文让出 268px，不遮字也不挤偏书页）
   rd.classList.remove("sb-off");
-  autoChrome = true;
+  autoChrome = false;
   // 0.1.72 第三轮：默认窗口化，Rust 恒传 windowed=1；F11 仍可临时切真全屏
   winFull = URL_Q.get("windowed") !== "1";
   const back = $("back");
@@ -9899,14 +9994,10 @@ async function setWinFull(on) {
 }
 
 $("rdFull").onclick = () => setWinFull(!winFull);
-// 无边框窗口：关闭入口收进「更多」（书库内嵌阅读没有这个窗口，直接不显示）
-const rdCloseMenu = $("rdCloseMenu");
-if (rdCloseMenu) {
-  if (READER_MODE) {
-    rdCloseMenu.onclick = () => { closeMoreMenu(); closeReaderWindow(); };
-  } else {
-    rdCloseMenu.remove();
-  }
+// 无边框阅读窗口保留独立关闭入口；主窗口仍使用「返回书库」。
+if ($("rdClose")) {
+  if (READER_MODE) $("rdClose").onclick = () => closeReaderWindow();
+  else $("rdClose").hidden = true;
 }
 
 // ---------------------------------------------------------------- 鼠标 / 键盘：点两侧翻页

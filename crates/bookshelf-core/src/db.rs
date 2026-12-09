@@ -521,8 +521,10 @@ pub struct BookRow {
     /// 封面与协议地址用的稳定键
     pub quick_hash: String,
     pub file_size: Option<i64>,
-    /// COALESCE(updated_at, added_at, 0)，排序用
+    /// COALESCE(updated_at, added_at, 0)，默认列表排序用
     pub updated: i64,
+    /// 加入书库时间（Unix 秒），前端“加入时间”排序用
+    pub added: i64,
     /// 库里记的封面路径；为空表示没有封面记录
     pub cover_path: Option<String>,
     /// R5-05：整本阅读进度 0–1（reading_state.percent）
@@ -577,7 +579,7 @@ pub fn list_books_in_root(
 ) -> Result<Vec<BookRow>> {
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
-                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
+                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), COALESCE(b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
                 COALESCE(b.volume, 0),
@@ -601,17 +603,18 @@ pub fn list_books_in_root(
             quick_hash: row.get(7)?,
             file_size: row.get(8)?,
             updated: ts_seconds(&row.get::<_, String>(9)?),
-            cover_path: row.get(10)?,
-            percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
-            last_read: ts_seconds(&row.get::<_, String>(12)?),
-            status: row.get(13)?,
-            confidence: row.get::<_, f64>(14).unwrap_or(0.0),
-            meta_source: row.get(15)?,
-            volume: row.get::<_, f64>(16).unwrap_or(0.0),
-            publisher: row.get(17)?,
-            publish_date: row.get(18)?,
-            page_count: row.get(19)?,
-            language: row.get(20)?,
+            added: ts_seconds(&row.get::<_, String>(10)?),
+            cover_path: row.get(11)?,
+            percent: row.get::<_, f64>(12)?.clamp(0.0, 1.0),
+            last_read: ts_seconds(&row.get::<_, String>(13)?),
+            status: row.get(14)?,
+            confidence: row.get::<_, f64>(15).unwrap_or(0.0),
+            meta_source: row.get(16)?,
+            volume: row.get::<_, f64>(17).unwrap_or(0.0),
+            publisher: row.get(18)?,
+            publish_date: row.get(19)?,
+            page_count: row.get(20)?,
+            language: row.get(21)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -850,7 +853,7 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
     };
     let sql = format!(
         "SELECT b.id, b.title, b.author_raw, b.format, b.read_state, b.favorite, b.file_path,
-                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), b.cover_path,
+                b.quick_hash, b.file_size, COALESCE(b.updated_at, b.added_at, ''), COALESCE(b.added_at, ''), b.cover_path,
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
                 COALESCE(b.volume, 0),
@@ -874,17 +877,18 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             quick_hash: row.get(7)?,
             file_size: row.get(8)?,
             updated: ts_seconds(&row.get::<_, String>(9)?),
-            cover_path: row.get(10)?,
-            percent: row.get::<_, f64>(11)?.clamp(0.0, 1.0),
-            last_read: ts_seconds(&row.get::<_, String>(12)?),
-            status: row.get(13)?,
-            confidence: row.get::<_, f64>(14).unwrap_or(0.0),
-            meta_source: row.get(15)?,
-            volume: row.get::<_, f64>(16).unwrap_or(0.0),
-            publisher: row.get(17)?,
-            publish_date: row.get(18)?,
-            page_count: row.get(19)?,
-            language: row.get(20)?,
+            added: ts_seconds(&row.get::<_, String>(10)?),
+            cover_path: row.get(11)?,
+            percent: row.get::<_, f64>(12)?.clamp(0.0, 1.0),
+            last_read: ts_seconds(&row.get::<_, String>(13)?),
+            status: row.get(14)?,
+            confidence: row.get::<_, f64>(15).unwrap_or(0.0),
+            meta_source: row.get(16)?,
+            volume: row.get::<_, f64>(17).unwrap_or(0.0),
+            publisher: row.get(18)?,
+            publish_date: row.get(19)?,
+            page_count: row.get(20)?,
+            language: row.get(21)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)

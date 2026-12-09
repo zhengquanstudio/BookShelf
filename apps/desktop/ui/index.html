@@ -109,21 +109,25 @@
   <div class="sp"></div>
   <label for="fSort">排序</label>
   <select id="fSort" title="排序方式">
-    <optgroup label="基础">
-      <option value="recent">最近更新</option>
-      <option value="title">书名 A→Z</option>
-      <option value="author">作者 A→Z</option>
-      <option value="size">文件大小（大→小）</option>
-      <option value="format">格式 A→Z</option>
-      <option value="added">添加日期（新→旧）</option>
-    </optgroup>
-    <optgroup label="阅读">
-      <option value="progress">阅读进度（高→低）</option>
-      <option value="lastread">最近阅读</option>
-      <option value="favorite">收藏优先</option>
-      <option value="confidence">识别置信度</option>
-    </optgroup>
+    <option value="lastread">最近阅读</option>
+    <option value="title">书名</option>
+    <option value="author">作者</option>
+    <option value="added">加入时间</option>
+    <option value="format">格式</option>
+    <option value="size">大小</option>
   </select>
+  <label for="fPageSize">每页</label>
+  <select id="fPageSize" title="每页显示数量">
+    <option value="24">24</option>
+    <option value="48">48</option>
+    <option value="96">96</option>
+    <option value="0">全部</option>
+  </select>
+  <div class="list-pager" id="listPager" hidden>
+    <button id="fPrev" title="上一页">‹</button>
+    <span id="fPageLabel">1 / 1</span>
+    <button id="fNext" title="下一页">›</button>
+  </div>
   <div class="cnt" id="fCount"></div>
   <button class="chip clrall" id="detailToggle" title="显示 / 收起右侧详情栏">详情 ▸</button>
 </div>
@@ -147,11 +151,17 @@
     <div class="seg-b">
       <div class="grp" id="grp-libraries" data-grp="libraries">
         <div class="grp-h">
-          <button class="grp-t" data-grp="libraries" aria-expanded="true"><i class="caret"></i><span>书库目录</span><span class="gnum" id="cnt-libraries"></span></button>
+          <button class="grp-t" data-grp="libraries" aria-expanded="true"><i class="caret"></i><span>主库</span><span class="gnum" id="cnt-libraries"></span></button>
           <button class="abcbtn" id="libAdd" title="添加书库目录（可多选、跨盘）">＋</button>
           <button class="abcbtn" id="libNew" title="新建一个独立书库文件夹">新建</button>
         </div>
         <div class="grp-b empty" id="list-libraries"></div>
+      </div>
+      <div class="grp" id="grp-external" data-grp="external">
+        <div class="grp-h">
+          <button class="grp-t" data-grp="external" aria-expanded="true"><i class="caret"></i><span>外部源</span><span class="gnum" id="cnt-external"></span></button>
+        </div>
+        <div class="grp-b empty" id="list-external"></div>
       </div>
     </div>
   </div>
@@ -220,8 +230,6 @@
           <button class="abcbtn" id="recentClear" title="清空最近打开">清空</button>
         </div>
         <div class="grp-b empty" id="list-recent"></div>
-      </div>
-      <div class="nav-tools">
       </div>
     </div>
   </div>
@@ -692,7 +700,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.81</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.82</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -958,19 +966,8 @@
     <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
     <div class="winactions" id="winActions">
       <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
-      <button id="rdFull" title="全屏 / 还原（F11）">⛶</button>
-    </div>
-    <div class="more" id="moreWrap">
-      <button id="moreBtn" title="更多阅读工具">⋯ 更多</button>
-      <div class="mdd" id="moreDrop">
-        <button data-for="autoBtn">▷ 自动翻页</button>
-        <button data-for="bmBtn">★ 书签</button>
-        <button data-for="npBtn">✎ 笔记</button>
-        <button data-for="findBtn">🔍 搜索</button>
-        <button data-for="rulerBtn">▤ 阅读尺</button>
-        <div class="msep"></div>
-        <button id="rdCloseMenu">✕ 关闭阅读窗口</button>
-      </div>
+      <button id="rdFull" title="全屏 / 还原（F11）">⛶ 全屏</button>
+      <button id="rdClose" title="关闭阅读窗口（Ctrl+W）">✕</button>
     </div>
   </header>
   <div class="body">
@@ -1236,8 +1233,8 @@
           <input type="range" id="rsMr" min="0" max="140" step="2">
         </div>
       </div>
-      <div class="lbl">分栏间距 <span id="rsGapV">44 px</span></div>
-      <input type="range" id="rsGap" min="0" max="120" step="2">
+      <div class="lbl">双页凹槽 <span id="rsGapV">28 px</span></div>
+      <input type="range" id="rsGap" min="24" max="32" step="2">
       <div class="lbl">段距 <span id="rsPgV">0.85 em</span></div>
       <input type="range" id="rsPg" min="0.2" max="2" step="0.05">
       <label class="rcheck"><input type="checkbox" id="rsIndent" checked> 首行缩进两字</label>
@@ -1377,13 +1374,9 @@
   <button class="dot" data-color="blue" style="background:#9cc7ea" title="天青高亮"></button>
   <button class="dot" data-color="rose" style="background:#efa6b0" title="樱粉高亮"></button>
   <span class="sep"></span>
-  <button class="act" id="selExcerpt" title="摘录并写批注">✎ 摘录</button>
   <button class="act" id="selCopy" title="复制选中文字">复制</button>
-  <span class="sep"></span>
-  <button class="act" id="selSpeak" title="朗读选中文字（系统语音）">🔊 朗读</button>
-  <button class="act" id="selTranslate" title="翻译（离线版占位）">文/A 翻译</button>
   <button class="act" id="selBookmark" title="在此处加书签">★ 书签</button>
-  <button class="act" id="selNote" title="写札记 / 批注">✎ 札记</button>
+  <button class="act" id="selNote" title="摘录选中文字并写笔记读后感">✎ 笔记读后感</button>
 </div>
 <div class="ruler" id="ruler"><i class="rsh" id="rShadeU"></i><i class="rsh" id="rShadeD"></i><b class="rband" id="rBand"></b><b class="rline" id="rLine"></b></div>
 
@@ -1405,7 +1398,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.81</div>
+      <div class="abver" id="aboutVer">版本 0.1.82</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>
