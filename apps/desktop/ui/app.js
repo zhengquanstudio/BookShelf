@@ -3132,6 +3132,9 @@ function setReaderBookMeta(b) {
 }
 
 async function openBookInPlace(b) {
+  // 切书前先结算上一本的进度并清掉防抖定时器，避免旧位置写进新书
+  flushPosition();
+  curSection = null;
   setReaderBookMeta(b);
   bindReaderInfo();
   $("rstat").textContent = b.key.slice(0, 8);
@@ -5349,10 +5352,13 @@ async function loadAnnots() {
     applyAnnotHighlights();
     return;
   }
+  const key = curKey;
   try {
-    const rows = (await invoke("list_bookmarks", { key: curKey })) || [];
+    const rows = (await invoke("list_bookmarks", { key })) || [];
+    if (key !== curKey) return; // 期间切了书，丢弃上一本的结果
     annots = rows.filter((b) => b.kind === "excerpt");
   } catch (e) {
+    if (key !== curKey) return;
     annots = [];
     console.warn("读高亮失败", e);
   }
@@ -5586,9 +5592,13 @@ function fmtBmTime(s) {
 }
 
 async function loadBms() {
+  const key = curKey;
   try {
-    bmItems = (await invoke("list_bookmarks", { key: curKey })) || [];
+    const rows = (await invoke("list_bookmarks", { key })) || [];
+    if (key !== curKey) return; // 期间切了书，别把上一本的书签铺过来
+    bmItems = rows;
   } catch (e) {
+    if (key !== curKey) return;
     bmItems = [];
     toast("读书签失败：" + e);
   }
@@ -6164,6 +6174,16 @@ let globalRset = { ...rset };
 let rsetScope = "global";
 let prefsSaveTimer = null;
 
+/// 本书设置只存与全局不同的键；读取时按「全局 + 差异」合并，
+/// 这样用户只改过字体的书，仍能跟随之后调整的全局字号。
+function rsetDiff() {
+  const out = {};
+  for (const [k, v] of Object.entries(rset)) {
+    if (globalRset[k] !== v) out[k] = v;
+  }
+  return out;
+}
+
 function syncRsetScope() {
   const cb = $("rsBookOnly");
   if (!cb) return;
@@ -6178,10 +6198,11 @@ function syncRsetScope() {
 /// 存设置：本书模式写库（防抖 400ms），全局模式写 localStorage
 function saveRset() {
   if (rsetScope === "book" && curKey) {
+    const key = curKey;
     clearTimeout(prefsSaveTimer);
     prefsSaveTimer = setTimeout(() => {
-      if (!curKey) return;
-      invoke("book_prefs_set", { key: curKey, prefs: JSON.stringify(rset) }).catch(() => {});
+      if (!key) return;
+      invoke("book_prefs_set", { key, prefs: JSON.stringify(rsetDiff()) }).catch(() => {});
     }, 400);
     return;
   }
@@ -6215,7 +6236,7 @@ async function setRsetScope(toBook) {
   if (toBook) {
     rsetScope = "book";
     if (curKey) {
-      try { await invoke("book_prefs_set", { key: curKey, prefs: JSON.stringify(rset) }); } catch (e) {}
+      try { await invoke("book_prefs_set", { key: curKey, prefs: JSON.stringify(rsetDiff()) }); } catch (e) {}
     }
     syncRsetScope();
     toast("这本书已改为单独设置");
@@ -8761,7 +8782,6 @@ $("back").onclick = () => {
     return;
   }
   sessFlush(true);
-  flushPosition();
   flushPosition();
   if (immers) setImmersive(false);
   setRsetOpen(false);
