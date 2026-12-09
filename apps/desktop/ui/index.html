@@ -692,7 +692,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.80</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.81</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -1313,6 +1313,12 @@
         <button data-val="single">单页</button>
         <button data-val="double">双页</button>
       </div>
+      <div class="lbl">文字方向</div>
+      <div class="opts" id="rsetDir">
+        <button data-val="ltr" class="on">横排 · 左起</button>
+        <button data-val="rtl">横排 · 右起</button>
+        <button data-val="vertical">竖排 · 右起</button>
+      </div>
       <label class="rcheck"><input type="checkbox" id="rsWheel" checked> 分页模式下滚轮翻页</label>
       <label class="rcheck"><input type="checkbox" id="rsClickTurn" checked> 点击正文左侧 / 右侧翻页</label>
       <div class="lbl">翻页动画</div>
@@ -1329,7 +1335,7 @@
         B：加书签　A：自动翻页　R：开关阅读尺　F11：全屏 / 还原　Esc：退出全屏<br>
         鼠标：点正文左右两侧翻页，移到屏幕上/下边缘唤出工具栏与进度条
       </div>
-      <div class="tip">触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
+      <div class="tip">竖排只支持连续滚动，切到单页 / 双页会自动回到横排；竖排下滚轮与点击左右区域按横向翻动。触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
     </div>
     <div class="pane" data-pane="other">
       <div class="other-box">
@@ -1399,7 +1405,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.80</div>
+      <div class="abver" id="aboutVer">版本 0.1.81</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

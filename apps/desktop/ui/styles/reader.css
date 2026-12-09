@@ -177,6 +177,9 @@
   .pages.paged #bookHost { height: 100%; min-height: 0;
     width: min(100%, var(--r-pagew, 780px)); margin: 0 auto; overflow: hidden; }
   .pages.paged::-webkit-scrollbar { height: 6px; }
+  /* 0.1.81 竖排：仅连续滚动模式；文字列从右往左，容器横向滚动 */
+  .pages[data-dir="vertical"] { overflow-x: auto; overflow-y: hidden; }
+  .pages[data-dir="vertical"] #bookHost { height: 100%; min-height: 0; box-sizing: border-box; }
   /* 阅读模式切换 */
   .vmodes { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-right: 6px; }
   .vmodes button {

@@ -4194,14 +4194,18 @@ const FLOW_CSS = `
     :host { display:block; min-height:100%; }
     .flow { max-width: var(--r-maxw, 780px); margin: 0 auto;
       /* 0.1.72 第三轮：用 max() 给左右/上边留下限，文字不贴纸页边缘 */
-      padding: max(var(--r-pt, 34px), 32px) max(var(--r-px, 30px), 34px) 140px;
+      padding: max(var(--r-pt, 34px), 32px) max(var(--r-px, 30px), 34px) var(--r-flowpb, 140px);
+      box-sizing: border-box; height: var(--r-flowh, auto);
+      writing-mode: var(--r-wm, horizontal-tb);
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
       font-size: var(--r-fs, 17px); font-weight: var(--r-fw, 400); line-height: var(--r-lh, 1.9); letter-spacing: var(--r-ls, 0);
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
-    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; padding: 0 6px; }
+    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; padding: 0 6px; direction: var(--r-dir, ltr); }
+    /* 竖排下 content-visibility 的固有尺寸按横排算，会撑错列宽，直接关掉 */
+    :host([data-v="1"]) .chap { content-visibility: visible; }
     .chap + .chap { margin-top: 2.4em; padding-top: 1.4em; border-top: 1px solid #eee8dc; }
     .chap.shell { color:var(--muted); }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; }
@@ -4256,6 +4260,7 @@ const PAGE_CSS = `
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
+    .chap { direction: var(--r-dir, ltr); }
     .chap.shell { color:var(--muted); }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; break-after: avoid; }
     .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
@@ -4546,6 +4551,25 @@ function isPaged() {
   return rset.mode === "single" || rset.mode === "double";
 }
 
+// 0.1.81：文字方向。vertical 用竖排横向滚动；rtl 只改正文文字走向。
+function isVertical() {
+  return rset.dir === "vertical";
+}
+
+/// 连续模式下「读到本节多少」：竖排按横向、横排按纵向，均折成 0~1
+function sectionProgress(sec, pages) {
+  if (!sec) return 0;
+  const box = pages || $("pages");
+  const pr = box.getBoundingClientRect();
+  if (isVertical()) {
+    const span = Math.max(1, sec.offsetWidth - box.clientWidth);
+    return Math.min(1, Math.max(0, (sec.getBoundingClientRect().right - pr.right) / span));
+  }
+  const top = sec.getBoundingClientRect().top - pr.top + box.scrollTop;
+  const span = Math.max(1, sec.offsetHeight - box.clientHeight);
+  return Math.min(1, Math.max(0, (box.scrollTop - top) / span));
+}
+
 let paged = { idx: 0, page: 0, total: 1, step: 0 };
 let changingMode = false;
 const PAGED_GAP = 44;
@@ -4650,12 +4674,9 @@ function updatePageUi() {
 }
 
 function scrollRatio() {
-  const pages = $("pages");
   const sec = curSection;
-  if (!pages || !sec) return 0;
-  const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
-  const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
-  return Math.min(1, Math.max(0, (pages.scrollTop - top) / span));
+  if (!sec) return 0;
+  return sectionProgress(sec);
 }
 
 function updateReadingProgress() {
@@ -4686,7 +4707,8 @@ function updateReadingProgress() {
     $("chapLeft").textContent = leftCh ? `剩 ${leftCh} 章` : "最后一章";
     $("pnav").classList.remove("on");
     const pg = $("pages");
-    const screens = Math.max(1, Math.round(pg.scrollHeight / Math.max(1, pg.clientHeight)));
+    const vertical = isVertical();
+    const screens = Math.max(1, Math.round((vertical ? pg.scrollWidth : pg.scrollHeight) / Math.max(1, vertical ? pg.clientWidth : pg.clientHeight)));
     pgTot = screens;
     pgNow = Math.min(screens, Math.max(1, Math.round(pct * screens)));
   }
@@ -4893,14 +4915,16 @@ function currentAnchor() {
   }
   const idx = Math.max(0, chapters.findIndex((c) => c.href === curHref));
   if (!curSection) return { idx, ratio: 0 };
-  const pages = $("pages");
-  const top = curSection.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
-  const span = Math.max(1, curSection.offsetHeight - pages.clientHeight);
-  return { idx, ratio: Math.min(1, Math.max(0, (pages.scrollTop - top) / span)) };
+  return { idx, ratio: sectionProgress(curSection) };
 }
 
 function setMode(mode) {
   if (rset.mode === mode) return;
+  // 0.1.81：竖排只支持连续滚动，切到分页时明确提示并回到横排
+  if (rset.dir === "vertical" && mode !== "scroll") {
+    rset.dir = "ltr";
+    toast("竖排只支持连续滚动，已切回横排");
+  }
   const anchor = curKey ? currentAnchor() : null;
   changingMode = true;
   rset.mode = mode;
@@ -4953,7 +4977,15 @@ let lastWheel = 0;
 $("pages").addEventListener(
   "wheel",
   (ev) => {
-    if (!isPaged() || !rset.wheel) return;
+    if (!isPaged()) {
+      // 0.1.81 竖排：正文横向溢出，竖向滚轮换算成横向滚动（向下 = 向前）
+      if (isVertical() && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+        ev.preventDefault();
+        $("pages").scrollLeft -= ev.deltaY;
+      }
+      return;
+    }
+    if (!rset.wheel) return;
     ev.preventDefault();
     const now = Date.now();
     if (now - lastWheel < 550) return;
@@ -6022,9 +6054,16 @@ function scrollToHref(href, ratio) {
   const sec = root.querySelector(`.chap[data-href="${CSS.escape(href)}"]`);
   if (!sec) return;
   const pages = $("pages");
-  const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
-  const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
-  pages.scrollTop = Math.max(0, top + Math.min(1, Math.max(0, ratio || 0)) * span);
+  const t = Math.min(1, Math.max(0, ratio || 0));
+  if (isVertical()) {
+    // 竖排从右往左读：向左滚动即前进
+    const span = Math.max(1, sec.offsetWidth - pages.clientWidth);
+    pages.scrollBy({ left: -(t - sectionProgress(sec, pages)) * span });
+  } else {
+    const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
+    const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
+    pages.scrollTop = Math.max(0, top + t * span);
+  }
   curSection = sec;
   curHref = href;
   markCurrent(href);
@@ -6036,17 +6075,17 @@ function onPagesScroll() {
   if (fnPop) closeFootnote();
   if (!curKey || !curSection) return;
   const pages = $("pages");
-  // 滚动模式按「翻过一屏」近似计页
-  sessScrollAcc += Math.abs(pages.scrollTop - (onPagesScroll.lastTop || 0));
-  onPagesScroll.lastTop = pages.scrollTop;
-  if (pages.clientHeight > 0 && sessScrollAcc >= pages.clientHeight * 0.9) {
+  // 滚动模式按「翻过一屏」近似计页（竖排横向滚动同理）
+  const pos = isVertical() ? -pages.scrollLeft : pages.scrollTop;
+  const view = isVertical() ? pages.clientWidth : pages.clientHeight;
+  sessScrollAcc += Math.abs(pos - (onPagesScroll.lastPos || 0));
+  onPagesScroll.lastPos = pos;
+  if (view > 0 && sessScrollAcc >= view * 0.9) {
     sessScrollAcc = 0;
     sessPage();
   }
   const sec = curSection;
-  const top = sec.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop;
-  const span = Math.max(1, sec.offsetHeight - pages.clientHeight);
-  const ratio = Math.min(1, Math.max(0, (pages.scrollTop - top) / span));
+  const ratio = sectionProgress(sec, pages);
   curHref = sec.dataset.href;
   updateReadingProgress();
   clearTimeout(saveTimer);
@@ -6106,6 +6145,7 @@ const RS_DEF = {
   weight: 400,
   indent: true,
   mode: "single",
+  dir: "ltr",
   sheet: "sheet",
   wheel: true,
   clickTurn: true,
@@ -6154,6 +6194,9 @@ try {
   delete rset.theme;
   if (!HLS[rset.hl]) rset.hl = "gold";
   if (![400, 500, 600].includes(+rset.weight)) rset.weight = 400;
+  // 0.1.81：文字方向 ltr / rtl / vertical。竖排只支持连续滚动，冲突值回落横排。
+  if (!["ltr", "rtl", "vertical"].includes(rset.dir)) rset.dir = "ltr";
+  if (rset.dir === "vertical" && rset.mode !== "scroll") rset.dir = "ltr";
   rset.pagew = Math.min(960, Math.max(560, +rset.pagew || 780));
   // R7 B1-07 阅读尺新参数兜底
   if (!["band", "line", "both"].includes(rset.rulerMode)) rset.rulerMode = "band";
@@ -6352,7 +6395,7 @@ function applyRset(save = true) {
   const mg = Math.max(30, +rset.margin || 30);
   pages.style.setProperty("--r-px", mg + "px");
   pages.style.setProperty("--r-pt", Math.max(30, Math.round(mg * 0.85)) + "px");
-  pages.style.setProperty("--r-maxw", rset.pagew + "px");
+  pages.style.setProperty("--r-maxw", rset.dir === "vertical" ? "none" : rset.pagew + "px");
   pages.style.setProperty("--r-pagew", rset.pagew + "px");
   pages.style.setProperty("--r-ff", RS_FONT[rset.font] || RS_FONT.wenkai);
   pages.style.setProperty("--r-fw", String(rset.weight));
@@ -6365,6 +6408,13 @@ function applyRset(save = true) {
   pages.style.setProperty("--r-hl", (HLS[rset.hl] || HLS.gold).color);
   pages.style.setProperty("--r-hla", paper.id === "night" || paper.id === "black" ? "0.28" : "0.45");
   pages.classList.toggle("paged", isPaged());
+  // 0.1.81：文字方向。vertical 走竖排横向滚动，rtl 只反转正文文字走向。
+  const dir = rset.dir || "ltr";
+  pages.dataset.dir = dir;
+  pages.style.setProperty("--r-dir", dir === "rtl" ? "rtl" : "ltr");
+  pages.style.setProperty("--r-wm", dir === "vertical" ? "vertical-rl" : "horizontal-tb");
+  pages.style.setProperty("--r-flowpb", dir === "vertical" ? "34px" : "140px");
+  pages.style.setProperty("--r-flowh", dir === "vertical" ? "100%" : "auto");
   // 书页呈现：满版 / 纸页 / 书本（双页时再加一道书缝）
   rd.dataset.sheet = rset.sheet || "off";
   rd.dataset.mode = rset.mode || "single";
@@ -6373,6 +6423,7 @@ function applyRset(save = true) {
   // 不依赖 CSS 变量链，切换模式立刻生效。
   const host = $("bookHost");
   if (host) {
+    host.dataset.v = dir === "vertical" ? "1" : "";
     const mT = Math.max(0, Number(rset.mT ?? 38));
     const mB = Math.max(0, Number(rset.mB ?? 46));
     const mL = Math.max(0, Number(rset.mL ?? 26));
@@ -6459,6 +6510,8 @@ function syncRsetUi() {
   $("rsClickTurn").checked = rset.clickTurn !== false;
   $("rsIndent").checked = !!rset.indent;
   for (const b of $("rsetMode").children) b.classList.toggle("on", b.dataset.val === rset.mode);
+  if ($("rsetDir"))
+    for (const b of $("rsetDir").children) b.classList.toggle("on", b.dataset.val === (rset.dir || "ltr"));
   $("rsWheel").checked = !!rset.wheel;
   if ($("rsRuler")) {
     $("rsRuler").checked = !!rset.ruler;
@@ -6538,6 +6591,31 @@ $("rsetMode").onclick = (ev) => {
   const b = ev.target.closest("button[data-val]");
   if (!b) return;
   setMode(b.dataset.val);
+};
+// 0.1.81：文字方向。竖排若当前是分页，先切回连续滚动再改方向。
+$("rsetDir").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  const v = b.dataset.val;
+  if (v === rset.dir) return;
+  if (v === "vertical" && isPaged()) {
+    rset.dir = "vertical";
+    setMode("scroll");
+    toast("竖排只支持连续滚动，已切到连续滚动");
+    return;
+  }
+  // 换方向会重排版面，先记住当前读到哪，再滚回去
+  const anchor = curKey && curSection ? currentAnchor() : null;
+  rset.dir = v;
+  applyRset();
+  if (anchor && !isPaged() && chapters[anchor.idx]) {
+    const href = chapters[anchor.idx].href;
+    const seek = () => scrollToHref(href, anchor.ratio);
+    requestAnimationFrame(() => {
+      seek();
+      setTimeout(seek, 220);
+    });
+  }
 };
 $("rsetTheme").onclick = (ev) => {
   const b = ev.target.closest("button[data-val]");
@@ -9852,6 +9930,13 @@ $("pages").addEventListener("click", (ev) => {
   const r = $("pages").getBoundingClientRect();
   const x = ev.clientX - r.left;
   const w = r.width;
+  // 0.1.81 竖排：正文从右往左，点左侧=前进、点右侧=回退，滚动改横向
+  if (!isPaged() && isVertical()) {
+    const by = $("pages").clientWidth * 0.86;
+    if (x < w * 0.32) $("pages").scrollBy({ left: -by, behavior: "smooth" });
+    else if (x > w * 0.68) $("pages").scrollBy({ left: by, behavior: "smooth" });
+    return;
+  }
   if (x < w * 0.32) {
     if (isPaged()) turnPage(-1);
     else $("pages").scrollBy({ top: -$("pages").clientHeight * 0.86, behavior: "smooth" });
