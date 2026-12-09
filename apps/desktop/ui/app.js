@@ -2277,6 +2277,11 @@ async function loadBackups() {
   }
 }
 
+function bkStatText(cfg) {
+  const dir = cfg.dir || "%APPDATA%\\BookShelf\\backups";
+  return `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：${dir}`;
+}
+
 async function openBackup() {
   $("bkModal").classList.add("on");
   try {
@@ -2285,7 +2290,8 @@ async function openBackup() {
     const iv = [1, 3, 7, 30].includes(cfg.interval_days) ? cfg.interval_days : 7;
     $("bkInterval").value = String(iv);
     $("bkKeep").value = String(cfg.keep_last || 10);
-    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+    $("bkPath").value = cfg.path || "";
+    $("bkStat").textContent = bkStatText(cfg);
   } catch (e) {
     $("bkStat").textContent = "读取备份设置失败：" + e;
   }
@@ -2295,14 +2301,32 @@ async function openBackup() {
 $("backupBtn").onclick = openBackup;
 $("bkClose").onclick = () => $("bkModal").classList.remove("on");
 $("bkDone").onclick = () => $("bkModal").classList.remove("on");
+$("bkBrowse") && ($("bkBrowse").onclick = async () => {
+  try {
+    const dirs = await invoke("pick_folders");
+    if (dirs && dirs.length) $("bkPath").value = dirs[0];
+  } catch (e) {
+    toast("选择目录失败：" + e);
+  }
+});
+$("bkOpenDir") && ($("bkOpenDir").onclick = async () => {
+  try {
+    const dir = await invoke("backup_open_dir");
+    toast("已打开备份目录：" + dir);
+  } catch (e) {
+    toast("打开备份目录失败：" + e);
+  }
+});
 $("bkSaveCfg").onclick = async () => {
   try {
     const cfg = await invoke("backup_config_set", {
       enabled: $("bkEnabled").checked,
       intervalDays: parseInt($("bkInterval").value, 10) || 7,
       keepLast: parseInt($("bkKeep").value, 10) || 10,
+      path: $("bkPath").value.trim(),
     });
-    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+    $("bkPath").value = cfg.path || "";
+    $("bkStat").textContent = bkStatText(cfg);
     toast("备份设置已保存");
   } catch (e) {
     toast("保存失败：" + e);
@@ -2320,7 +2344,7 @@ $("bkNow").onclick = async () => {
     $("bkNote").value = "";
     toast("备份完成");
     const cfg = await invoke("backup_config_get");
-    $("bkStat").textContent = `上次备份：${bkTime(cfg.last_backup_at)}　·　备份目录：%APPDATA%\\BookShelf\\backups`;
+    $("bkStat").textContent = bkStatText(cfg);
     await loadBackups();
   } catch (e) {
     toast("备份失败：" + e);
@@ -2329,6 +2353,93 @@ $("bkNow").onclick = async () => {
     btn.textContent = "立即备份";
   }
 };
+
+// ---------- 0.1.81 S3：选择性导出 / 导入 ----------
+let selKind = "export";
+function selOptions() {
+  return {
+    files: $("selFiles").checked,
+    progress: $("selProgress").checked,
+    notes: $("selNotes").checked,
+  };
+}
+function openSelective(kind) {
+  selKind = kind === "import" ? "import" : "export";
+  const importing = selKind === "import";
+  $("selTitle").textContent = importing ? "选择性导入" : "选择性导出";
+  $("selGo").textContent = importing ? "选择备份并导入…" : "开始导出…";
+  $("selGo").disabled = false;
+  $("selFiles").checked = false;
+  $("selProgress").checked = true;
+  $("selNotes").checked = true;
+  $("selHint").textContent = importing
+    ? "导入只应用勾选的部分；未匹配的书会列出来，不会按标题硬挂。"
+    : "冲突处理：相同内容跳过；阅读位置冲突保留本机并记录导入位置；文件冲突另存副本，不覆盖。";
+  $("selModal").classList.add("on");
+}
+function closeSelective() {
+  $("selModal").classList.remove("on");
+}
+$("selClose") && ($("selClose").onclick = closeSelective);
+$("selCancel") && ($("selCancel").onclick = closeSelective);
+$("selModal") && ($("selModal").onclick = (ev) => {
+  if (ev.target === $("selModal")) closeSelective();
+});
+$("setSelExport") && ($("setSelExport").onclick = () => uiThen(() => openSelective("export")));
+$("setSelImport") && ($("setSelImport").onclick = () => uiThen(() => openSelective("import")));
+$("selGo") && ($("selGo").onclick = async () => {
+  const btn = $("selGo");
+  const opts = selOptions();
+  if (!opts.files && !opts.progress && !opts.notes) {
+    toast("至少选择一类数据");
+    return;
+  }
+  if (selKind === "export") {
+    btn.disabled = true;
+    try {
+      const s = await invoke("export_selective_package", opts);
+      if (!s) return;
+      closeSelective();
+      toast(`已导出 ${s.books} 本书的记录：进度 ${s.progress} · 笔记 ${s.notes} · 文件 ${s.files}`);
+    } catch (e) {
+      toast("导出失败：" + e);
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  let path;
+  try {
+    path = await invoke("pick_backup_file");
+  } catch (e) {
+    toast("选择文件失败：" + e);
+    return;
+  }
+  if (!path) return;
+  btn.disabled = true;
+  $("selHint").textContent = "正在导入…";
+  try {
+    const r = await invoke("import_selective_package", { path, ...opts });
+    const lines = [
+      `进度：新增 ${r.imported_progress} · 跳过 ${r.skipped_progress}`,
+      `笔记：新增 ${r.imported_notes} · 跳过 ${r.skipped_notes}`,
+      `文件：写入 ${r.imported_files} · 跳过 ${r.skipped_files}`,
+    ];
+    if (r.conflicts.length)
+      lines.push(`冲突双留 ${r.conflicts.length} 项：${r.conflicts.slice(0, 3).map((c) => c.message).join("；")}`);
+    if (r.unmatched.length)
+      lines.push(`未匹配 ${r.unmatched.length} 本，未强行挂接：${r.unmatched.slice(0, 3).join("；")}`);
+    if (r.errors.length)
+      lines.push(`错误 ${r.errors.length} 项：${r.errors.slice(0, 2).join("；")}`);
+    $("selHint").textContent = lines.join("\n");
+    toast("导入完成");
+    await refresh();
+  } catch (e) {
+    $("selHint").textContent = "导入失败：" + e;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function fmtSize(n) {
   n = Number(n) || 0;
@@ -8711,24 +8822,43 @@ window.addEventListener("keydown", (ev) => {
 });
 
 // ---------- 关于：版本 / 更新检查 / 版权 ----------
+// 0.1.81：关于只保留在设置 / 帮助；旧入口跳到设置的「关于」组
 $("aboutBtn") && ($("aboutBtn").onclick = () => {
-  $("aboutMsg").textContent = "";
-  $("aboutModal").classList.add("on");
+  openUiSettings();
+  switchUiPane("about");
 });
-// 0.1.80：关于收进「书库▾」，菜单项转调隐藏按钮
 $("miAbout") && ($("miAbout").onclick = () => $("aboutBtn").click());
 $("aboutClose") && ($("aboutClose").onclick = () => $("aboutModal").classList.remove("on"));
 $("aboutModal") && ($("aboutModal").onclick = (ev) => {
   if (ev.target === $("aboutModal")) $("aboutModal").classList.remove("on");
 });
-$("aboutCheck") && ($("aboutCheck").onclick = () => {
+let aboutRelease = null;
+$("aboutCheck") && ($("aboutCheck").onclick = async () => {
   const btn = $("aboutCheck");
   btn.disabled = true;
-  $("aboutMsg").textContent = "正在检查…";
-  setTimeout(() => {
+  $("aboutOpen").hidden = true;
+  $("aboutMsg").textContent = "正在请求 GitHub 最新正式 Release…";
+  try {
+    const st = await invoke("check_update");
+    aboutRelease = st;
+    $("aboutVer").textContent = `版本 ${st.current}`;
+    if (!st.has_update) {
+      $("aboutMsg").textContent = `已是最新版本 ${st.current}（GitHub 最新正式版 ${st.latest}）`;
+      return;
+    }
+    const asset = st.asset ? `安装包：${st.asset.name}` : "该 Release 没有 Windows 安装包";
+    $("aboutMsg").textContent = `发现新版本 ${st.latest} · ${asset}`;
+    $("aboutOpen").hidden = false;
+  } catch (e) {
+    $("aboutMsg").textContent = "检查更新失败：" + e;
+  } finally {
     btn.disabled = false;
-    $("aboutMsg").textContent = "已是最新版本 0.1.80（本地离线版，不连更新服务器）";
-  }, 600);
+  }
+});
+$("aboutOpen") && ($("aboutOpen").onclick = () => {
+  const url = aboutRelease && aboutRelease.release && aboutRelease.release.html_url;
+  if (!url) return;
+  invoke("open_external_url", { url }).catch((e) => toast(String(e)));
 });
 
 // 添加书籍三项
@@ -10489,7 +10619,10 @@ $("setUndoWrite").onclick = () => uiThen(async () => {
     toast("撤销失败：" + e);
   }
 });
-$("setAbout").onclick = () => uiThen(() => $("aboutBtn").click());
+$("setAbout").onclick = () => uiThen(() => {
+  $("aboutMsg").textContent = "";
+  $("aboutModal").classList.add("on");
+});
 
 // B2-05：封面显示即时生效，不必等「保存」
 $("uiCvFit").addEventListener("click", (ev) => {

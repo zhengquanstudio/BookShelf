@@ -539,7 +539,7 @@
           </div>
           <div class="uiset">
             <div class="k"><b>扫描规则</b><div>隐藏文件过滤 / 体积上下限 / 增量比对</div></div>
-            <div class="uihint">当前固定启用；可配置项在后续版本开放。</div>
+            <div class="uihint">开发中：本版固定启用安全规则，暂不开放自定义。</div>
           </div>
         </section>
 
@@ -588,8 +588,8 @@
           <h4>元数据</h4>
           <p class="pd">来源优先级：书内自带 &gt; CIP 版权页 &gt; 文件名解析；在线源仅补空缺。</p>
           <div class="uiset">
-            <div class="k"><b>在线元数据源</b><div>Open Library / Google Books</div></div>
-            <div class="uihint">在线补全与写回 OPF 在后续版本接入。</div>
+            <div class="k"><b>在线元数据源</b><div>豆瓣 / Open Library / Google Books / Crossref</div></div>
+            <div class="uihint">在线补全已可用：书籍详情 → 在线补全；写回 OPF 在详情与批量操作里。</div>
           </div>
           <div class="uiset">
             <div class="k"><b>重复判定</b><div>内容哈希、ISBN、书名 + 作者归一化</div></div>
@@ -641,12 +641,12 @@
           <h4>朗读与翻译</h4>
           <p class="pd">系统朗读与划词翻译将在后续版本接入，位置先预留。</p>
           <div class="uiset">
-            <div class="k"><b>朗读引擎</b><div>系统 TTS（离线）</div></div>
-            <div><select disabled><option>暂未开放</option></select></div>
+            <div class="k"><b>朗读引擎</b><div>开发中：系统 TTS（离线）</div></div>
+            <div><select disabled><option>开发中</option></select></div>
           </div>
           <div class="uiset">
-            <div class="k"><b>翻译引擎</b><div>离线词典 / 在线翻译</div></div>
-            <div><select disabled><option>暂未开放</option></select></div>
+            <div class="k"><b>翻译引擎</b><div>开发中：离线词典 / 在线翻译</div></div>
+            <div><select disabled><option>开发中</option></select></div>
           </div>
         </section>
 
@@ -662,8 +662,12 @@
             <div class="uiact"><button id="setRestore">从备份恢复</button><button id="setRestoreExt">从备份文件恢复…</button></div>
           </div>
           <div class="uiset">
-            <div class="k"><b>网盘同步</b><div>进度 / 笔记 / 元数据分层同步</div></div>
-            <div class="uihint">后续版本接入，冲突时保留双方版本。</div>
+            <div class="k"><b>选择性导出 / 导入</b><div>只搬电子书文件、阅读进度、笔记 / 书签；冲突双留，不覆盖本机数据</div></div>
+            <div class="uiact"><button id="setSelExport">选择性导出…</button><button id="setSelImport">选择性导入…</button></div>
+          </div>
+          <div class="uiset">
+            <div class="k"><b>网盘同步</b><div>多设备自动同步</div></div>
+            <div class="uihint">开发中：本版只提供本地选择性导出 / 导入，不冒充自动云同步。</div>
           </div>
         </section>
 
@@ -679,8 +683,8 @@
             <div class="uiact"><button id="setUndoWrite">撤销上次操作</button></div>
           </div>
           <div class="uiset">
-            <div class="k"><b>列表性能</b><div>大书库分页与虚拟滚动</div></div>
-            <div class="uihint">后续版本接入；当前按窗口宽度自适应封面尺寸。</div>
+            <div class="k"><b>列表性能</b><div>大书库虚拟滚动</div></div>
+            <div class="uihint">已启用：网格与列表在 120 本以上只挂载可视区节点，1 万本也不会一次建满 DOM。</div>
           </div>
         </section>
 
@@ -876,6 +880,11 @@
         <button id="bkSaveCfg">保存设置</button>
       </div>
       <div class="bkstat" id="bkStat">—</div>
+      <div class="bkpath">
+        <input id="bkPath" type="text" spellcheck="false" placeholder="自定义备份目录（留空 = 数据目录下 backups）" />
+        <button id="bkBrowse" title="选择备份目录">浏览…</button>
+        <button id="bkOpenDir" title="在文件管理器中打开备份目录">打开目录</button>
+      </div>
       <div class="bknew">
         <input id="bkNote" maxlength="60" placeholder="备份备注（可不填），例如：升级前留底" />
         <button class="primary" id="bkNow">立即备份</button>
@@ -885,6 +894,25 @@
     <div class="mf">
       <div class="grow"></div>
       <button id="bkDone">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="selModal">
+  <div class="modalbox selbox">
+    <div class="mh"><b id="selTitle">选择性导出</b><button class="x" id="selClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="selopts">
+        <label><input type="checkbox" id="selFiles" /> 电子书文件<small>体积最大；导入时落到库里记录的路径</small></label>
+        <label><input type="checkbox" id="selProgress" checked /> 阅读进度<small>位置、百分比、累计时长</small></label>
+        <label><input type="checkbox" id="selNotes" checked /> 笔记与书签<small>摘录、备注、书签</small></label>
+      </div>
+      <div class="uihint" id="selHint">冲突处理：相同内容跳过；阅读位置冲突保留本机并记录导入位置；文件冲突另存副本，不覆盖。</div>
+    </div>
+    <div class="mf">
+      <div class="grow"></div>
+      <button id="selCancel">取消</button>
+      <button class="primary" id="selGo">开始导出…</button>
     </div>
   </div>
 </div>
@@ -1373,6 +1401,7 @@
       <div class="abname">书格 BookShelf</div>
       <div class="abver" id="aboutVer">版本 0.1.80</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
+      <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>
       <div class="absep"></div>
       <div class="abcopy">© 2026 书格 · 本地电子书库与阅读器</div>

@@ -379,8 +379,22 @@ fn settings_sync_info() -> Result<serde_json::Value, String> {
 }
 
 // ---------------------------------------------------------------- R6-04 备份
-fn backup_dir() -> PathBuf {
+/// 默认备份目录（数据目录下），自定义路径为空时使用。
+fn default_backup_dir() -> PathBuf {
     platform::data_dir().join("backups")
+}
+
+fn resolve_backup_dir(s: &BackupSettings) -> PathBuf {
+    let custom = s.path.trim();
+    if custom.is_empty() {
+        default_backup_dir()
+    } else {
+        PathBuf::from(custom)
+    }
+}
+
+fn backup_dir() -> PathBuf {
+    resolve_backup_dir(&load_backup_settings())
 }
 
 fn backup_config_file() -> PathBuf {
@@ -393,6 +407,9 @@ struct BackupSettings {
     interval_days: u32,
     keep_last: usize,
     last_backup_at: i64,
+    /// 0.1.81：自定义备份目录；空串 = 数据目录下的 backups
+    #[serde(default)]
+    path: String,
 }
 
 impl Default for BackupSettings {
@@ -402,7 +419,30 @@ impl Default for BackupSettings {
             interval_days: 7,
             keep_last: 10,
             last_backup_at: 0,
+            path: String::new(),
         }
+    }
+}
+
+#[derive(Serialize)]
+struct BackupConfigView {
+    enabled: bool,
+    interval_days: u32,
+    keep_last: usize,
+    last_backup_at: i64,
+    path: String,
+    /// 实际生效目录（自定义路径为空时是默认目录）
+    dir: String,
+}
+
+fn backup_view(s: BackupSettings) -> BackupConfigView {
+    BackupConfigView {
+        enabled: s.enabled,
+        interval_days: s.interval_days,
+        keep_last: s.keep_last,
+        last_backup_at: s.last_backup_at,
+        dir: resolve_backup_dir(&s).display().to_string(),
+        path: s.path,
     }
 }
 
@@ -441,8 +481,8 @@ fn prune_backups(keep: usize) -> usize {
 }
 
 #[tauri::command]
-fn backup_config_get() -> BackupSettings {
-    load_backup_settings()
+fn backup_config_get() -> BackupConfigView {
+    backup_view(load_backup_settings())
 }
 
 #[tauri::command]
@@ -450,13 +490,43 @@ fn backup_config_set(
     enabled: bool,
     interval_days: u32,
     keep_last: usize,
-) -> Result<BackupSettings, String> {
+    path: Option<String>,
+) -> Result<BackupConfigView, String> {
     let mut s = load_backup_settings();
     s.enabled = enabled;
     s.interval_days = interval_days.clamp(1, 365);
     s.keep_last = keep_last.clamp(1, 100);
+    if let Some(p) = path {
+        let p = p.trim().to_string();
+        if !p.is_empty() {
+            let candidate = PathBuf::from(&p);
+            if !candidate.is_absolute() {
+                return Err("备份目录要填绝对路径（例如 D:\\BookShelf-Backup）".into());
+            }
+            std::fs::create_dir_all(&candidate)
+                .map_err(|e| format!("备份目录不可用（外接盘离线或没有权限？）: {e:#}"))?;
+        }
+        s.path = p;
+    }
     save_backup_settings(&s)?;
-    Ok(s)
+    Ok(backup_view(s))
+}
+
+/// 打开备份目录（不存在就先建出来）。
+#[tauri::command]
+fn backup_open_dir() -> Result<String, String> {
+    let dir = backup_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("备份目录不可用: {e:#}"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("打开备份目录失败: {e:#}"))?;
+    }
+    Ok(dir.display().to_string())
 }
 
 #[tauri::command]
@@ -6713,6 +6783,11 @@ fn main() {
             purge_local_files,
             pick_backup_file,
             backup_restore_external,
+            backup_open_dir,
+            check_update,
+            open_external_url,
+            export_selective_package,
+            import_selective_package,
             scan_copyright,
             apply_copyright,
             archive_import_preview,
@@ -7013,6 +7088,137 @@ fn backup_restore_external(path: String) -> Result<bookshelf_core::backup::Resto
         "from": meta.file,
         "as": name,
         "books": report.books
+    }));
+    Ok(report)
+}
+
+// ---------------------------------------------------------------- 0.1.81 S3 更新与选择性同步
+
+/// 请求 GitHub 最新正式 Release；当前版本取安装包版本（tauri.conf.json）。
+#[tauri::command]
+async fn check_update(
+    app: tauri::AppHandle,
+) -> Result<bookshelf_core::update::UpdateStatus, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        bookshelf_core::update::check(&current, bookshelf_core::update::REPO, 12)
+    })
+    .await
+    .map_err(|e| format!("检查更新失败: {e:#}"))?
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// 只允许打开 GitHub 发布相关链接；不自动下载、不自动安装。
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    let allowed = u.starts_with("https://github.com/")
+        || u.starts_with("https://objects.githubusercontent.com/");
+    if !allowed {
+        return Err("只允许打开 GitHub 发布页".into());
+    }
+    if u.chars().any(|c| c.is_control() || c == '"' || c == ' ') {
+        return Err("链接不合法".into());
+    }
+    #[cfg(windows)]
+    {
+        // 走 url.dll，不经过 cmd，避免链接里的字符被当成命令分隔符
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", u])
+            .spawn()
+            .map_err(|e| format!("打开链接失败: {e:#}"))?;
+    }
+    Ok(())
+}
+
+/// 选择性导出：用户选保存位置，再按三类数据打包。
+#[tauri::command]
+async fn export_selective_package(
+    app: tauri::AppHandle,
+    files: bool,
+    progress: bool,
+    notes: bool,
+) -> Result<Option<bookshelf_core::transfer::TransferSummary>, String> {
+    let parts = bookshelf_core::transfer::Parts {
+        files,
+        progress,
+        notes,
+    };
+    if !parts.any() {
+        return Err("至少要选择一类数据".into());
+    }
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let default_name = format!("书格-选择性导出-{stamp}.zip");
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog()
+            .file()
+            .set_file_name(&default_name)
+            .add_filter("书格选择性导出", &["zip"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("打开保存对话框失败: {e:#}"))?;
+    let Some(out) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    let db = library_db();
+    let device_id = db::open_readwrite(&db)
+        .ok()
+        .and_then(|c| bookshelf_core::settings::device_id(&c).ok())
+        .unwrap_or_default();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        bookshelf_core::transfer::export_selective(&db, &out, parts, &device_id)
+    })
+    .await
+    .map_err(|e| format!("导出失败: {e:#}"))?
+    .map_err(|e| format!("导出失败: {e:#}"))?;
+    append_scan_log(serde_json::json!({
+        "kind": "selective_export",
+        "progress": summary.progress,
+        "notes": summary.notes,
+        "files": summary.files
+    }));
+    Ok(Some(summary))
+}
+
+/// 选择性导入：只应用勾选的部分；冲突双留并返回报告。
+#[tauri::command]
+fn import_selective_package(
+    path: String,
+    files: bool,
+    progress: bool,
+    notes: bool,
+) -> Result<bookshelf_core::transfer::ImportReport, String> {
+    let zip = PathBuf::from(path.trim());
+    if !zip.is_file() {
+        return Err("备份文件不存在".into());
+    }
+    let report = bookshelf_core::transfer::import_selective(
+        &library_db(),
+        &zip,
+        bookshelf_core::transfer::Parts {
+            files,
+            progress,
+            notes,
+        },
+    )
+    .map_err(|e| format!("导入失败: {e:#}"))?;
+    if let Ok(mut map) = books().lock() {
+        map.clear();
+    }
+    if let Ok(mut t) = thumbs().lock() {
+        t.clear();
+    }
+    clear_thumb_disk();
+    *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
+    append_scan_log(serde_json::json!({
+        "kind": "selective_import",
+        "progress": report.imported_progress,
+        "notes": report.imported_notes,
+        "files": report.imported_files,
+        "conflicts": report.conflicts.len(),
+        "unmatched": report.unmatched.len()
     }));
     Ok(report)
 }

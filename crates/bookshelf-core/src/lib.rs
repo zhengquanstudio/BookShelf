@@ -53,7 +53,9 @@ pub mod stats;
 pub mod textdoc;
 pub mod textutil;
 pub mod thumb;
+pub mod transfer;
 pub mod trashbin;
+pub mod update;
 pub mod xmldom;
 
 pub use book::{ChapterSource, EpubBook, ResourceBytes, RewrittenChapter};
