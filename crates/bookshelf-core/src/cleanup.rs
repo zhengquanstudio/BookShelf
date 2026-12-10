@@ -112,10 +112,7 @@ fn decode_entities(input: &str) -> String {
 fn collapse_blank_lines(input: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     for raw in input.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-        let line = raw
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         if line.is_empty() {
             continue;
         }
@@ -165,8 +162,9 @@ pub fn truncate_promo(input: &str, rules: &PromoRules) -> (String, usize) {
             None => kept.push(line),
             Some(pos) => {
                 cut += 1;
-                let head = line[..pos]
-                    .trim_end_matches(|c: char| c.is_whitespace() || "，,。;；:：-—_、".contains(c));
+                let head = line[..pos].trim_end_matches(|c: char| {
+                    c.is_whitespace() || "，,。;；:：-—_、".contains(c)
+                });
                 if head.trim().is_empty() {
                     // 整段都是推广（关键词在段首），整段剔除
                     continue;
@@ -285,9 +283,13 @@ pub fn clean_title(raw: &str) -> String {
             '【' => '】',
             _ => ')',
         };
+        // 两个独立提前退出点（找不到左括号 / 找不到右括号），不能写成 while let
+        #[allow(clippy::while_let_loop)]
         loop {
             let Some(pos) = s.find(open) else { break };
-            let Some(len) = s[pos..].find(close) else { break };
+            let Some(len) = s[pos..].find(close) else {
+                break;
+            };
             let inner = &s[pos + open.len_utf8()..pos + len];
             if ["独家", "首发", "免费", "限时", "特价", "新书"]
                 .iter()
@@ -473,9 +475,11 @@ fn blank(v: Option<&str>) -> bool {
 fn ensure_set_series(tx: &Connection, base: &str, total: i64) -> Result<i64> {
     let name = format!("{base}（套装共{total}册）");
     let existing: Option<i64> = tx
-        .query_row("SELECT id FROM series WHERE name = ?1 LIMIT 1", [&name], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT id FROM series WHERE name = ?1 LIMIT 1",
+            [&name],
+            |r| r.get(0),
+        )
         .ok();
     match existing {
         Some(id) => {
@@ -871,7 +875,8 @@ mod tests {
 
     #[test]
     fn strips_html_and_collapses_blank_lines() {
-        let raw = "<div><span style=\"color:rgb(0,0,0)\">第一段</span></div>\n\n\n&nbsp;第二段&nbsp;";
+        let raw =
+            "<div><span style=\"color:rgb(0,0,0)\">第一段</span></div>\n\n\n&nbsp;第二段&nbsp;";
         let out = strip_html(raw);
         assert!(!out.contains('<'));
         assert!(!out.contains('&'));
@@ -968,7 +973,7 @@ mod tests {
         assert_eq!(rep.isbn_cleared, 1);
         assert!(rep.intro_cleaned >= 1);
 
-        let (title, publisher, date, isbn, intro, orig_title, orig_pub, orig_intro): (
+        type CleanedRow = (
             String,
             Option<String>,
             Option<String>,
@@ -977,8 +982,9 @@ mod tests {
             Option<String>,
             Option<String>,
             Option<String>,
-        ) = conn
-            .query_row(
+        );
+        let (title, publisher, date, isbn, intro, orig_title, orig_pub, orig_intro): CleanedRow =
+            conn.query_row(
                 "SELECT title, publisher, publish_date, isbn, description,
                         original_title, original_publisher, original_intro
                    FROM books WHERE quick_hash = 'set'",

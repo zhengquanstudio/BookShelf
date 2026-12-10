@@ -587,8 +587,14 @@ mod tests {
         assert_eq!(split_series_volume("三体 (2)"), ("三体".into(), Some(2)));
         assert_eq!(split_series_volume("三体（2）"), ("三体".into(), Some(2)));
         // 套装册数不是卷号：剥后缀但不输出卷号
-        assert_eq!(split_series_volume("心理自救指南 套装共10册"), ("心理自救指南".into(), None));
-        assert_eq!(split_series_volume("银河帝国 全三册"), ("银河帝国".into(), None));
+        assert_eq!(
+            split_series_volume("心理自救指南 套装共10册"),
+            ("心理自救指南".into(), None)
+        );
+        assert_eq!(
+            split_series_volume("银河帝国 全三册"),
+            ("银河帝国".into(), None)
+        );
     }
 
     /// 中文书名带 `Vol.2`：以前拿 rfind 的字节偏移去切字符数组，必 panic

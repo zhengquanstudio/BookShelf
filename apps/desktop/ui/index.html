@@ -26,9 +26,9 @@
         <button id="miFolder"><span class="ti">从文件夹导入</span><small>选目录并扫描入库（可多选、跨盘）</small></button>
         <button id="miPaste"><span class="ti">从粘贴的文本导入</span><small>把剪贴板文字存成 TXT 书</small></button>
         <div class="tsep"></div>
-        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网页浏览器</span><small>暂未开放</small></button>
-        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网络小说</span><small>暂未开放</small></button>
-        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从订阅源 / OPDS</span><small>暂未开放</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从网页浏览器 <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从网络小说 <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从订阅源 / OPDS <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
       </div>
     </div>
     <span class="tbsep"></span>
@@ -54,19 +54,31 @@
     <!-- 保留 id 供既有 JS 绑定：菜单项点击时转调这两个按钮 -->
     <button class="bigbtn" id="backupBtn" hidden></button>
     <button class="bigbtn" id="maintBtn" hidden></button>
+    <!-- 0.1.87：原「整理 ▾」升级为「⋯」收拢入口，按 Demo 方案分整理 / 数据 / 帮助三组。
+         保留全部旧按钮 id 供既有 JS 绑定；低频项（备份 / 维护 / 数据目录 / 关于）转调。 -->
     <div class="tools" id="tools">
-      <button class="bigbtn" id="toolsBtn" title="扫描 / 重复 / 命名 / 回收站 / 归一 / 清洗" aria-haspopup="true" aria-expanded="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h9M18.5 7.5H20M4 16.5h4.5M13.5 16.5H20"/><circle cx="15.8" cy="7.5" r="2.1"/><circle cx="10.4" cy="16.5" r="2.1"/></svg>
-        <span>整理 ▾</span>
+      <button class="bigbtn" id="toolsBtn" title="更多：整理 / 数据 / 帮助" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        <span>⋯</span>
       </button>
       <div class="tmenu" id="toolsMenu" hidden>
+        <div class="tmh">整理</div>
         <button id="rescan"><span class="ti">扫描书库</span><small>扫描当前书库目录，把新书入库</small></button>
         <button id="dupBtn"><span class="ti">重复清理</span><small>同名同作者 / 同文件分组</small></button>
         <button id="namingBtn"><span class="ti">批量命名</span><small>按模板重命名或归档</small></button>
         <button id="trashBtn"><span class="ti">回收站<span class="badge" id="trashCount"></span></span><small>恢复误删的书或彻底删除</small></button>
-        <div class="tsep"></div>
         <button id="normalizeBtn"><span class="ti">归一</span><small>合并同名作者与系列</small></button>
         <button id="cleanBtn"><span class="ti">清洗</span><small>ISBN 校验、文件名补空字段</small></button>
+        <div class="tsep"></div>
+        <div class="tmh">数据</div>
+        <button id="moreBackup"><span class="ti">备份书库</span><small>生成可恢复的 zip 快照</small></button>
+        <button id="moreRestore"><span class="ti">从备份恢复</span><small>从本机备份目录里选一份恢复</small></button>
+        <button id="moreMaint"><span class="ti">维护</span><small>体检 / 重建索引 / 清缓存</small></button>
+        <button id="moreDataDir"><span class="ti">数据目录</span><small>查看本机应用数据所在位置</small></button>
+        <div class="tsep"></div>
+        <div class="tmh">帮助</div>
+        <button id="miHelp"><span class="ti">使用帮助 · 快捷键</span><small>快速开始 / 常见问题（离线）</small></button>
+        <button id="moreAbout"><span class="ti">关于书格</span><small>版本 / 检查更新 / 版权</small></button>
       </div>
     </div>
     <!-- 0.1.79：左栏的「设置 / 维护」上移到顶栏，与其它动作排在一起 -->
@@ -143,68 +155,16 @@
 
 <div class="shell" id="shell">
 <aside class="nav" id="nav">
-  <!-- 0.1.83：左栏收敛为「书库 → 视图」两级；统计 / 笔记已提升为一级入口，
-       分面只留系列与标签。所有旧 id 由 JS 做了空值保护。 -->
-  <div class="nav-seg" data-seg="libraries">
-    <button class="seg-h" data-seg="libraries" aria-expanded="true"><i class="caret"></i><span>书库</span></button>
-    <div class="seg-b">
-      <div class="grp" id="grp-libraries" data-grp="libraries">
-        <div class="grp-h">
-          <button class="grp-t" data-grp="libraries" aria-expanded="true"><i class="caret"></i><span>主库</span><span class="gnum" id="cnt-libraries"></span></button>
-          <button class="abcbtn" id="libAdd" title="添加书库目录（可多选、跨盘）">＋</button>
-          <button class="abcbtn" id="libNew" title="新建一个独立书库文件夹">新建</button>
-        </div>
-        <div class="grp-b empty" id="list-libraries"></div>
-      </div>
-      <div class="grp" id="grp-external" data-grp="external">
-        <div class="grp-h">
-          <button class="grp-t" data-grp="external" aria-expanded="true"><i class="caret"></i><span>外部源</span><span class="gnum" id="cnt-external"></span></button>
-        </div>
-        <div class="grp-b empty" id="list-external"></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="nav-seg" data-seg="cats">
-    <button class="seg-h" data-seg="cats" aria-expanded="true"><i class="caret"></i><span>分类</span></button>
-    <div class="seg-b">
-      <!-- 0.1.83：左栏分面精简，只保留系列与标签；
-           作者 / 丛书 / 格式 / 出版方 / 语言 / 大小 / 页数 / 文件夹 不再显示。
-           仅移除界面入口，不动磁盘文件，也不删数据库记录。 -->
-      <div class="grp" id="grp-series" data-grp="series">
-        <div class="grp-h"><button class="grp-t" data-grp="series" aria-expanded="false"><i class="caret"></i><span>系列</span><span class="gnum" id="cnt-series"></span></button></div>
-        <div class="grp-b empty" id="list-series"></div>
-      </div>
-      <div class="grp" id="grp-tags" data-grp="tags">
-        <div class="grp-h"><button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button></div>
-        <div class="grp-b empty" id="list-tags"></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="nav-seg" data-seg="views">
-    <button class="seg-h" data-seg="views" aria-expanded="true"><i class="caret"></i><span>视图</span></button>
-    <div class="seg-b">
-      <!-- 0.1.83：主导航置顶且只保留这九项；统计 / 笔记从「工具」提升为一级入口。
-           首页 / 已归档 / 识别失败 的旧按钮仍由 JS 保留能力，但不再占据主导航。 -->
-      <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
-      <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
-      <button class="row view" id="navReading" data-view="reading"><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
-      <button class="row" id="navRecentAdded"><span class="nm">最近添加</span><span class="c"></span></button>
-      <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
-      <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
-      <button class="row statrow" id="navBookmarks"><span class="nm">书签</span><span class="c"></span></button>
-      <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
-      <button class="row view" id="navTrash"><span class="nm">回收站</span><span class="c" id="navTrashCount">—</span></button>
-      <div class="grp" id="grp-recent" data-grp="recent">
-        <div class="grp-h">
-          <button class="grp-t" data-grp="recent" aria-expanded="false"><i class="caret"></i><span>最近打开</span><span class="gnum" id="cnt-recent"></span></button>
-          <button class="abcbtn" id="recentClear" title="清空最近打开">清空</button>
-        </div>
-        <div class="grp-b empty" id="list-recent"></div>
-      </div>
-    </div>
-  </div>
+  <!-- 0.1.87：左栏扁平化为六项——书架（=全部图书）/ 收藏 / 在读 / 笔记 / 书签 / 统计。
+       移除书库分组图标与目录列表、外部源、分类分面、最近添加 / 待整理 / 回收站 /
+       最近打开、段头小图标与分段横线、以及重复的「添加 / 新建」。
+       书库管理统一走顶栏「书库▾」；磁盘子目录不进左栏。旧 id 由 JS 空值保护。 -->
+  <button class="row on" id="navAll"><span class="nm">书架</span><span class="c" id="allCount">—</span></button>
+  <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
+  <button class="row view" id="navReading" data-view="reading"><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
+  <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
+  <button class="row statrow" id="navBookmarks"><span class="nm">书签</span><span class="c"></span></button>
+  <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
 </aside>
 
 <main>
@@ -1414,6 +1374,32 @@
   </div>
   <div class="rinfo-body" id="rInfoBody"></div>
 </aside>
+
+<!-- 0.1.87：离线静态「使用帮助」（⋯ → 帮助），不外链、不联网 -->
+<div class="modal" id="helpModal">
+  <div class="modalbox helpbox">
+    <div class="mh"><b>使用帮助 · 快捷键</b><button class="x" id="helpClose" title="关闭">✕</button></div>
+    <div class="mb helpbody">
+      <h4>快速开始</h4>
+      <p>① 点顶栏「添加书籍」导入本地电子书（EPUB / PDF / TXT / MOBI 等）；② 左栏「书架」显示全部图书，「收藏 / 在读」按状态筛；③ 点封面打开阅读器，进度自动保存。</p>
+      <h4>书库与导入</h4>
+      <p>一个书库对应一个物理文件夹。新增 / 切换书库在顶栏「书库▾」；导入前显示「导入到：当前书库」。书籍按命名模板归档到作者 / 系列子目录，子目录不进左栏，只在状态栏显示。</p>
+      <h4>整理数据</h4>
+      <p>顶栏「⋯ → 整理」提供扫描书库、重复清理、批量命名、归一、清洗与回收站；「⋯ → 数据」提供备份 / 恢复 / 维护 / 查看数据目录。</p>
+      <h4>快捷键</h4>
+      <table class="helpkeys">
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>聚焦搜索框</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>书内搜索</td></tr>
+        <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>阅读器翻页</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>关闭弹窗 / 退出全屏 / 返回书架</td></tr>
+      </table>
+      <h4>常见问题</h4>
+      <p><b>Q：拔掉移动硬盘后书还在吗？</b><br>A：封面有本地缩略图缓存，书架上仍能看到；正文需重新接上源文件。</p>
+      <p><b>Q：阅读记录会上传吗？</b><br>A：不会。所有书籍、元数据与阅读记录都保存在本机，全程离线。</p>
+      <p class="helpfoot">完整说明见安装目录文档；如需反馈问题，请用「关于书格」里的检查更新入口。</p>
+    </div>
+  </div>
+</div>
 
 <div class="modal" id="aboutModal">
   <div class="modalbox aboutbox">

@@ -761,3 +761,44 @@
 .absep { height: 1px; background: var(--line); margin: 14px 0 12px; }
 .abcopy { font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
 .abdesc { font-size: 11.5px; color: var(--muted); line-height: 1.75; }
+
+/* ---------- 0.1.87：左栏精简为 6 项（书架 / 收藏 / 在读 / 笔记 / 书签 / 统计） ---------- */
+/* 去图标：覆盖 0.1.82 引入的 ::before 伪元素图标；去横线：新结构无 .nav-seg 分隔。 */
+aside.nav {
+  padding-top: 14px;
+}
+aside.nav .row { min-height: 34px; font-size: 13.5px; padding: 7px 11px; }
+aside.nav .row .nm::before,
+aside.nav .row.view .nm::before,
+aside.nav .row.view.on .nm::before,
+aside.nav .row.statrow.on .nm::before {
+  display: none !important;
+  content: none !important;
+  width: 0 !important;
+  margin: 0 !important;
+}
+
+/* ---------- 0.1.87：离线使用帮助弹窗 ---------- */
+.helpbox { width: min(660px, calc(100vw - 40px)); }
+.helpbody { font-size: 12.5px; line-height: 1.8; color: var(--ink-2); }
+.helpbody h4 {
+  margin: 14px 0 5px; font-size: 13px; color: var(--ink); font-weight: 700;
+}
+.helpbody h4:first-child { margin-top: 0; }
+.helpbody p { margin: 0 0 6px; }
+.helpbody b { color: var(--ink); }
+.helpkeys { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+.helpkeys td { padding: 3px 8px; border-bottom: 1px solid var(--line-2); }
+.helpkeys td:first-child { width: 150px; white-space: nowrap; }
+.helpbody kbd {
+  display: inline-block; padding: 1px 6px; margin-right: 2px;
+  border: 1px solid var(--line-3); border-bottom-width: 2px; border-radius: 4px;
+  background: var(--panel-2); color: var(--ink); font: inherit; font-size: 11px;
+}
+.helpfoot { margin-top: 14px !important; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+
+/* ---------- 0.1.87：卡片信息层收敛（书名 2 行 / 作者 1 行 / 进度弱化） ---------- */
+.card .a {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.card .pct { color: var(--muted-2); }

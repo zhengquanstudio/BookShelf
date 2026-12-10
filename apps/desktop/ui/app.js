@@ -7868,6 +7868,7 @@ let lastAuthors = [];
 function fillAuthors(items) {
   const box = $("list-authors");
   lastAuthors = items || [];
+  if (!box) return; // 0.1.87：作者分面容器已移除
   box.innerHTML = "";
   authorGroups = {};
   if (!items || !items.length) {
@@ -7944,6 +7945,7 @@ function jumpAuthor(L) {
   const h = authorGroups[L];
   if (!h) return;
   const box = $("list-authors");
+  if (!box) return; // 0.1.87：作者分面容器已移除
   const top = h.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
   box.scrollTop = Math.max(0, top - 2);
 }
@@ -7986,6 +7988,7 @@ function facetMoreBtn(box, id, items, rerender) {
 
 function fillSide(id, items, kind) {
   const box = $(id);
+  if (!box) return; // 0.1.87：左栏精简后 series/tags 等分面容器已移除
   box.innerHTML = "";
   if (!items || !items.length) {
     box.classList.add("empty");
@@ -8598,7 +8601,7 @@ async function openHome() {
   $("homePage").hidden = false;
   $("grid").style.display = "none";
   $("shell") && $("shell").classList.add("no-detail"); // 主页不展示右侧书籍详情
-  $("navHome").classList.add("on");
+  $("navHome") && $("navHome").classList.add("on");
   await loadHome();
 }
 
@@ -8608,7 +8611,7 @@ function closeHome() {
   $("homePage").hidden = true;
   $("grid").style.display = "";
   $("shell") && $("shell").classList.remove("no-detail");
-  $("navHome").classList.remove("on");
+  $("navHome") && $("navHome").classList.remove("on");
 }
 
 function hmCard(o) {
@@ -8959,7 +8962,7 @@ $("navNotes").onclick = () => {
   openNotes();
 };
 // R7 B4-03：清空最近打开
-$("recentClear").onclick = clearRecent;
+$("recentClear") && ($("recentClear").onclick = clearRecent);
 $("np2Close").onclick = () => closeNotes();
 $("np2Filters").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
@@ -11412,7 +11415,7 @@ function openNewlibModal() {
   window.setTimeout(() => $("newlibName").focus(), 30);
 }
 function closeNewlibModal() { $("newlibModal").classList.remove("on"); }
-$("libNew").onclick = openNewlibModal;
+$("libNew") && ($("libNew").onclick = openNewlibModal);
 $("newlibClose").onclick = closeNewlibModal;
 $("newlibCancel").onclick = closeNewlibModal;
 $("newlibModal").addEventListener("click", (ev) => { if (ev.target === $("newlibModal")) closeNewlibModal(); });
@@ -11631,3 +11634,36 @@ $("archiveOk").onclick = () => {
   });
 };
 
+
+// ---------- 0.1.87：「⋯」更多菜单的数据 / 帮助项 + 离线使用帮助 ----------
+// 数据组转调既有按钮（保留旧绑定，避免两处逻辑分叉）
+$("moreBackup") && ($("moreBackup").onclick = () => $("backupBtn") && $("backupBtn").click());
+$("moreRestore") && ($("moreRestore").onclick = () => $("backupBtn") && $("backupBtn").click());
+$("moreMaint") && ($("moreMaint").onclick = () => $("maintBtn") && $("maintBtn").click());
+$("moreDataDir") && ($("moreDataDir").onclick = () => $("miDataDir") && $("miDataDir").click());
+$("moreAbout") && ($("moreAbout").onclick = () => $("aboutBtn") && $("aboutBtn").click());
+
+function openHelp() {
+  const m = $("helpModal");
+  if (m) m.classList.add("on");
+  setToolsOpen(false);
+  setMenuOpen("addMenu", "addBtn", false);
+  setMenuOpen("libMenu", "libBtn", false);
+}
+function closeHelp() {
+  const m = $("helpModal");
+  if (m) m.classList.remove("on");
+}
+$("miHelp") && ($("miHelp").onclick = openHelp);
+$("helpClose") && ($("helpClose").onclick = closeHelp);
+$("helpModal") && $("helpModal").addEventListener("click", (ev) => {
+  if (ev.target === $("helpModal")) closeHelp();
+});
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && $("helpModal") && $("helpModal").classList.contains("on")) closeHelp();
+  // Ctrl+K：聚焦顶部搜索框
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    const q = $("q");
+    if (q) { ev.preventDefault(); q.focus(); q.select(); }
+  }
+});

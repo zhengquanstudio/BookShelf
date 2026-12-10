@@ -204,9 +204,7 @@ impl TemplateVars {
 }
 
 fn cn_number(n: i64) -> String {
-    const D: [&str; 10] = [
-        "零", "一", "二", "三", "四", "五", "六", "七", "八", "九",
-    ];
+    const D: [&str; 10] = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
     if n <= 0 {
         return n.to_string();
     }

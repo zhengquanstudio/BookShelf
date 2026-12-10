@@ -1699,8 +1699,7 @@ fn clean_library(apply: bool) -> Result<bookshelf_core::cleanup::CleanReport, St
 #[tauri::command]
 fn restore_original_meta(key: String, fields: Vec<String>) -> Result<usize, String> {
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
-    db::restore_original_meta(&conn, &key, &fields)
-        .map_err(|e| format!("恢复原值失败: {e:#}"))
+    db::restore_original_meta(&conn, &key, &fields).map_err(|e| format!("恢复原值失败: {e:#}"))
 }
 
 /// 0.1.85：卷号模板。未传时用默认 `arabic`（书名.1）。
@@ -2156,16 +2155,14 @@ fn import_file_inner(path: &Path) -> Result<ImportedBook, String> {
     // 只看 quick_hash 可能误伤（前 64KB 相同、后文不同），所以必须拿到全文哈希才算数。
     let quick = hash::quick_hash(&path).map_err(|e| format!("算指纹失败: {e:#}"))?;
     if let Some((dup_title, dup_path)) = find_same_content(&path, &quick) {
-        let name = dup_title
-            .trim()
-            .is_empty()
-            .then(|| {
-                path.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("未命名")
-                    .to_string()
-            })
-            .unwrap_or(dup_title);
+        let name = if dup_title.trim().is_empty() {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未命名")
+                .to_string()
+        } else {
+            dup_title
+        };
         return Ok(ImportedBook {
             key: String::new(),
             title: name.clone(),
@@ -2675,22 +2672,17 @@ fn import_one_staged(
         // 提交已完成，这里只做「源 vs 目标」的 full MD5 复核。
         // move + 回收站：删除进系统回收站，保留可恢复性。
         if matches!(options.mode.as_str(), "move" | "move_trash") {
-            let verified = match (
-                hash::full_md5(&source),
-                hash::full_md5(&target),
-            ) {
+            let verified = match (hash::full_md5(&source), hash::full_md5(&target)) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => false,
             };
             if !verified {
-                book.message
-                    .push_str("；全文校验未通过，已保留源文件");
+                book.message.push_str("；全文校验未通过，已保留源文件");
             } else {
                 let removed = if options.mode == "move_trash" {
                     recycle_to_system_trash(&source)
                 } else {
-                    std::fs::remove_file(&source)
-                        .map_err(|e| format!("删除源文件失败: {e:#}"))
+                    std::fs::remove_file(&source).map_err(|e| format!("删除源文件失败: {e:#}"))
                 };
                 if let Err(e) = removed {
                     book.message
@@ -3601,8 +3593,8 @@ fn store_import(input: &db::BookInput, key: &str, path: &Path) -> Result<(), Str
 fn recycle_to_system_trash(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{
-        SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
-        FOF_SILENT, FO_DELETE,
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+        SHFILEOPSTRUCTW,
     };
     let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
     from.push(0);

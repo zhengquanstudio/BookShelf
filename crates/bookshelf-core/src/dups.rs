@@ -745,31 +745,44 @@ mod tests {
     fn prefers_epub_metadata_over_large_polluted_pdf() {
         let mut conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
-        let mk = |path: &str, fmt: &str, size: i64, isbn: Option<&str>, publisher: &str| BookInput {
-            file_path: path.to_string(),
-            quick_hash: format!("k-{fmt}"),
-            full_hash: Some(format!("f-{fmt}")),
-            file_size: size,
-            file_mtime: Some(0.0),
-            format: fmt.to_string(),
-            title: Some("三体".to_string()),
-            subtitle: None,
-            author_raw: Some("刘慈欣".to_string()),
-            isbn: isbn.map(str::to_string),
-            publisher: Some(publisher.to_string()),
-            publish_date: isbn.map(|_| "2008-01-01".to_string()),
-            language: Some("zh".to_string()),
-            description: isbn.map(|_| "简介".to_string()),
-            cover_path: None,
-            page_count: Some(300),
-            meta_source: Some("embedded".to_string()),
-            confidence: 0.9,
-        };
+        let mk =
+            |path: &str, fmt: &str, size: i64, isbn: Option<&str>, publisher: &str| BookInput {
+                file_path: path.to_string(),
+                quick_hash: format!("k-{fmt}"),
+                full_hash: Some(format!("f-{fmt}")),
+                file_size: size,
+                file_mtime: Some(0.0),
+                format: fmt.to_string(),
+                title: Some("三体".to_string()),
+                subtitle: None,
+                author_raw: Some("刘慈欣".to_string()),
+                isbn: isbn.map(str::to_string),
+                publisher: Some(publisher.to_string()),
+                publish_date: isbn.map(|_| "2008-01-01".to_string()),
+                language: Some("zh".to_string()),
+                description: isbn.map(|_| "简介".to_string()),
+                cover_path: None,
+                page_count: Some(300),
+                meta_source: Some("embedded".to_string()),
+                confidence: 0.9,
+            };
         upsert_books(
             &mut conn,
             &[
-                mk(r"D:\b\三体.pdf", "pdf", 62 * 1024 * 1024, None, "大库资源分享专用群0927"),
-                mk(r"D:\b\三体.epub", "epub", 3 * 1024 * 1024, Some("9787536692930"), "重庆出版社"),
+                mk(
+                    r"D:\b\三体.pdf",
+                    "pdf",
+                    62 * 1024 * 1024,
+                    None,
+                    "大库资源分享专用群0927",
+                ),
+                mk(
+                    r"D:\b\三体.epub",
+                    "epub",
+                    3 * 1024 * 1024,
+                    Some("9787536692930"),
+                    "重庆出版社",
+                ),
             ],
         )
         .unwrap();
@@ -778,7 +791,11 @@ mod tests {
             .iter()
             .find(|g| g.books.iter().any(|b| b.path.ends_with("三体.pdf")))
             .expect("应归入同书名同作者组");
-        let keep = g.books.iter().find(|b| b.suggested).expect("应有一本建议保留");
+        let keep = g
+            .books
+            .iter()
+            .find(|b| b.suggested)
+            .expect("应有一本建议保留");
         assert_eq!(keep.format, "epub", "EPUB 元数据完整，不能按 62MB PDF 选优");
     }
 

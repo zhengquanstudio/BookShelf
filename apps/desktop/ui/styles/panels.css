@@ -95,9 +95,20 @@
   .tmenu .ti { font-size: 12.5px; display: flex; align-items: center; gap: 4px; }
   .tmenu small { font-size: 10.5px; color: var(--muted); }
   .tmenu .tsep { height: 1px; background: var(--line); margin: 4px 8px; }
-  /* 0.1.76：灰显占位项（网络导入暂未开放） */
-  .tmenu button.off { opacity: .42; cursor: not-allowed; }
+  /* 0.1.87：⋯ 菜单分组标题 */
+  .tmenu .tmh {
+    padding: 6px 10px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em;
+    color: var(--muted-2);
+  }
+  /* 0.1.76：灰显占位项（网络导入，后续功能预留） */
+  .tmenu button.off { opacity: .52; cursor: not-allowed; }
   .tmenu button.off:hover { background: transparent; }
+  /* 0.1.87：预留项「即将开放」标签 */
+  .tmenu .soon {
+    font-style: normal; font-size: 9.5px; font-weight: 500; letter-spacing: 0;
+    padding: 1px 5px; border: 1px solid var(--line-3); border-radius: 8px;
+    color: var(--ink-3); background: var(--panel-2);
+  }
   /* 0.1.76：左栏底部工具段 */
   .nav-tools { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-2); }
   /* 0.1.76：设置弹窗里的目录浏览行 */

@@ -797,14 +797,12 @@ pub fn import_selective(db_path: &Path, zip_path: &Path, parts: Parts) -> Result
             import_notes(&conn, &index, &entries, &mut report)?;
         }
     }
-    if parts.files {
-        if names.iter().any(|n| n.starts_with("files/")) {
-            let list: Vec<FileEntry> = match read_entry(&mut zip, "files.json")? {
-                Some(bytes) => serde_json::from_slice(&bytes).context("files.json 格式不认识")?,
-                None => bail!("备份缺少文件清单（files.json），已拒绝导入书文件"),
-            };
-            import_files(&mut zip, &index, &list, &mut report)?;
-        }
+    if parts.files && names.iter().any(|n| n.starts_with("files/")) {
+        let list: Vec<FileEntry> = match read_entry(&mut zip, "files.json")? {
+            Some(bytes) => serde_json::from_slice(&bytes).context("files.json 格式不认识")?,
+            None => bail!("备份缺少文件清单（files.json），已拒绝导入书文件"),
+        };
+        import_files(&mut zip, &index, &list, &mut report)?;
     }
     Ok(report)
 }
