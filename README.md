@@ -4,14 +4,18 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.85**（[书格-BookShelf-v0.1.85](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.86**（[书格-BookShelf-v0.1.86](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.85）
+## 现在能做什么（v0.1.86）
 
 | 能力 | 状态 |
 | --- | --- |
+| 文件关联：推荐 / 可选 / 仅打开三档，设置页逐项开关、立即生效 | ✅ 0.1.86 |
+| 绿色版首次启动关联向导；安装版登记「打开方式」候选 | ✅ 0.1.86 |
+| 双页两张独立纸面 + 中缝凹槽；单页 / 双页 / 连续三模式页边距统一 | ✅ 0.1.86 |
+| 阅读器顶栏平铺、正常文档流全宽；封面流纵向瀑布流；表头列宽双向拖拽 | ✅ 0.1.86 |
 | 元数据清洗：剥 HTML、剪推广段、版权页联系信息不进简介 | ✅ 0.1.85 |
 | 清洗留原值：书名 / 出版社 / 简介可「查看原始值」并一键恢复 | ✅ 0.1.85 |
 | 套装册数识别（套装共N册 / 全N册 / 第1-N册），主标题去册数、归档文件夹带册数 | ✅ 0.1.85 |
@@ -54,10 +58,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.85.exe
+BookShelf-Setup-Windows-0.1.86.exe
 ```
 
-> 0.1.85 发布页：[书格-BookShelf-v0.1.85](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)。历史版本 0.1.84 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.84)。
+> 0.1.86 发布页：[书格-BookShelf-v0.1.86](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)。历史版本 0.1.85 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 

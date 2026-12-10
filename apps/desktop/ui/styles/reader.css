@@ -141,11 +141,13 @@
   .trow.sub.lv4 > a, .trow.sub.lv5 > a, .trow.sub.lv6 > a { padding-left: 24px; }
   .sublist { margin-top: 1px; margin-bottom: 2px; }
   .pages { flex: 1; overflow: auto; background: var(--card); scroll-behavior: auto; }
-  #bookHost { min-height: 100%; }
-  .pages.paged { overflow: hidden;
-    padding: var(--r-pt, 34px) var(--r-px, 30px); box-sizing: border-box; }
+  #bookHost { min-height: 100%; box-sizing: border-box; }
+  /* 0.1.86：页边距统一由 #bookHost 的 padding（Aa 设置里的上下左右）负责，
+     这里再叠一层会把正文挤到纸面外，双页时尤其明显。 */
+  .pages.paged { overflow: hidden; padding: 0; box-sizing: border-box; }
   .pages.paged #bookHost { height: 100%; min-height: 0;
-    width: min(100%, var(--r-pagew, 780px)); margin: 0 auto; overflow: hidden; }
+    width: min(100%, var(--r-pagew, 780px)); margin: 0 auto; overflow: hidden;
+    box-sizing: border-box; }
   .pages.paged::-webkit-scrollbar { height: 6px; }
   /* 0.1.81 竖排：仅连续滚动模式；文字列从右往左，容器横向滚动 */
   .pages[data-dir="vertical"] { overflow-x: auto; overflow-y: hidden; }
@@ -507,6 +509,32 @@ body.win-reader { background: #191817; overflow: hidden; }
 .reader.windows-mode .pages { padding-bottom: 56px; }
 .reader.windows-mode .pages.paged { padding-bottom: 50px; }
 
+/* ---------- 0.1.86：顶栏 / 底栏回到正常文档流 ----------
+   以前是悬浮胶囊（position:fixed + 居中 + 位移），正文会被盖住，宽度也不随窗口。
+   现在它们就是 .reader 的普通 flex 子项：从左到右铺满，正文占中间剩余空间。
+   沉浸模式（.immers）仍保留上下滑出，不在本规则范围内。 */
+.reader.windows-mode:not(.immers) header,
+.reader.windows-mode:not(.immers) .status {
+  position: static !important; left: auto !important; right: auto !important;
+  top: auto !important; bottom: auto !important;
+  width: auto !important; max-width: none !important; margin: 0 !important;
+  transform: none !important; opacity: 1 !important;
+  border-radius: 0; border-left: 0; border-right: 0;
+  box-shadow: none; backdrop-filter: none;
+  background: var(--panel-2); border-color: var(--line);
+}
+.reader.windows-mode:not(.immers) .status { border-bottom: 0; }
+.reader.windows-mode:not(.immers) .status { left: auto !important; width: auto !important; }
+.reader.windows-mode:not(.immers) .pages,
+.reader.windows-mode:not(.immers) .pages.paged { padding-bottom: 0; }
+/* 顶栏按钮悬停过渡，避免「瞬间变色 / 瞬间展开」 */
+.reader header button,
+.reader header .vmodes button {
+  transition: background .18s ease, color .18s ease, border-color .18s ease,
+    box-shadow .18s ease, transform .18s ease;
+}
+.reader header button:hover { background: var(--hover-2, rgba(0,0,0,.06)); }
+
 /* 阅读窗口里的「返回书库」只是把书库窗口提上来，自己留着（文案由 JS 改） */
 .win-reader .reader.windows-mode #back {
   border-color: transparent; background: transparent; color: var(--muted); padding: 4px 6px;
@@ -730,6 +758,17 @@ body.win-reader #batchbar { display: none !important; }
 .ri-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 .rinfo-body .ri-title { font-size: 17px; font-weight: 600; line-height: 1.4; margin-bottom: 3px; }
 .rinfo-body .ri-sub { color: var(--muted); font-size: 11.5px; margin-bottom: 10px; }
+/* 0.1.86：i 弹窗里的书签 / 笔记列表，可点击跳回原文 */
+.ri-links { display: flex; flex-direction: column; gap: 3px; }
+.ri-links button {
+  display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left;
+  border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px;
+  padding: 5px 7px; border-radius: 6px; cursor: pointer;
+}
+.ri-links button:hover { background: var(--hover-2, rgba(0,0,0,.06)); color: var(--ink); }
+.ri-links button em { flex: none; font-style: normal; font-size: 10.5px; color: var(--muted-2); }
+.ri-links button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ri-links .ri-none { color: var(--muted-2); font-size: 11.5px; padding: 3px 7px; }
 .rinfo-body .ri-sec {
   margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line);
   color: var(--muted); font-size: 11.5px; letter-spacing: .04em;

@@ -495,6 +495,7 @@
         <button data-p="reader">阅读与外观</button>
         <button data-p="tts">朗读与翻译</button>
         <div class="g">系统</div>
+        <button data-p="assoc">文件关联</button>
         <button data-p="sync">同步与备份</button>
         <button data-p="perf">性能与缓存</button>
         <button data-p="about">关于</button>
@@ -587,6 +588,22 @@
             <div class="k"><b>重复判定</b><div>内容哈希、ISBN、书名 + 作者归一化</div></div>
             <div class="uihint">导入时按现有规则查重，可在「重复」面板查看分组。</div>
           </div>
+        </section>
+
+        <section class="uipane" data-p="assoc">
+          <h4>文件关联</h4>
+          <p class="pd">双击电子书时用书格打开。按当前用户登记，不需要管理员权限；改完立即生效，不用重启。</p>
+          <div class="uiset">
+            <div class="k"><b>快捷操作</b><div>推荐：EPUB / PDF / MOBI / AZW3 / TXT</div></div>
+            <div class="uiact">
+              <button id="assocRecommended">关联全部推荐格式</button>
+              <button id="assocDisableAll">取消全部关联</button>
+              <button id="assocReset">恢复默认</button>
+              <button id="assocCleanup">清理关联</button>
+            </div>
+          </div>
+          <div class="uihint" id="assocHint">安装版已在安装时登记「打开方式」候选；绿色版首次启动可选择一键关联。</div>
+          <div class="assoclist" id="assocList"><div class="uihint">打开本页时读取当前状态…</div></div>
         </section>
 
         <section class="uipane" data-p="reader">
@@ -684,7 +701,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.85</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.86</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -753,6 +770,22 @@
     <div class="mf">
       <button id="bmDone">关闭</button>
       <button class="primary" id="bmStart">开始识别</button>
+    </div>
+  </div>
+</div>
+
+<!-- 0.1.86：绿色版首次启动的文件关联向导 -->
+<div class="modal" id="assocWizard">
+  <div class="modalbox" style="max-width:560px">
+    <div class="mh"><b>设置文件关联</b></div>
+    <div class="mb">
+      <p class="pd">把下面这些格式交给书格打开？只登记当前用户，不需要管理员权限。</p>
+      <div class="uihint" id="assocWizardList">EPUB · PDF · MOBI · AZW3 · TXT</div>
+      <div class="uihint">之后可在「设置 → 文件关联」里逐项修改，或清理关联。</div>
+    </div>
+    <div class="mf">
+      <button id="assocWizardSkip">跳过</button>
+      <button class="primary" id="assocWizardOk">一键关联推荐格式</button>
     </div>
   </div>
 </div>
@@ -1388,7 +1421,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.85</div>
+      <div class="abver" id="aboutVer">版本 0.1.86</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

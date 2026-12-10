@@ -259,33 +259,49 @@
   .list .muted { color: var(--muted); }
   .list .path { color: var(--muted-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* ---------- 0.1.80：封面流视图 ---------- */
+  /* ---------- 0.1.86：封面流视图（纵向瀑布流，无横向滚动条） ---------- */
   #grid.flowwrap { padding-top: 4px; }
-  .flowscroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
   .flowtrack {
-    display: flex; align-items: center; gap: 14px; padding: 16px 20px 10px; width: max-content;
+    column-width: 150px; column-gap: 22px;
+    padding: 4px 2px 12px;
+  }
+  html[data-cardsize="s"] .flowtrack { column-width: 110px; column-gap: 16px; }
+  html[data-cardsize="l"] .flowtrack { column-width: 210px; column-gap: 28px; }
+  @media (max-width: 1099px) {
+    html[data-cardsize="auto"] .flowtrack { column-width: 110px; column-gap: 16px; }
+  }
+  @media (min-width: 1700px) {
+    html[data-cardsize="auto"] .flowtrack { column-width: 210px; column-gap: 28px; }
   }
   .flc {
-    position: relative; flex: none; width: 132px; aspect-ratio: 2 / 3; border-radius: 8px;
-    overflow: hidden; cursor: pointer; background: linear-gradient(160deg, var(--cover-a), var(--cover-b));
-    box-shadow: var(--shadow-sm); transform: scale(.86); opacity: .55;
-    transition: transform .18s ease, opacity .18s ease, box-shadow .18s ease;
+    display: inline-block; width: 100%; margin: 0 0 20px; break-inside: avoid;
+    cursor: pointer; vertical-align: top;
   }
+  .flc .fframe {
+    position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
+    background: linear-gradient(160deg, var(--cover-a), var(--cover-b));
+    box-shadow: var(--shadow-sm);
+    transition: transform .18s ease, box-shadow .18s ease;
+  }
+  .flc:hover .fframe { transform: translateY(-2px); box-shadow: var(--shadow-md); }
   .flc img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .flc .fph {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     padding: 10px; text-align: center; font-size: 12px; color: var(--muted-2);
   }
-  .flc .fcap {
-    position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 6px;
-    font-size: 11.5px; font-weight: 600; color: #fff;
-    background: linear-gradient(180deg, transparent, rgba(0,0,0,.72));
+  /* 卡片下方：一行标题、一行作者，长书名省略，绝不撑破卡片 */
+  .flc .ft {
+    margin-top: 7px; font-size: 12.5px; font-weight: 600; line-height: 1.35;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .flc .fa {
+    margin-top: 2px; font-size: 11px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .flc .fprog { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.25); }
   .flc .fprog i { display: block; height: 100%; background: var(--accent); }
-  .flc.on { transform: scale(1.08); opacity: 1; box-shadow: 0 12px 30px rgba(0, 0, 0, .28); }
-  .flc.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .flc.on .fframe { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .flc.sel .fframe { outline: 2px solid var(--accent); outline-offset: 2px; }
   .flowinfo {
     position: sticky; left: 0;
     display: flex; align-items: baseline; justify-content: center; gap: 10px; flex-wrap: wrap;
@@ -340,6 +356,7 @@
     width: 2px; height: 12px; border-radius: 1px; background: var(--line-3);
   }
   .list thead th .grip:hover, .list thead th .grip.on { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  body.col-resizing { user-select: none; cursor: col-resize; }
   .list thead th .grip:hover::after, .list thead th .grip.on::after { background: var(--accent); width: 3px; }
   .list td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbar { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px; font-size: 12px; color: var(--muted); }

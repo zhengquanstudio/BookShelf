@@ -1188,14 +1188,10 @@ function renderFlow(list) {
   if (flowIndex >= list.length) flowIndex = list.length - 1;
   if (flowIndex < 0) flowIndex = 0;
 
-  // 独立横向滚动容器：不依赖 #grid 自身的 overflow，避免被其它布局规则影响
-  const scroller = document.createElement("div");
-  scroller.className = "flowscroll";
-  scroller.id = "flowScroll";
+  // 0.1.86：纵向瀑布流（CSS columns），从上到下依次铺开，不再有横向滚动条。
   const track = document.createElement("div");
   track.className = "flowtrack";
   track.id = "flowTrack";
-  scroller.appendChild(track);
   let lastTap = { key: "", t: 0 };
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
@@ -1203,6 +1199,8 @@ function renderFlow(list) {
     it.className = "flc";
     it.dataset.key = b.key;
     it.title = `${b.title || "(无标题)"} · ${b.author || "未知作者"}`;
+    const frame = document.createElement("div");
+    frame.className = "fframe";
     if (b.cover) {
       const img = document.createElement("img");
       img.loading = "lazy";
@@ -1214,27 +1212,30 @@ function renderFlow(list) {
         const ph = document.createElement("div");
         ph.className = "fph";
         ph.textContent = (b.title || "").slice(0, 18);
-        it.prepend(ph);
+        frame.prepend(ph);
       };
-      it.appendChild(img);
+      frame.appendChild(img);
     } else {
       const ph = document.createElement("div");
       ph.className = "fph";
       ph.textContent = (b.title || "").slice(0, 18);
-      it.appendChild(ph);
+      frame.appendChild(ph);
     }
-    const cap = document.createElement("div");
-    cap.className = "fcap";
-    cap.textContent = b.title || "(无标题)";
-    it.appendChild(cap);
     if (b.percent > 0) {
       const prog = document.createElement("div");
       prog.className = "fprog";
       const fill = document.createElement("i");
       fill.style.width = `${b.percent >= 0.99 ? 100 : Math.round(b.percent * 100)}%`;
       prog.appendChild(fill);
-      it.appendChild(prog);
+      frame.appendChild(prog);
     }
+    const cap = document.createElement("div");
+    cap.className = "ft";
+    cap.textContent = b.title || "(无标题)";
+    const by = document.createElement("div");
+    by.className = "fa";
+    by.textContent = b.author || (b.fmt || "epub").toUpperCase();
+    it.append(frame, cap, by);
     if (selection.has(b.key)) it.classList.add("sel");
     it.onclick = (ev) => {
       // 自己判定双击：不依赖原生 dblclick（首击若引起滚动/布局变化会丢事件）
@@ -1249,7 +1250,7 @@ function renderFlow(list) {
     };
     track.appendChild(it);
   }
-  grid.appendChild(scroller);
+  grid.appendChild(track);
 
   const info = document.createElement("div");
   info.className = "flowinfo";
@@ -1257,17 +1258,9 @@ function renderFlow(list) {
   const t = document.createElement("b");
   const meta = document.createElement("span");
   const hint = document.createElement("em");
-  hint.textContent = "← → 切换 · Enter 阅读 · 双击打开";
+  hint.textContent = "↑↓ / ←→ 切换 · Enter 阅读 · 双击打开";
   info.append(t, meta, hint);
   grid.appendChild(info);
-
-  // 滚轮横向滚动（挂在专用滚动容器上，非 passive）
-  scroller.addEventListener("wheel", (ev) => {
-    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
-    const d = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
-    scroller.scrollLeft += d;
-    ev.preventDefault();
-  }, { passive: false });
 
   setFlowActive(flowIndex, false);
 }
@@ -1276,8 +1269,7 @@ function setFlowActive(i, smooth, center = true) {
   if (!flowList.length) return;
   flowIndex = Math.max(0, Math.min(flowList.length - 1, i));
   const track = $("flowTrack");
-  const scroller = $("flowScroll");
-  if (!track || !scroller) return;
+  if (!track) return;
   for (let k = 0; k < track.children.length; k++)
     track.children[k].classList.toggle("on", k === flowIndex);
   const b = flowList[flowIndex];
@@ -1289,10 +1281,7 @@ function setFlowActive(i, smooth, center = true) {
   }
   const el = track.children[flowIndex];
   if (el && center) {
-    const gr = scroller.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    const delta = er.left + er.width / 2 - (gr.left + gr.width / 2);
-    scroller.scrollBy({ left: delta, behavior: smooth ? "smooth" : "auto" });
+    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: smooth ? "smooth" : "auto" });
   }
 }
 
@@ -1303,9 +1292,10 @@ document.addEventListener("keydown", (ev) => {
   if (document.querySelector(".modal.on")) return;
   const tag = (ev.target && ev.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "textarea" || tag === "select") return;
-  if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(ev.key)) {
     ev.preventDefault();
-    setFlowActive(flowIndex + (ev.key === "ArrowLeft" ? -1 : 1), true);
+    const back = ev.key === "ArrowLeft" || ev.key === "ArrowUp";
+    setFlowActive(flowIndex + (back ? -1 : 1), true);
   } else if (ev.key === "Enter") {
     const b = flowList[flowIndex];
     if (b) openBook(b);
@@ -1581,24 +1571,30 @@ function bindColGrip(th, col) {
     const table = th.closest("table");
     const colEl = table && table.querySelector(`colgroup col[data-col="${col.key}"]`);
     grip.classList.add("on");
-    try { grip.setPointerCapture(ev.pointerId); } catch (e) {}
+    document.body.classList.add("col-resizing");
+    // 0.1.86：改用 window 上的监听。把手只有 7px，列变窄时把手会从光标下滑走，
+    // 某些 WebView2 版本对 pointer capture 的移动事件补发不完整，表现为「向右能拖、
+    // 向左拖不动」。window 监听不依赖把手位置，左右两个方向都能实时跟手。
     const move = (e2) => {
       const def = COL_DEF.get(col.key);
-      col.w = Math.max(def.min, Math.min(520, Math.round(w0 + (e2.clientX - x0))));
-      if (colEl) colEl.style.width = `${col.w}px`;
-      th.style.width = `${col.w}px`;
+      const next = Math.max(def.min, Math.min(520, Math.round(w0 + (e2.clientX - x0))));
+      if (next === col.w) return;
+      col.w = next;
+      if (colEl) colEl.style.width = `${next}px`;
+      th.style.width = `${next}px`;
       syncListTableWidth(table);
     };
     const up = () => {
       grip.classList.remove("on");
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", up);
-      grip.removeEventListener("pointercancel", up);
+      document.body.classList.remove("col-resizing");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       saveCols();
     };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
-    grip.addEventListener("pointercancel", up);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   });
   th.appendChild(grip);
 }
@@ -2728,7 +2724,46 @@ async function buildBookDetailModel(key, fallback = {}, detail = {}) {
     pageText: key === curKey && $("ftPage") ? $("ftPage").textContent : `${Math.round(percent * 100)}%`,
     bookmarks: items.filter((x) => x.kind === "bookmark").length,
     notes: items.filter((x) => x.kind === "excerpt" || String(x.note || "").trim()).length,
+    // 0.1.86：i 弹窗里直接列出来，可点击跳回原文
+    bmItems: items.filter((x) => x.kind === "bookmark"),
+    noteItems: items.filter((x) => x.kind === "excerpt" || String(x.note || "").trim()),
   };
+}
+
+/// 0.1.86：i 弹窗里的书签 / 笔记列表；只在阅读窗口且是当前书时可跳转。
+function renderInfoLinks(m, kind) {
+  const rows = kind === "bm" ? m.bmItems || [] : m.noteItems || [];
+  const box = document.createElement("div");
+  box.className = "ri-links";
+  if (!rows.length) {
+    const none = document.createElement("div");
+    none.className = "ri-none";
+    none.textContent = kind === "bm" ? "还没有书签" : "还没有笔记";
+    box.appendChild(none);
+    return box;
+  }
+  const canJump = m.key === curKey && typeof jumpBm === "function";
+  for (const b of rows.slice(0, 12)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const pct = document.createElement("em");
+    pct.textContent = `${Math.round((Number(b.ratio) || 0) * 100)}%`;
+    const txt = document.createElement("span");
+    txt.textContent = (b.text || "").trim() || b.chapter || "（无文字）";
+    btn.append(pct, txt);
+    if (canJump) {
+      btn.title = "跳回原文";
+      btn.onclick = () => {
+        if (typeof closeReaderInfo === "function") closeReaderInfo();
+        jumpBm(b);
+      };
+    } else {
+      btn.disabled = true;
+      btn.style.cursor = "default";
+    }
+    box.appendChild(btn);
+  }
+  return box;
 }
 
 // 阅读器 i 弹窗与书库右侧详情共用的书籍概览。
@@ -2792,6 +2827,11 @@ function renderBookDetailOverview(m) {
   ratingDd.appendChild(rating);
   progress.append(ratingDt, ratingDd);
   main.appendChild(progress);
+
+  riSec(main, "书签");
+  main.appendChild(renderInfoLinks(m, "bm"));
+  riSec(main, "笔记");
+  main.appendChild(renderInfoLinks(m, "note"));
 
   riSec(main, "出版与文件");
   const meta = document.createElement("dl");
@@ -4358,8 +4398,9 @@ addEventListener("keydown", (e) => {
 const FLOW_CSS = `
     :host { display:block; min-height:100%; }
     .flow { max-width: var(--r-maxw, 780px); margin: 0 auto;
-      /* 0.1.72 第三轮：用 max() 给左右/上边留下限，文字不贴纸页边缘 */
-      padding: max(var(--r-pt, 34px), 32px) max(var(--r-px, 30px), 34px) var(--r-flowpb, 140px);
+      /* 0.1.86：页边距统一由 #bookHost 的 padding 控制（Aa 设置），
+         这里只留底部滚动余量，避免四种边距被叠成两倍。 */
+      padding: 0 0 var(--r-flowpb, 140px);
       box-sizing: border-box; height: var(--r-flowh, auto);
       writing-mode: var(--r-wm, horizontal-tb);
       color: var(--r-ink, #26221c);
@@ -4415,14 +4456,17 @@ const FLOW_CSS = `
 
 const PAGE_CSS = `
     :host { display:block; height:100%; position:relative; }
+    /* 0.1.86：两张独立纸面 + 中间凹槽。凹槽用阅读器背景色，不再用渐变「挖空」，
+       右页即使没内容也保留一张空白纸，不会塌陷。 */
     .paged-stage {
       position:absolute; top:var(--page-mT,0px); right:var(--page-mR,0px);
       bottom:var(--page-mB,0px); left:var(--page-mL,0px); z-index:0;
       display:grid; grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
       column-gap:var(--r-gap,28px); pointer-events:none;
+      background:var(--r-gap-bg, var(--panel-2, #f1eee6));
     }
     .page { min-width:0; height:100%; box-sizing:border-box; background:var(--r-paper,#fbf8f1);
-      border:1px solid color-mix(in srgb,var(--line,#e2dcd0) 72%,transparent); border-radius:3px; }
+      border-radius:3px; box-shadow:0 1px 3px rgba(20,16,10,.14), 0 10px 24px rgba(20,16,10,.08); }
     :host([data-cols="1"]) .page-right { display:none; }
     .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%;
       position:relative; z-index:1; background:transparent;
@@ -10196,6 +10240,8 @@ $("pages").addEventListener("click", (ev) => {
   if (info && info.legacy_library) {
     toast(`检测到安装目录下的旧书库：${info.legacy_library}。不会自动搬移，可在「设置 → 书库与扫描」中把它添加为书库目录。`);
   }
+  // 0.1.86：绿色版首次启动弹文件关联向导（安装版直接记跳过）
+  maybeAssocWizard();
   // 0.1.72 补全：阅读窗口在另一个 WebView 里写进度，这里订阅后局部改进度条
   try {
     await listen("reader-progress", (e) => applyReaderProgress(e.payload));
@@ -10820,6 +10866,7 @@ function switchUiPane(p) {
     b.classList.toggle("on", b.dataset.p === p);
   for (const s of $("uiModal").querySelectorAll(".uipane"))
     s.classList.toggle("on", s.dataset.p === p);
+  if (p === "assoc") renderAssocList();
 }
 $("uiTree").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-p]");
@@ -10900,6 +10947,120 @@ $("setScan").onclick = () => uiThen(() => $("rescan").click());
 $("setDataDir").onclick = () => uiThen(() => $("miDataDir").click());
 $("setArchive").onclick = () => uiThen(() => $("miArchiveImport").click());
 $("setNaming").onclick = () => uiThen(() => $("namingBtn").click());
+
+// ---------- 0.1.86 文件关联 ----------
+let assocCache = [];
+const ASSOC_TIER = { default: "推荐", optional: "可选", limited: "仅打开（能力有限）" };
+
+async function renderAssocList() {
+  const box = $("assocList");
+  if (!box) return;
+  box.innerHTML = '<div class="uihint">读取中…</div>';
+  try {
+    assocCache = (await invoke("file_assoc_list")) || [];
+    box.innerHTML = "";
+    for (const it of assocCache) {
+      const row = document.createElement("div");
+      row.className = "assocrow";
+      const e = document.createElement("span");
+      e.className = "ae";
+      e.textContent = `.${it.ext}`;
+      const n = document.createElement("div");
+      n.className = "an";
+      const lb = document.createElement("div");
+      lb.textContent = it.label;
+      const tier = document.createElement("div");
+      tier.className = "at";
+      tier.textContent = ASSOC_TIER[it.tier] || it.tier;
+      n.append(lb, tier);
+      const st = document.createElement("span");
+      const on = it.status === "已关联";
+      st.className = "as" + (on ? " on" : it.status === "被其他程序占用" ? " taken" : "");
+      st.textContent = on ? "已关联" : it.status === "被其他程序占用" ? `被占用：${it.owner}` : "未关联";
+      st.title = it.owner || "";
+      const btn = document.createElement("button");
+      btn.textContent = on ? "取消" : "关联";
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await invoke("file_assoc_set", { exts: [it.ext], on: !on });
+          toast(`${on ? "已取消" : "已关联"} .${it.ext}`);
+        } catch (err) {
+          toast("操作失败：" + err);
+        } finally {
+          renderAssocList();
+        }
+      };
+      row.append(e, n, st, btn);
+      box.appendChild(row);
+    }
+    $("assocHint").textContent = assocCache.some((x) => x.status === "已关联")
+      ? "已关联的格式双击会用书格打开；被其他程序占用的格式需要先在系统设置里改回来。"
+      : "当前没有关联任何格式；推荐先关联 EPUB / PDF / MOBI / AZW3 / TXT。";
+  } catch (e) {
+    box.innerHTML = `<div class="uihint">读取失败：${e}</div>`;
+  }
+}
+
+async function assocQuick(kind) {
+  try {
+    if (kind === "recommended") await invoke("file_assoc_recommended", { on: true });
+    else if (kind === "reset") await invoke("file_assoc_reset");
+    else if (kind === "cleanup") {
+      if (!confirm("删除书格写过的全部关联键？删除程序目录前建议先清理。")) return;
+      await invoke("file_assoc_cleanup");
+    } else if (kind === "off") {
+      const exts = (assocCache.length ? assocCache : await invoke("file_assoc_list")).map((x) => x.ext);
+      await invoke("file_assoc_set", { exts, on: false });
+    }
+    toast("已更新文件关联");
+  } catch (e) {
+    toast("操作失败：" + e);
+  }
+  renderAssocList();
+}
+$("assocRecommended").onclick = () => assocQuick("recommended");
+$("assocDisableAll").onclick = () => assocQuick("off");
+$("assocReset").onclick = () => assocQuick("reset");
+$("assocCleanup").onclick = () => assocQuick("cleanup");
+
+// 绿色版首次启动向导：只弹一次；安装版在安装时已登记候选，直接记跳过。
+async function maybeAssocWizard() {
+  try {
+    if (localStorage.getItem("bookshelf.assoc.wizard") === "1") return;
+    const portable = await invoke("file_assoc_portable");
+    if (!portable) {
+      localStorage.setItem("bookshelf.assoc.wizard", "1");
+      return;
+    }
+    const list = (await invoke("file_assoc_list")) || [];
+    const rec = list.filter((x) => x.tier === "default").map((x) => `.${x.ext}`).join("  ");
+    if (rec) $("assocWizardList").textContent = rec;
+    $("assocWizard").classList.add("on");
+  } catch (e) {
+    console.warn("关联向导读取失败", e);
+  }
+}
+function closeAssocWizard() {
+  $("assocWizard").classList.remove("on");
+  localStorage.setItem("bookshelf.assoc.wizard", "1");
+}
+$("assocWizardSkip").onclick = () => {
+  closeAssocWizard();
+  toast("已跳过，可在「设置 → 文件关联」里修改");
+};
+$("assocWizardOk").onclick = async () => {
+  $("assocWizardOk").disabled = true;
+  try {
+    await invoke("file_assoc_recommended", { on: true });
+    closeAssocWizard();
+    toast("已关联推荐格式");
+  } catch (e) {
+    toast("关联失败：" + e);
+  } finally {
+    $("assocWizardOk").disabled = false;
+  }
+};
 $("setBackup").onclick = () => uiThen(() => $("miBackup").click());
 $("setRestore").onclick = () => uiThen(() => $("miRestore").click());
 $("setRestoreExt").onclick = () => uiThen(() => $("miRestoreExternal").click());

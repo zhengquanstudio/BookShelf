@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod assoc;
+
 use bookshelf_core::naming::{
     archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow,
 };
@@ -4876,7 +4878,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.1.85 元数据清洗与套装卷号",
+        "stage": "0.1.86 格式关联与阅读器列表 UI",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -6889,6 +6891,12 @@ fn main() {
             normalize_library,
             clean_library,
             restore_original_meta,
+            assoc::file_assoc_list,
+            assoc::file_assoc_set,
+            assoc::file_assoc_recommended,
+            assoc::file_assoc_reset,
+            assoc::file_assoc_cleanup,
+            assoc::file_assoc_portable,
             batch_state,
             batch_favorite,
             batch_archive,

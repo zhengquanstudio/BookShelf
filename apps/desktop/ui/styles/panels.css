@@ -740,3 +740,17 @@
   .archprev .aa { text-align: center; color: var(--muted-2); }
   .archprev .as { text-align: right; font-size: 10.5px; color: var(--accent); }
   .archprev .arow.blocked .as { color: var(--danger); }
+
+/* ---------- 0.1.86：设置 → 文件关联 ---------- */
+.assoclist { margin-top: 8px; border-top: 1px solid var(--line-2); }
+.assocrow {
+  display: flex; align-items: center; gap: 10px; padding: 8px 2px;
+  border-bottom: 1px solid var(--line-2); font-size: 12px;
+}
+.assocrow .ae { font-weight: 600; min-width: 64px; }
+.assocrow .an { flex: 1; min-width: 0; }
+.assocrow .at { font-size: 11px; color: var(--muted); }
+.assocrow .as { font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
+.assocrow .as.on { color: var(--ok); }
+.assocrow .as.taken { color: var(--warn, #b07b1e); }
+.assocrow button { padding: 3px 9px; font-size: 11.5px; }
