@@ -29,7 +29,6 @@
         <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网页浏览器</span><small>暂未开放</small></button>
         <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从网络小说</span><small>暂未开放</small></button>
         <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">从订阅源 / OPDS</span><small>暂未开放</small></button>
-        <button class="off" disabled title="纯本地离线版暂不提供，后续单独立项"><span class="ti">在线书库</span><small>暂未开放</small></button>
       </div>
     </div>
     <span class="tbsep"></span>
@@ -144,8 +143,8 @@
 
 <div class="shell" id="shell">
 <aside class="nav" id="nav">
-  <!-- 0.1.80：段头隐藏，左栏收敛两级——书库 → 视图 → 工具 → 分面，
-       真正可折叠的只有分面分组头；所有旧 id 与折叠状态保持不动。 -->
+  <!-- 0.1.83：左栏收敛为「书库 → 视图」两级；统计 / 笔记已提升为一级入口，
+       分面只留系列与标签。所有旧 id 由 JS 做了空值保护。 -->
   <div class="nav-seg" data-seg="libraries">
     <button class="seg-h" data-seg="libraries" aria-expanded="true"><i class="caret"></i><span>书库</span></button>
     <div class="seg-b">
@@ -169,36 +168,12 @@
   <div class="nav-seg" data-seg="cats">
     <button class="seg-h" data-seg="cats" aria-expanded="true"><i class="caret"></i><span>分类</span></button>
     <div class="seg-b">
-      <div class="grp" id="grp-authors" data-grp="authors">
-        <div class="grp-h">
-          <button class="grp-t" data-grp="authors" aria-expanded="false"><i class="caret"></i><span>作者</span><span class="gnum" id="cnt-authors"></span></button>
-          <button class="abcbtn" id="abcBtn" title="按首字母跳转">A–Z</button>
-        </div>
-        <div class="grp-b empty" id="list-authors"></div>
-      </div>
+      <!-- 0.1.83：左栏分面精简，只保留系列与标签；
+           作者 / 丛书 / 格式 / 出版方 / 语言 / 大小 / 页数 / 文件夹 不再显示。
+           仅移除界面入口，不动磁盘文件，也不删数据库记录。 -->
       <div class="grp" id="grp-series" data-grp="series">
         <div class="grp-h"><button class="grp-t" data-grp="series" aria-expanded="false"><i class="caret"></i><span>系列</span><span class="gnum" id="cnt-series"></span></button></div>
         <div class="grp-b empty" id="list-series"></div>
-      </div>
-      <div class="grp" id="grp-seriesSets" data-grp="seriesSets">
-        <div class="grp-h"><button class="grp-t" data-grp="seriesSets" aria-expanded="false"><i class="caret"></i><span>丛书</span><span class="gnum" id="cnt-seriesSets"></span></button></div>
-        <div class="grp-b empty" id="list-seriesSets"></div>
-      </div>
-      <div class="grp" id="grp-folders" data-grp="folders">
-        <div class="grp-h"><button class="grp-t" data-grp="folders" aria-expanded="false"><i class="caret"></i><span>文件夹</span><span class="gnum" id="cnt-folders"></span></button></div>
-        <div class="grp-b empty" id="list-folders"></div>
-      </div>
-      <div class="grp" id="grp-languages" data-grp="languages">
-        <div class="grp-h"><button class="grp-t" data-grp="languages" aria-expanded="false"><i class="caret"></i><span>语言</span><span class="gnum" id="cnt-languages"></span></button></div>
-        <div class="grp-b empty" id="list-languages"></div>
-      </div>
-      <div class="grp" id="grp-formats" data-grp="formats">
-        <div class="grp-h"><button class="grp-t" data-grp="formats" aria-expanded="false"><i class="caret"></i><span>格式</span><span class="gnum" id="cnt-formats"></span></button></div>
-        <div class="grp-b empty" id="list-formats"></div>
-      </div>
-      <div class="grp" id="grp-publishers" data-grp="publishers">
-        <div class="grp-h"><button class="grp-t" data-grp="publishers" aria-expanded="false"><i class="caret"></i><span>出版方</span><span class="gnum" id="cnt-publishers"></span></button></div>
-        <div class="grp-b empty" id="list-publishers"></div>
       </div>
       <div class="grp" id="grp-tags" data-grp="tags">
         <div class="grp-h"><button class="grp-t" data-grp="tags" aria-expanded="false"><i class="caret"></i><span>标签</span><span class="gnum" id="cnt-tags"></span></button></div>
@@ -210,20 +185,17 @@
   <div class="nav-seg" data-seg="views">
     <button class="seg-h" data-seg="views" aria-expanded="true"><i class="caret"></i><span>视图</span></button>
     <div class="seg-b">
-      <button class="row statrow" id="navHome"><span class="nm">首页</span><span class="c" id="homeBadge">—</span></button>
+      <!-- 0.1.83：主导航置顶且只保留这九项；统计 / 笔记从「工具」提升为一级入口。
+           首页 / 已归档 / 识别失败 的旧按钮仍由 JS 保留能力，但不再占据主导航。 -->
       <button class="row on" id="navAll"><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
       <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
+      <button class="row view" id="navReading" data-view="reading"><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
+      <button class="row" id="navRecentAdded"><span class="nm">最近添加</span><span class="c"></span></button>
       <button class="row view" id="navPending" data-view="pending"><span class="nm">待整理</span><span class="c" id="pendingCount">—</span></button>
-      <button class="row view" id="navArchived" data-view="archived"><span class="nm">已归档</span><span class="c" id="archivedCount">—</span></button>
-      <button class="row view" id="navFailed" data-view="failed"><span class="nm">识别失败</span><span class="c" id="failedCount">—</span></button>
-    </div>
-  </div>
-
-  <div class="nav-seg" data-seg="tools">
-    <button class="seg-h" data-seg="tools" aria-expanded="true"><i class="caret"></i><span>工具</span></button>
-    <div class="seg-b">
-      <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
       <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
+      <button class="row statrow" id="navBookmarks"><span class="nm">书签</span><span class="c"></span></button>
+      <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
+      <button class="row view" id="navTrash"><span class="nm">回收站</span><span class="c" id="navTrashCount">—</span></button>
       <div class="grp" id="grp-recent" data-grp="recent">
         <div class="grp-h">
           <button class="grp-t" data-grp="recent" aria-expanded="false"><i class="caret"></i><span>最近打开</span><span class="gnum" id="cnt-recent"></span></button>
@@ -700,7 +672,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.82</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.83</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -1398,7 +1370,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.82</div>
+      <div class="abver" id="aboutVer">版本 0.1.83</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

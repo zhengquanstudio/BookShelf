@@ -1795,6 +1795,8 @@ fn library_books_impl(
                 f.include_archived = true;
             }
             Some("failed") => f.failed_only = true,
+            // 0.1.83：在读（进度 > 0 且未读完）
+            Some("reading") => f.reading_only = true,
             _ => {}
         },
         _ => {}
@@ -4794,7 +4796,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "P1 0.1.79 健壮性与交互打磨",
+        "stage": "0.1.83 目录统一与左侧菜单精简",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -4813,6 +4815,10 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
             .unwrap_or(0),
         "books": books().lock().unwrap_or_else(|e| e.into_inner()).len(),
         "thumbs": thumbs().lock().unwrap_or_else(|e| e.into_inner()).len(),
+        // 0.1.83：安装目录遗留 Library 只提示，不自动搬移 / 删除
+        "legacy_library": legacy_install_library(),
+        "data_dir": platform::data_dir().display().to_string(),
+        "default_library": default_library_path().map(|p| p.display().to_string()),
     })
 }
 
@@ -5742,12 +5748,67 @@ fn default_root() -> String {
     if let Some(from_db) = root_from_library_db() {
         return from_db;
     }
+    // 0.1.83：默认书库固定为 %USERPROFILE%\Documents\BookShelf\Library
+    if let Some(docs) = default_library_path() {
+        if docs.is_dir() {
+            return docs.display().to_string();
+        }
+    }
+    // 老用户升级：0.1.82 及以前用的是 Documents\书格，仍认这个目录
     if let Some(docs) = dirs_documents().map(|d| d.join("书格")) {
         if docs.is_dir() {
             return docs.display().to_string();
         }
     }
     String::new()
+}
+
+/// 0.1.83：默认书库完整路径 `%USERPROFILE%\Documents\BookShelf\Library`。
+/// 安装目录下不再创建 Library，配置文件与数据库都放在 `%APPDATA%\BookShelf`。
+fn default_library_path() -> Option<std::path::PathBuf> {
+    dirs_documents().map(|d| d.join("BookShelf").join("Library"))
+}
+
+/// 安装目录下遗留的旧 `Library`（只用于提示，不自动搬移、不自动删除）。
+fn legacy_install_library() -> Option<String> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("Library");
+    if dir.is_dir() {
+        Some(dir.display().to_string())
+    } else {
+        None
+    }
+}
+
+/// 0.1.83：把书库配置镜像到 `%APPDATA%\BookShelf\config.json`。
+/// SQLite 仍是权威副本，这里只做可读的明文快照，方便迁移与排查。
+fn write_app_config(default_root_value: &str) {
+    let dir = platform::data_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut roots = Vec::new();
+    if let Ok(conn) = db::open_readonly(&library_db()) {
+        if let Ok(list) = bookshelf_core::roots::list(&conn) {
+            for r in list {
+                roots.push(serde_json::json!({
+                    "path": r.path,
+                    "name": r.name,
+                    "is_default": r.is_default,
+                }));
+            }
+        }
+    }
+    let cfg = serde_json::json!({
+        "app": "BookShelf",
+        "schema": 1,
+        "updated_at": chrono::Utc::now().to_rfc3339(),
+        "default_root": default_root_value,
+        "roots": roots,
+    });
+    let _ = std::fs::write(
+        dir.join("config.json"),
+        serde_json::to_string_pretty(&cfg).unwrap_or_default(),
+    );
 }
 
 /// `%USERPROFILE%\Documents`（找不到就用 `%USERPROFILE%`）。
@@ -6641,6 +6702,8 @@ fn main() {
     // 0.1.74：v9 迁移已把 app_settings 里的旧目录灌进 library_roots，
     // 这里再补 last-root.txt / --root= 的兜底（表非空时不覆盖用户命名）。
     bootstrap_roots(&root);
+    // 0.1.83：书库配置镜像到 %APPDATA%\BookShelf\config.json（不随安装包走）
+    write_app_config(&root);
     // 0.1.73：v8 迁移在这里就跑掉（补 app_settings.updated_at + 播种 device_id），
     // 保证注入脚本与随后所有命令都看到同一版结构。
     let init_script = settings_init_script();

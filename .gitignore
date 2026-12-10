@@ -13,6 +13,8 @@ apps/desktop/gen/
 /audit/
 /releases/
 /references/
+# dist/ 只放本地产物（安装包/便携包/校验文件），随 Release 上传，不进版本库
+/dist/
 
 # ---------- 前端构建依赖（Tauri CLI，走镜像本地安装） ----------
 /apps/desktop/node_modules/

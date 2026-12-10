@@ -645,6 +645,8 @@ pub struct BookFilter {
     pub status: Option<String>,
     /// R7 B2：只看元数据没识别出来的书
     pub failed_only: bool,
+    /// 0.1.83：只看「在读」（进度 > 0 且未读完）
+    pub reading_only: bool,
     /// R7 B2：是否把已归档的书也算进来（默认 false）
     pub include_archived: bool,
     /// 0.1.77：分类段新分面的筛选条件（全部对齐现有列，零迁移）
@@ -814,6 +816,10 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
                 .to_string(),
         );
     }
+    if f.reading_only {
+        // 0.1.83：在读 = 有阅读进度但还没到 100%
+        conds.push("(COALESCE(rs.percent, 0) > 0 AND COALESCE(rs.percent, 0) < 1)".to_string());
+    }
 
     // 0.1.77：分类段新分面的筛选
     if let Some(v) = f.language.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -955,6 +961,8 @@ pub struct Facets {
     pub pending: i64,
     pub archived: i64,
     pub failed: i64,
+    /// 0.1.83：在读（已开始但未读完）计数
+    pub reading: i64,
     /// 0.1.77 分类段新增的 6 个分面（全部从现有列聚合，零 DB 迁移）。
     /// 丛书 = 含 ≥2 本的系列（成套书），与「系列」（全部）区分开。
     pub series_sets: Vec<Facet>,
@@ -1139,6 +1147,18 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         "AND COALESCE(status, '') <> 'archived'
          AND TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01",
     );
+    // 0.1.83：在读计数（需要 reading_state，单独查一次）
+    out.reading = conn
+        .query_row(
+            "SELECT COUNT(*) FROM books b
+               LEFT JOIN reading_state rs ON rs.book_id = b.id
+              WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')
+                AND COALESCE(b.status, '') NOT IN ('trash','archived')
+                AND COALESCE(rs.percent, 0) > 0 AND COALESCE(rs.percent, 0) < 1",
+            rusqlite::params![prefix],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
 
     // R7 B2-04：作者带拼音首字母，整体按 A–Z 排（# 放最后），组内按拼音
     let raw_authors = top_list(

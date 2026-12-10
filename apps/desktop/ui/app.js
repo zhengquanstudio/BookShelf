@@ -7927,31 +7927,22 @@ function fillSide(id, items, kind) {
 
 function renderSide() {
   if (!facetsData) return;
-  $("allCount").textContent = facetsData.total != null ? facetsData.total : "—";
-  $("favCount").textContent = facetsData.favorite != null ? facetsData.favorite : "—";
-  $("pendingCount").textContent = facetsData.pending != null ? facetsData.pending : "—";
-  $("archivedCount").textContent = facetsData.archived != null ? facetsData.archived : "—";
-  $("failedCount").textContent = facetsData.failed != null ? facetsData.failed : "—";
-  fillAuthors(facetsData.authors);
+  // 0.1.83：左栏精简后部分计数节点已不存在，统一走空值保护，避免整页渲染中断。
+  const setText = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  setText("allCount", facetsData.total != null ? facetsData.total : "—");
+  setText("favCount", facetsData.favorite != null ? facetsData.favorite : "—");
+  setText("readingCount", facetsData.reading != null ? facetsData.reading : "—");
+  setText("pendingCount", facetsData.pending != null ? facetsData.pending : "—");
+  setText("archivedCount", facetsData.archived != null ? facetsData.archived : "—");
+  setText("failedCount", facetsData.failed != null ? facetsData.failed : "—");
   fillSide("list-series", facetsData.series, "series");
-  fillSide("list-folders", facetsData.folders, "folder");
   fillSide("list-tags", facetsData.tags, "tag");
-  // 0.1.77：分类段 6 个新分面（kind 对齐后端 library_books 的分派）
-  fillSide("list-seriesSets", facetsData.series_sets, "series_set");
-  fillSide("list-languages", facetsData.languages, "language");
-  fillSide("list-formats", facetsData.formats, "format");
-  fillSide("list-publishers", facetsData.publishers, "publisher");
-  // 0.1.79：分类栏移除「大小 / 页数」两个分面（实用性低），对应列在列表视图里仍可见
+  // 0.1.83：作者 / 丛书 / 文件夹 / 语言 / 格式 / 出版方 分面不再显示；
+  // 数据仍由后端返回，只是前端不渲染入口，磁盘与数据库内容一律不动。
   // 0.1.71：折叠状态下也要看得到每组有多少项
   const setCnt = (id, n) => { const el = $(id); if (el) el.textContent = n ? String(n) : ""; };
-  setCnt("cnt-authors", (facetsData.authors || []).length);
   setCnt("cnt-series", (facetsData.series || []).length);
-  setCnt("cnt-folders", (facetsData.folders || []).length);
   setCnt("cnt-tags", (facetsData.tags || []).length);
-  setCnt("cnt-seriesSets", (facetsData.series_sets || []).length);
-  setCnt("cnt-languages", (facetsData.languages || []).length);
-  setCnt("cnt-formats", (facetsData.formats || []).length);
-  setCnt("cnt-publishers", (facetsData.publishers || []).length);
   renderLibraries(); // 0.1.74：书库目录分组跟着书库刷新（每库计数会变）
   markActive();
 }
@@ -8079,11 +8070,10 @@ function warmFirstScreen() {
 
 // ---------- 0.1.71 左栏分组折叠（对标 Calibre 的标签浏览器） ----------
 const NAV_OPEN_KEY = "bookshelf.navOpen";
-const NAV_GROUPS = ["libraries", "external", "recent", "authors", "series", "seriesSets", "folders",
-  "languages", "formats", "publishers", "tags"];
-// 0.1.77：四段折叠（书库 / 分类 / 视图 / 工具），段状态单独存
+const NAV_GROUPS = ["libraries", "external", "recent", "series", "tags"];
+// 0.1.83：左栏只剩「书库 / 分类 / 视图」三段，工具段已并入主导航
 const NAV_SEG_KEY = "bookshelf.navSeg";
-const NAV_SEGS = ["libraries", "cats", "views", "tools"];
+const NAV_SEGS = ["libraries", "cats", "views"];
 
 function loadNavOpen() {
   try {
@@ -8223,8 +8213,8 @@ $("navAll").onclick = () => {
   loadLibrary();
 };
 
-// 四个专用视图：收藏 / 待整理 / 已归档 / 识别失败
-for (const id of ["navFav", "navPending", "navArchived", "navFailed"]) {
+// 专用视图：收藏 / 在读 / 待整理（已归档 / 识别失败 保留后端能力，不再占主导航）
+for (const id of ["navFav", "navReading", "navPending", "navArchived", "navFailed"]) {
   const el = $(id);
   if (el) {
     el.onclick = () => {
@@ -8236,6 +8226,29 @@ for (const id of ["navFav", "navPending", "navArchived", "navFailed"]) {
     };
   }
 }
+
+// 0.1.83：最近添加 = 全部视图 + 按加入时间排序，一次点击直达
+$("navRecentAdded") && ($("navRecentAdded").onclick = () => {
+  closeStats();
+  closeNotes();
+  closeHome();
+  activeFilter = null;
+  bookView = null;
+  filterState.sort = "added";
+  $("fSort").value = "added";
+  saveFilters();
+  markActive();
+  loadLibrary();
+});
+
+// 0.1.83：书签提升为一级入口，打开笔记页并直接筛「书签」
+$("navBookmarks") && ($("navBookmarks").onclick = () => {
+  np2Kind = "bookmark";
+  openNotes();
+});
+
+// 0.1.83：回收站提升为一级入口
+$("navTrash") && ($("navTrash").onclick = () => openTrash());
 
 // ---------- R7 B3-02 统计页 ----------
 const STAT_GOAL_KEY = "bookshelf.stat.goal";
@@ -8650,7 +8663,7 @@ async function loadHome() {
   }
 }
 
-$("navHome").onclick = () => (homeOpen ? closeHome() : openHome());
+$("navHome") && ($("navHome").onclick = () => (homeOpen ? closeHome() : openHome()));
 $("hmClose").onclick = () => closeHome();
 
 // ---------- R7 B3-03 笔记与高亮一级页 ----------
@@ -8668,7 +8681,8 @@ async function openNotes() {
   $("notePage").hidden = false;
   $("grid").style.display = "none";
   $("shell") && $("shell").classList.add("no-detail"); // 笔记页不展示右侧书籍详情
-  $("navNotes").classList.add("on");
+  $("navNotes") && $("navNotes").classList.toggle("on", np2Kind !== "bookmark");
+  $("navBookmarks") && $("navBookmarks").classList.toggle("on", np2Kind === "bookmark");
   await loadNotesPage();
 }
 
@@ -8678,7 +8692,8 @@ function closeNotes() {
   $("notePage").hidden = true;
   $("grid").style.display = "";
   $("shell") && $("shell").classList.remove("no-detail");
-  $("navNotes").classList.remove("on");
+  $("navNotes") && $("navNotes").classList.remove("on");
+  $("navBookmarks") && $("navBookmarks").classList.remove("on");
 }
 
 function np2Args(forExport = false) {
@@ -8841,7 +8856,11 @@ async function np2Export(fmt) {
   }
 }
 
-$("navNotes").onclick = () => (notesOpen ? closeNotes() : openNotes());
+$("navNotes").onclick = () => {
+  if (notesOpen && np2Kind !== "bookmark") return closeNotes();
+  np2Kind = "";
+  openNotes();
+};
 // R7 B4-03：清空最近打开
 $("recentClear").onclick = clearRecent;
 $("np2Close").onclick = () => closeNotes();
@@ -10065,11 +10084,11 @@ $("pages").addEventListener("click", (ev) => {
     if ($("abcPop").hidden) return;
     if (!$("abcPop").contains(ev.target) && !ev.target.closest("#abcBtn")) closeAbcPop();
   });
-  $("abcBtn").onclick = (ev) => {
+  $("abcBtn") && ($("abcBtn").onclick = (ev) => {
     ev.stopPropagation();
     if ($("abcPop").hidden) openAbcPop($("abcBtn"));
     else closeAbcPop();
-  };
+  });
   window.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !$("colPop").hidden) closeColPop();
     if (ev.key === "Escape" && !$("abcPop").hidden) closeAbcPop();
@@ -10079,8 +10098,9 @@ $("pages").addEventListener("click", (ev) => {
   let wantDetail = false;
   let wantSel = 0;
   let needsRoot = false;
+  let info = null;
   try {
-    const info = await invoke("app_info");
+    info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
     needsRoot = !libRoots().length && !(info && info.root);
     // 命令行 --root 优先，其次多目录模式，最后上次输入的目录
@@ -10113,6 +10133,10 @@ $("pages").addEventListener("click", (ev) => {
     openRootOnboarding();
   } else {
     await loadLibrary();
+  }
+  // 0.1.83：安装目录里若还残留旧 Library，只提示建议迁移，不自动搬移、不自动删除
+  if (info && info.legacy_library) {
+    toast(`检测到安装目录下的旧书库：${info.legacy_library}。不会自动搬移，可在「设置 → 书库与扫描」中把它添加为书库目录。`);
   }
   // 0.1.72 补全：阅读窗口在另一个 WebView 里写进度，这里订阅后局部改进度条
   try {
@@ -10171,7 +10195,11 @@ function setToolsOpen(on) {
 }
 $("toolsBtn").onclick = (ev) => {
   ev.stopPropagation();
-  setToolsOpen($("toolsMenu").hidden);
+  const open = $("toolsMenu").hidden;
+  // 0.1.83：顶栏三个下拉互斥，点开「整理▾」时自动收起「添加书籍▾ / 书库▾」
+  setMenuOpen("addMenu", "addBtn", false);
+  setMenuOpen("libMenu", "libBtn", false);
+  setToolsOpen(open);
 };
 $("toolsMenu").addEventListener("click", (ev) => {
   // 菜单里的动作点完就收起；点空行不处理
