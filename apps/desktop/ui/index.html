@@ -528,7 +528,7 @@
           <p class="pd">添加书籍后默认归档进书库；识别失败的书进「待整理」。</p>
           <div class="uiset">
             <div class="k"><b>导入方式</b><div>添加文件后如何处理源文件</div></div>
-            <div><select id="setImportMode"><option value="copy">复制到主库并归档（推荐）</option><option value="move">移动到主库并归档</option></select></div>
+            <div><select id="setImportMode"><option value="copy">复制到主库并归档（推荐）</option><option value="move">移动到主库并归档</option><option value="move_trash">移动并放入系统回收站（可恢复）</option></select></div>
           </div>
           <div class="uiset">
             <div class="k"><b>无法识别时</b><div>书名或作者缺失的书</div></div>
@@ -672,7 +672,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.83</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.84</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -1370,7 +1370,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.83</div>
+      <div class="abver" id="aboutVer">版本 0.1.84</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

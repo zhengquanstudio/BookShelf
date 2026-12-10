@@ -2652,10 +2652,31 @@ fn import_one_staged(
             }
         }
         used.insert(target.to_string_lossy().to_lowercase());
-        if options.mode == "move" {
-            if let Err(e) = std::fs::remove_file(&source) {
+        // 0.1.84：移动模式必须先确认全文一致再删源；跨盘时暂存与目标同卷，
+        // 提交已完成，这里只做「源 vs 目标」的 full MD5 复核。
+        // move + 回收站：删除进系统回收站，保留可恢复性。
+        if matches!(options.mode.as_str(), "move" | "move_trash") {
+            let verified = match (
+                hash::full_md5(&source),
+                hash::full_md5(&target),
+            ) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => false,
+            };
+            if !verified {
                 book.message
-                    .push_str(&format!("；新文件已入库，但源文件删除失败，已保留：{e:#}"));
+                    .push_str("；全文校验未通过，已保留源文件");
+            } else {
+                let removed = if options.mode == "move_trash" {
+                    recycle_to_system_trash(&source)
+                } else {
+                    std::fs::remove_file(&source)
+                        .map_err(|e| format!("删除源文件失败: {e:#}"))
+                };
+                if let Err(e) = removed {
+                    book.message
+                        .push_str(&format!("；新文件已入库，但清理源文件失败，已保留：{e}"));
+                }
             }
         }
         let _ = std::fs::remove_dir_all(&item_dir);
@@ -2666,7 +2687,7 @@ fn import_one_staged(
 }
 
 fn import_paths(paths: Vec<PathBuf>, options: ImportOptions) -> Vec<ImportedBook> {
-    if !matches!(options.mode.as_str(), "copy" | "move")
+    if !matches!(options.mode.as_str(), "copy" | "move" | "move_trash")
         || !matches!(options.unknown.as_str(), "pending" | "original")
         || !matches!(options.conflict.as_str(), "rename" | "skip")
     {
@@ -3525,7 +3546,18 @@ fn import_opf_inner(path: &Path) -> Result<ImportedBook, String> {
 fn store_import(input: &db::BookInput, key: &str, path: &Path) -> Result<(), String> {
     let db_path = library_db();
     let mut conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
-    db::upsert_books(&mut conn, std::slice::from_ref(input))
+    // 0.1.84：导入时立即算 full_md5 并落库，不等查重扫描时才补算。
+    let mut owned = input.clone();
+    if owned
+        .full_hash
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        owned.full_hash = hash::full_md5(path).ok();
+    }
+    db::upsert_books(&mut conn, std::slice::from_ref(&owned))
         .map_err(|e| format!("写入失败: {e:#}"))?;
     books().lock().unwrap_or_else(|e| e.into_inner()).insert(
         key.to_string(),
@@ -3542,6 +3574,37 @@ fn store_import(input: &db::BookInput, key: &str, path: &Path) -> Result<(), Str
         &input.format,
     );
     Ok(())
+}
+
+/// 0.1.84：把源文件放进 Windows 系统回收站（可恢复）。
+/// 只在「移动 + 回收站」模式使用；普通移动仍用 remove_file。
+#[cfg(windows)]
+fn recycle_to_system_trash(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+        FOF_SILENT, FO_DELETE,
+    };
+    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    from.push(0);
+    from.push(0);
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.as_ptr();
+    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16;
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 {
+        return Err(format!("移入系统回收站失败（代码 {rc}）"));
+    }
+    if op.fAnyOperationsAborted != 0 {
+        return Err("移入系统回收站被取消".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn recycle_to_system_trash(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|e| format!("删除源文件失败: {e:#}"))
 }
 
 /// 打开一本书时记一笔最近打开（标题 / 作者 / 格式按库里最新的来）。
@@ -4796,7 +4859,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.1.83 目录统一与左侧菜单精简",
+        "stage": "0.1.84 导入去重与按作者归档",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）

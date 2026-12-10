@@ -149,6 +149,8 @@ fn clone_raw(all: &[Raw], idxs: &[usize]) -> Vec<Raw> {
             publisher: all[i].publisher.clone(),
             publish_date: all[i].publish_date.clone(),
             volume: all[i].volume,
+            description: all[i].description.clone(),
+            page_count: all[i].page_count,
         })
         .collect()
 }
@@ -170,6 +172,9 @@ struct Raw {
     publisher: String,
     publish_date: String,
     volume: f64,
+    /// 0.1.84：六级评分所需的简介与页数
+    description: String,
+    page_count: i64,
 }
 
 fn load(conn: &Connection) -> Result<Vec<Raw>> {
@@ -179,7 +184,8 @@ fn load(conn: &Connection) -> Result<Vec<Raw>> {
                 b.file_path, COALESCE(b.updated_at, b.added_at, ''),
                 COALESCE(rs.percent, 0), COALESCE(b.read_state, 'unread'),
                 COALESCE(b.isbn, ''), COALESCE(b.publisher, ''),
-                COALESCE(b.publish_date, ''), COALESCE(b.volume, 0)
+                COALESCE(b.publish_date, ''), COALESCE(b.volume, 0),
+                COALESCE(b.description, ''), COALESCE(b.page_count, 0)
            FROM books b
            LEFT JOIN reading_state rs ON rs.book_id = b.id
           WHERE COALESCE(b.status, 'active') <> 'trash'
@@ -202,20 +208,65 @@ fn load(conn: &Connection) -> Result<Vec<Raw>> {
             publisher: r.get(12)?,
             publish_date: r.get(13)?,
             volume: r.get(14)?,
+            description: r.get(15)?,
+            page_count: r.get(16)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
-/// 建议保留的序号：体积大 → 更新晚 → 路径短。
+/// 0.1.84 六级评分：ISBN 40 / 出版社 25 / 出版日期 15 / 简介 10 / 作者 10 / 页数 5。
+fn meta_score(b: &Raw) -> i32 {
+    let mut s = 0;
+    if !b.isbn.trim().is_empty() {
+        s += 40;
+    }
+    if !b.publisher.trim().is_empty() {
+        s += 25;
+    }
+    if !b.publish_date.trim().is_empty() {
+        s += 15;
+    }
+    if !b.description.trim().is_empty() {
+        s += 10;
+    }
+    if !b.author.trim().is_empty() {
+        s += 10;
+    }
+    if b.page_count > 0 {
+        s += 5;
+    }
+    s
+}
+
+fn is_epub_format(b: &Raw) -> bool {
+    matches!(b.format.to_ascii_lowercase().as_str(), "epub" | "kepub")
+}
+
+/// 建议保留的序号：EPUB 优先 → 元数据评分高 → 体积大 → 更新晚 → 路径短。
+///
+/// 0.1.84 明确禁止「单纯按体积最大选优」：同一套书的 PDF 可能 62MB 但出版方
+/// 被污染，EPUB 只有 2.7MB 却带完整 ISBN / 出版社。体积只作最后的次要依据。
 fn pick_keep(list: &[Raw]) -> usize {
+    fn better(a: &Raw, b: &Raw) -> bool {
+        if is_epub_format(a) != is_epub_format(b) {
+            return is_epub_format(a);
+        }
+        let (sa, sb) = (meta_score(a), meta_score(b));
+        if sa != sb {
+            return sa > sb;
+        }
+        if a.size != b.size {
+            return a.size > b.size;
+        }
+        if a.updated != b.updated {
+            return a.updated > b.updated;
+        }
+        a.path.len() < b.path.len()
+    }
     let mut best = 0usize;
     for (i, b) in list.iter().enumerate() {
-        let cur = &list[best];
-        let better = b.size > cur.size
-            || (b.size == cur.size && b.updated > cur.updated)
-            || (b.size == cur.size && b.updated == cur.updated && b.path.len() < cur.path.len());
-        if better {
+        if better(b, &list[best]) {
             best = i;
         }
     }
@@ -328,6 +379,8 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
                 publisher: all[i].publisher.clone(),
                 publish_date: all[i].publish_date.clone(),
                 volume: all[i].volume,
+                description: all[i].description.clone(),
+                page_count: all[i].page_count,
             })
             .collect();
         for &i in &idxs {
@@ -686,6 +739,47 @@ mod tests {
         let keep = g.books.iter().find(|x| x.suggested).unwrap();
         assert_eq!(keep.id, c);
         assert_eq!(keep.size, 900);
+    }
+
+    #[test]
+    fn prefers_epub_metadata_over_large_polluted_pdf() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mk = |path: &str, fmt: &str, size: i64, isbn: Option<&str>, publisher: &str| BookInput {
+            file_path: path.to_string(),
+            quick_hash: format!("k-{fmt}"),
+            full_hash: Some(format!("f-{fmt}")),
+            file_size: size,
+            file_mtime: Some(0.0),
+            format: fmt.to_string(),
+            title: Some("三体".to_string()),
+            subtitle: None,
+            author_raw: Some("刘慈欣".to_string()),
+            isbn: isbn.map(str::to_string),
+            publisher: Some(publisher.to_string()),
+            publish_date: isbn.map(|_| "2008-01-01".to_string()),
+            language: Some("zh".to_string()),
+            description: isbn.map(|_| "简介".to_string()),
+            cover_path: None,
+            page_count: Some(300),
+            meta_source: Some("embedded".to_string()),
+            confidence: 0.9,
+        };
+        upsert_books(
+            &mut conn,
+            &[
+                mk(r"D:\b\三体.pdf", "pdf", 62 * 1024 * 1024, None, "大库资源分享专用群0927"),
+                mk(r"D:\b\三体.epub", "epub", 3 * 1024 * 1024, Some("9787536692930"), "重庆出版社"),
+            ],
+        )
+        .unwrap();
+        let groups = scan(&conn).unwrap();
+        let g = groups
+            .iter()
+            .find(|g| g.books.iter().any(|b| b.path.ends_with("三体.pdf")))
+            .expect("应归入同书名同作者组");
+        let keep = g.books.iter().find(|b| b.suggested).expect("应有一本建议保留");
+        assert_eq!(keep.format, "epub", "EPUB 元数据完整，不能按 62MB PDF 选优");
     }
 
     #[test]
