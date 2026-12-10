@@ -1,6 +1,6 @@
 # 书格 BookShelf · 发布构建脚本（Windows / NSIS）
 #
-# 约定（见 docs/AI指令-v0.1.83-目录统一与左侧精简.md）：
+# 约定（见 docs/03-阶段实施方案/AI指令-v0.1.83-目录统一与左侧精简.md）：
 #   - 所有产物只输出到 dist/<版本号>/
 #   - 固定四个文件：
 #       BookShelf-Setup-Windows-<版本>.exe

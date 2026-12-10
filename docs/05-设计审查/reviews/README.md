@@ -1,4 +1,4 @@
-# docs/reviews — 外部审查与复核归档
+# docs/05-设计审查/reviews — 外部审查与复核归档
 
 这里放**别人对书格的审查意见原文**，只读存档，不代表最终结论。
 
@@ -12,7 +12,7 @@
 
 **不要在这里重新论证。** 三份意见互相矛盾的地方已经裁决过，结论在：
 
-- `docs/书格-整改总纲-v6-2026-12-05.md` — 唯一排期（0.1.60 → 0.1.68）
+- `docs/01-总纲与规约/书格-整改总纲-v6-2026-12-05.md` — 唯一排期（0.1.60 → 0.1.68）
 - `.user_skills/bookshelf-dev/references/backlog.md` — 逐条整改项（含文件行号与验收判据）
 - `.user_skills/bookshelf-dev/references/feature-matrix.md` — 功能"有/无/待核"的判定列
 

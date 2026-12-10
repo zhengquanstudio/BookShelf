@@ -111,7 +111,7 @@ const makeZipLoader = async file => {
 if (!opf) throw new Error(`Failed to load package document: ${opfPath}`)
 ```
 
-**验收**：用那本 `心理学大纲` 打开能正常渲染；控制台不再出现该报错；`docs` 里记一条"vendor 补丁清单"（`docs/UPSTREAM.md` 追加 `view.js` case-insensitive lookup 一条，便于将来升级 foliate-js 时保留）。
+**验收**：用那本 `心理学大纲` 打开能正常渲染；控制台不再出现该报错；`docs` 里记一条"vendor 补丁清单"（`docs/01-总纲与规约/UPSTREAM.md` 追加 `view.js` case-insensitive lookup 一条，便于将来升级 foliate-js 时保留）。
 
 ### 1.3 顺手修的错误页误导
 

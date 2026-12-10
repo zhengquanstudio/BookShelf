@@ -2,11 +2,11 @@
 
 本地电子书库与阅读器。**Rust 核心 + Tauri 2 桌面壳 + 纯静态 Web 前端**，单个安装包约 11 MB（含全部前端资源与字体子集），不依赖额外运行时，不做云端上传。
 
-![书格书库界面](docs/screenshots/library.png)
+![书格书库界面](docs/09-截图与素材/screenshots/library.png)
 
 - 当前版本：**0.1.86**（[书格-BookShelf-v0.1.86](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
-- **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
+- **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md)（文档/产物/skill 各放哪里）
 
 ## 现在能做什么（v0.1.86）
 
@@ -51,7 +51,7 @@
 | 阅读设置、书签、笔记、朗读、统计 | ✅ 0.1.75–0.1.78（朗读走系统语音，保持离线） |
 | PDF / MOBI / AZW3 渲染 | ✅（PDF 走前端 pdf.js；MOBI / AZW3 正文由 Rust 解析） |
 
-完整路线见 [docs/路线图.md](docs/路线图.md)。
+完整路线见 [路线图](docs/01-总纲与规约/路线图.md)。
 
 ## 下载
 
@@ -135,7 +135,7 @@ cargo build --release
 | `references/` | 9 个同类开源项目源码，只读，用于对照实现（AGPL/GPL，只能借思路） |
 | `releases/` | 本地留档的安装包 |
 
-`legacy/python/`（**进版本库**）存放 Python 1.1.7 遗留规则与测试：`app/{core,net,services,db}` + `tests/`，可独立跑 pytest，不参与 Rust 构建。迁移待办见 `docs/书格-整改总纲-v6-2026-12-05.md`。
+`legacy/python/`（**进版本库**）存放 Python 1.1.7 遗留规则与测试：`app/{core,net,services,db}` + `tests/`，可独立跑 pytest，不参与 Rust 构建。迁移待办见 `docs/01-总纲与规约/书格-整改总纲-v6-2026-12-05.md`。
 
 ## 架构要点
 

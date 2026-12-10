@@ -51,14 +51,14 @@ __pycache__/
 *.db-shm
 
 # ---------- docs 里的字体/设计源文件（只留说明与截图） ----------
-docs/*.ttf
-docs/*.otf
-docs/*.ttc
-docs/fonts-src/
-docs/lxgw-wenkai-v1.521/
-docs/SiYuanSongTiRegular/
-docs/XiaMingXinSong/
-docs/icon-candidates/build/
+docs/09-截图与素材/*.ttf
+docs/09-截图与素材/*.otf
+docs/09-截图与素材/*.ttc
+docs/09-截图与素材/fonts-src/
+docs/09-截图与素材/lxgw-wenkai-v1.521/
+docs/09-截图与素材/SiYuanSongTiRegular/
+docs/09-截图与素材/XiaMingXinSong/
+docs/09-截图与素材/icon-candidates/build/
 
 # ---------- Python 遗留：保留在本机，不上传 ----------
 /legacy/

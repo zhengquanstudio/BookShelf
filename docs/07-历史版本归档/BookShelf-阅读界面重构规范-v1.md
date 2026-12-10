@@ -409,7 +409,7 @@ QT_QPA_PLATFORM=offscreen python _audit/feature_probe.py    # 冒烟：窗口能
 ---
 
 **版本**：v1 · 2026-11-26 · 适用 BookShelf 1.1.3 代码结构
-**上游依据**：《BookShelf-阅读体验对标Readest改造方案》v6（调研结论与实测数据），`docs/UPSTREAM.md`（复用边界）
+**上游依据**：《BookShelf-阅读体验对标Readest改造方案》v6（调研结论与实测数据），`docs/01-总纲与规约/UPSTREAM.md`（复用边界）
 
 ---
 

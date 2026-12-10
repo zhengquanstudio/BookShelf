@@ -123,7 +123,7 @@
 **v5 补充说明**：首版并不搬任何 GPL 代码，"抄规则 + 自己重写"不构成衍生作品，所以首版其实**不依赖 GPL**。之所以仍提前锁定 GPL-3，是为了避免将来真要整段移植 Calibre 模块时再做一次不可逆的许可切换。
 
 合规清单（发版前勾）：
-- [ ] `LICENSE`（GPL-3 全文）、`NOTICE`、`docs/UPSTREAM.md`
+- [ ] `LICENSE`（GPL-3 全文）、`NOTICE`、`docs/01-总纲与规约/UPSTREAM.md`
 - [ ] 若日后移植 Calibre 文件：文件头保留原版权 + 追加 "Ported into BookShelf"
 - [ ] "关于"页：源码链接
 - [ ] 安装包带 `licenses\` 目录
@@ -486,7 +486,7 @@ CI 三条硬检查（本地脚本亦可）：
 项目：BookShelf（E:\BookShelf），Python 3.11 + PySide6 6.7.3 + SQLite，Windows 桌面。
 许可 GPL-3.0-or-later。禁止 import PyQt6；core/services/net 禁止 import PySide6；
 不破 DRM、不上传书籍；只改本任务涉及的文件；改动前后 pytest -q 必须全绿。
-先读 docs/BookShelf-整合开发与整改总纲-v5.md 的第 6 章对应任务，再动手。
+先读 docs/07-历史版本归档/BookShelf-整合开发与整改总纲-v5.md 的第 6 章对应任务，再动手。
 完成时输出：改了哪些文件、每处改动的前后行为、新增测试名、手工验收步骤。
 ```
 
@@ -532,7 +532,7 @@ R2-4 reader_container 打开流程分阶段信号（探测→转换→载入→�
    UsePreviousAppDir=yes、CloseApplications=yes、LicenseFile=..\LICENSE、桌面/开始菜单/可选右键菜单、
    卸载保留 %APPDATA%；
 3) tools/build.ps1 一键 build→iscc→release+sha256；
-4) 写 docs/INSTALL-CHECKLIST.md 的 10 步并逐条验证。
+4) 写 docs/01-总纲与规约/INSTALL-CHECKLIST.md 的 10 步并逐条验证。
 ```
 
 ---

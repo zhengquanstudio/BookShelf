@@ -29,7 +29,7 @@
 | `audit/**` | 3.05 GB | 发布物料、测试书库、验收截图、**明文 `.gh-token`** | `/audit/` |
 | `releases/**` | 0.14 GB | 本地安装包留档（GitHub Release 已有） | `/releases/` |
 | `references/**` | 0.66 GB | 9 个 AGPL/GPL 参考项目，**许可证不允许混入** | `/references/` |
-| `docs/fonts-src/`、`docs/lxgw-wenkai-v1.521/` 等 | 0.15 GB | 字体源文件，产物已打包进 `apps/desktop/ui/fonts` | 显式路径规则 |
+| `docs/09-截图与素材/fonts-src/`、`docs/09-截图与素材/lxgw-wenkai-v1.521/` 等 | 0.15 GB | 字体源文件，产物已打包进 `apps/desktop/ui/fonts` | 显式路径规则 |
 | `*.db` `*.db-wal` `*.db-shm` | — | 本地书库 | 后缀规则 |
 | `*.log` `*.bak` `*.tmp` `*.zip` | — | 临时与打包产物 | 后缀规则 |
 
