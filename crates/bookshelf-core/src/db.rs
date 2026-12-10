@@ -12,9 +12,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v9 = 书库目录落库 `library_roots`（0.1.74）；
+/// 数据库结构版本。v10 = 元数据清洗留原值 `original_*`（0.1.85）；
+/// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -98,6 +99,7 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (7, m_v7_norm_paths),
     (8, m_v8_settings),
     (9, m_v9_library_roots),
+    (10, m_v10_original_meta),
 ];
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
@@ -312,6 +314,15 @@ fn m_v9_library_roots(conn: &Connection) -> Result<()> {
     if !paths.is_empty() {
         let _ = crate::roots::import_legacy(conn, &paths)?;
     }
+    Ok(())
+}
+
+/// v10（0.1.85）：元数据清洗前留一份原值，界面可查看 / 一键恢复。
+/// 清洗只改数据库副本，绝不回写电子书文件。
+fn m_v10_original_meta(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "books", "original_title", "TEXT")?;
+    ensure_column(conn, "books", "original_intro", "TEXT")?;
+    ensure_column(conn, "books", "original_publisher", "TEXT")?;
     Ok(())
 }
 
@@ -1033,6 +1044,10 @@ pub struct BookDetail {
     pub series: Option<String>,
     pub volume: Option<String>,
     pub description: Option<String>,
+    /// 0.1.85：清洗前的原值，用于「查看原始值 / 恢复原值」。
+    pub original_title: Option<String>,
+    pub original_intro: Option<String>,
+    pub original_publisher: Option<String>,
     pub page_count: Option<i64>,
     pub cover_path: Option<String>,
     pub meta_source: Option<String>,
@@ -1051,7 +1066,9 @@ pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDet
     let mut stmt = conn.prepare(
         "SELECT b.id, b.quick_hash, b.file_path, b.format, b.file_size,
                 b.title, b.subtitle, b.author_raw, b.isbn, b.publisher, b.publish_date, b.language,
-                se.name, COALESCE(b.volume_raw, CAST(b.volume AS TEXT)), b.description, b.page_count, b.cover_path,
+                se.name, COALESCE(b.volume_raw, CAST(b.volume AS TEXT)), b.description,
+                b.original_title, b.original_intro, b.original_publisher,
+                b.page_count, b.cover_path,
                 b.meta_source, b.confidence, b.status, b.drm_protected, b.favorite, b.read_state,
                 b.added_at, b.updated_at
          FROM books b
@@ -1078,16 +1095,19 @@ pub fn book_detail(conn: &Connection, quick_hash: &str) -> Result<Option<BookDet
                 series: row.get(12)?,
                 volume: row.get(13)?,
                 description: row.get(14)?,
-                page_count: row.get(15)?,
-                cover_path: row.get(16)?,
-                meta_source: row.get(17)?,
-                confidence: row.get(18)?,
-                status: row.get(19)?,
-                drm_protected: row.get::<_, i64>(20)? != 0,
-                favorite: row.get::<_, i64>(21)? != 0,
-                read_state: row.get(22)?,
-                added_at: row.get(23)?,
-                updated_at: row.get(24)?,
+                original_title: row.get(15)?,
+                original_intro: row.get(16)?,
+                original_publisher: row.get(17)?,
+                page_count: row.get(18)?,
+                cover_path: row.get(19)?,
+                meta_source: row.get(20)?,
+                confidence: row.get(21)?,
+                status: row.get(22)?,
+                drm_protected: row.get::<_, i64>(23)? != 0,
+                favorite: row.get::<_, i64>(24)? != 0,
+                read_state: row.get(25)?,
+                added_at: row.get(26)?,
+                updated_at: row.get(27)?,
                 tags: Vec::new(),
             })
         })
@@ -2304,6 +2324,36 @@ pub fn update_book_metadata(
     Ok(n)
 }
 
+/// 0.1.85：清洗前留的原值一键恢复。
+/// `fields` 取 `title` / `intro` / `publisher`；恢复后把对应 `original_*` 清空，
+/// 这样下次清洗还能重新记一份原值。只改数据库副本，不碰电子书文件。
+pub fn restore_original_meta(
+    conn: &Connection,
+    quick_hash: &str,
+    fields: &[String],
+) -> Result<usize> {
+    let mut changed = 0usize;
+    for f in fields {
+        let (col, orig) = match f.as_str() {
+            "title" => ("title", "original_title"),
+            "intro" | "description" => ("description", "original_intro"),
+            "publisher" => ("publisher", "original_publisher"),
+            _ => continue,
+        };
+        changed += conn.execute(
+            &format!(
+                "UPDATE books SET
+                    {col} = COALESCE({orig}, {col}),
+                    {orig} = NULL,
+                    updated_at = datetime('now', 'localtime')
+                  WHERE quick_hash = ?1 AND {orig} IS NOT NULL"
+            ),
+            [quick_hash],
+        )?;
+    }
+    Ok(changed)
+}
+
 /// 封面替换后只改封面路径（R4-05）。
 pub fn set_cover_path(conn: &Connection, quick_hash: &str, path: &str) -> Result<usize> {
     let n = conn.execute(
@@ -2458,6 +2508,9 @@ CREATE TABLE IF NOT EXISTS books (
   drm_protected  INTEGER NOT NULL DEFAULT 0,
   dup_group_id   INTEGER,
   dup_of         INTEGER REFERENCES books(id) ON DELETE SET NULL,
+  original_title     TEXT,
+  original_intro     TEXT,
+  original_publisher TEXT,
   added_at       TEXT,
   updated_at     TEXT
 );

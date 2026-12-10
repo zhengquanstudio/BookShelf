@@ -4,14 +4,18 @@
 
 ![书格书库界面](docs/screenshots/library.png)
 
-- 当前版本：**0.1.84**（[书格-BookShelf-v0.1.84](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.84)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.85**（[书格-BookShelf-v0.1.85](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md)
 
-## 现在能做什么（v0.1.84）
+## 现在能做什么（v0.1.85）
 
 | 能力 | 状态 |
 | --- | --- |
+| 元数据清洗：剥 HTML、剪推广段、版权页联系信息不进简介 | ✅ 0.1.85 |
+| 清洗留原值：书名 / 出版社 / 简介可「查看原始值」并一键恢复 | ✅ 0.1.85 |
+| 套装册数识别（套装共N册 / 全N册 / 第1-N册），主标题去册数、归档文件夹带册数 | ✅ 0.1.85 |
+| 卷号模板五选项：`.1` / `.01` / `（一）` / `[1]` / 不输出 | ✅ 0.1.85 |
 | 导入模式：复制 / 移动 / 移动进系统回收站；移动前全文 MD5 复核 | ✅ 0.1.84 |
 | 导入即算 full_md5 落库；查重按 quick + full 两级判定 | ✅ 0.1.84 |
 | 重复选优六级评分：EPUB 优先 + 元数据评分，体积只作次要依据 | ✅ 0.1.84 |
@@ -50,10 +54,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.84.exe
+BookShelf-Setup-Windows-0.1.85.exe
 ```
 
-> 0.1.84 发布页：[书格-BookShelf-v0.1.84](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.84)。历史版本 0.1.83 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.83)。
+> 0.1.85 发布页：[书格-BookShelf-v0.1.85](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)。历史版本 0.1.84 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.84)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 

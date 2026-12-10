@@ -153,6 +153,10 @@ fn series_name(raw: &str) -> String {
 /// 支持 `第2卷`、`第 2 册`、`卷3`、`Vol.2`、`(2)` 这类结尾写法。
 pub fn split_series_volume(name: &str) -> (String, Option<i64>) {
     let n = series_name(name);
+    // 0.1.85：套装册数（全N册 / 套装共N册）不是单卷卷号，只剥后缀、不输出卷号。
+    if let Some(info) = crate::cleanup::detect_set(&n) {
+        return (info.base, None);
+    }
     // 手写扫描：结尾是「第 N 卷/册/部/集」
     let chars: Vec<char> = n.chars().collect();
     let mut split_at: Option<(usize, i64)> = None;
@@ -214,6 +218,38 @@ pub fn split_series_volume(name: &str) -> (String, Option<i64>) {
             }
         }
         found
+    });
+    // 0.1.85 补充：结尾「卷3 / 册3」与「(2) / （2）」
+    let hit = hit.or_else(|| {
+        if let Some(close) = chars.last().copied() {
+            if close == ')' || close == '）' {
+                let open = if close == ')' { '(' } else { '（' };
+                if let Some(pos) = n.rfind(open) {
+                    let inner = n[pos + open.len_utf8()..n.len() - close.len_utf8()].trim();
+                    if !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()) {
+                        let v: i64 = inner.parse().ok()?;
+                        let char_pos = n[..pos].chars().count();
+                        if char_pos > 0 {
+                            return Some((char_pos, v));
+                        }
+                    }
+                }
+            }
+        }
+        let mut j = chars.len();
+        while j > 0 && chars[j - 1].is_ascii_digit() {
+            j -= 1;
+        }
+        if j < chars.len() && j > 0 && "卷册部集".contains(chars[j - 1]) {
+            let num: String = chars[j..].iter().collect();
+            if let Ok(v) = num.parse::<i64>() {
+                let base_len = j - 1;
+                if base_len > 0 {
+                    return Some((base_len, v));
+                }
+            }
+        }
+        None
     });
     match hit {
         Some((char_pos, v)) => {
@@ -547,6 +583,12 @@ mod tests {
         assert_eq!(split_series_volume("Dune Vol.2"), ("Dune".into(), Some(2)));
         assert_eq!(split_series_volume("三体"), ("三体".into(), None));
         assert_eq!(split_series_volume("第2卷"), ("第2卷".into(), None));
+        assert_eq!(split_series_volume("三体 卷3"), ("三体".into(), Some(3)));
+        assert_eq!(split_series_volume("三体 (2)"), ("三体".into(), Some(2)));
+        assert_eq!(split_series_volume("三体（2）"), ("三体".into(), Some(2)));
+        // 套装册数不是卷号：剥后缀但不输出卷号
+        assert_eq!(split_series_volume("心理自救指南 套装共10册"), ("心理自救指南".into(), None));
+        assert_eq!(split_series_volume("银河帝国 全三册"), ("银河帝国".into(), None));
     }
 
     /// 中文书名带 `Vol.2`：以前拿 rfind 的字节偏移去切字符数组，必 panic

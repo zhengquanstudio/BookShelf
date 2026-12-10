@@ -1693,6 +1693,23 @@ fn clean_library(apply: bool) -> Result<bookshelf_core::cleanup::CleanReport, St
     bookshelf_core::cleanup::clean_library(&mut conn, apply).map_err(|e| format!("清洗失败: {e:#}"))
 }
 
+/// 0.1.85：查看 / 恢复清洗前原值。只改数据库副本，不动电子书文件。
+#[tauri::command]
+fn restore_original_meta(key: String, fields: Vec<String>) -> Result<usize, String> {
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    db::restore_original_meta(&conn, &key, &fields)
+        .map_err(|e| format!("恢复原值失败: {e:#}"))
+}
+
+/// 0.1.85：卷号模板。未传时用默认 `arabic`（书名.1）。
+fn naming_rules(volume_style: Option<String>) -> NamingRules {
+    let mut rules = NamingRules::default();
+    if let Some(v) = volume_style.filter(|s| !s.trim().is_empty()) {
+        rules.volume_style = v;
+    }
+    rules
+}
+
 /// R4-07：作者/系列归一。默认只预览，`apply=true` 才落库。
 #[tauri::command]
 fn normalize_library(apply: bool) -> Result<bookshelf_core::normalize::NormalizeReport, String> {
@@ -4859,7 +4876,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.1.84 导入去重与按作者归档",
+        "stage": "0.1.85 元数据清洗与套装卷号",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -6280,12 +6297,13 @@ fn naming_archive_preview(
     base: String,
     layout: String,
     limit: Option<usize>,
+    volume_style: Option<String>,
 ) -> Result<Vec<PreviewRow>, String> {
     let root = root.trim();
     if root.is_empty() {
         return Err("请先填写归档根目录".into());
     }
-    let rules = NamingRules::default();
+    let rules = naming_rules(volume_style);
     let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
     let root = Path::new(root);
     let base = Path::new(base.trim());
@@ -6521,12 +6539,13 @@ fn naming_apply(
     root: String,
     base: String,
     layout: String,
+    volume_style: Option<String>,
 ) -> Result<NamingApplyResult, String> {
     let action = action.as_str();
     if !matches!(action, "rename" | "move" | "copy") {
         return Err("未知操作".into());
     }
-    let rules = NamingRules::default();
+    let rules = naming_rules(volume_style);
     let items = naming_items(keys.clone(), 200)?;
     if items.is_empty() {
         return Err("没有可处理的书籍".into());
@@ -6746,8 +6765,9 @@ fn naming_preview(
     template: String,
     keys: Vec<String>,
     limit: Option<usize>,
+    volume_style: Option<String>,
 ) -> Result<Vec<PreviewRow>, String> {
-    let rules = NamingRules::default();
+    let rules = naming_rules(volume_style);
     let items = naming_items(keys, limit.unwrap_or(30).min(200))?;
     let reserved = disk_names(
         items
@@ -6868,6 +6888,7 @@ fn main() {
             write_epub_metadata,
             normalize_library,
             clean_library,
+            restore_original_meta,
             batch_state,
             batch_favorite,
             batch_archive,

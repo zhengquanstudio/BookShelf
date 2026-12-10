@@ -31,7 +31,8 @@ impl Default for NamingRules {
             file_template: "{作者} - {书名}{卷号} ({年份}).{扩展名}".into(),
             chinese_author_no_country: true,
             illegal_char_replacement: "_".into(),
-            volume_style: "第N卷".into(),
+            // 0.1.85：calibre / Koodo 事实标准 `书名.1`
+            volume_style: "arabic".into(),
             max_title_len: 120,
             max_path_len: 250,
         }
@@ -202,7 +203,50 @@ impl TemplateVars {
     }
 }
 
-/// 由元数据组装模板变量；卷号按 `volume_style`（第N卷 / VN / N）格式化。
+fn cn_number(n: i64) -> String {
+    const D: [&str; 10] = [
+        "零", "一", "二", "三", "四", "五", "六", "七", "八", "九",
+    ];
+    if n <= 0 {
+        return n.to_string();
+    }
+    if n < 10 {
+        return D[n as usize].to_string();
+    }
+    if n < 20 {
+        return format!("十{}", if n == 10 { "" } else { D[(n % 10) as usize] });
+    }
+    if n < 100 {
+        let tail = if n % 10 == 0 {
+            String::new()
+        } else {
+            D[(n % 10) as usize].to_string()
+        };
+        return format!("{}十{tail}", D[(n / 10) as usize]);
+    }
+    n.to_string()
+}
+
+/// 0.1.85：卷号模板五个选项。
+/// `arabic`（默认）→ `.1`；`zero` → `.01`；`cn` → `（一）`；
+/// `bracket` → `[1]`；`none` → 空。保留旧值 `第N卷` / `VN` / `N` 兼容。
+pub fn format_volume(n: i64, style: &str) -> String {
+    if n <= 0 {
+        return String::new();
+    }
+    match style {
+        "arabic" | "" => format!(".{n}"),
+        "zero" => format!(".{n:02}"),
+        "cn" => format!("（{}）", cn_number(n)),
+        "bracket" => format!("[{n}]"),
+        "none" => String::new(),
+        "VN" | "V N" => format!(" V{n}"),
+        "N" => format!(" {n}"),
+        _ => format!(" 第{n}卷"),
+    }
+}
+
+/// 由元数据组装模板变量；卷号按 `volume_style`（.1 / .01 / （一） / [1]）格式化。
 pub fn vars_from_metadata(
     meta: &Metadata,
     extension: &str,
@@ -219,14 +263,10 @@ pub fn vars_from_metadata(
         rules.max_title_len,
         &rules.illegal_char_replacement,
     );
-    let volume = match meta.volume {
-        Some(n) if n > 0 => match rules.volume_style.as_str() {
-            "V N" | "VN" => format!(" V{n}"),
-            "N" => format!(" {n}"),
-            _ => format!(" 第{n}卷"),
-        },
-        _ => String::new(),
-    };
+    let volume = meta
+        .volume
+        .map(|n| format_volume(n, &rules.volume_style))
+        .unwrap_or_default();
     let year = meta
         .publish_date
         .as_deref()
@@ -415,14 +455,10 @@ fn vars_from_item(item: &PreviewItem, rules: &NamingRules) -> TemplateVars {
         rules.max_title_len,
         &rules.illegal_char_replacement,
     );
-    let volume = match item.volume {
-        Some(n) if n > 0 => match rules.volume_style.as_str() {
-            "VN" | "V N" => format!(" V{n}"),
-            "N" => format!(" {n}"),
-            _ => format!(" 第{n}卷"),
-        },
-        _ => String::new(),
-    };
+    let volume = item
+        .volume
+        .map(|n| format_volume(n, &rules.volume_style))
+        .unwrap_or_default();
     TemplateVars {
         author: author.clone(),
         title,
@@ -1240,5 +1276,30 @@ mod tests {
             render_template("{作者} [{国家}] - {书名} ({年份}).{扩展名}", &vars),
             "Michael Crichton [美] - 侏罗纪公园.epub"
         );
+    }
+
+    #[test]
+    fn volume_styles_render_five_ways() {
+        assert_eq!(format_volume(1, "arabic"), ".1");
+        assert_eq!(format_volume(1, "zero"), ".01");
+        assert_eq!(format_volume(1, "cn"), "（一）");
+        assert_eq!(format_volume(12, "cn"), "（十二）");
+        assert_eq!(format_volume(1, "bracket"), "[1]");
+        assert_eq!(format_volume(1, "none"), "");
+        assert_eq!(format_volume(2, "第N卷"), " 第2卷");
+
+        let rules = NamingRules {
+            volume_style: "arabic".into(),
+            ..Default::default()
+        };
+        let item = PreviewItem {
+            title: "万历十五年".into(),
+            author: "黄仁宇".into(),
+            volume: Some(1),
+            extension: "epub".into(),
+            ..Default::default()
+        };
+        let vars = vars_from_item(&item, &rules);
+        assert_eq!(render_template("{书名}{卷号}", &vars), "万历十五年.1");
     }
 }

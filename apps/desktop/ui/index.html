@@ -562,6 +562,18 @@
           <input id="uiNamingTemplate" type="text" spellcheck="false" placeholder="{作者} [{国家}] - {书名}{卷号} ({年份}).{扩展名}">
           <div class="uiseg uinamevars" id="uiNamingVars"></div>
           <div class="uihint" id="uiNamingPreview"></div>
+          <div class="uiset" style="margin-top:10px">
+            <div class="k"><b>卷号模板</b><div>默认「书名.1」与 calibre / Koodo 一致；方括号仅用于状态标记，不建议和卷号混用</div></div>
+            <div class="uiact">
+              <select id="uiVolumeStyle">
+                <option value="arabic">阿拉伯数字　万历十五年.1</option>
+                <option value="zero">补零　　　　万历十五年.01</option>
+                <option value="cn">中文数字　　万历十五年（一）</option>
+                <option value="bracket">方括号　　　万历十五年[1]</option>
+                <option value="none">不输出　　　万历十五年</option>
+              </select>
+            </div>
+          </div>
         </section>
 
         <section class="uipane" data-p="meta">
@@ -672,7 +684,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.84</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.85</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -784,6 +796,12 @@
         <label for="fVolume">卷</label><input id="fVolume" />
         <label for="fDesc">简介</label><textarea id="fDesc"></textarea>
       </div>
+      <div class="origrow">
+        <button type="button" class="btn" id="mOrigView">查看原始值</button>
+        <button type="button" class="btn" id="mOrigRestore">恢复原值</button>
+        <span class="sub">清洗只改书库记录，书内原文不受影响</span>
+      </div>
+      <pre class="origbox sub" id="mOrigBox" style="display:none;white-space:pre-wrap"></pre>
       <label class="opfopt"><input id="mWriteOpf" type="checkbox" /> 同时写回 EPUB 文件（会改原文件，自动留 3 份带时间戳的备份；可在「设置 → 性能与缓存」撤销）</label>
       <div class="sub" id="mOpfHint"></div>
     </div>
@@ -1370,7 +1388,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.84</div>
+      <div class="abver" id="aboutVer">版本 0.1.85</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

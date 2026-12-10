@@ -3084,6 +3084,8 @@ window.addEventListener("keydown", (ev) => {
 
 // ---------- 元数据编辑弹窗（R4-05） ----------
 let pendingCover = null;
+// 0.1.85：清洗前原值，供「查看原始值 / 恢复原值」使用
+let metaOriginals = { title: "", intro: "", publisher: "" };
 
 function openMetaEditor(b, d) {
   const H = (id) => $(id);
@@ -3108,9 +3110,60 @@ function openMetaEditor(b, d) {
     : "当前格式不支持写回内嵌元数据（PDF/MOBI 只改书库记录）";
   pendingCover = null;
   H("mCoverFile").value = "";
+  metaOriginals = {
+    title: d.original_title || "",
+    intro: d.original_intro || "",
+    publisher: d.original_publisher || "",
+  };
+  const ob = H("mOrigBox");
+  if (ob) { ob.style.display = "none"; ob.textContent = ""; }
   H("metaModal").classList.add("on");
   H("fTitle").focus();
 }
+
+// 0.1.85：查看 / 恢复清洗前的原值（只动数据库副本）
+$("mOrigView").onclick = () => {
+  const box = $("mOrigBox");
+  if (!box) return;
+  if (box.style.display !== "none") {
+    box.style.display = "none";
+    return;
+  }
+  const rows = [
+    ["原书名", metaOriginals.title],
+    ["原出版社", metaOriginals.publisher],
+    ["原简介", metaOriginals.intro],
+  ];
+  const has = rows.some(([, v]) => v);
+  box.textContent = has
+    ? rows.map(([k, v]) => `${k}：${v || "（未记录）"}`).join("\n\n")
+    : "没有记录到原始值（只清洗过且确实改过字段的书才有）。";
+  box.style.display = "block";
+};
+
+$("mOrigRestore").onclick = async () => {
+  const b = detailBook;
+  if (!b) return;
+  if (!metaOriginals.title && !metaOriginals.intro && !metaOriginals.publisher) {
+    toast("这本书没有可恢复的原始值");
+    return;
+  }
+  if (!confirm("恢复清洗前的书名 / 出版社 / 简介？只改书库记录，不动电子书文件。")) return;
+  $("mOrigRestore").disabled = true;
+  try {
+    await invoke("restore_original_meta", {
+      key: b.key,
+      fields: ["title", "intro", "publisher"],
+    });
+    const fresh = await invoke("book_detail", { key: b.key });
+    openMetaEditor(b, fresh || {});
+    toast("已恢复原始值");
+  } catch (e) {
+    toast("恢复失败：" + e);
+  } finally {
+    $("mOrigRestore").disabled = false;
+  }
+};
 
 // 0.1.76：语言下拉 —— 历史值 zh-CN / chi 映射到内置项，其他落到自定义输入。
 function setLangSelect(raw) {
@@ -9238,7 +9291,7 @@ $("cleanBtn").onclick = async () => {
   btn.disabled = true; btn.textContent = "清洗…";
   try {
     const r = await invoke("clean_library", { apply: true });
-    toast(`ISBN 检查 ${r.isbn_checked}·修正 ${r.isbn_fixed}·非法 ${r.isbn_invalid}｜补书名 ${r.title_filled}·作者 ${r.author_filled}·卷号 ${r.volume_filled}`);
+    toast(`ISBN 修正 ${r.isbn_fixed}·非法置空 ${r.isbn_cleared}｜简介清洗 ${r.intro_cleaned}（推广 ${r.promo_cut}·版权页 ${r.contact_cut}）｜出版方清空 ${r.publisher_cleared}·日期 ${r.date_cleared}·书名 ${r.title_cleaned}·套装 ${r.sets_detected}｜补书名 ${r.title_filled}·作者 ${r.author_filled}·卷号 ${r.volume_filled}`);
     await loadLibrary();
   } catch (e) {
     toast("清洗出错：" + e);
@@ -9251,6 +9304,10 @@ $("cleanBtn").onclick = async () => {
 // 0.1.76：默认 = 作者在前 + 书名 + 年份（年份取出版日期，见 Rust naming_items）
 const NM_DEFAULT = NM_PRESETS["author-year"];
 const NM_VARS = ["作者", "书名", "副标题", "系列", "卷号", "年份", "国家", "出版社", "ISBN", "作者全", "扩展名"];
+// 0.1.85：卷号模板（arabic / zero / cn / bracket / none），默认 calibre 风格
+function getNmVolumeStyle() {
+  return localStorage.getItem("bookshelf.naming.volume_style") || "arabic";
+}
 // 0.1.78：0.1.76 的四套默认模板把「国家占位」留给了本版，升级用户如果还留着旧默认，
 // 归档向导会一直渲染不出 [美]。只升「恰好等于旧默认」的，用户自定义过的模板一律保留。
 (function upgradeNamingCountry() {
@@ -9369,9 +9426,9 @@ async function renderNmPreview() {
     const rows = arch
       ? await invoke("naming_archive_preview", {
           template: tpl, keys, root: $("nmRoot").value.trim(), base: $("root").value.trim() || DEFAULT_ROOT,
-          layout: $("nmLayout").value, limit: 40,
+          layout: $("nmLayout").value, limit: 40, volumeStyle: getNmVolumeStyle(),
         })
-      : await invoke("naming_preview", { template: tpl, keys, limit: 40 });
+      : await invoke("naming_preview", { template: tpl, keys, limit: 40, volumeStyle: getNmVolumeStyle() });
     renderNmRows(rows);
     const c = rows.filter((r) => r.status === "conflict").length;
     const b = rows.filter((r) => r.status === "blocked").length;
@@ -9435,6 +9492,7 @@ $("nmApply").onclick = async () => {
     const r = await invoke("naming_apply", {
       template: tpl, keys, action, root: $("nmRoot").value.trim(),
       base: $("root").value.trim() || DEFAULT_ROOT, layout: $("nmLayout").value,
+      volumeStyle: getNmVolumeStyle(),
     });
     localStorage.setItem("bookshelf.naming.root", $("nmRoot").value.trim());
     let msg = `完成 ${r.done} 本`;
@@ -10667,9 +10725,12 @@ const UI_ACCENT_LABEL = { bronze: "棕", blue: "蓝", green: "绿", purple: "紫
 function renderUiNamingPreview() {
   const box = $("uiNamingPreview");
   if (!box) return;
+  const volSample = {
+    arabic: ".1", zero: ".01", cn: "（一）", bracket: "[1]", none: "",
+  };
   const values = {
     作者: "Michael Crichton", 书名: "侏罗纪公园", 副标题: "", 系列: "侏罗纪公园",
-    卷号: "", 年份: "1990", 国家: "美", 出版社: "Example Press", ISBN: "9780000000002",
+    卷号: volSample[getNmVolumeStyle()] ?? ".1", 年份: "1990", 国家: "美", 出版社: "Example Press", ISBN: "9780000000002",
     作者全: "Michael Crichton", 扩展名: "epub",
   };
   let text = $("uiNamingTemplate").value.trim() || NM_DEFAULT;
@@ -10743,6 +10804,7 @@ function fillUiModal() {
   $("setImportUnknown").value = localStorage.getItem("bookshelf.import.unknown") || "pending";
   $("setImportConflict").value = localStorage.getItem("bookshelf.import.conflict") || "rename";
   $("uiNamingTemplate").value = localStorage.getItem("bookshelf.naming.template") || nmTpl;
+  $("uiVolumeStyle").value = getNmVolumeStyle();
   initUiNamingVars();
   renderUiNamingPreview();
   const cv = getCvOpt();
@@ -10813,6 +10875,16 @@ $("uiNameTpl").addEventListener("click", (ev) => {
   toast("命名模板已设为「" + b.textContent + "」");
 });
 $("uiNamingTemplate").addEventListener("input", renderUiNamingPreview);
+// 0.1.85：卷号模板切换；方括号只用于状态标记，选它时提示一次
+$("uiVolumeStyle").addEventListener("change", () => {
+  const v = $("uiVolumeStyle").value;
+  localStorage.setItem("bookshelf.naming.volume_style", v);
+  renderUiNamingPreview();
+  if (v === "bracket" && localStorage.getItem("bookshelf.naming.volume_bracket_hint") !== "1") {
+    localStorage.setItem("bookshelf.naming.volume_bracket_hint", "1");
+    toast("方括号建议只用于［未校对］［缺页］这类状态标记，和卷号混用容易混淆");
+  }
+});
 // 0.1.76：书库目录浏览按钮
 $("uiRootBrowse").onclick = async () => {
   try {
@@ -10881,6 +10953,7 @@ $("uiSave").onclick = async () => {
   localStorage.setItem("bookshelf.import.conflict", $("setImportConflict").value);
   nmTpl = $("uiNamingTemplate").value.trim() || NM_DEFAULT;
   localStorage.setItem("bookshelf.naming.template", nmTpl);
+  localStorage.setItem("bookshelf.naming.volume_style", $("uiVolumeStyle").value || "arabic");
   $("nmTpl").value = nmTpl;
   const root = $("uiRoot").value.trim();
   const oldDefault = defaultRoot()?.path || $("root").value.trim() || DEFAULT_ROOT;
