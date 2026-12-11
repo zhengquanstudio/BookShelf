@@ -5,7 +5,7 @@
 //! 2. 已接入格式解析失败时兜底，避免"打不开就当没有"。
 
 use crate::model::{BookFormat, BookManifest, LocatorScheme, Metadata};
-use crate::parser::EbookParser;
+use crate::parser::{EbookParser, FileFormat, ParsedContent};
 use anyhow::Result;
 use std::path::Path;
 
@@ -20,7 +20,11 @@ impl EbookParser for FallbackParser {
         true
     }
 
-    fn parse(&self, path: &Path) -> Result<BookManifest> {
+    fn supported_formats(&self) -> Vec<FileFormat> {
+        Vec::new()
+    }
+
+    fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -56,7 +60,7 @@ impl EbookParser for FallbackParser {
         manifest
             .warnings
             .push(format!("{} 暂无解析后端，仅记录文件与文件名元数据", ext));
-        Ok(manifest)
+        Ok(ParsedContent::from_manifest(manifest))
     }
 }
 

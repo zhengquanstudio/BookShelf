@@ -5,7 +5,7 @@
 //! 不是"无标题、无作者"的记录。
 
 use crate::model::{BookFormat, BookManifest, LocatorScheme, Metadata};
-use crate::parser::{fallback, EbookParser};
+use crate::parser::{fallback, EbookParser, FileFormat, ParsedContent};
 use anyhow::{bail, Result};
 use std::path::Path;
 
@@ -20,7 +20,11 @@ impl EbookParser for MobiParser {
         matches!(ext, "mobi" | "azw3" | "azw" | "kf8" | "prc")
     }
 
-    fn parse(&self, path: &Path) -> Result<BookManifest> {
+    fn supported_formats(&self) -> Vec<FileFormat> {
+        vec![FileFormat::Mobi, FileFormat::Azw3]
+    }
+
+    fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         // B-18：以前直接 `std::fs::read` —— 这是唯一绕过 limits 的解析入口，
         // 一个几百 MB 的假 mobi 就能把内存吃干。和 pdf.rs 一样走限额读取。
         let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)?;
@@ -83,7 +87,7 @@ impl EbookParser for MobiParser {
                 .warnings
                 .push("MOBI 头里没有书名，已用文件名".into());
         }
-        Ok(manifest)
+        Ok(ParsedContent::from_manifest(manifest))
     }
 }
 

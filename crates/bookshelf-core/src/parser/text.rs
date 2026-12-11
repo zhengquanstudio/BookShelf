@@ -4,13 +4,16 @@
 //! 在三种最常见的编码间做嗅探，失败就退回 UTF-8 lossy 并记 warning。
 
 use crate::model::{BookFormat, BookManifest, Chapter, LocatorScheme, Metadata};
-use crate::parser::EbookParser;
+use crate::parser::{EbookParser, FileFormat, ParsedContent};
 use anyhow::{Context, Result};
 use std::path::Path;
 
-pub struct TextParser;
+pub struct TxtParser;
 
-impl EbookParser for TextParser {
+/// 旧名称保留，避免影响已有调用方。
+pub type TextParser = TxtParser;
+
+impl EbookParser for TxtParser {
     fn name(&self) -> &'static str {
         "text"
     }
@@ -19,7 +22,11 @@ impl EbookParser for TextParser {
         matches!(ext, "txt" | "md" | "markdown" | "html" | "htm" | "xhtml")
     }
 
-    fn parse(&self, path: &Path) -> Result<BookManifest> {
+    fn supported_formats(&self) -> Vec<FileFormat> {
+        vec![FileFormat::Txt, FileFormat::Markdown, FileFormat::Html]
+    }
+
+    fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         // 只读开头 1MB 够判编码、拿 frontmatter / <title>、切前几章；
         // 100MB 的 TXT 不必在入库时整本读一遍（正文由 textdoc 按需渲染）。
         const META_BYTES: u64 = 1024 * 1024;
@@ -98,7 +105,7 @@ impl EbookParser for TextParser {
                 .warnings
                 .push("文本存在无法解码的字节，已替换为占位字符".into());
         }
-        Ok(manifest)
+        Ok(ParsedContent::from_manifest(manifest))
     }
 }
 

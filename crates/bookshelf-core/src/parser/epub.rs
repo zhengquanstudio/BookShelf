@@ -8,7 +8,7 @@
 
 use crate::model::{BookFormat, BookManifest, Chapter, LocatorScheme, Metadata, ResourceEntry};
 use crate::parser::epub_toc::{self, TocKind};
-use crate::parser::EbookParser;
+use crate::parser::{EbookParser, FileFormat, ParsedContent};
 use crate::textutil::{percent_decode, strip_tags};
 use anyhow::{anyhow, Context, Result};
 use quick_xml::events::Event;
@@ -28,7 +28,11 @@ impl EbookParser for EpubParser {
         matches!(ext, "epub" | "kepub")
     }
 
-    fn parse(&self, path: &Path) -> Result<BookManifest> {
+    fn supported_formats(&self) -> Vec<FileFormat> {
+        vec![FileFormat::Epub]
+    }
+
+    fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         let file =
             File::open(path).with_context(|| format!("打开 EPUB 失败: {}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).context("EPUB 不是合法 ZIP 包")?;
@@ -184,7 +188,7 @@ impl EbookParser for EpubParser {
                 .warnings
                 .push("OPF 缺少 dc:title，已回落到文件名".into());
         }
-        Ok(manifest)
+        Ok(ParsedContent::from_manifest(manifest))
     }
 }
 
@@ -821,5 +825,64 @@ mod tests {
 
         let plain = r#"<html><head><title>巨流河</title></head><body><p>无标题</p></body></html>"#;
         assert_eq!(extract_heading(plain, "巨流河"), None);
+    }
+
+    #[test]
+    fn trait_content_matches_manifest_and_loads_resources_lazily() {
+        use std::io::Write;
+
+        let path = std::env::temp_dir().join(format!(
+            "bookshelf_epub_trait_{}_{}.epub",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let file = File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#,
+            ),
+            (
+                "OPS/content.opf",
+                r#"<package version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>测试书</dc:title><dc:creator>作者</dc:creator></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="Images/pic.jpg" media-type="image/jpeg"/></manifest><spine toc="ncx"><itemref idref="c1"/></spine></package>"#,
+            ),
+            (
+                "OPS/toc.ncx",
+                r#"<ncx><navMap><navPoint><navLabel><text>第一章</text></navLabel><content src="Text/ch1.xhtml"/></navPoint></navMap></ncx>"#,
+            ),
+            (
+                "OPS/Text/ch1.xhtml",
+                r#"<html><body><h1>第一章</h1><p>正文</p></body></html>"#,
+            ),
+            ("OPS/Images/pic.jpg", "JPEG-BYTES"),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let parser: Box<dyn EbookParser> = Box::new(EpubParser);
+        let legacy = parser.parse(&path).unwrap();
+        let content = parser.parse_content(&path).unwrap();
+        assert_eq!(parser.supported_formats(), vec![FileFormat::Epub]);
+        assert_eq!(content.metadata().title, legacy.metadata.title);
+        assert_eq!(
+            format!("{:?}", content.spine),
+            format!("{:?}", legacy.chapters)
+        );
+        assert_eq!(format!("{:?}", content.toc), format!("{:?}", legacy.toc));
+        assert_eq!(content.spine[0].title.as_deref(), Some("第一章"));
+        assert_eq!(content.resources.entries().len(), 3);
+        assert_eq!(
+            content.resources.read("OPS/Images/pic.jpg").unwrap(),
+            b"JPEG-BYTES"
+        );
+
+        std::fs::remove_file(path).unwrap();
     }
 }

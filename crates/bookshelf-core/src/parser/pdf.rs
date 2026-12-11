@@ -7,7 +7,7 @@
 //! 绝大多数 PDF 的 Info 字典是未压缩的明文，够用；加密/压缩的会降级为文件名。
 
 use crate::model::{BookFormat, BookManifest, LocatorScheme, Metadata};
-use crate::parser::{fallback, EbookParser};
+use crate::parser::{fallback, EbookParser, FileFormat, ParsedContent};
 use anyhow::Result;
 use std::path::Path;
 
@@ -22,7 +22,11 @@ impl EbookParser for PdfParser {
         ext == "pdf"
     }
 
-    fn parse(&self, path: &Path) -> Result<BookManifest> {
+    fn supported_formats(&self) -> Vec<FileFormat> {
+        vec![FileFormat::Pdf]
+    }
+
+    fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         // R8 A4：只取元数据却要整份读，先卡 1 GB，别为了个标题把内存吃光
         let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)?;
         let title = info_value(&bytes, "/Title");
@@ -70,7 +74,7 @@ impl EbookParser for PdfParser {
                 .warnings
                 .push("PDF 信息字典里没有标题，已用文件名".into());
         }
-        Ok(manifest)
+        Ok(ParsedContent::from_manifest(manifest))
     }
 }
 
