@@ -4,11 +4,11 @@
 
 ![书格书库界面](docs/09-截图与素材/screenshots/library.png)
 
-- 当前版本：**0.1.86**（[书格-BookShelf-v0.1.86](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.87**（[书格-BookShelf-v0.1.87](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.87)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md)（文档/产物/skill 各放哪里）
 
-## 现在能做什么（v0.1.86）
+## 现在能做什么（v0.1.87）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -58,10 +58,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.86.exe
+BookShelf-Setup-Windows-0.1.87.exe
 ```
 
-> 0.1.86 发布页：[书格-BookShelf-v0.1.86](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)。历史版本 0.1.85 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.85)。
+> 0.1.87 发布页：[书格-BookShelf-v0.1.87](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.87)。历史版本 0.1.86 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.86)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 
