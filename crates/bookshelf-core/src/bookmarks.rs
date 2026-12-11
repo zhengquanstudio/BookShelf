@@ -30,6 +30,12 @@ pub struct Bookmark {
     pub color: String,
     /// `bookmark` 普通书签 / `excerpt` 摘录（R5-07 复用）
     pub kind: String,
+    /// `cfi`（EPUB）/ `char_offset`（Markdown）
+    #[serde(default = "default_location_type")]
+    pub location_type: String,
+    /// Markdown 规范化正文中的起始字符偏移；旧记录为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub char_offset: Option<usize>,
     pub created_at: String,
 }
 
@@ -38,6 +44,10 @@ struct Locator {
     href: String,
     #[serde(default)]
     ratio: f64,
+}
+
+pub(crate) fn default_location_type() -> String {
+    "cfi".into()
 }
 
 fn locator(href: &str, ratio: f64) -> String {
@@ -60,6 +70,20 @@ fn ids_of(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare("SELECT id FROM books WHERE quick_hash = ?1")?;
     let rows = stmt.query_map([quick_hash], |r| r.get(0))?;
     rows.collect()
+}
+
+/// 读取时把 Markdown 的 `#char_offset=N` 片段拆成结构化定位字段。
+pub(crate) fn split_markdown_offset(href: &str) -> (&str, Option<usize>) {
+    let Some((base, raw)) = href.rsplit_once("#char_offset=") else {
+        return (href, None);
+    };
+    if !base.starts_with("md:") {
+        return (href, None);
+    }
+    match raw.parse::<usize>() {
+        Ok(offset) => (base, Some(offset)),
+        Err(_) => (href, None),
+    }
 }
 
 /// 找这本书同一处已有的标记 id。
@@ -175,16 +199,24 @@ pub fn list(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<Bookmar
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
         let loc: String = r.get(1)?;
-        let (href, ratio) = parse_locator(&loc);
+        let (stored_href, ratio) = parse_locator(&loc);
+        let (href, char_offset) = split_markdown_offset(&stored_href);
+        let location_type = if char_offset.is_some() {
+            "char_offset".into()
+        } else {
+            default_location_type()
+        };
         Ok(Bookmark {
             id: r.get(0)?,
-            href,
+            href: href.to_string(),
             ratio,
             chapter: r.get(2)?,
             text: r.get(3)?,
             note: r.get(4)?,
             color: r.get(5)?,
             kind: r.get(6)?,
+            location_type,
+            char_offset,
             created_at: r.get(7)?,
         })
     })?;
@@ -392,6 +424,35 @@ mod tests {
         assert!((got[0].ratio - 0.3).abs() < 1e-9);
         assert_eq!(got[0].chapter, "第一章");
         assert_eq!(got[0].text.as_deref(), Some("一句话"));
+        assert_eq!(got[0].location_type, "cfi");
+        assert_eq!(got[0].char_offset, None);
+    }
+
+    #[test]
+    fn markdown_char_offset_survives_locator_roundtrip() {
+        let conn = db_with_book();
+        add(
+            &conn,
+            "aaa",
+            "md:0#char_offset=17",
+            0.25,
+            "第一章",
+            Some("需要划线的句子"),
+            None,
+            "#ffe08a",
+            "excerpt",
+        )
+        .unwrap();
+        let got = list(&conn, "aaa").unwrap();
+        assert_eq!(got[0].href, "md:0");
+        assert_eq!(got[0].location_type, "char_offset");
+        assert_eq!(got[0].char_offset, Some(17));
+        let raw: String = conn
+            .query_row("SELECT locator_json FROM bookmarks LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(raw.contains("md:0#char_offset=17"));
     }
 
     #[test]

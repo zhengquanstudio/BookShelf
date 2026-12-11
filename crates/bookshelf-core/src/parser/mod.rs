@@ -10,6 +10,7 @@ mod content;
 pub(crate) mod epub;
 mod epub_toc;
 mod fallback;
+mod markdown;
 mod mobi;
 mod pdf;
 mod text;
@@ -24,6 +25,7 @@ use std::path::Path;
 
 pub use content::{empty_content, ParsedContent, ResourceHandle};
 pub use epub::EpubParser;
+pub use markdown::MarkdownParser;
 pub use storage::{LocalStorageBackend, StorageBackend};
 pub use text::{TextParser, TxtParser};
 
@@ -115,6 +117,7 @@ impl ParserRegistry {
 /// 其余格式（FB2 / CBZ / DOCX）走降级记录。
 pub fn default_registry() -> ParserRegistry {
     ParserRegistry::new(vec![
+        Box::new(markdown::MarkdownParser),
         Box::new(text::TxtParser),
         Box::new(epub::EpubParser),
         Box::new(pdf::PdfParser),
@@ -217,7 +220,7 @@ mod tests {
         assert_eq!(content.manifest().extra, legacy.extra);
         assert_eq!(
             parser.supported_formats(),
-            vec![FileFormat::Txt, FileFormat::Markdown, FileFormat::Html,]
+            vec![FileFormat::Txt, FileFormat::Html,]
         );
 
         std::fs::remove_file(path).unwrap();

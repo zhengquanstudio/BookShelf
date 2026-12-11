@@ -3398,7 +3398,10 @@ async function openBookInPlace(b) {
     $("statusText").textContent = "读取正文失败：" + e;
     return;
   }
-  chapters = body.chapters || [];
+  chapters = (body.chapters || []).map((c) => ({
+    ...c,
+    content_type: String(c.href || "").startsWith("md:") ? "markdown-html" : "html",
+  }));
   if (!chapters.length) {
     $("statusText").textContent = "这本书没有可显示的正文";
     return;
@@ -4685,25 +4688,31 @@ function makeSection(c, i, ctx) {
   sec.dataset.idx = String(i);
   sec.id = "ch-" + i;
   if (i === 0) sec.dataset.first = "1";
+  const contentType = String(c.href || "").startsWith("md:") ? "markdown-html" : "html";
   let doc = null;
-  try {
-    doc = ctx.parser.parseFromString(c.html, "text/html");
-  } catch (e) {}
+  if (contentType === "markdown-html") {
+    // comrak 已关闭原始 HTML；仍使用 EPUB 的 .chap 容器，不增加 iframe。
+    sec.innerHTML = c.html || "";
+  } else {
+    try {
+      doc = ctx.parser.parseFromString(c.html, "text/html");
+    } catch (e) {}
+  }
   if (doc) {
     for (const l of doc.querySelectorAll('link[rel~="stylesheet"]')) ctx.addCss(l.getAttribute("href"));
     for (const s of doc.querySelectorAll("style")) sec.appendChild(document.importNode(s, true));
     const body = doc.body;
     if (body) for (const n of Array.from(body.childNodes)) sec.appendChild(document.importNode(n, true));
-    // 0.1.75：小节 id 必须与 scanSections 的预扫结果一一对应，目录跳转才找得到节点。
-    const subDefs = sectionIndex[i] || [];
-    Array.from(sec.querySelectorAll("h2,h3,h4,h5,h6")).forEach((h, k) => {
-      const def = subDefs[k];
-      if (!def) return;
-      if (!h.getAttribute("id")) h.setAttribute("id", def.id);
-      h.setAttribute("data-sec-id", def.id);
-    });
     decorateFootnotes(sec, i);
   }
+  // 0.1.75：小节 id 必须与 scanSections 的预扫结果一一对应，目录跳转才找得到节点。
+  const subDefs = sectionIndex[i] || [];
+  Array.from(sec.querySelectorAll("h2,h3,h4,h5,h6")).forEach((h, k) => {
+    const def = subDefs[k];
+    if (!def) return;
+    if (!h.getAttribute("id")) h.setAttribute("id", def.id);
+    h.setAttribute("data-sec-id", def.id);
+  });
   if (!sec.childNodes.length) {
     const p = document.createElement("p");
     p.textContent = "（本章无内容）";
@@ -5666,7 +5675,7 @@ function textMapOf(sec) {
 }
 
 // 在章节里找摘要文字，多个命中取最接近保存位置的那个
-function rangeOfQuote(sec, quote, ratio) {
+function rangeOfQuote(sec, quote, ratio, charOffset) {
   const q = String(quote || "").replace(/\s+/g, " ").trim();
   if (!q) return null;
   let tm = textMapCache.get(sec);
@@ -5675,17 +5684,24 @@ function rangeOfQuote(sec, quote, ratio) {
     textMapCache.set(sec, tm);
   }
   const { norm, map } = tm;
-  let at = norm.indexOf(q);
-  if (at < 0) return null;
-  let best = at;
-  let bestScore = Infinity;
-  while (at >= 0) {
-    const score = Math.abs(at / Math.max(1, norm.length) - (ratio || 0));
-    if (score < bestScore) {
-      bestScore = score;
-      best = at;
+  let best = Number.isInteger(charOffset)
+    && charOffset >= 0
+    && norm.slice(charOffset, charOffset + q.length) === q
+    ? charOffset
+    : -1;
+  if (best < 0) {
+    let at = norm.indexOf(q);
+    if (at < 0) return null;
+    best = at;
+    let bestScore = Infinity;
+    while (at >= 0) {
+      const score = Math.abs(at / Math.max(1, norm.length) - (ratio || 0));
+      if (score < bestScore) {
+        bestScore = score;
+        best = at;
+      }
+      at = norm.indexOf(q, at + 1);
     }
-    at = norm.indexOf(q, at + 1);
   }
   const start = map[best];
   const end = map[Math.min(map.length - 1, best + q.length - 1)];
@@ -5708,7 +5724,7 @@ function applyAnnotHighlights() {
     if (!a.text || !a.href) continue;
     const sec = root.querySelector(`.chap[data-href="${CSS.escape(a.href)}"]`);
     if (!sec) continue;
-    const r = rangeOfQuote(sec, a.text, a.ratio);
+    const r = rangeOfQuote(sec, a.text, a.ratio, a.char_offset);
     if (r) groups[colorKeyOf(a.color)].push(r);
   }
   for (const k of Object.keys(groups)) {
@@ -5976,7 +5992,16 @@ function selectionSpot() {
     const rect = range.getBoundingClientRect();
     ratio = Math.min(1, Math.max(0, (pg.scrollTop + rect.top - pg.getBoundingClientRect().top - secTop) / span));
   }
-  return { href, idx, ratio, chapter: (chapters[idx] || {}).title || "", text: text.slice(0, 1200) };
+  let locationType = "cfi";
+  let charOffset = null;
+  if (href.startsWith("md:")) {
+    const prefix = document.createRange();
+    prefix.selectNodeContents(sec);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    charOffset = prefix.toString().replace(/\s+/g, " ").trimStart().length;
+    locationType = "char_offset";
+  }
+  return { href, idx, ratio, chapter: (chapters[idx] || {}).title || "", text: text.slice(0, 1200), locationType, charOffset };
 }
 
 function updateSelBtn() {
@@ -6187,7 +6212,9 @@ async function addAnnotation(spot, colorKey, openNotes) {
   try {
     const newId = await invoke("add_bookmark", {
       key: curKey,
-      href: spot.href,
+      href: spot.locationType === "char_offset"
+        ? `${spot.href}#char_offset=${spot.charOffset}`
+        : spot.href,
       ratio: spot.ratio,
       chapter: spot.chapter,
       text: spot.text,

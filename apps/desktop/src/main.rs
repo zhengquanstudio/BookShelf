@@ -3997,8 +3997,7 @@ fn open_book_impl(key: String) -> Result<BookView, String> {
     // R7 B4-01：TXT / MD / HTML 走文本渲染，目录直接取渲染出来的章节，
     // 和 `book_body` 口径一致，位置恢复才对得上。
     if is_text_book(&entry.path) {
-        let doc = bookshelf_core::textdoc::render(&entry.path, &res_prefix(&key))
-            .map_err(|e| format!("解析失败: {e:#}"))?;
+        let doc = render_text_document(&entry.path, &key)?;
         let chapters: Vec<ChapterItem> = doc
             .chapters
             .iter()
@@ -4256,8 +4255,7 @@ fn book_body_impl(key: String) -> Result<FullBook, String> {
         .to_ascii_lowercase();
     // R7 B4-01：文本类格式直接给渲染好的章节 HTML
     if is_text_book(&entry.path) {
-        let doc = bookshelf_core::textdoc::render(&entry.path, &res_prefix(&key))
-            .map_err(|e| format!("解析失败: {e:#}"))?;
+        let doc = render_text_document(&entry.path, &key)?;
         let chapters: Vec<FullChapter> = doc
             .chapters
             .into_iter()
@@ -4870,7 +4868,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.1.88 解析层与存储层抽象",
+        "stage": "0.1.89 Markdown 一等支持",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -5018,6 +5016,32 @@ fn is_text_book(path: &std::path::Path) -> bool {
             .as_str(),
         "txt" | "md" | "markdown" | "html" | "htm" | "xhtml"
     )
+}
+
+fn is_markdown_book(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "md" | "markdown"
+    )
+}
+
+/// Markdown 经 comrak，其余文本仍走原渲染；所有 Tauri command 形状不变。
+fn render_text_document(
+    path: &std::path::Path,
+    key: &str,
+) -> Result<bookshelf_core::textdoc::RenderedDoc, String> {
+    if is_markdown_book(path) {
+        parser::MarkdownParser
+            .render(path, &res_prefix(key))
+            .map_err(|e| format!("Markdown 解析失败: {e:#}"))
+    } else {
+        bookshelf_core::textdoc::render(path, &res_prefix(key))
+            .map_err(|e| format!("解析失败: {e:#}"))
+    }
 }
 
 /// EPUB 与 OPF 分开：EPUB 是单文件包，OPF 还依赖同目录资源。

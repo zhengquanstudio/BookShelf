@@ -19,11 +19,11 @@ impl EbookParser for TxtParser {
     }
 
     fn supports(&self, ext: &str) -> bool {
-        matches!(ext, "txt" | "md" | "markdown" | "html" | "htm" | "xhtml")
+        matches!(ext, "txt" | "html" | "htm" | "xhtml")
     }
 
     fn supported_formats(&self) -> Vec<FileFormat> {
-        vec![FileFormat::Txt, FileFormat::Markdown, FileFormat::Html]
+        vec![FileFormat::Txt, FileFormat::Html]
     }
 
     fn parse_content(&self, path: &Path) -> Result<ParsedContent> {

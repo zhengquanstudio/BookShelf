@@ -22,5 +22,6 @@ ureq.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 pinyin.workspace = true
 pulldown-cmark.workspace = true
+comrak = { version = "0.24.1", default-features = false }
 base64.workspace = true
 

@@ -24,6 +24,10 @@ pub struct NoteItem {
     pub color: String,
     /// `excerpt` 摘录 / `bookmark` 书签
     pub kind: String,
+    #[serde(default = "crate::bookmarks::default_location_type")]
+    pub location_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub char_offset: Option<usize>,
     pub created_at: String,
 }
 
@@ -118,17 +122,25 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
     )?;
     let rows = stmt.query_map([], |r| {
         let loc: String = r.get(2)?;
-        let (href, ratio) = parse_locator(&loc);
+        let (stored_href, ratio) = parse_locator(&loc);
+        let (href, char_offset) = crate::bookmarks::split_markdown_offset(&stored_href);
+        let location_type = if char_offset.is_some() {
+            "char_offset".into()
+        } else {
+            crate::bookmarks::default_location_type()
+        };
         Ok((
             NoteItem {
                 id: r.get(0)?,
-                href,
+                href: href.to_string(),
                 ratio,
                 chapter: r.get(3)?,
                 text: r.get(4)?,
                 note: r.get(5)?,
                 color: r.get(6)?,
                 kind: r.get(7)?,
+                location_type,
+                char_offset,
                 created_at: r.get(8)?,
             },
             r.get::<_, String>(1)?,
@@ -546,6 +558,26 @@ mod tests {
         assert_eq!(jia.items.len(), 2);
         assert_eq!(jia.title, "甲书");
         assert_eq!(jia.author, "作者甲");
+    }
+
+    #[test]
+    fn markdown_overview_exposes_char_offset_location() {
+        let conn = db();
+        ins(
+            &conn,
+            "aaa",
+            "md:0#char_offset=42",
+            0.4,
+            "Markdown 摘录",
+            "",
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        let o = overview(&conn, &Filter::default()).unwrap();
+        let item = &o.books[0].items[0];
+        assert_eq!(item.href, "md:0");
+        assert_eq!(item.location_type, "char_offset");
+        assert_eq!(item.char_offset, Some(42));
     }
 
     #[test]

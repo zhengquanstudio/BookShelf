@@ -4,14 +4,16 @@
 
 ![书格书库界面](docs/09-截图与素材/screenshots/library.png)
 
-- 当前版本：**0.1.88**（[书格-BookShelf-v0.1.88](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.88)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.89**（[书格-BookShelf-v0.1.89](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.89)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md)（文档/产物/skill 各放哪里）
 
-## 现在能做什么（v0.1.88）
+## 现在能做什么（v0.1.89）
 
 | 能力 | 状态 |
 | --- | --- |
+| Markdown 经 comrak 输出 GFM HTML，H1 切章、H2/H3 保留目录层级，本地图片可读 | ✅ 0.1.89 |
+| Markdown 复用 EPUB 阅读容器，划线以 `char_offset` 定位并跨重开恢复 | ✅ 0.1.89 |
 | `EbookParser` 统一元数据 / 正文 / 资源 API，EPUB / TXT 经 trait 对象分派 | ✅ 0.1.88 |
 | `StorageBackend` 只读存储抽象与本地文件系统实现，保留旧导入与打开行为 | ✅ 0.1.88 |
 | 文件关联：推荐 / 可选 / 仅打开三档，设置页逐项开关、立即生效 | ✅ 0.1.86 |
@@ -60,10 +62,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.88.exe
+BookShelf-Setup-Windows-0.1.89.exe
 ```
 
-> 0.1.88 发布页：[书格-BookShelf-v0.1.88](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.88)。历史版本 0.1.87 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.87)。
+> 0.1.89 发布页：[书格-BookShelf-v0.1.89](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.89)。历史版本 0.1.88 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.88)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 
