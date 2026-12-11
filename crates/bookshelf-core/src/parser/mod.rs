@@ -7,6 +7,7 @@
 //! Tauri command 的返回形状均不变；注册表内部已经改走 `parse_content()`。
 
 mod content;
+mod docx;
 pub(crate) mod epub;
 mod epub_toc;
 mod fallback;
@@ -24,6 +25,7 @@ use anyhow::Result;
 use std::path::Path;
 
 pub use content::{empty_content, ParsedContent, ResourceHandle};
+pub use docx::DocxParser;
 pub use epub::EpubParser;
 pub use markdown::MarkdownParser;
 pub use storage::{LocalStorageBackend, StorageBackend};
@@ -118,6 +120,7 @@ impl ParserRegistry {
 pub fn default_registry() -> ParserRegistry {
     ParserRegistry::new(vec![
         Box::new(markdown::MarkdownParser),
+        Box::new(docx::DocxParser),
         Box::new(text::TxtParser),
         Box::new(epub::EpubParser),
         Box::new(pdf::PdfParser),
@@ -129,10 +132,10 @@ pub fn default_registry() -> ParserRegistry {
 pub fn parser_support_level(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "epub" | "kepub" => "full",
-        "txt" | "md" | "markdown" => "full",
+        "txt" | "md" | "markdown" | "docx" => "full",
         "pdf" => "meta",
         "mobi" | "azw3" | "azw" | "kf8" | "prc" => "full",
-        "kfx" | "fb2" | "cbz" | "docx" | "doc" => "stub",
+        "kfx" | "fb2" | "cbz" | "doc" => "stub",
         _ => "unsupported",
     }
 }

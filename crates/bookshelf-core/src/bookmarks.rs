@@ -72,12 +72,12 @@ fn ids_of(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<i64>> {
     rows.collect()
 }
 
-/// 读取时把 Markdown 的 `#char_offset=N` 片段拆成结构化定位字段。
-pub(crate) fn split_markdown_offset(href: &str) -> (&str, Option<usize>) {
+/// 读取时把 Markdown / DOCX 的 `#char_offset=N` 片段拆成结构化定位字段。
+pub(crate) fn split_char_offset(href: &str) -> (&str, Option<usize>) {
     let Some((base, raw)) = href.rsplit_once("#char_offset=") else {
         return (href, None);
     };
-    if !base.starts_with("md:") {
+    if !(base.starts_with("md:") || base.starts_with("docx-")) {
         return (href, None);
     }
     match raw.parse::<usize>() {
@@ -200,7 +200,7 @@ pub fn list(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<Bookmar
     let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
         let loc: String = r.get(1)?;
         let (stored_href, ratio) = parse_locator(&loc);
-        let (href, char_offset) = split_markdown_offset(&stored_href);
+        let (href, char_offset) = split_char_offset(&stored_href);
         let location_type = if char_offset.is_some() {
             "char_offset".into()
         } else {
@@ -453,6 +453,33 @@ mod tests {
             })
             .unwrap();
         assert!(raw.contains("md:0#char_offset=17"));
+    }
+
+    #[test]
+    fn docx_char_offset_uses_same_persistent_locator() {
+        let conn = db_with_book();
+        add(
+            &conn,
+            "aaa",
+            "docx-1#char_offset=28",
+            0.4,
+            "第一章",
+            Some("DOCX 划线"),
+            Some("重开仍定位"),
+            "#a0e7a0",
+            "excerpt",
+        )
+        .unwrap();
+        let got = list(&conn, "aaa").unwrap();
+        assert_eq!(got[0].href, "docx-1");
+        assert_eq!(got[0].location_type, "char_offset");
+        assert_eq!(got[0].char_offset, Some(28));
+        let raw: String = conn
+            .query_row("SELECT locator_json FROM bookmarks LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(raw.contains("docx-1#char_offset=28"));
     }
 
     #[test]

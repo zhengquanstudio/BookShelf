@@ -337,6 +337,10 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "comrak",
+ "docboss-docx",
+ "docboss-model",
+ "docboss-output",
+ "docboss-testkit",
  "encoding_rs",
  "image",
  "md-5",
@@ -758,7 +762,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1020,6 +1024,85 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "docboss-cfb"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "docboss-docx"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-cfb",
+ "docboss-model",
+ "docboss-mtef",
+ "docboss-xml",
+ "docboss-zip",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "docboss-font"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-model",
+]
+
+[[package]]
+name = "docboss-model"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+
+[[package]]
+name = "docboss-mtef"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-font",
+ "docboss-model",
+]
+
+[[package]]
+name = "docboss-output"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-model",
+]
+
+[[package]]
+name = "docboss-testkit"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-zip",
+]
+
+[[package]]
+name = "docboss-xml"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "docboss-zip"
+version = "0.3.0"
+source = "git+https://github.com/4thel00z/docboss.git?rev=2bf47d5a96286e412424f4b2eb7d2eff41855418#2bf47d5a96286e412424f4b2eb7d2eff41855418"
+dependencies = [
+ "docboss-model",
+ "flate2",
+ "memchr",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

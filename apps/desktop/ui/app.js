@@ -3400,7 +3400,9 @@ async function openBookInPlace(b) {
   }
   chapters = (body.chapters || []).map((c) => ({
     ...c,
-    content_type: String(c.href || "").startsWith("md:") ? "markdown-html" : "html",
+    content_type: String(c.href || "").startsWith("md:")
+      ? "markdown-html"
+      : String(c.href || "").startsWith("docx-") ? "docx-html" : "html",
   }));
   if (!chapters.length) {
     $("statusText").textContent = "这本书没有可显示的正文";
@@ -4688,10 +4690,12 @@ function makeSection(c, i, ctx) {
   sec.dataset.idx = String(i);
   sec.id = "ch-" + i;
   if (i === 0) sec.dataset.first = "1";
-  const contentType = String(c.href || "").startsWith("md:") ? "markdown-html" : "html";
+  const contentType = String(c.href || "").startsWith("md:")
+    ? "markdown-html"
+    : String(c.href || "").startsWith("docx-") ? "docx-html" : "html";
   let doc = null;
-  if (contentType === "markdown-html") {
-    // comrak 已关闭原始 HTML；仍使用 EPUB 的 .chap 容器，不增加 iframe。
+  if (contentType === "markdown-html" || contentType === "docx-html") {
+    // comrak / docboss 输出受控 HTML；仍使用 EPUB 的 .chap 容器，不增加 iframe。
     sec.innerHTML = c.html || "";
   } else {
     try {
@@ -5994,7 +5998,7 @@ function selectionSpot() {
   }
   let locationType = "cfi";
   let charOffset = null;
-  if (href.startsWith("md:")) {
+  if (href.startsWith("md:") || href.startsWith("docx-")) {
     const prefix = document.createRange();
     prefix.selectNodeContents(sec);
     prefix.setEnd(range.startContainer, range.startOffset);

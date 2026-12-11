@@ -2917,7 +2917,9 @@ fn cover_bytes_of(path: &Path, format: &str) -> Option<Vec<u8>> {
         }
         "docx" => {
             let key = hash::quick_hash(path).ok()?;
-            let doc = bookshelf_core::docx::render(path, "", &parse_cache_dir(&key)).ok()?;
+            let doc = parser::DocxParser
+                .render(path, "", &parse_cache_dir(&key))
+                .ok()?;
             read_limited(&doc.cover?)
         }
         "cbz" => bookshelf_core::comic::first_page(path).ok().flatten(),
@@ -3092,7 +3094,8 @@ fn set_pdf_cover(key: String, data: String) -> Result<(), String> {
 fn import_docx_inner(path: &Path) -> Result<ImportedBook, String> {
     let key = hash::quick_hash(path).map_err(|e| format!("算指纹失败: {e:#}"))?;
     let cache = parse_cache_dir(&key);
-    let doc = bookshelf_core::docx::render(path, "", &cache)
+    let doc = parser::DocxParser
+        .render(path, "", &cache)
         .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
     let meta = std::fs::metadata(path).map_err(|e| format!("读文件信息失败: {e:#}"))?;
     let mtime = meta
@@ -4028,9 +4031,9 @@ fn open_book_impl(key: String) -> Result<BookView, String> {
     }
     // R7 B5：DOCX 也是整本渲染，图片同样落缓存
     if is_docx_book(&entry.path) {
-        let doc =
-            bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-                .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let doc = parser::DocxParser
+            .render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
         let chapters: Vec<ChapterItem> = doc
             .chapters
             .iter()
@@ -4280,9 +4283,9 @@ fn book_body_impl(key: String) -> Result<FullBook, String> {
     }
     // R7 B5：DOCX 整本渲染（Word 分页按重排处理）
     if is_docx_book(&entry.path) {
-        let doc =
-            bookshelf_core::docx::render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
-                .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
+        let doc = parser::DocxParser
+            .render(&entry.path, &res_prefix(&key), &parse_cache_dir(&key))
+            .map_err(|e| format!("DOCX 解析失败: {e:#}"))?;
         let chapters: Vec<FullChapter> = doc
             .chapters
             .into_iter()
@@ -4868,7 +4871,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.1.89 Markdown 一等支持",
+        "stage": "0.1.90 DOCX 一等支持",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）

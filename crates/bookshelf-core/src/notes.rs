@@ -123,7 +123,7 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
     let rows = stmt.query_map([], |r| {
         let loc: String = r.get(2)?;
         let (stored_href, ratio) = parse_locator(&loc);
-        let (href, char_offset) = crate::bookmarks::split_markdown_offset(&stored_href);
+        let (href, char_offset) = crate::bookmarks::split_char_offset(&stored_href);
         let location_type = if char_offset.is_some() {
             "char_offset".into()
         } else {
