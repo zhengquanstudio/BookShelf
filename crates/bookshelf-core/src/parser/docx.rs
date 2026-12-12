@@ -6,6 +6,9 @@ use crate::parser::{EbookParser, FileFormat, ParsedContent};
 use anyhow::{Context, Result};
 use docboss_model::{Block, Document};
 use docboss_output::{HtmlOptions, ImageMode, Part};
+use html5ever::tendril::TendrilSink;
+use html5ever::{parse_document, serialize};
+use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::ops::Range;
@@ -117,134 +120,41 @@ fn xml_local_name(name: &[u8]) -> String {
         .to_ascii_lowercase()
 }
 
-/// docboss 遇到残缺 XML 时输出的 HTML 可能少 `</td>` / `</tr>`；
-/// 单遍扫描表格，把没闭合的单元格与行补上，已完整的标签保持原样。
-fn repair_tables(html: &str) -> String {
-    let bytes = html.as_bytes();
-    let mut out = String::with_capacity(html.len() + 32);
-    let mut index = 0usize;
-    let mut in_table = false;
-    let mut open_row = false;
-    let mut open_cell: Option<&'static str> = None;
+/// html5ever 按 HTML5 规则修复残缺表格，并序列化回干净的 HTML。
+fn clean_html(input: &str) -> String {
+    let dom = parse_document(RcDom::default(), Default::default())
+        .from_utf8()
+        .read_from(&mut input.as_bytes())
+        .unwrap();
 
-    while index < bytes.len() {
-        if bytes[index] != b'<' {
-            let ch = html[index..].chars().next().unwrap();
-            out.push(ch);
-            index += ch.len_utf8();
-            continue;
-        }
-        if html[index..].starts_with("<!--") {
-            match html[index..].find("-->") {
-                Some(end) => {
-                    out.push_str(&html[index..index + end + 3]);
-                    index += end + 3;
-                }
-                None => {
-                    out.push_str(&html[index..]);
-                    break;
+    fn traverse(handle: &Handle) {
+        match handle.data {
+            NodeData::Element { ref name, .. } => {
+                let tag = name.local.as_ref();
+                if tag == "table" {
+                    // html5ever 在构建 DOM 时已强制确保 table 内部有 tbody / tr 结构。
+                } else if tag == "tr" {
+                    // html5ever 在构建 DOM 时已强制确保 tr 内部有 td / th。
                 }
             }
-            continue;
+            NodeData::Document => {}
+            _ => {}
         }
-        let Some(end) = tag_end(html, index) else {
-            out.push_str(&html[index..]);
-            break;
-        };
-        let tag = &html[index..=end];
-        let closing = tag.starts_with("</");
-        let self_closing = tag.ends_with("/>");
-        let name = tag_name(tag);
-        if in_table {
-            match (name.as_str(), closing) {
-                ("table", false) => {
-                    open_cell = None;
-                    open_row = false;
-                }
-                ("table", true) => {
-                    if let Some(cell) = open_cell.take() {
-                        out.push_str(cell);
-                    }
-                    if open_row {
-                        out.push_str("</tr>");
-                        open_row = false;
-                    }
-                    in_table = false;
-                }
-                ("tr", false) if !self_closing => {
-                    if let Some(cell) = open_cell.take() {
-                        out.push_str(cell);
-                    }
-                    if open_row {
-                        out.push_str("</tr>");
-                    }
-                    open_row = true;
-                }
-                ("tr", true) => {
-                    if let Some(cell) = open_cell.take() {
-                        out.push_str(cell);
-                    }
-                    open_row = false;
-                }
-                ("td" | "th", false) if !self_closing => {
-                    if let Some(cell) = open_cell.take() {
-                        out.push_str(cell);
-                    }
-                    open_cell = Some(if name == "td" { "</td>" } else { "</th>" });
-                }
-                ("td" | "th", true) => open_cell = None,
-                _ => {}
-            }
-        } else if name == "table" && !closing {
-            in_table = true;
-            open_row = false;
-            open_cell = None;
-        }
-        out.push_str(tag);
-        index = end + 1;
-    }
-
-    if let Some(cell) = open_cell {
-        out.push_str(cell);
-    }
-    if open_row {
-        out.push_str("</tr>");
-    }
-    out
-}
-
-/// 标签结束位，跳过属性值里的 `>`。
-fn tag_end(html: &str, start: usize) -> Option<usize> {
-    let bytes = html.as_bytes();
-    let mut quote = 0u8;
-    for (i, &b) in bytes.iter().enumerate().skip(start + 1) {
-        if quote != 0 {
-            if b == quote {
-                quote = 0;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = b;
-        } else if b == b'>' {
-            return Some(i);
+        for child in handle.children.borrow().iter() {
+            traverse(child);
         }
     }
-    None
+
+    traverse(&dom.document);
+    let mut out = Vec::new();
+    let document: SerializableHandle = dom.document.clone().into();
+    serialize(&mut out, &document, Default::default()).unwrap();
+    String::from_utf8(out).unwrap()
 }
 
-/// 取标签名并小写，忽略 `/` 与属性。
-fn tag_name(tag: &str) -> String {
-    tag.trim_start_matches('<')
-        .trim_start_matches('/')
-        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
+type ExtractedImages = (Vec<ResourceEntry>, Option<PathBuf>, usize, Vec<String>);
 
-fn extract_images(
-    document: &Document,
-    cache_dir: Option<&Path>,
-) -> Result<(Vec<ResourceEntry>, Option<PathBuf>, usize, Vec<String>)> {
+fn extract_images(document: &Document, cache_dir: Option<&Path>) -> Result<ExtractedImages> {
     let mut resources = Vec::new();
     let mut cover = None;
     let mut warnings = Vec::new();
@@ -356,7 +266,7 @@ impl DocxParser {
             chapters.push(DocxChapter {
                 href,
                 title,
-                html: repair_tables(&crate::textdoc::sanitize(&html)),
+                html: crate::textdoc::sanitize(&clean_html(&html)),
             });
         }
         if chapters.is_empty() {
@@ -373,7 +283,6 @@ impl DocxParser {
             cover,
             images,
             warnings,
-            ..Default::default()
         };
         Ok(RenderedDocx {
             doc,
@@ -506,14 +415,19 @@ mod tests {
     }
 
     #[test]
-    fn repair_tables_closes_missing_cells_and_rows() {
-        assert_eq!(
-            repair_tables("<table><tr><td>甲<td>乙<tr><td>丙</table>"),
-            "<table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td></tr></table>"
+    fn clean_html_closes_missing_cells_and_rows() {
+        let cleaned = clean_html("<table><tr><td>甲<td>乙<tr><td>丙</table>");
+        assert!(
+            cleaned.contains(
+                "<table><tbody><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td></tr></tbody></table>"
+            ),
+            "{cleaned}"
         );
-        // 已经完整的表格不改动
-        let ok = "<table><tr><td>甲</td></tr></table>";
-        assert_eq!(repair_tables(ok), ok);
+        let ok = clean_html("<table><tr><td>甲</td></tr></table>");
+        assert!(
+            ok.contains("<table><tbody><tr><td>甲</td></tr></tbody></table>"),
+            "{ok}"
+        );
     }
 
     #[test]

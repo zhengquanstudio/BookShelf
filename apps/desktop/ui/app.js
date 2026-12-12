@@ -4414,7 +4414,7 @@ const FLOW_CSS = `
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
-    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; padding: 0 6px; direction: var(--r-dir, ltr); }
+    .chap { content-visibility: auto; contain-intrinsic-size: auto 780px; padding: 0 6px; direction: var(--r-dir, ltr); overflow-x: hidden; }
     /* 竖排下 content-visibility 的固有尺寸按横排算，会撑错列宽，直接关掉 */
     :host([data-v="1"]) .chap { content-visibility: visible; }
     .chap + .chap { margin-top: 2.4em; padding-top: 1.4em; border-top: 1px solid #eee8dc; }
@@ -4427,7 +4427,7 @@ const FLOW_CSS = `
     .chap figure { margin: .9em 0; text-align: center; }
     .chap figcaption { font-size: .86em; color: var(--muted); margin-top: .35em; text-indent: 0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
-    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
+    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
@@ -4482,7 +4482,7 @@ const PAGE_CSS = `
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
-    .chap { direction: var(--r-dir, ltr); }
+    .chap { direction: var(--r-dir, ltr); overflow-x: hidden; }
     .chap.shell { color:var(--muted); }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; break-after: avoid; }
     .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
@@ -4493,7 +4493,7 @@ const PAGE_CSS = `
     .chap figure { margin:.8em 0; text-align:center; }
     .chap figcaption { font-size:.86em; color:var(--muted); margin-top:.35em; text-indent:0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
-    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
+    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;

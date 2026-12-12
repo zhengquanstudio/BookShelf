@@ -1,11 +1,12 @@
 //! Markdown 一等格式：comrak GFM → 与 EPUB 共用的章节 HTML。
 
 use crate::model::{BookFormat, BookManifest, Chapter, LocatorScheme, Metadata};
-use crate::parser::{EbookParser, FileFormat, ParsedContent};
+use crate::parser::{BookMetadata, EbookParser, FileFormat, ParsedContent};
 use crate::textdoc::{self, RenderedChapter, RenderedDoc};
 use anyhow::{Context, Result};
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{format_html, parse_document, Arena, ComrakOptions};
+use std::fs;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -175,6 +176,57 @@ impl EbookParser for MarkdownParser {
 
     fn supported_formats(&self) -> Vec<FileFormat> {
         vec![FileFormat::Markdown]
+    }
+
+    fn parse_metadata(&self, path: &Path) -> Result<BookMetadata> {
+        let content = fs::read_to_string(path).unwrap_or_default();
+        let mut title = String::new();
+        let mut author = String::new();
+
+        // 1. 尝试 YAML Front Matter
+        if let Some(frontmatter) = content.strip_prefix("---") {
+            if let Some(end) = frontmatter.find("---") {
+                let yaml_str = &frontmatter[..end];
+                if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(yaml_str) {
+                    title = val
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    author = val
+                        .get("author")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+            }
+        }
+
+        // 2. 回退：提取第一个 H1 作为标题
+        if title.is_empty() {
+            for line in content.lines() {
+                if let Some(heading) = line.strip_prefix("# ") {
+                    title = heading.trim().to_string();
+                    break;
+                }
+            }
+        }
+
+        // 3. 最终回退：文件名
+        if title.is_empty() {
+            title = path.file_stem().unwrap().to_string_lossy().to_string();
+        }
+        if author.is_empty() {
+            author = "未知作者".to_string();
+        }
+
+        Ok(BookMetadata {
+            title: Some(title),
+            author_raw: Some(author),
+            meta_source: Some("embedded".into()),
+            confidence: 60.0,
+            ..Default::default()
+        })
     }
 
     fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
@@ -453,6 +505,39 @@ https://example.com
         std::fs::write(&no_heading, "没有标题的正文\n").unwrap();
         let parsed = MarkdownParser.parse_content(&no_heading).unwrap();
         assert_eq!(parsed.metadata().title.as_deref(), Some("只有文件名"));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parse_metadata_uses_yaml_heading_and_filename_fallbacks() {
+        let dir = std::env::temp_dir().join(format!(
+            "bookshelf_markdown_metadata_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let yaml = dir.join("yaml.md");
+        std::fs::write(&yaml, "---\ntitle: 山门纪\nauthor: 阿寅\n---\n正文\n").unwrap();
+        let metadata = MarkdownParser.parse_metadata(&yaml).unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("山门纪"));
+        assert_eq!(metadata.author_raw.as_deref(), Some("阿寅"));
+
+        let heading = dir.join("heading.md");
+        std::fs::write(&heading, "# 正文里的书名\n\n段落\n").unwrap();
+        let metadata = MarkdownParser.parse_metadata(&heading).unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("正文里的书名"));
+        assert_eq!(metadata.author_raw.as_deref(), Some("未知作者"));
+
+        let filename = dir.join("只有文件名.md");
+        std::fs::write(&filename, "没有标题的正文\n").unwrap();
+        let metadata = MarkdownParser.parse_metadata(&filename).unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("只有文件名"));
+        assert_eq!(metadata.author_raw.as_deref(), Some("未知作者"));
 
         std::fs::remove_dir_all(dir).unwrap();
     }

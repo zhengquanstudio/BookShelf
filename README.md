@@ -4,14 +4,17 @@
 
 ![书格书库界面](docs/09-截图与素材/screenshots/library.png)
 
-- 当前版本：**0.1.91**（[书格-BookShelf-v0.1.91](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.91)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.92**（[BookShelf-v0.1.92](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.92)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md)（文档/产物/skill 各放哪里）
 
-## 现在能做什么（v0.1.91）
+## 现在能做什么（v0.1.92）
 
 | 能力 | 状态 |
 | --- | --- |
+| Markdown `parse_metadata` 按 YAML → 首个 H1 → 文件名回退，作者缺失补「未知作者」 | ✅ 0.1.92 |
+| DOCX 经 html5ever 二次清洗补齐表格结构，宽表固定布局并可横向滚动 | ✅ 0.1.92 |
+| 推送 `v*` 标签后由 GitHub Actions 自动构建并发布 Windows NSIS 安装包 | ✅ 0.1.92 |
 | Markdown 解析 YAML Front Matter 的 `title` / `author`，缺失时回退首个 H1 与文件名 | ✅ 0.1.91 |
 | DOCX 从 `docProps/core.xml` 补书名 / 作者，残缺表格自动补齐 `td` / `tr` | ✅ 0.1.91 |
 | DOCX 经 docboss 输出语义 HTML，H1 切章、H2/H3 保留目录层级，列表 / 表格 / 脚注 / 图片可读 | ✅ 0.1.90 |
@@ -66,10 +69,10 @@
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载：
 
 ```
-BookShelf-Setup-Windows-0.1.91.exe
+BookShelf-Setup-Windows-0.1.92.exe
 ```
 
-> 0.1.91 发布页：[书格-BookShelf-v0.1.91](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.91)。历史版本 0.1.90 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.90)。
+> 0.1.92 发布页：[BookShelf-v0.1.92](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.92)。历史版本 0.1.91 见 [Release](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.91)。
 
 安装包命名统一为 `BookShelf-Setup-Windows-<版本号>.exe`。Windows 10/11，x64，全机安装（`tauri.conf.json` 的 `installMode: perMachine`）。
 
