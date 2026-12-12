@@ -3386,6 +3386,9 @@ async function openBookInPlace(b) {
     if (view.kind === "pdf") { openPdf(b, view); return; }
     startIndex = view.start || 0;
     saved = view.position || null;
+    // 目录先于正文：open_book 已带回章节列表，先把左侧目录铺出来，
+    // book_body 解析 Markdown/DOCX 正文期间侧边栏不再是空的。
+    if (Array.isArray(view.chapters) && view.chapters.length) renderToc(view.chapters);
   } catch (e) {
     $("statusText").textContent = "打开失败：" + e;
     return;
@@ -3407,6 +3410,15 @@ async function openBookInPlace(b) {
   if (!chapters.length) {
     $("statusText").textContent = "这本书没有可显示的正文";
     return;
+  }
+  // 预渲染目录里点过章节的话，正文就绪后直接落到那一章
+  if (tocPendingHref) {
+    const pi = chapters.findIndex((c) => c.href === tocPendingHref);
+    if (pi >= 0) {
+      startIndex = pi;
+      saved = null;
+    }
+    tocPendingHref = null;
   }
   // 0.1.75：轻量正则预扫章内小节，目录树要用；不解析整书 DOM
   sectionIndex = scanSections(chapters);
@@ -3448,6 +3460,8 @@ async function openBookInPlace(b) {
 }
 
 let chapters = [];
+// 预览目录里点过的章节：正文解析完再落到这一章
+let tocPendingHref = null;
 const tocMap = new Map();
 let obs = null;
 let curSection = null;
@@ -4471,10 +4485,11 @@ const PAGE_CSS = `
     .page { min-width:0; height:100%; box-sizing:border-box; background:var(--r-paper,#fbf8f1);
       border-radius:3px; box-shadow:0 1px 3px rgba(20,16,10,.14), 0 10px 24px rgba(20,16,10,.08); }
     :host([data-cols="1"]) .page-right { display:none; }
-    .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%;
+    .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%; min-height:0;
       position:relative; z-index:1; background:transparent;
       padding: 0;
-      column-count: var(--r-cols, 2); column-gap: var(--r-gap, 44px); column-fill: auto;
+      column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
+      column-gap: var(--r-gap, 44px); column-fill: auto;
       transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
@@ -4482,18 +4497,21 @@ const PAGE_CSS = `
       font-kerning: normal; text-rendering: optimizeLegibility;
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
-    .chap { direction: var(--r-dir, ltr); overflow-x: hidden; }
+    .chap { direction: var(--r-dir, ltr); }
     .chap.shell { color:var(--muted); }
     .chap h1, .chap h2, .chap h3 { line-height:1.45; margin: 1.1em 0 .7em; break-after: avoid; }
     .chap p { margin: 0 0 var(--r-pg, .85em); text-align: var(--r-align, justify) !important;
       text-indent: var(--r-indent, 2em); orphans:2; widows:2; }
+    .flow img, .flow svg { max-width:100%; height:auto; }
     .chap img, .chap svg { display:block; max-width:100%; max-height:70vh; width:auto;
       height:auto; object-fit:contain; margin:.7em auto .5em; border-radius:3px;
       break-inside: avoid; }
     .chap figure { margin:.8em 0; text-align:center; }
     .chap figcaption { font-size:.86em; color:var(--muted); margin-top:.35em; text-indent:0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
-    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    /* 分页模式不要 display:block / overflow:auto：滚动容器在分栏里是整体块，
+       长表格无法跨页拆分，会直接撑破单页；这里只保证固定列宽与自动换行。 */
+    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
     .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
@@ -4848,8 +4866,23 @@ function buildPagedChapter(idx, ratio, silent) {
   };
   requestAnimationFrame(() => {
     place(ratio);
-    // 图片陆续加载会改变分栏高度与总页数，稍后再校一次
+    // 图片陆续加载、字体替换都会改变分栏高度与总页数，稍后再校一次
     setTimeout(() => place(ratio), 320);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (isPaged() && paged.idx === idx) place(ratio);
+      });
+    }
+    for (const img of flow.querySelectorAll("img")) {
+      if (img.complete) continue;
+      img.addEventListener(
+        "load",
+        () => {
+          if (isPaged() && paged.idx === idx) place(ratio);
+        },
+        { once: true }
+      );
+    }
   });
   if (!silent) {
     $("statusText").textContent = `第 ${idx + 1}/${chapters.length} 章 · ${chapters[idx].title}`;
@@ -4862,10 +4895,14 @@ function measurePaged() {
   if (!root) return;
   const flow = root.querySelector(".flow");
   if (!flow) return;
+  // 隐藏 / 宽度为 0 时量不出列宽，保留上一次结果，等可见后再量
+  if (!flow.clientWidth) return paged.total;
   const cols = spreadCols();
   const gap = Math.min(32, Math.max(24, Number(rset.gap) || PAGED_GAP));
-  const contentW = Math.max(120, flow.clientWidth);
+  const contentW = flow.clientWidth;
   const colW = (contentW - (cols - 1) * gap) / cols;
+  // 把真实列宽写回 CSS，column-width / column-gap 与实际排版保持一致
+  flow.style.setProperty("--r-colw", colW + "px");
   const step = cols * (colW + gap);
   const sw = flow.scrollWidth;
   const ncols = Math.max(1, Math.round((sw + gap) / (colW + gap)));
@@ -5329,11 +5366,14 @@ function buildTocTree(list) {
   return root.children;
 }
 
-function renderToc() {
+function renderToc(list) {
   const toc = $("toc");
+  // 传入 list 时是正文还在解析的预渲染：只出章级目录，点击先记下目标
+  const preview = Array.isArray(list);
+  const items = preview ? list : chapters;
   toc.innerHTML = "";
   tocMap.clear();
-  const tree = buildTocTree(chapters);
+  const tree = buildTocTree(items);
 
   const make = (nodes, depth, parent) => {
     for (const n of nodes) {
@@ -5349,6 +5389,11 @@ function renderToc() {
       a.title = n.title;
       a.onclick = (ev) => {
         ev.preventDefault();
+        if (preview) {
+          tocPendingHref = n.href;
+          toast("正文载入中，稍后跳到这一章");
+          return;
+        }
         if (isPaged()) buildPagedChapter(n.i, 0);
         else scrollToHref(n.href, 0);
       };
@@ -5357,7 +5402,7 @@ function renderToc() {
       tocMap.set(n.href, row);
 
       // 0.1.75：章内小节挂在该章下面，默认收起，避免大书的目录一次铺满
-      const subs = sectionIndex[n.i] || [];
+      const subs = preview ? [] : sectionIndex[n.i] || [];
       if (subs.length) {
         const st = document.createElement("button");
         st.type = "button";
@@ -5366,32 +5411,41 @@ function renderToc() {
         st.title = `本节 ${subs.length} 个小节`;
         const list = document.createElement("div");
         list.className = "tkids sublist off";
+        let filled = false;
+        // 小节行等第一次展开再建 DOM：几百上千个小节时开书目录不卡
+        const fill = () => {
+          if (filled) return;
+          filled = true;
+          const frag = document.createDocumentFragment();
+          for (const s of subs) {
+            const sr = document.createElement("div");
+            sr.className = "trow sub lv" + s.level;
+            sr.dataset.secId = s.id;
+            sr.dataset.chIdx = String(n.i);
+            const ph = document.createElement("span");
+            ph.className = "caret ph";
+            const sa = document.createElement("a");
+            sa.href = "#";
+            sa.textContent = s.text;
+            sa.title = s.text;
+            sa.onclick = (ev) => {
+              ev.preventDefault();
+              gotoSection(n.i, s.id);
+            };
+            sr.appendChild(ph);
+            sr.appendChild(sa);
+            frag.appendChild(sr);
+          }
+          list.appendChild(frag);
+        };
         st.onclick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
+          fill();
           const hidden = list.classList.toggle("off");
           st.classList.toggle("open", !hidden);
           st.textContent = (hidden ? "▾ " : "▴ ") + subs.length;
         };
-        for (const s of subs) {
-          const sr = document.createElement("div");
-          sr.className = "trow sub lv" + s.level;
-          sr.dataset.secId = s.id;
-          sr.dataset.chIdx = String(n.i);
-          const ph = document.createElement("span");
-          ph.className = "caret ph";
-          const sa = document.createElement("a");
-          sa.href = "#";
-          sa.textContent = s.text;
-          sa.title = s.text;
-          sa.onclick = (ev) => {
-            ev.preventDefault();
-            gotoSection(n.i, s.id);
-          };
-          sr.appendChild(ph);
-          sr.appendChild(sa);
-          list.appendChild(sr);
-        }
         row.appendChild(st);
         parent.appendChild(row);
         parent.appendChild(list);
@@ -6704,12 +6758,16 @@ function applyRset(save = true) {
   if ($("viewModes"))
     for (const b of $("viewModes").children) b.classList.toggle("on", b.dataset.mode === rset.mode);
   if (!changingMode && curKey && isPaged() && $("reader").classList.contains("on")) {
-    setTimeout(() => {
+    // 字号 / 行距 / 页宽变化后列宽和分页数都会变：立刻量一次，等字体替换后再量一次
+    const remeasure = () => {
       if (!isPaged()) return;
       const p = paged.page;
       measurePaged();
       goPage(Math.min(p, paged.total - 1), true);
-    }, 60);
+    };
+    setTimeout(remeasure, 60);
+    setTimeout(remeasure, 260);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasure);
   }
   if (save) saveRset();
   syncRsetUi();
