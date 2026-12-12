@@ -4427,10 +4427,8 @@ const FLOW_CSS = `
     .chap figure { margin: .9em 0; text-align: center; }
     .chap figcaption { font-size: .86em; color: var(--muted); margin-top: .35em; text-indent: 0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
-    .chap table { max-width:100%; border-collapse: collapse; }
-    /* R7 B4-01 文本类格式没有自带样式，这里补表格 / 代码 / 引用 / 分隔线的基线 */
-    .chap table { margin: 1.1em 0; font-size: .93em; width: auto; }
-    .chap th, .chap td { border: 1px solid #ddd5c4; padding: .42em .7em; text-align: left; vertical-align: top; }
+    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
+    .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
       padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
@@ -4440,7 +4438,7 @@ const FLOW_CSS = `
     .chap blockquote { border-left: 3px solid #d9cfb8; margin: 1.1em 0; padding: .25em 0 .25em 1em;
       color: #6b6355; background: #faf7ef; border-radius: 0 6px 6px 0; }
     .chap hr { border: 0; border-top: 1px solid #e6ddcb; margin: 1.8em 0; }
-    .chap ul, .chap ol { margin: .8em 0 .9em; padding-left: 1.6em; }
+    .chap ul, .chap ol { padding-left: 24px; margin: 8px 0; }
     .chap li { margin: .25em 0; }
     .chap h1 { font-size: 1.45em; }
     .chap h2 { font-size: 1.24em; }
@@ -4495,10 +4493,8 @@ const PAGE_CSS = `
     .chap figure { margin:.8em 0; text-align:center; }
     .chap figcaption { font-size:.86em; color:var(--muted); margin-top:.35em; text-indent:0; }
     .chap, .chap *:not(pre):not(code) { font-family: inherit !important; }
-    .chap table { max-width:100%; border-collapse: collapse; }
-    /* R7 B4-01 文本类格式没有自带样式，这里补表格 / 代码 / 引用 / 分隔线的基线 */
-    .chap table { margin: 1.1em 0; font-size: .93em; width: auto; }
-    .chap th, .chap td { border: 1px solid #ddd5c4; padding: .42em .7em; text-align: left; vertical-align: top; }
+    .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
+    .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
       padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
@@ -4508,7 +4504,7 @@ const PAGE_CSS = `
     .chap blockquote { border-left: 3px solid #d9cfb8; margin: 1.1em 0; padding: .25em 0 .25em 1em;
       color: #6b6355; background: #faf7ef; border-radius: 0 6px 6px 0; }
     .chap hr { border: 0; border-top: 1px solid #e6ddcb; margin: 1.8em 0; }
-    .chap ul, .chap ol { margin: .8em 0 .9em; padding-left: 1.6em; }
+    .chap ul, .chap ol { padding-left: 24px; margin: 8px 0; }
     .chap li { margin: .25em 0; }
     .chap h1 { font-size: 1.45em; }
     .chap h2 { font-size: 1.24em; }

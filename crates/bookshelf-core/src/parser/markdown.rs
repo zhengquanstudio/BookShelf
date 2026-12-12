@@ -94,6 +94,15 @@ impl MarkdownParser {
             }
             doc.chapters.push(RenderedChapter { href, title, html });
         }
+        // Front Matter 没给书名时，正文第一个 H1 就是书名；再没有才由调用方退回文件名。
+        if doc.title_hint.is_none() {
+            doc.title_hint = doc
+                .chapters
+                .iter()
+                .map(|chapter| chapter.title.trim())
+                .find(|title| !title.is_empty())
+                .map(|title| title.to_string());
+        }
         if doc.chapters.is_empty() {
             doc.chapters.push(RenderedChapter {
                 href: "md:0".into(),
@@ -245,36 +254,74 @@ fn split_chapters(text: &str) -> Vec<(Option<String>, String)> {
     out
 }
 
+/// Front Matter 用 YAML 解析；只认书名与作者，坏掉的 YAML 不影响正文。
 fn frontmatter(text: &str) -> (Option<String>, Option<String>, String) {
     let text = text.trim_start_matches('\u{feff}');
+    let Some((yaml, body)) = split_frontmatter(text) else {
+        return (None, None, text.to_string());
+    };
+    let (title, author) = parse_frontmatter_yaml(yaml);
+    (title, author, body)
+}
+
+/// 返回 `---` 包裹的 YAML 块与去掉该块后的正文；没有或没闭合时返回 None。
+fn split_frontmatter(text: &str) -> Option<(&str, String)> {
     if !(text.starts_with("---\n") || text.starts_with("---\r\n")) {
-        return (None, None, text.to_string());
+        return None;
     }
-    let rest = &text[text.find('\n').map(|i| i + 1).unwrap_or(text.len())..];
-    let Some(end) = rest.find("\n---").filter(|i| *i <= 8 * 1024) else {
-        return (None, None, text.to_string());
+    let rest = &text[text.find('\n')? + 1..];
+    let mut offset = 0usize;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed == "---" || trimmed == "..." {
+            let body = rest[offset + line.len()..]
+                .trim_start_matches(['\r', '\n'])
+                .to_string();
+            return Some((&rest[..offset], body));
+        }
+        offset += line.len();
+        if offset > 8 * 1024 {
+            break;
+        }
+    }
+    None
+}
+
+fn parse_frontmatter_yaml(yaml: &str) -> (Option<String>, Option<String>) {
+    let Ok(serde_yaml::Value::Mapping(map)) = serde_yaml::from_str(yaml) else {
+        return (None, None);
     };
     let mut title = None;
     let mut author = None;
-    for line in rest[..end].lines() {
-        let Some((key, value)) = line.split_once(':') else {
+    for (key, value) in &map {
+        let Some(key) = key.as_str().map(|k| k.trim().to_ascii_lowercase()) else {
             continue;
         };
-        let value = value.trim().trim_matches(['"', '\'']);
-        if value.is_empty() {
-            continue;
-        }
-        match key.trim().to_ascii_lowercase().as_str() {
-            "title" | "book" | "name" => title = Some(value.to_string()),
-            "author" | "authors" | "by" => author = Some(value.to_string()),
+        let text = yaml_text(value);
+        let Some(text) = text else { continue };
+        match key.as_str() {
+            "title" | "book" | "name" if title.is_none() => title = Some(text),
+            "author" | "authors" | "by" if author.is_none() => author = Some(text),
             _ => {}
         }
     }
-    let body = rest[end..]
-        .trim_start_matches("\n---")
-        .trim_start_matches(['\r', '\n'])
-        .to_string();
-    (title, author, body)
+    (title, author)
+}
+
+/// YAML 标量直接取值，序列（多位作者）用顿号连接。
+fn yaml_text(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::String(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+        serde_yaml::Value::Number(number) => Some(number.to_string()),
+        serde_yaml::Value::Sequence(items) => {
+            let names: Vec<String> = items.iter().filter_map(yaml_text).collect();
+            (!names.is_empty()).then(|| names.join("、"))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -367,5 +414,46 @@ https://example.com
         let (html, _) = render_html("# 安全\n\n<script>alert(1)</script>\n", "").unwrap();
         assert!(!html.contains("<script"));
         assert!(!html.contains("alert(1)"));
+    }
+
+    #[test]
+    fn yaml_frontmatter_reads_title_and_author_list() {
+        let (title, author, body) = frontmatter(
+            "---\ntitle: \"山门纪\"\nauthor:\n  - 阿寅\n  - 李四\ntags: [小说]\n---\n# 第一章\n正文\n",
+        );
+        assert_eq!(title.as_deref(), Some("山门纪"));
+        assert_eq!(author.as_deref(), Some("阿寅、李四"));
+        assert!(body.starts_with("# 第一章"));
+
+        // 坏掉的 YAML 不阻塞正文，交给后面的回退链
+        let (title, author, body) = frontmatter("---\ntitle: [未闭合\n---\n# 回退\n");
+        assert!(title.is_none() && author.is_none());
+        assert!(body.starts_with("# 回退"));
+    }
+
+    #[test]
+    fn title_falls_back_to_first_heading_then_file_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "bookshelf_markdown_title_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let with_heading = dir.join("heading.md");
+        std::fs::write(&with_heading, "# 正文里的书名\n\n段落\n").unwrap();
+        let parsed = MarkdownParser.parse_content(&with_heading).unwrap();
+        assert_eq!(parsed.metadata().title.as_deref(), Some("正文里的书名"));
+        assert!(parsed.metadata().author_raw.is_none());
+
+        let no_heading = dir.join("只有文件名.md");
+        std::fs::write(&no_heading, "没有标题的正文\n").unwrap();
+        let parsed = MarkdownParser.parse_content(&no_heading).unwrap();
+        assert_eq!(parsed.metadata().title.as_deref(), Some("只有文件名"));
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

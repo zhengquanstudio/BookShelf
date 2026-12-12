@@ -62,3 +62,4 @@ docs/09-截图与素材/icon-candidates/build/
 
 # ---------- Python 遗留：保留在本机，不上传 ----------
 /legacy/
+legacy/python/

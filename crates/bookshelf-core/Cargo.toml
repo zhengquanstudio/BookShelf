@@ -23,6 +23,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 pinyin.workspace = true
 pulldown-cmark.workspace = true
 comrak = { version = "0.24.1", default-features = false }
+serde_yaml = "0.9"
 # docboss-docx 尚未发布到 crates.io；固定同一纯 Rust commit，已在独立干净工程验证完整依赖树。
 docboss-docx = { git = "https://github.com/4thel00z/docboss.git", rev = "2bf47d5a96286e412424f4b2eb7d2eff41855418" }
 docboss-model = { git = "https://github.com/4thel00z/docboss.git", rev = "2bf47d5a96286e412424f4b2eb7d2eff41855418" }

@@ -1,7 +1,7 @@
 # 书格 BookShelf · 发布构建脚本（Windows / NSIS）
 #
 # 约定（见 docs/03-阶段实施方案/AI指令-v0.1.83-目录统一与左侧精简.md）：
-#   - 所有产物只输出到 dist/<版本号>/
+#   - 所有产物只输出到 dist/v<版本号>/
 #   - 固定四个文件：
 #       BookShelf-Setup-Windows-<版本>.exe
 #       BookShelf-Portable-Windows-<版本>.zip
@@ -73,7 +73,7 @@ if (-not (Test-Path -LiteralPath $installerSrc)) {
 }
 
 # ---------- 3. 产物目录 ----------
-$outDir = "dist/$Version"
+$outDir = "dist/v$Version"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $setupName = "BookShelf-Setup-Windows-$Version.exe"
 $portableName = "BookShelf-Portable-Windows-$Version.zip"
@@ -145,5 +145,5 @@ $lines = @(
 )
 Set-Content -LiteralPath (Join-Path $outDir "SHA256SUMS") -Value $lines -Encoding ascii
 
-Write-Host "== 完成：dist/$Version =="
+Write-Host "== 完成：dist/v$Version =="
 Get-ChildItem -LiteralPath $outDir | Select-Object Name,Length
