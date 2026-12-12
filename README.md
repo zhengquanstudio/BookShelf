@@ -4,7 +4,7 @@
 
 ![书格书库界面](docs/09-截图与素材/screenshots/library.png)
 
-- 当前版本：**0.1.93**（[BookShelf-v0.1.93](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.93)，见 `apps/desktop/tauri.conf.json`）
+- 当前版本：**0.1.94**（[BookShelf-v0.1.94](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.94)，见 `apps/desktop/tauri.conf.json`）
 - 许可：GPL-3.0-or-later
 - **技术路线（LOCKED，换账号 / 换 AI 会话接手先读）**：[书格-技术路线与跨端开发规约-v1](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md)（基础栈、Windows/macOS/Linux/Android/iOS/Web/Docker 各平台路线、网盘同步、发布与日志规约） · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md)（文档/产物/skill 各放哪里）
 

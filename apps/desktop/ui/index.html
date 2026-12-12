@@ -638,6 +638,7 @@
             <div class="k"><b>网盘同步</b><div>多设备自动同步</div></div>
             <div class="uihint">开发中：本版只提供本地选择性导出 / 导入，不冒充自动云同步。</div>
           </div>
+          <p class="uihint uimore">更多高级选项将在后续版本开放</p>
         </section>
 
         <section class="uipane" data-p="perf">
@@ -655,13 +656,14 @@
             <div class="k"><b>列表性能</b><div>大书库虚拟滚动</div></div>
             <div class="uihint">已启用：网格与列表在 120 本以上只挂载可视区节点，1 万本也不会一次建满 DOM。</div>
           </div>
+          <p class="uihint uimore">更多高级选项将在后续版本开放</p>
         </section>
 
         <section class="uipane" data-p="about">
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.93</div></div>
+            <div class="k"><b>版本</b><div>当前 0.1.94</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -1139,11 +1141,9 @@
   </div>
   <div class="stabs" id="rsetTabs">
     <button data-tab="theme" class="on">主题</button>
-    <button data-tab="font">排版</button>
-    <button data-tab="layout">版式</button>
-    <button data-tab="read">阅读</button>
-    <button data-tab="gesture">翻页</button>
-    <button data-tab="other">高级</button>
+    <button data-tab="fontlayout">字体与版面</button>
+    <button data-tab="turn">翻页与动画</button>
+    <button data-tab="aux">辅助</button>
   </div>
   <div class="panes">
     <div class="pane on" data-pane="theme">
@@ -1169,7 +1169,7 @@
       </div>
       <div class="tip">纸面只作用于阅读器，书库外壳仍按 B0-01 的主题显示；纯黑适合 OLED 屏，夜间纸面则保留一点层次。</div>
     </div>
-    <div class="pane" data-pane="font">
+    <div class="pane" data-pane="fontlayout">
       <div class="lbl">正文字体</div>
       <select class="rsel" id="rsetFont">
         <option value="wenkai">霞鹜文楷（内置）</option>
@@ -1191,9 +1191,7 @@
       </div>
       <div class="sample" id="rsSample">读书是一件安静的事。纸面、字体与行距，都是为了让眼睛少费一点力。</div>
       <div class="tip">霞鹜文楷为内置字体（SIL OFL 授权），无需系统安装。</div>
-    </div>
-    <div class="pane" data-pane="layout">
-      <div class="lbl">页宽 <span id="rsPwV">780 px</span></div>
+      <div class="lbl" style="margin-top:16px">页宽 <span id="rsPwV">780 px</span></div>
       <input type="range" id="rsPw" min="560" max="960" step="20">
       <div class="lbl">页边距（上 / 下 / 左 / 右）</div>
       <div class="grid2">
@@ -1235,7 +1233,7 @@
       </div>
       <div class="tip">页宽限制正文栏的最大宽度；窗口更窄时自动缩到可用宽度，不会横向溢出。</div>
     </div>
-    <div class="pane" data-pane="read">
+    <div class="pane" data-pane="aux">
       <label class="rcheck"><input type="checkbox" id="rsRuler"> 开启阅读尺（快捷键 R）</label>
       <div class="lbl">样式</div>
       <div class="opts" id="rsetRMode">
@@ -1286,7 +1284,7 @@
       <input type="range" id="rsAs" min="5" max="90" step="1">
       <div class="tip">阅读尺跟着鼠标走：色带是横向亮带，单线是一条定位线，可两者叠加；两侧压暗能单独关掉。自动翻页会在章末接下一章，全书末尾自动停下。</div>
     </div>
-    <div class="pane" data-pane="gesture">
+    <div class="pane" data-pane="turn">
       <div class="lbl">翻页模式</div>
       <div class="opts" id="rsetMode">
         <button data-val="scroll" class="on">连续滚动</button>
@@ -1317,7 +1315,7 @@
       </div>
       <div class="tip">竖排只支持连续滚动，切到单页 / 双页会自动回到横排；竖排下滚轮与点击左右区域按横向翻动。触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
     </div>
-    <div class="pane" data-pane="other">
+    <div class="pane" data-pane="aux">
       <div class="other-box">
         <b>设置保存在本机</b><br>
         阅读设置存于 localStorage，会随「备份」一起导出；恢复备份后重启阅读器即可生效。
@@ -1357,7 +1355,9 @@
   <button class="dot" data-color="blue" style="background:#9cc7ea" title="天青高亮"></button>
   <button class="dot" data-color="rose" style="background:#efa6b0" title="樱粉高亮"></button>
   <span class="sep"></span>
-  <button class="act" id="selCopy" title="复制选中文字">复制</button>
+  <button class="act" id="selCopy" title="复制选中文字">复制文本</button>
+  <button class="act" id="selQuote" title="复制带书名的引用">复制引用</button>
+  <button class="act" id="selWriteNote" title="在选中位置写笔记">✎ 写笔记</button>
   <button class="act" id="selBookmark" title="在此处加书签">★ 书签</button>
   <button class="act" id="selNote" title="摘录选中文字并写笔记读后感">✎ 笔记读后感</button>
 </div>
@@ -1407,7 +1407,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.93</div>
+      <div class="abver" id="aboutVer">版本 0.1.94</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

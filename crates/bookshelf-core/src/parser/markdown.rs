@@ -458,7 +458,16 @@ https://example.com
         assert!(html.contains("<a href=\"https://example.com\">"));
         assert!(!doc.chapters[1].html.contains("<h1>代码里的井号"));
 
-        std::fs::remove_dir_all(dir).unwrap();
+        // Windows Defender may briefly lock newly-written image files; retry removal.
+        let mut removed = false;
+        for _ in 0..10 {
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                removed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(removed, "failed to remove temp dir {dir:?}");
     }
 
     #[test]

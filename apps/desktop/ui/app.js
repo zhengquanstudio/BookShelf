@@ -157,6 +157,7 @@ let BASE = "bookshelf://localhost";
 let readerDetail = null;
 // 当前正在读的书与章节，用来落位置
 let curKey = null;
+let curTitle = "";
 let curHref = null;
 let pendingSeek = null;
 // 默认视图：网格；用户切过后记住
@@ -3352,6 +3353,7 @@ async function openBookInPlace(b) {
   $("pages").scrollLeft = 0;
 
   curKey = b.key;
+  curTitle = (b && b.title) || "";
   // 0.1.72 补全：拉一次这本书的阅读节奏，底栏把「约剩 N 页」换算成分钟
   invoke("reading_pace", { key: curKey })
     .then((p) => { paceSec = p && p.sec_per_page > 0 ? p.sec_per_page : 0; })
@@ -4444,6 +4446,10 @@ const FLOW_CSS = `
     .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
+    /* 写笔记后插入的极小标记 */
+    .chap sup.nmark { display:inline-block; margin-left:2px; padding:0 2px; font-size:.68em;
+      line-height:1.15; color:#b4762a; background:rgba(242,200,107,.22);
+      border:1px solid rgba(180,118,42,.45); border-radius:4px; vertical-align:super; cursor:help; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
       padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
     .chap pre code { background: transparent; padding: 0; border-radius: 0; font-size: .88em; }
@@ -4487,7 +4493,8 @@ const PAGE_CSS = `
     :host([data-cols="1"]) .page-right { display:none; }
     .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%; min-height:0;
       position:relative; z-index:1; background:transparent;
-      padding: 0;
+      /* 底部预留 40px 呼吸空间，分栏高度按内容盒计算，最后一行不会被页底压住 */
+      padding: 0 0 40px;
       column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
       column-gap: var(--r-gap, 44px); column-fill: auto;
       transition: transform .28s cubic-bezier(.22,.61,.36,1); will-change: transform;
@@ -4514,6 +4521,10 @@ const PAGE_CSS = `
     .chap table { width:100%; table-layout: fixed; border-collapse: collapse; margin: 16px 0; font-size: .93em; }
     .chap th, .chap td { padding: 8px 12px; border: 1px solid var(--line-2, #ddd5c4); text-align: left; vertical-align: top; word-break: break-word; }
     .chap th { background: #f4efe3; font-weight: 600; }
+    /* 写笔记后插入的极小标记 */
+    .chap sup.nmark { display:inline-block; margin-left:2px; padding:0 2px; font-size:.68em;
+      line-height:1.15; color:#b4762a; background:rgba(242,200,107,.22);
+      border:1px solid rgba(180,118,42,.45); border-radius:4px; vertical-align:super; cursor:help; }
     .chap pre { background: #f6f2e8; border: 1px solid #e6ddcb; border-radius: 8px;
       padding: .85em 1em; overflow: auto; margin: 1.1em 0; line-height: 1.62; break-inside: avoid; }
     .chap pre code { background: transparent; padding: 0; border-radius: 0; font-size: .88em; }
@@ -6087,28 +6098,80 @@ $("selBar").onclick = (ev) => {
   if (!dot || !selSpot) return;
   addHighlight(selSpot, dot.dataset.color);
 };
-$("selCopy").onclick = async () => {
-  if (!selSpot) return;
-  let ok = false;
+// 写剪贴板，先走 Clipboard API，900ms 超时或失败时退回 execCommand
+async function copyText(text) {
   try {
     await Promise.race([
-      navigator.clipboard.writeText(selSpot.text),
+      navigator.clipboard.writeText(text),
       new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 900)),
     ]);
-    ok = true;
+    return true;
   } catch (e) {
     const ta = document.createElement("textarea");
-    ta.value = selSpot.text;
+    ta.value = text;
     ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.appendChild(ta);
     ta.select();
+    let ok = false;
     try {
       ok = document.execCommand("copy");
     } catch (e2) {}
     ta.remove();
+    return ok;
   }
-  toast(ok ? "已复制" : "复制失败，请手动 Ctrl+C");
+}
+
+$("selCopy").onclick = async () => {
+  const spot = selSpot;
+  if (!spot) return;
   hideSelBtn();
+  toast((await copyText(spot.text)) ? "已复制" : "复制失败，请手动 Ctrl+C");
+};
+$("selQuote").onclick = async () => {
+  const spot = selSpot;
+  if (!spot) return;
+  const title = curTitle || (chapters[spot.idx] || {}).title || "未知书名";
+  const quote = `“${spot.text}” ——《${title}》`;
+  hideSelBtn();
+  toast((await copyText(quote)) ? "引用已复制" : "复制失败，请手动 Ctrl+C");
+};
+$("selWriteNote").onclick = () => {
+  const spot = selSpot;
+  if (!spot) return;
+  // prompt 会打断选区，先把当前 range 留一份，写完笔记再在原位插标记
+  const sel = document.getSelection();
+  const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+  hideSelBtn();
+  const input = prompt("写笔记（保存在本机，同一位置再次保存会覆盖）", "");
+  if (input === null) return;
+  const note = input.trim();
+  if (!note) {
+    toast("笔记为空，未保存");
+    return;
+  }
+  const offset = spot.charOffset != null ? spot.charOffset : Math.round(spot.ratio * 10000);
+  const key = `${curKey || "book"}_note_${offset}`;
+  try {
+    localStorage.setItem(key, note);
+  } catch (e) {
+    toast("笔记保存失败");
+    return;
+  }
+  if (range) {
+    try {
+      const sup = document.createElement("sup");
+      sup.className = "nmark";
+      sup.textContent = "✎";
+      sup.title = note;
+      range.collapse(false);
+      range.insertNode(sup);
+    } catch (e) {}
+  }
+  if (isPaged()) {
+    measurePaged();
+    goPage(Math.min(paged.page, paged.total - 1), true);
+  }
+  toast("笔记已保存");
 };
 // 选区浮层只保留复制、高亮、书签与笔记读后感。
 $("selBookmark").onclick = async () => {

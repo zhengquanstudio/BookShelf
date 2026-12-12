@@ -128,6 +128,18 @@
   aside.nav .row:hover { background: var(--hover); }
   aside.nav .row.on { background: var(--selected); font-weight: 600; }
   aside.nav .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 左栏六项各带一枚 14×14 线性图标（灰化处理，跟随文字基线对齐） */
+  aside.nav .row::before {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; flex: none; font-size: 12px; line-height: 1;
+    filter: grayscale(1); opacity: .55;
+  }
+  aside.nav #navAll::before { content: "📚"; }
+  aside.nav #navFav::before { content: "⭐"; }
+  aside.nav #navReading::before { content: "📖"; }
+  aside.nav #navNotes::before { content: "📝"; }
+  aside.nav #navBookmarks::before { content: "🔖"; }
+  aside.nav #navStats::before { content: "📊"; }
   aside.nav .row .c { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   aside.nav .grp { margin-top: 6px; }
   aside.nav .grp-h {
@@ -185,20 +197,20 @@
   main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; position: relative; }
   /* 0.1.76：封面三档（小/中/大）+ auto 随窗口。只改 --card-min，不动缩略图尺寸。 */
   .grid {
-    --card-min: 160px;
+    --card-min: 140px;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
-    gap: 26px 22px;
+    gap: 20px;
   }
   #grid.virtual-grid { display: block; position: relative; min-width: 0; }
   #grid.virtual-grid .card { position: absolute; box-sizing: border-box; }
   #grid.virtual-grid .card .a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html[data-cardsize="s"] .grid { --card-min: 104px; gap: 18px 14px; }
-  html[data-cardsize="m"] .grid { --card-min: 160px; }
+  html[data-cardsize="m"] .grid { --card-min: 140px; gap: 20px; }
   html[data-cardsize="l"] .grid { --card-min: 240px; gap: 32px 28px; }
   /* auto：按窗口宽度断点切档（<1100 小 / 1100-1700 中 / >1700 大） */
   html[data-cardsize="auto"] .grid,
-  html:not([data-cardsize]) .grid { --card-min: 160px; }
+  html:not([data-cardsize]) .grid { --card-min: 140px; gap: 20px; }
   @media (max-width: 1099px) {
     html[data-cardsize="auto"] .grid { --card-min: 104px; gap: 18px 14px; }
   }

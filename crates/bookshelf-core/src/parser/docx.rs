@@ -411,7 +411,17 @@ mod tests {
             .any(|c| c.level == 3 && c.title.as_deref() == Some("小节")));
         assert_eq!(manifest.resources.entries()[0].href, "image1.png");
         assert_eq!(manifest.manifest().locator_scheme, LocatorScheme::Offset);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        // Windows Defender may briefly lock extracted image files; retry removal.
+        let parent = path.parent().unwrap();
+        let mut removed = false;
+        for _ in 0..10 {
+            if std::fs::remove_dir_all(parent).is_ok() {
+                removed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(removed, "failed to remove temp dir {parent:?}");
     }
 
     #[test]
