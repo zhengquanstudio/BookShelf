@@ -4,11 +4,8 @@
   /* ---------- 筛选与排序条 ---------- */
   .filters {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 6px;
-    /* 0.1.80：与三栏对齐——左侧让出导航栏，右侧让出详情栏（viewbar 只覆盖中间栏） */
-    padding: 7px calc(var(--detail-w, 280px) + 26px) 7px calc(var(--nav-w, 250px) + 26px);
-    border-bottom: 1px solid var(--line); background: var(--bg); font-size: 12px;
+    padding: 0; background: var(--bg); font-size: 12px;
   }
-  body:has(.shell.no-detail) .filters { padding-right: 26px; }
   .filters label { color: var(--ink-3); }
   .filters select {
     border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink);
@@ -385,43 +382,6 @@
   .mile .pg { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; margin-top: 6px; }
   .mile .pg i { display: block; height: 100%; background: var(--accent); }
 
-  /* ---------- R7 B3-04 首页 4 卡 + 最近书架 ---------- */
-  .hm-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 14px;
-  }
-  .hm-card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-height: 116px;
-  }
-  .hm-card .h { font-size: 12px; color: var(--ink-3); }
-  .hm-card .big { font-size: 22px; font-weight: 600; letter-spacing: .5px; }
-  .hm-card .big small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px; }
-  .hm-card .d { font-size: 12px; color: var(--muted); line-height: 1.7; }
-  .hm-card .bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 2px; }
-  .hm-card .bar i { display: block; height: 100%; background: var(--accent); }
-  .hm-card .act {
-    margin-top: auto; align-self: flex-start; padding: 5px 12px; font-size: 12px; border-radius: 7px;
-    border: 1px solid var(--line); background: var(--btn-soft); color: var(--accent);
-  }
-  .hm-card.clickable { cursor: pointer; }
-  .hm-card.clickable:hover { border-color: var(--accent-line); }
-  .hm-sec { margin-top: 18px; }
-  .hm-shelf {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-    gap: 16px 12px; padding-bottom: 6px; overflow: visible;
-  }
-  .hm-bk { width: auto; min-width: 0; cursor: pointer; }
-  .hm-bk .cv {
-    width: 100%; height: auto; aspect-ratio: 2 / 2.85; border-radius: 5px; overflow: hidden; background: var(--soft);
-    border: 1px solid var(--line); box-shadow: 0 2px 6px rgba(60,45,20,.10);
-  }
-  .hm-bk .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .hm-bk .tt { font-size: 12px; color: var(--ink-2); margin-top: 6px; line-height: 1.4; height: 34px; overflow: hidden; }
-  .hm-bk .st { font-size: 11px; color: var(--muted-2); }
-  .hm-empty { font-size: 12.5px; color: var(--muted); padding: 18px 0; }
-
   /* ---------- R7 B3-04 每书设置条 ---------- */
   .rset .rscope {
     display: flex; align-items: center; gap: 10px;
@@ -660,13 +620,6 @@
     font-size: 12px; border: 1px solid #453b2d; border-radius: 6px; background: #241f18;
     color: #e9e1d2; }
   .px-hint { color: #8c7f6b; }
-
-  /* 0.1.71：详情栏开关（往右展开时高亮）*/
-  .filters #detailToggle { color: var(--ink-2); background: var(--card); border-color: var(--line); }
-  .filters #detailToggle:hover { border-color: var(--line-strong); color: var(--ink); }
-  .filters #detailToggle.on {
-    background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
-  }
 
   /* ---------- 0.1.77：右键菜单（书籍 / 分面共用） ----------
      定位由 ctxPlace() 先显示量尺寸再翻转；[hidden] 必须显式压过 display:flex，

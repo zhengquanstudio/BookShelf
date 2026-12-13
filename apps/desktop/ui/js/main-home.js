@@ -1,0 +1,413 @@
+import { invoke, $ } from "./ipc.js";
+import { sizeText } from "./format.js";
+
+const HOME_VIEW_KEY = "bookshelf.home.view";
+const HOME_VIEWS = ["cover", "card", "list"];
+
+function percentOf(book) {
+  return Math.max(0, Math.min(100, Math.round((Number(book.percent) || 0) * 100)));
+}
+
+function recentStamp(book) {
+  return Number(book.last_read || book.updated || book.added || 0) || 0;
+}
+
+// 国籍展示：中国或空不显示括号；其余用半角方括号 `作者 [国籍]`
+export function formatAuthor(author, nationality) {
+  const name = String(author || "").trim() || "未知作者";
+  const nation = String(nationality || "").trim();
+  const isCn = (n) => n === "中国" || n === "中";
+  if (nation) return isCn(nation) ? name : `${name} [${nation}]`;
+  const m = name.match(/^(.*?)\s*[（(【[]\s*([^）)】\]]+?)\s*[）)】\]]$/);
+  if (!m) return name;
+  return isCn(m[2]) ? m[1] : `${m[1]} [${m[2]}]`;
+}
+
+export function authorText(book) {
+  return formatAuthor(book.author, book.nationality);
+}
+
+export function stateLabel(book) {
+  if (book.state === "finished" || Number(book.percent) >= 0.99) return "已读完";
+  if (book.state === "reading" || Number(book.percent) > 0) return "在读";
+  return "未读";
+}
+
+function dateOnly(value) {
+  if (!value) return "—";
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (/^\d{4}$/.test(text)) return text;
+    if (Number.isNaN(Number(text))) return text.slice(0, 10).replace("T", " ");
+  }
+  const n = Number(value);
+  const date = new Date(n > 1e12 ? n : n * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  const p = (v) => String(v).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+function dateTimeText(value) {
+  if (!value) return "—";
+  if (typeof value === "string" && Number.isNaN(Number(value))) {
+    return value.slice(0, 16).replace("T", " ");
+  }
+  const n = Number(value);
+  const date = new Date(n > 1e12 ? n : n * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  const p = (v) => String(v).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
+}
+
+function agoText(value) {
+  if (!value) return "—";
+  const date = typeof value === "string" && Number.isNaN(Number(value))
+    ? new Date(value)
+    : new Date(Number(value) > 1e12 ? Number(value) : Number(value) * 1000);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
+  return dateTimeText(value);
+}
+
+export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
+  const page = $("homePage");
+  const coverWall = $("homeCover");
+  const grid = $("homeGrid");
+  const list = $("homeList");
+  const scrollArea = page.querySelector(".book-scroll-area");
+  let books = [];
+  let opened = false;
+  let heroRequest = 0;
+  let view = HOME_VIEWS.includes(localStorage.getItem(HOME_VIEW_KEY))
+    ? localStorage.getItem(HOME_VIEW_KEY)
+    : "cover";
+  let emptyBox = null;
+
+  function setText(id, value) {
+    $(id).textContent = value;
+  }
+
+  // 无封面占位：白底 + 左上角格式角标 + 底部小字书名
+  function makePlaceholder(book) {
+    const ph = document.createElement("div");
+    ph.className = "ph";
+    const fmt = document.createElement("span");
+    fmt.className = "ph-fmt";
+    fmt.textContent = (book.fmt || "epub").toUpperCase();
+    const title = document.createElement("span");
+    title.className = "ph-t";
+    title.textContent = book.title || "未命名";
+    ph.append(fmt, title);
+    return ph;
+  }
+
+  function makeCover(book, className) {
+    const cover = document.createElement("div");
+    cover.className = className;
+    if (book.cover) {
+      const img = document.createElement("img");
+      img.alt = book.title || "书籍封面";
+      img.loading = "lazy";
+      img.src = coverUrl(book);
+      img.onerror = () => {
+        img.remove();
+        cover.appendChild(makePlaceholder(book));
+      };
+      cover.appendChild(img);
+    } else {
+      cover.appendChild(makePlaceholder(book));
+    }
+    return cover;
+  }
+
+  function clearCurrent() {
+    for (const el of page.querySelectorAll(".book-card.cur, .cover-cell.cur, .list-row.cur")) {
+      el.classList.remove("cur");
+    }
+  }
+
+  function selectBook(book, element) {
+    clearCurrent();
+    element.classList.add("cur");
+    onShowDetail(book);
+  }
+
+  function progressFill(book) {
+    const wrap = document.createElement("div");
+    wrap.className = "prog";
+    const fill = document.createElement("i");
+    fill.style.width = `${percentOf(book)}%`;
+    wrap.appendChild(fill);
+    return wrap;
+  }
+
+  function makeCard(book) {
+    const card = document.createElement("div");
+    card.className = "card book-card";
+    card.dataset.key = book.key;
+    const cover = makeCover(book, "frame book-cover");
+    const title = document.createElement("div");
+    title.className = "t";
+    title.textContent = book.title || "(无标题)";
+    title.title = book.title || "";
+    const author = document.createElement("div");
+    author.className = "a";
+    author.textContent = authorText(book);
+    card.append(cover, title, author, progressFill(book));
+    card.onclick = () => selectBook(book, card);
+    card.ondblclick = () => onOpenBook(book);
+    return card;
+  }
+
+  function makeCoverCell(book) {
+    const cell = document.createElement("div");
+    cell.className = "cover-cell";
+    cell.dataset.key = book.key;
+    cell.title = book.title || "(无标题)";
+    if (book.cover) {
+      const img = document.createElement("img");
+      img.alt = book.title || "书籍封面";
+      img.loading = "lazy";
+      img.src = coverUrl(book);
+      img.onerror = () => {
+        img.remove();
+        const ph = document.createElement("div");
+        ph.className = "cover-ph";
+        ph.textContent = (book.title || "未命名").slice(0, 8);
+        cell.prepend(ph);
+      };
+      cell.appendChild(img);
+    } else {
+      const ph = document.createElement("div");
+      ph.className = "cover-ph";
+      ph.textContent = (book.title || "未命名").slice(0, 8);
+      cell.appendChild(ph);
+    }
+    const mask = document.createElement("div");
+    mask.className = "cover-mask";
+    const name = document.createElement("strong");
+    name.textContent = book.title || "(无标题)";
+    const pct = document.createElement("span");
+    pct.textContent = `已读 ${percentOf(book)}%`;
+    mask.append(name, pct);
+    cell.appendChild(mask);
+    cell.onclick = () => selectBook(book, cell);
+    cell.ondblclick = () => onOpenBook(book);
+    return cell;
+  }
+
+  function listCell(text, className) {
+    const cell = document.createElement("div");
+    if (className) cell.className = className;
+    cell.textContent = text;
+    cell.title = text;
+    return cell;
+  }
+
+  function renderCards(reading) {
+    grid.replaceChildren();
+    for (const book of reading) grid.appendChild(makeCard(book));
+  }
+
+  function renderCovers(reading) {
+    coverWall.replaceChildren();
+    for (const book of reading) coverWall.appendChild(makeCoverCell(book));
+  }
+
+  function categoryOf(book) {
+    if (book.category) return String(book.category);
+    const tag = Array.isArray(book.tags) ? book.tags.find((t) => t && String(t).trim()) : "";
+    return tag ? String(tag) : "—";
+  }
+
+  function renderList(reading) {
+    list.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "list-row head";
+    for (const label of ["封面", "书名", "作者", "分类", "格式", "大小", "状态", "进度", "出版社", "出版日期", "添加时间"]) {
+      head.appendChild(listCell(label));
+    }
+    list.appendChild(head);
+    for (const book of reading) {
+      const row = document.createElement("div");
+      row.className = "list-row";
+      row.dataset.key = book.key;
+      const thumb = document.createElement("div");
+      thumb.className = "row-cover";
+      if (book.cover) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = "lazy";
+        img.src = coverUrl(book);
+        img.onerror = () => img.remove();
+        thumb.appendChild(img);
+      }
+      row.appendChild(thumb);
+      row.appendChild(listCell(book.title || "(无标题)", "row-title"));
+      row.appendChild(listCell(authorText(book), "row-text"));
+      row.appendChild(listCell(categoryOf(book), "row-text"));
+      row.appendChild(listCell((book.fmt || "epub").toUpperCase()));
+      row.appendChild(listCell(sizeText(book.size)));
+      row.appendChild(listCell(stateLabel(book), "row-text"));
+      row.appendChild(listCell(`${percentOf(book)}%`));
+      row.appendChild(listCell(book.publisher || "—", "row-text"));
+      row.appendChild(listCell(dateOnly(book.publish_date)));
+      row.appendChild(listCell(dateOnly(book.added)));
+      row.onclick = () => selectBook(book, row);
+      row.ondblclick = () => onOpenBook(book);
+      list.appendChild(row);
+    }
+  }
+
+  function setEmpty(reading) {
+    if (emptyBox) {
+      emptyBox.remove();
+      emptyBox = null;
+    }
+    if (reading.length) return;
+    emptyBox = document.createElement("div");
+    emptyBox.className = "empty home-empty";
+    emptyBox.textContent = "还没有在读图书。打开一本书后，它会按最近阅读时间出现在这里。";
+    scrollArea.appendChild(emptyBox);
+  }
+
+  function renderShelf() {
+    const reading = books
+      .filter((book) => (book.status || "") !== "archived" && book.state !== "finished" && (book.state === "reading" || Number(book.percent) > 0))
+      .slice()
+      .sort((a, b) => recentStamp(b) - recentStamp(a));
+    for (const button of $("homeViewSw").querySelectorAll("button")) {
+      button.classList.toggle("on", button.dataset.homeView === view);
+    }
+    coverWall.hidden = view !== "cover" || !reading.length;
+    grid.hidden = view !== "card" || !reading.length;
+    list.hidden = view !== "list" || !reading.length;
+    if (!reading.length) {
+      coverWall.replaceChildren();
+      grid.replaceChildren();
+      list.replaceChildren();
+      setEmpty(reading);
+      return;
+    }
+    setEmpty(reading);
+    if (view === "cover") renderCovers(reading);
+    else if (view === "card") renderCards(reading);
+    else renderList(reading);
+  }
+
+  async function renderHero() {
+    const available = books.filter((book) => (book.status || "") !== "archived" && (book.status || "") !== "trash");
+    const reading = available.filter((book) => book.state !== "finished" && Number(book.percent) > 0);
+    const pool = reading.length ? reading : available;
+    const pick = pool.slice().sort((a, b) => recentStamp(b) - recentStamp(a))[0];
+    const hero = $("hero");
+    if (!pick) {
+      hero.hidden = true;
+      return;
+    }
+    hero.hidden = false;
+    const request = ++heroRequest;
+    const cover = makeCover(pick, "hero-cover");
+    $("heroCover").replaceWith(cover);
+    cover.id = "heroCover";
+    setText("heroTitle", pick.title || "(无标题)");
+    setText("heroAuthor", authorText(pick));
+    const tags = $("heroTags");
+    tags.replaceChildren();
+    for (const label of [(pick.fmt || "epub").toUpperCase(), sizeText(pick.size), `已读 ${percentOf(pick)}%`]) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = label;
+      tags.appendChild(tag);
+    }
+    const percent = percentOf(pick);
+    $("heroBar").style.width = `${percent}%`;
+    setText("heroPct", `已读 ${percent}%`);
+    setText("heroRemain", pick.page_count ? `共 ${pick.page_count} 页` : "");
+    setText("heroDesc", "正在读取简介…");
+    setText("heroRead", percent > 0 ? "继续阅读" : "开始阅读");
+    $("heroRead").onclick = () => onOpenBook(pick);
+    $("heroDetail").onclick = () => onShowDetail(pick);
+    try {
+      const detail = await invoke("book_detail", { key: pick.key });
+      if (opened && request === heroRequest) setText("heroDesc", detail?.description || "暂无简介。");
+    } catch {
+      if (opened && request === heroRequest) setText("heroDesc", "暂无简介。");
+    }
+  }
+
+  async function renderActivity() {
+    try {
+      const goal = Number(localStorage.getItem("bookshelf.stat.goal")) || 30;
+      const stats = await invoke("stats_overview", { goalMinutes: goal });
+      if (!opened) return;
+      const minutes = Math.max(0, Math.round((Number(stats.today) || 0) / 60));
+      setText("heroToday", `${minutes} 分钟`);
+      setText("heroStreak", `连续 ${Number(stats.streak) || 0} 天`);
+    } catch {
+      if (opened) {
+        setText("heroToday", "—");
+        setText("heroStreak", "—");
+      }
+    }
+    try {
+      const items = await invoke("recent_opens", { limit: 4 });
+      if (!opened) return;
+      const host = $("heroRecent");
+      host.replaceChildren();
+      if (!items?.length) {
+        const empty = document.createElement("div");
+        empty.className = "recent-empty";
+        empty.textContent = "暂无最近动态";
+        host.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "recent-item";
+        row.textContent = `• ${item.title || "未命名"} · ${agoText(item.opened_at)}`;
+        host.appendChild(row);
+      }
+    } catch {
+      if (opened) setText("heroRecent", "暂时无法读取最近动态");
+    }
+  }
+
+  function render(nextBooks = books) {
+    books = Array.isArray(nextBooks) ? nextBooks.slice() : [];
+    if (!opened) return;
+    renderHero();
+    renderShelf();
+    renderActivity();
+  }
+
+  function open(nextBooks = books) {
+    opened = true;
+    page.hidden = false;
+    render(nextBooks);
+  }
+
+  function close() {
+    opened = false;
+    page.hidden = true;
+    heroRequest++;
+  }
+
+  $("homeViewSw").onclick = (event) => {
+    const button = event.target.closest("button[data-home-view]");
+    if (!button) return;
+    view = button.dataset.homeView;
+    localStorage.setItem(HOME_VIEW_KEY, view);
+    renderShelf();
+  };
+
+  return {
+    open,
+    close,
+    render,
+    get isOpen() { return opened; },
+  };
+}

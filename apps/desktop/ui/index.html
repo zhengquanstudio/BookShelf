@@ -13,90 +13,68 @@
 </head>
 <body>
 <header class="topbar" data-tauri-drag-region>
-  <!-- 0.1.76：去掉左上角「书格 本地书库」标识，标题条保留程序名即可 -->
-  <div class="tb-acts" id="tbActs">
-    <!-- 0.1.76：添加书籍改下拉（Readest 分组：本地三项 → 分隔线 → 网络四项灰显占位） -->
+  <div class="tb-acts menu-group" id="tbActs">
+    <!-- 0.2.0：添加书籍下拉（导入文件 / 文件夹 / 剪贴板 / OPDS 预留 / 扫描新增） -->
     <div class="tools" id="addTools">
       <button class="bigbtn" id="addBtn" title="从本地文件 / 文件夹 / 粘贴文本导入" aria-haspopup="true" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.6A1.6 1.6 0 0 1 5.6 4H9l2 2.4h7.4A1.6 1.6 0 0 1 20 8v10.4A1.6 1.6 0 0 1 18.4 20H5.6A1.6 1.6 0 0 1 4 18.4V5.6Z"/><path d="M12 10.6v5.2M9.4 13.2h5.2"/></svg>
         <span>添加书籍 ▾</span>
       </button>
       <div class="tmenu addmenu" id="addMenu" hidden>
-        <button id="miFile"><span class="ti">从本地文件导入</span><small>选一个或多个电子书文件</small></button>
-        <button id="miFolder"><span class="ti">从文件夹导入</span><small>选目录并扫描入库（可多选、跨盘）</small></button>
-        <button id="miPaste"><span class="ti">从粘贴的文本导入</span><small>把剪贴板文字存成 TXT 书</small></button>
-        <div class="tsep"></div>
-        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从网页浏览器 <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
-        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从网络小说 <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
-        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从订阅源 / OPDS <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
+        <button id="miFile"><span class="ti">导入文件</span><small>选一个或多个电子书文件</small></button>
+        <button id="miFolder"><span class="ti">导入文件夹</span><small>选目录并扫描入库（可多选、跨盘）</small></button>
+        <button id="miPaste"><span class="ti">从剪贴板导入</span><small>把剪贴板文字存成 TXT 书</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">从网络导入 (OPDS) <em class="soon">即将开放</em></span><small>预留入口，后续单独立项</small></button>
+        <button id="rescan"><span class="ti">扫描书库新增</span><small>扫描当前书库目录，把新书入库</small></button>
       </div>
     </div>
     <span class="tbsep"></span>
-    <!-- 0.1.76：备份 / 维护收进「书库▾」，不再平铺顶栏 -->
+    <!-- 书库管理：批量管理 / 查重清理 / 批量编辑元数据 -->
     <div class="tools" id="libTools">
-      <button class="bigbtn" id="libBtn" title="书库：新建 / 备份 / 恢复 / 维护" aria-haspopup="true" aria-expanded="false">
+      <button class="bigbtn" id="libBtn" title="书库管理：批量模式 / 查重与清理 / 批量编辑" aria-haspopup="true" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.6 12 4.2l8 4.4v6.8L12 19.8 4 15.4V8.6Z"/><path d="M4 8.6 12 13l8-4.4M12 13v6.8"/></svg>
-        <span>书库 ▾</span>
+        <span>书库管理 ▾</span>
       </button>
       <div class="tmenu" id="libMenu" hidden>
-        <button id="miNewLib"><span class="ti">新建书库…</span><small>建独立文件夹并登记为书库根</small></button>
-        <button id="miArchiveImport"><span class="ti">导入即归档…</span><small>预览目标名 → 复制/移动 → 校验 → 可选删源（0.1.78）</small></button>
-        <button id="miBackup"><span class="ti">备份书库</span><small>生成可恢复的 zip 快照（库 + 设置）</small></button>
-        <button id="miRestore"><span class="ti">从备份恢复</span><small>从本机备份目录里选一份恢复</small></button>
-        <button id="miRestoreExternal"><span class="ti">从备份文件恢复…</span><small>选外部 zip（换机 / 迁移，0.1.78）</small></button>
-        <div class="tsep"></div>
-        <button id="miMaint"><span class="ti">维护</span><small>体检 / 重建索引 / 清缓存</small></button>
-        <button id="miDataDir"><span class="ti">数据目录</span><small>查看本机应用数据所在位置</small></button>
-        <div class="tsep"></div>
-        <button id="miAbout"><span class="ti">关于书格</span><small>版本 / 检查更新 / 版权</small></button>
+        <button id="miBatchMode"><span class="ti">批量管理模式</span><small>进入多选，批量改状态 / 标签 / 归档</small></button>
+        <button id="dupBtn"><span class="ti">查重与清理</span><small>同名同作者 / 同文件分组</small></button>
+        <button id="miBulkEdit"><span class="ti">批量编辑元数据</span><small>对选中书籍统一修改一个字段</small></button>
       </div>
     </div>
-    <!-- 保留 id 供既有 JS 绑定：菜单项点击时转调这两个按钮 -->
-    <button class="bigbtn" id="backupBtn" hidden></button>
-    <button class="bigbtn" id="maintBtn" hidden></button>
-    <!-- 0.1.87：原「整理 ▾」升级为「⋯」收拢入口，按 Demo 方案分整理 / 数据 / 帮助三组。
-         保留全部旧按钮 id 供既有 JS 绑定；低频项（备份 / 维护 / 数据目录 / 关于）转调。 -->
+    <!-- 0.2.0：工具与扩展只保留三个置灰的预留入口 -->
     <div class="tools" id="tools">
-      <button class="bigbtn" id="toolsBtn" title="更多：整理 / 数据 / 帮助" aria-haspopup="true" aria-expanded="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
-        <span>⋯</span>
+      <button class="bigbtn" id="toolsBtn" title="工具与扩展" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>工具与扩展 ▾</span>
       </button>
       <div class="tmenu" id="toolsMenu" hidden>
-        <div class="tmh">整理</div>
-        <button id="rescan"><span class="ti">扫描书库</span><small>扫描当前书库目录，把新书入库</small></button>
-        <button id="dupBtn"><span class="ti">重复清理</span><small>同名同作者 / 同文件分组</small></button>
-        <button id="namingBtn"><span class="ti">批量命名</span><small>按模板重命名或归档</small></button>
-        <button id="trashBtn"><span class="ti">回收站<span class="badge" id="trashCount"></span></span><small>恢复误删的书或彻底删除</small></button>
-        <button id="normalizeBtn"><span class="ti">归一</span><small>合并同名作者与系列</small></button>
-        <button id="cleanBtn"><span class="ti">清洗</span><small>ISBN 校验、文件名补空字段</small></button>
-        <div class="tsep"></div>
-        <div class="tmh">数据</div>
-        <button id="moreBackup"><span class="ti">备份书库</span><small>生成可恢复的 zip 快照</small></button>
-        <button id="moreRestore"><span class="ti">从备份恢复</span><small>从本机备份目录里选一份恢复</small></button>
-        <button id="moreMaint"><span class="ti">维护</span><small>体检 / 重建索引 / 清缓存</small></button>
-        <button id="moreDataDir"><span class="ti">数据目录</span><small>查看本机应用数据所在位置</small></button>
-        <div class="tsep"></div>
-        <div class="tmh">帮助</div>
-        <button id="miHelp"><span class="ti">使用帮助 · 快捷键</span><small>快速开始 / 常见问题（离线）</small></button>
-        <button id="moreAbout"><span class="ti">关于书格</span><small>版本 / 检查更新 / 版权</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">格式转换 <em class="soon">即将开放</em></span><small>EPUB / PDF / MOBI 互转</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">OCR 识别 <em class="soon">即将开放</em></span><small>扫描版 PDF 取字</small></button>
+        <button class="off" disabled title="后续功能预留，即将开放"><span class="ti">AI 辅助阅读 <em class="soon">即将开放</em></span><small>摘要 / 问答 / 术语解释</small></button>
       </div>
     </div>
-    <!-- 0.1.79：左栏的「设置 / 维护」上移到顶栏，与其它动作排在一起 -->
-    <button class="bigbtn" id="settingsBtn" title="设置：外观、语言、书库、备份">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M5.9 5.9l1.6 1.6M16.5 16.5l1.6 1.6M18.1 5.9l-1.6 1.6M7.5 16.5l-1.6 1.6"/></svg>
-      <span>设置</span>
-    </button>
-    <!-- 0.1.80：维护 / 关于 收进「书库▾」下拉；保留 id 供既有 JS 绑定 -->
-    <button class="bigbtn tb-hide" id="maintNav" title="维护"></button>
-    <button class="bigbtn tb-hide" id="aboutBtn" title="关于书格"></button>
+    <!-- 0.2.0：设置升级为第四个下拉（首选项 / 同步与备份 / 文件关联 / 帮助与关于） -->
+    <div class="tools dropdown" id="settingsTools">
+      <button class="bigbtn" id="settingsBtn" title="设置：外观、语言、书库、备份" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>
+        <span>设置 ▾</span>
+      </button>
+      <div class="tmenu" id="settingsMenu" hidden>
+        <button id="miPref"><span class="ti">首选项</span><small>外观 / 字体 / 排版 / 阅读设置</small></button>
+        <button id="miSyncBackup"><span class="ti">同步与备份</span><small>备份书库 / 从备份恢复</small></button>
+        <button id="miFileAssoc"><span class="ti">文件关联</span><small>关联电子书格式与默认打开方式</small></button>
+        <div class="tsep"></div>
+        <button id="miHelpAbout"><span class="ti">帮助与关于</span><small>使用帮助 / 版本 / 检查更新</small></button>
+      </div>
+    </div>
   </div>
-  <div class="grow"></div>
-  <div class="search" id="searchBox">
-    <span class="ic">⌕</span>
-    <input id="q" type="text" spellcheck="false" placeholder="搜索书名 / 作者">
-    <button class="clr" id="qclear" title="清空">✕</button>
+  <div class="topbar-center">
+    <div class="search" id="searchBox">
+      <span class="ic">⌕</span>
+      <input id="q" type="text" spellcheck="false" placeholder="搜索书名、作者、标签或 ISBN...">
+      <button class="clr" id="qclear" title="清空">✕</button>
+    </div>
   </div>
-  <div class="stat" id="stat">—</div>
 </header>
 
 <div class="rootbar" hidden>
@@ -105,84 +83,127 @@
   <input id="root" type="hidden">
 </div>
 
-<div class="filters" id="filters">
-  <div class="viewsw" id="viewsw">
-    <button data-view="grid" class="on">网格</button>
-    <button data-view="list">列表</button>
-    <button data-view="flow">封面流</button>
-  </div>
-  <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
-  <button class="fgroup" data-kind="state" title="按阅读状态筛（可多选）">状态 <i>▾</i></button>
-  <button class="fgroup" data-kind="cover" title="按有没有封面筛">封面 <i>▾</i></button>
-  <button class="fgroup" data-kind="tags" title="按标签筛（可多选）">标签 <i>▾</i></button>
-  <div class="fchips" id="fChips"></div>
-  <button class="chip clrall" id="fReset" hidden>清空全部</button>
-  <div class="sp"></div>
-  <label for="fSort">排序</label>
-  <select id="fSort" title="排序方式">
-    <option value="lastread">最近阅读</option>
-    <option value="title">书名</option>
-    <option value="author">作者</option>
-    <option value="added">加入时间</option>
-    <option value="format">格式</option>
-    <option value="size">大小</option>
-  </select>
-  <label for="fPageSize">每页</label>
-  <select id="fPageSize" title="每页显示数量">
-    <option value="24">24</option>
-    <option value="48">48</option>
-    <option value="96">96</option>
-    <option value="0">全部</option>
-  </select>
-  <div class="list-pager" id="listPager" hidden>
-    <button id="fPrev" title="上一页">‹</button>
-    <span id="fPageLabel">1 / 1</span>
-    <button id="fNext" title="下一页">›</button>
-  </div>
-  <div class="cnt" id="fCount"></div>
-  <button class="chip clrall" id="detailToggle" title="显示 / 收起右侧详情栏">详情 ▸</button>
-</div>
 <div class="fpop" id="fPop" hidden></div>
 <div class="colpop" id="colPop" hidden></div>
 <div class="abcp" id="abcPop" hidden></div>
 
-<div class="cont" id="contBar" hidden>
-  <span class="lab">继续阅读</span>
-  <b id="contTitle"></b>
-  <span class="pct2" id="contPct"></span>
-  <button id="contGo">继续 →</button>
-</div>
-
 <div class="shell" id="shell">
 <aside class="nav" id="nav">
-  <!-- 0.1.87：左栏扁平化为六项——书架（=全部图书）/ 收藏 / 在读 / 笔记 / 书签 / 统计。
-       移除书库分组图标与目录列表、外部源、分类分面、最近添加 / 待整理 / 回收站 /
-       最近打开、段头小图标与分段横线、以及重复的「添加 / 新建」。
-       书库管理统一走顶栏「书库▾」；磁盘子目录不进左栏。旧 id 由 JS 空值保护。 -->
-  <button class="row on" id="navAll"><span class="nm">书架</span><span class="c" id="allCount">—</span></button>
-  <button class="row view" id="navFav" data-view="favorite"><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
-  <button class="row view" id="navReading" data-view="reading"><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
-  <button class="row statrow" id="navNotes"><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
-  <button class="row statrow" id="navBookmarks"><span class="nm">书签</span><span class="c"></span></button>
-  <button class="row statrow" id="navStats"><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
+  <!-- 0.2.0：左栏重构为「书库 / 内容管理 / 分类」三分组，内嵌 SVG 图标；分类组可折叠。
+       保留全部旧 id / class / data-view，既有 JS 绑定不受影响。 -->
+  <div class="nav-group">
+    <div class="nav-title">书库</div>
+    <div class="nav-items">
+      <button class="row on" id="navHome"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span class="nm">主页</span></button>
+      <button class="row" id="navAll"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg><span class="nm">全部图书</span><span class="c" id="allCount">—</span></button>
+      <button class="row view" id="navReading" data-view="reading"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
+      <button class="row view" id="navFav" data-view="favorite"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.2 9.4l6.1-.8z"/></svg><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
+      <button class="row view" id="navWish" data-view="wish"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">待读清单</span><span class="c" id="wishCount">—</span></button>
+    </div>
+  </div>
+  <div class="nav-group">
+    <div class="nav-title">内容管理</div>
+    <div class="nav-items">
+      <button class="row statrow" id="navNotes"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v13l-4-2.5L12 17 8 14.5 4 17z"/></svg><span class="nm">笔记与划线</span><span class="c" id="noteCount">—</span></button>
+      <button class="row statrow" id="navBookmarks"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span class="nm">书签/标签</span><span class="c"></span></button>
+      <button class="row statrow" id="navStats"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7"/></svg><span class="nm">阅读统计</span><span class="c" id="statStreak">—</span></button>
+    </div>
+  </div>
+  <div class="nav-group" id="navCatGroup">
+    <div class="nav-title collapsible" id="navCatTitle">分类 <svg class="caret-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="nav-items" id="navCats"></div>
+  </div>
 </aside>
 
 <main>
   <div id="boot">正在读取书库…</div>
-  <section class="statpage homepage" id="homePage" hidden>
-    <div class="sp-head">
-      <div class="sp-t"><b>首页</b><span id="hmSub">—</span></div>
-      <div class="sp-tools">
-        <button class="x" id="hmClose" title="关闭">✕</button>
+  <section class="home-view" id="homePage" hidden>
+    <section class="hero" id="hero">
+      <div class="hero-card">
+        <div class="hero-cover" id="heroCover"></div>
+        <div class="hero-info">
+          <h1 class="hero-title" id="heroTitle">—</h1>
+          <div class="author hero-author" id="heroAuthor"></div>
+          <div class="hero-tags" id="heroTags"></div>
+          <div class="hero-desc" id="heroDesc"></div>
+          <div class="progress-bar"><div class="progress-fill" id="heroBar" style="width:0%"></div></div>
+          <div class="progress-text"><span id="heroPct"></span><span id="heroRemain"></span></div>
+          <div class="hero-actions">
+            <button class="btn btn-pri" id="heroRead">继续阅读</button>
+            <button class="btn btn-sec" id="heroDetail">查看详情</button>
+          </div>
+        </div>
+      </div>
+      <div class="hero-side">
+        <div class="widget">
+          <h3>今日目标</h3>
+          <div class="stat-row"><span class="stat-val" id="heroToday">—</span></div>
+          <div class="stat-row"><span class="stat-val" id="heroStreak">—</span></div>
+        </div>
+        <div class="widget">
+          <h3>最近动态</h3>
+          <div id="heroRecent"></div>
+        </div>
+      </div>
+    </section>
+    <section class="bookshelf-section">
+      <div class="section-header">
+        <h2>在读书架</h2>
+        <div class="view-toggles" id="homeViewSw">
+          <button class="view-btn on" data-home-view="cover" title="封面模式" aria-label="封面模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>
+          <button class="view-btn" data-home-view="card" title="卡片模式" aria-label="卡片模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+          <button class="view-btn" data-home-view="list" title="列表模式" aria-label="列表模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
+        </div>
+      </div>
+      <div class="book-scroll-area">
+        <div class="home-cover-wall" id="homeCover" hidden></div>
+        <div class="grid grid-view home-grid" id="homeGrid" hidden></div>
+        <div class="list home-list" id="homeList" hidden></div>
+      </div>
+    </section>
+  </section>
+  <section class="library-view" id="libraryView">
+    <div class="library-head">
+      <h2 id="libraryTitle">全部图书</h2>
+      <div class="filters" id="filters">
+        <div class="viewsw" id="viewsw">
+          <button data-view="grid" class="on">网格</button>
+          <button data-view="list">列表</button>
+          <button data-view="flow">封面流</button>
+        </div>
+        <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
+        <button class="fgroup" data-kind="state" title="按阅读状态筛（可多选）">状态 <i>▾</i></button>
+        <button class="fgroup" data-kind="cover" title="按有没有封面筛">封面 <i>▾</i></button>
+        <button class="fgroup" data-kind="tags" title="按标签筛（可多选）">标签 <i>▾</i></button>
+        <div class="fchips" id="fChips"></div>
+        <button class="chip clrall" id="fReset" hidden>清空全部</button>
+        <div class="sp"></div>
+        <label for="fSort">排序</label>
+        <select id="fSort" title="排序方式">
+          <option value="lastread">最近阅读</option>
+          <option value="title">书名</option>
+          <option value="author">作者</option>
+          <option value="added">加入时间</option>
+          <option value="format">格式</option>
+          <option value="size">大小</option>
+        </select>
+        <label for="fPageSize">每页</label>
+        <select id="fPageSize" title="每页显示数量">
+          <option value="24">24</option>
+          <option value="48">48</option>
+          <option value="96">96</option>
+          <option value="0">全部</option>
+        </select>
+        <div class="list-pager" id="listPager" hidden>
+          <button id="fPrev" title="上一页">‹</button>
+          <span id="fPageLabel">1 / 1</span>
+          <button id="fNext" title="下一页">›</button>
+        </div>
+        <div class="cnt" id="fCount"></div>
       </div>
     </div>
-    <div class="hm-grid" id="hmCards"></div>
-    <div class="hm-sec">
-      <div class="sph">最近书架 <span class="sph-sub" id="hmRecentSub"></span></div>
-      <div class="hm-shelf" id="hmShelf"></div>
-    </div>
+    <div class="grid grid-view" id="grid"></div>
   </section>
-  <div class="grid" id="grid"></div>
   <section class="statpage" id="statPage" hidden>
     <div class="sp-head">
       <div class="sp-t"><b>阅读统计</b><span id="spSub">—</span></div>
@@ -250,17 +271,51 @@
     <div class="np2-books" id="np2Books"></div>
   </section>
 </main>
-<aside class="detail" id="detail" aria-label="书籍详情">
-  <div class="d-resize" id="dResize" role="separator" aria-label="调整详情栏宽度" aria-orientation="vertical" title="左右拖动调整详情栏宽度"></div>
-  <div class="dh">
-    <div class="dt" id="dTitle">未选择书籍</div>
-    <button class="x" id="dClose" title="收起详情栏（点任意书可再打开）">»</button>
+<aside class="inspector" id="right-panel" aria-label="图书详情">
+  <div class="insp-header">
+    图书详情
+    <button id="close-inspector" title="收起详情">×</button>
   </div>
-  <div class="db" id="dBody"><div class="dempty">点书架上的书，这里显示封面、作者、出版信息与简介。</div></div>
-  <div class="df">
-    <button class="primary" id="dRead">开始阅读</button>
-    <button id="dEdit">编辑元数据</button>
-    <button id="dPath">复制路径</button>
+  <div class="insp-body" id="insp-content">
+    <div class="insp-empty" id="insp-empty">请选择一本书查看详情</div>
+    <div class="insp-detail" id="insp-detail" hidden>
+    <div class="insp-hero">
+      <div class="insp-cover" id="detail-cover"></div>
+      <div class="insp-info">
+        <h2 id="detail-title">未选择书籍</h2>
+        <div class="author" id="detail-author">—</div>
+        <span class="tag" id="detail-fmt">—</span>
+      </div>
+    </div>
+    <div class="insp-tags" id="detail-tags"></div>
+    <div class="insp-desc" id="detail-desc">点击列表或卡片中的书籍，这里会显示简介。</div>
+    <div class="insp-section">
+      <h4>阅读状态</h4>
+      <div class="meta-row"><span class="meta-label">阅读进度</span><span class="meta-val" id="detail-progress">—</span></div>
+      <div class="progress-bar insp-progress"><div class="progress-fill" id="detail-bar" style="width:0%"></div></div>
+      <div class="meta-row"><span class="meta-label">最近阅读</span><span class="meta-val" id="detail-last-read">—</span></div>
+    </div>
+    <div class="insp-section">
+      <h4>出版信息</h4>
+      <div class="meta-row"><span class="meta-label">出版社</span><span class="meta-val" id="detail-pub">—</span></div>
+      <div class="meta-row"><span class="meta-label">出版日期</span><span class="meta-val" id="detail-date">—</span></div>
+      <div class="meta-row"><span class="meta-label">ISBN</span><span class="meta-val" id="detail-isbn">—</span></div>
+    </div>
+    <div class="insp-section">
+      <h4>文件信息</h4>
+      <div class="meta-row"><span class="meta-label">文件大小</span><span class="meta-val" id="detail-size">—</span></div>
+      <div class="meta-row"><span class="meta-label">添加时间</span><span class="meta-val" id="detail-add-time">—</span></div>
+      <button class="btn btn-sec insp-move" id="btn-move-file">移动文件位置</button>
+    </div>
+    <div class="insp-actions">
+      <div class="insp-action-row">
+        <button class="btn btn-sec" id="btn-translate">🌐 翻译</button>
+        <button class="btn btn-sec" id="btn-tts">🔊 语音朗读</button>
+      </div>
+      <button class="btn btn-pri" id="btn-start-read">开始阅读</button>
+      <button class="btn btn-sec" id="btn-edit-meta">编辑元数据</button>
+    </div>
+    </div>
   </div>
 </aside>
 </div>
@@ -269,7 +324,6 @@
   <span class="sg" id="sTotal">—</span>
   <span class="sg" id="sShown">—</span>
   <span class="sg" id="sSel"></span>
-  <span class="sg" id="sElapsed"></span>
   <div class="sp"></div>
   <button id="logBtn" title="查看本次会话的日志">日志</button>
   <div class="logpop" id="logPop" hidden>
@@ -663,7 +717,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.1.94</div></div>
+            <div class="k"><b>版本</b><div>当前 0.2.0</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -1407,7 +1461,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.1.94</div>
+      <div class="abver" id="aboutVer">版本 0.2.0</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

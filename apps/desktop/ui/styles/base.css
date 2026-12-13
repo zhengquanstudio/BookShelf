@@ -62,6 +62,19 @@
     --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--card));
     --accent-line: color-mix(in srgb, var(--accent) 45%, var(--line));
     --accent-ring: color-mix(in srgb, var(--accent) 22%, transparent);
+
+    /* ---- 0.2.0：原型语义别名（全部映射到上方既有 token，禁止硬编码色值） ---- */
+    --bg-base: var(--bg);
+    --bg-panel: var(--card);
+    --bg-hover: var(--hover-bg);
+    --ink-main: var(--ink);
+    --ink-mute: var(--muted);
+    --ink-light: var(--muted-2);
+    --radius: 8px;
+    --radius-lg: 12px;
+    --font-serif: "Songti SC", "Source Han Serif SC", "LXGW WenKai", Georgia, serif;
+    --book-cover-shadow: 2px 2px 6px rgba(0,0,0,.2), inset 3px 0 5px -2px rgba(255,255,255,.4), inset -2px 0 4px rgba(0,0,0,.2);
+    --book-cover-radius: 4px 8px 8px 4px;
   }
 
   /* ---- 6 套外壳主题 ---- */

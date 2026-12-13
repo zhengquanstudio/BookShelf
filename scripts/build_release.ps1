@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = "Stop"
-$version = "0.1.94"
+$version = "0.2.0"
 $distDir = "dist/v$version"
 
 Write-Host "1. 开始构建前端..."
@@ -20,14 +20,16 @@ Set-Location ../..
 if (!(Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
 $nsisExe = "target/release/bundle/nsis/BookShelf_${version}_x64-setup.exe"
+$setupName = "BookShelf $version Windows 64 setup.exe"
 if (Test-Path $nsisExe) {
-    Copy-Item $nsisExe "$distDir/"
-    Write-Host "已复制 NSIS 安装包到 $distDir"
+    Copy-Item $nsisExe (Join-Path $distDir $setupName) -Force
+    Write-Host "已复制 NSIS 安装包到 $distDir/$setupName"
 } else {
     Write-Host "未找到 NSIS 安装包，构建可能失败。"
 }
 
-$portableZip = "target/release/BookShelf-portable-windows-$version.zip"
+$portableName = "BookShelf $version Windows 64 portable.zip"
+$portableZip = "target/release/$portableName"
 if (!(Test-Path $portableZip)) {
     Write-Host "-- 生成便携版 zip"
     $stage = Join-Path $env:TEMP ("bookshelf-portable-" + [guid]::NewGuid().ToString("N"))
@@ -38,8 +40,8 @@ if (!(Test-Path $portableZip)) {
     Remove-Item $stage -Recurse -Force
 }
 if (Test-Path $portableZip) {
-    Copy-Item $portableZip "$distDir/"
-    Write-Host "已复制便携版 zip 到 $distDir"
+    Copy-Item $portableZip (Join-Path $distDir $portableName) -Force
+    Write-Host "已复制便携版 zip 到 $distDir/$portableName"
 }
 
 Write-Host "v$version 发布构建完成，产物位于 $distDir"

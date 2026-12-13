@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BookShelf 主界面原型 v0.2.2</title>
+<style>
+  /* ================= 设计令牌 ================= */
+  :root {
+    --bg-base: #f4efe7;
+    --bg-panel: #ffffff;
+    --bg-hover: #f9f6f0;
+    --ink-main: #2a2520;
+    --ink-mute: #8c8176;
+    --ink-light: #b8afa4;
+    --line: #e5e0d8;
+    --accent: #b5643c;
+    --accent-soft: #f2e4db;
+    --radius: 8px;
+    --radius-lg: 12px;
+    --shadow-sm: 0 2px 6px rgba(0,0,0,0.04);
+    --shadow-md: 0 8px 24px rgba(0,0,0,0.08);
+    --font-ui: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-serif: "Songti SC", "Source Han Serif SC", Georgia, serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-ui); background: var(--bg-base); color: var(--ink-main); display: flex; flex-direction: column; height: 100vh; overflow: hidden; font-size: 13px; }
+  button { cursor: pointer; font-family: inherit; border: none; background: none; }
+
+  /* 自定义极简滚动条 */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--ink-light); }
+
+  /* ================= 顶栏 ================= */
+  .topbar { height: 54px; background: var(--bg-panel); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 16px; gap: 20px; flex-shrink: 0; z-index: 100; -webkit-app-region: drag; }
+  .logo { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; white-space: nowrap; -webkit-app-region: no-drag; }
+  
+  .menu-group { display: flex; gap: 4px; -webkit-app-region: no-drag; }
+  .dropdown { position: relative; }
+  .menu-btn { padding: 6px 12px; border-radius: 6px; font-size: 13px; color: var(--ink-mute); display: flex; align-items: center; gap: 6px; transition: 0.2s; }
+  .menu-btn:hover { background: var(--bg-hover); color: var(--ink-main); }
+  
+  .dropdown-menu { position: absolute; top: 100%; left: 0; background: var(--bg-panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-md); min-width: 200px; padding: 8px; display: none; flex-direction: column; gap: 2px; margin-top: 4px; }
+  .dropdown:hover .dropdown-menu { display: flex; }
+  .dropdown-item { padding: 8px 12px; border-radius: 6px; color: var(--ink-main); font-size: 13px; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .dropdown-item:hover { background: var(--bg-hover); color: var(--accent); }
+  .dropdown-divider { height: 1px; background: var(--line); margin: 4px 0; }
+  .dropdown-item.disabled { color: var(--ink-light); cursor: not-allowed; }
+  .dropdown-item.disabled:hover { background: transparent; color: var(--ink-light); }
+
+  .topbar-center { flex: 1; display: flex; justify-content: center; -webkit-app-region: no-drag; }
+  .search-box { display: flex; align-items: center; gap: 8px; background: var(--bg-base); border: 1px solid var(--line); border-radius: 20px; padding: 0 16px; height: 34px; width: 40%; max-width: 500px; }
+  .search-box input { border: none; background: transparent; outline: none; width: 100%; font-size: 13px; }
+  
+  .window-controls { display: flex; gap: 12px; -webkit-app-region: no-drag; color: var(--ink-mute); }
+  .window-controls span { cursor: pointer; width: 14px; text-align: center; }
+  .window-controls span:hover { color: var(--ink-main); }
+  .window-controls .close:hover { color: #e74c3c; }
+
+  /* ================= 主体框架 ================= */
+  .app-body { display: flex; flex: 1; overflow: hidden; }
+
+  /* 左侧导航 */
+  .sidebar { width: 220px; background: var(--bg-panel); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 16px; flex-shrink: 0; overflow-y: auto; z-index: 50; }
+  .nav-group { display: flex; flex-direction: column; gap: 2px; }
+  .nav-title { font-size: 11px; font-weight: 700; color: var(--ink-light); padding: 0 10px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; }
+  .nav-title svg { transition: transform 0.2s; }
+  .nav-title.collapsed svg { transform: rotate(-90deg); }
+  .nav-items { display: flex; flex-direction: column; gap: 2px; overflow: hidden; transition: max-height 0.3s; }
+  .nav-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; color: var(--ink-mute); cursor: pointer; font-size: 13px; }
+  .nav-item:hover { background: var(--bg-hover); color: var(--ink-main); }
+  .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nav-item svg { width: 15px; height: 15px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+  /* 右侧内容区 */
+  .main-content { flex: 1; display: flex; overflow: hidden; }
+  .content-area { flex: 1; display: flex; flex-direction: column; padding: 24px; min-width: 0; }
+  
+  /* Inspector 右侧面板 */
+  .inspector { width: 320px; background: var(--bg-panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  .insp-header { padding: 16px 20px; border-bottom: 1px solid var(--line); font-weight: 600; display: flex; justify-content: space-between; }
+  .insp-body { padding: 20px; overflow-y: auto; flex: 1; }
+  .insp-hero { display: flex; gap: 16px; margin-bottom: 16px; }
+  .insp-cover { width: 90px; aspect-ratio: 3/4.2; border-radius: 4px 8px 8px 4px; box-shadow: var(--shadow-sm); background: linear-gradient(135deg, #8c4a2a, #3d2114); }
+  .insp-info h2 { font-size: 18px; font-family: var(--font-serif); margin-bottom: 4px; }
+  .insp-info .author { font-size: 12px; color: var(--ink-mute); margin-bottom: 8px; }
+  .insp-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tag { background: var(--bg-base); border: 1px solid var(--line); padding: 2px 8px; border-radius: 10px; font-size: 10px; color: var(--ink-mute); }
+  
+  .insp-desc { font-size: 12px; color: var(--ink-mute); line-height: 1.6; background: var(--bg-base); padding: 12px; border-radius: 6px; margin-bottom: 20px; }
+  .insp-section { margin-bottom: 20px; }
+  .insp-section h4 { font-size: 12px; color: var(--ink-light); margin-bottom: 10px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px; }
+  .meta-label { color: var(--ink-mute); }
+  .meta-val { font-weight: 500; text-align: right; }
+  
+  .btn { padding: 8px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .btn-pri { background: var(--accent); color: #fff; width: 100%; }
+  .btn-pri:hover { background: #a0522d; }
+  .btn-sec { background: var(--bg-panel); border: 1px solid var(--line); color: var(--ink-main); width: 100%; }
+  .btn-sec:hover { background: var(--bg-hover); }
+
+  /* ================= 顶部 Hero ================= */
+  .hero { display: grid; grid-template-columns: 1fr 260px; gap: 20px; margin-bottom: 24px; flex-shrink: 0; }
+  .hero-card { background: var(--bg-panel); border-radius: var(--radius-lg); padding: 24px; display: flex; gap: 24px; box-shadow: var(--shadow-sm); border: 1px solid var(--line); }
+  .hero-cover { width: 160px; aspect-ratio: 3/4.2; border-radius: 4px 12px 12px 4px; box-shadow: 6px 10px 20px -6px rgba(0,0,0,0.3); flex-shrink: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 16px; color: #fff; }
+  .hero-info { display: flex; flex-direction: column; flex: 1; }
+  .hero-info h1 { font-size: 26px; font-family: var(--font-serif); margin-bottom: 6px; }
+  .hero-info .author { font-size: 14px; color: var(--ink-mute); margin-bottom: 12px; }
+  .hero-desc { font-size: 13px; color: var(--ink-mute); line-height: 1.6; margin-bottom: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .progress-bar { height: 6px; background: var(--bg-base); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+  .progress-fill { height: 100%; background: var(--accent); border-radius: 3px; }
+  .progress-text { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-mute); margin-bottom: 20px; }
+  .hero-actions { display: flex; gap: 12px; margin-top: auto; }
+  
+  .side-widgets { display: flex; flex-direction: column; gap: 16px; }
+  .widget { background: var(--bg-panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 20px; }
+  .widget h3 { font-size: 13px; color: var(--ink-light); margin-bottom: 12px; }
+  .stat-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .stat-val { font-size: 20px; font-weight: 700; color: var(--accent); }
+
+  /* ================= 书架区域 ================= */
+  .bookshelf-section { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-shrink: 0; }
+  .section-header h2 { font-size: 18px; }
+  .view-toggles { display: flex; background: var(--bg-panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px; }
+  .view-btn { padding: 6px 10px; border-radius: 4px; color: var(--ink-mute); }
+  .view-btn.active { background: var(--bg-base); color: var(--ink-main); box-shadow: var(--shadow-sm); }
+
+  /* 内容滚动区 */
+  .book-scroll-area { flex: 1; overflow-y: auto; overflow-x: auto; padding-bottom: 20px; }
+
+  /* 网格视图 */
+  .grid-view { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 24px 16px; }
+  .book-card { display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: transform 0.2s; position: relative; }
+  .book-card:hover { transform: translateY(-4px); }
+  .book-cover { aspect-ratio: 3/4.2; border-radius: 3px 6px 6px 3px; box-shadow: var(--shadow-sm); position: relative; overflow: hidden; background: #ddd; display: flex; align-items: center; justify-content: center; color: #fff; font-family: var(--font-serif); font-size: 18px; text-align: center; padding: 10px; }
+  .book-card:hover .book-cover { box-shadow: var(--shadow-md); }
+  .book-card.selected .book-cover { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .badge-fmt { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.6); color: #fff; font-size: 9px; padding: 2px 6px; border-radius: 4px; backdrop-filter: blur(4px); }
+  .mini-progress { height: 3px; background: var(--line); border-radius: 2px; margin-top: 4px; }
+  .mini-progress .fill { height: 100%; background: var(--accent); border-radius: 2px; }
+  .book-title { font-size: 13px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .book-author { font-size: 11px; color: var(--ink-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 列表视图（精细化多列布局） */
+  .list-view { background: var(--bg-panel); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; display: none; min-width: 1000px; /* 保证多列时不会过分挤压 */ }
+  /* 列分配：选择 | 封面 | 书名 | 作者 | 格式 | 大小 | 状态 | 进度 | 出版日期 | 出版社 | 添加时间 | 路径 */
+  .list-row { display: grid; grid-template-columns: 30px 36px 1.5fr 1fr 60px 70px 70px 70px 90px 1fr 100px 1.5fr; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; gap: 8px; }
+  .list-row:hover { background: var(--bg-hover); }
+  .list-row.selected { background: var(--accent-soft); }
+  .list-row.head { font-size: 11px; font-weight: 700; color: var(--ink-light); background: var(--bg-base); cursor: default; padding: 12px 16px; }
+  .list-row.head:hover { background: var(--bg-base); }
+  
+  .row-cover { width: 28px; height: 38px; border-radius: 2px 4px 4px 2px; background: #ddd; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 10px; flex-shrink: 0;}
+  .row-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-text { color: var(--ink-mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  
+  /* 状态标签 */
+  .status-tag { display: inline-flex; align-items: center; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+  .status-tag.reading { background: #e8f5e9; color: #2e7d32; }
+  .status-tag.unread { background: #f5f5f5; color: #757575; }
+  .status-tag.done { background: #e3f2fd; color: #1565c0; }
+</style>
+</head>
+<body>
+
+<!-- 顶栏 -->
+<header class="topbar">
+  <div class="logo">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    BookShelf
+  </div>
+  
+  <div class="menu-group">
+    <div class="dropdown">
+      <button class="menu-btn">添加书籍 ▾</button>
+      <div class="dropdown-menu">
+        <div class="dropdown-item">📄 导入文件</div>
+        <div class="dropdown-item">📁 导入文件夹</div>
+        <div class="dropdown-item">📋 从剪贴板导入</div>
+        <div class="dropdown-item">🌐 从网络导入 (OPDS)</div>
+        <div class="dropdown-divider"></div>
+        <div class="dropdown-item">🔄 扫描书库新增</div>
+      </div>
+    </div>
+    <div class="dropdown">
+      <button class="menu-btn">书库管理 ▾</button>
+      <div class="dropdown-menu">
+        <div class="dropdown-item">☑️ 批量管理模式</div>
+        <div class="dropdown-item">🗑️ 查重与清理</div>
+        <div class="dropdown-item">✏️ 批量编辑元数据</div>
+      </div>
+    </div>
+    <div class="dropdown">
+      <button class="menu-btn">工具与扩展 ▾</button>
+      <div class="dropdown-menu">
+        <div class="dropdown-item disabled">🔄 格式转换</div>
+        <div class="dropdown-item disabled">👁️ OCR 识别</div>
+        <div class="dropdown-item disabled">✨ AI 辅助阅读</div>
+      </div>
+    </div>
+    <div class="dropdown">
+      <button class="menu-btn">设置 ▾</button>
+      <div class="dropdown-menu">
+        <div class="dropdown-item">⚙️ 首选项</div>
+        <div class="dropdown-item">☁️ 同步与备份</div>
+        <div class="dropdown-item">🔗 文件关联</div>
+        <div class="dropdown-divider"></div>
+        <div class="dropdown-item">❓ 帮助与关于</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="topbar-center">
+    <div class="search-box">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input type="text" placeholder="搜索书名、作者、标签或 ISBN...">
+    </div>
+  </div>
+  
+  <div class="window-controls">
+    <span>─</span>
+    <span>□</span>
+    <span class="close">✕</span>
+  </div>
+</header>
+
+<div class="app-body">
+  <!-- 左侧导航 -->
+  <aside class="sidebar">
+    <div class="nav-group">
+      <div class="nav-title">书库</div>
+      <div class="nav-items">
+        <div class="nav-item active" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> 主页</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg> 全部图书</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg> 在读</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.2 7.8 10 18"/><path d="M14 6v4H4V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/></svg> 收藏</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 待读清单</div>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-title">内容管理</div>
+      <div class="nav-items">
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v13l-4-2.5L12 17 8 14.5 4 17z"/></svg> 笔记与划线</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> 书签/标签</div>
+        <div class="nav-item" onclick="switchNav(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7"/></svg> 阅读统计</div>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-title" onclick="toggleCategory(this)">分类 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+      <div class="nav-items">
+        <div class="nav-item" onclick="switchNav(this)"><span class="dot" style="background:#b5643c"></span> 科幻小说</div>
+        <div class="nav-item" onclick="switchNav(this)"><span class="dot" style="background:#5d7f9e"></span> 计算机科学</div>
+        <div class="nav-item" onclick="switchNav(this)"><span class="dot" style="background:#4f7a63"></span> 历史传记</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 主内容区 -->
+  <main class="main-content">
+    <div class="content-area">
+      
+      <!-- Hero 区域 -->
+      <div class="hero">
+        <div class="hero-card">
+          <div class="hero-cover" style="background: linear-gradient(155deg, #8c4a2a, #3d2114);">
+            <div style="font-size: 9px; opacity: 0.7; letter-spacing: 2px;">PENGUIN CLASSIC</div>
+            <div style="font-family: var(--font-serif); font-size: 22px; font-weight: bold;">百年孤独</div>
+            <div style="font-size: 11px; opacity: 0.8;">加西亚·马尔克斯</div>
+          </div>
+          <div class="hero-info">
+            <h1>百年孤独</h1>
+            <div class="author">加西亚·马尔克斯 [哥伦比亚] · 范晔 译</div>
+            <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+              <span class="tag">EPUB 3.0</span><span class="tag">656 页</span><span class="tag">2.8 MB</span><span class="tag">已读 38%</span>
+            </div>
+            
+            <div class="hero-desc">
+              《百年孤独》是魔幻现实主义文学的代表作，描写了布恩迪亚家族七代人的传奇故事，以及加勒比海沿岸小镇马孔多的百年兴衰，反映了拉丁美洲一个世纪以来风云变幻的历史。
+            </div>
+
+            <div class="progress-bar"><div class="progress-fill" style="width: 38%;"></div></div>
+            <div class="progress-text"><span>读到 249 页</span><span>剩余约 5 小时 12 分</span></div>
+            <div class="hero-actions">
+              <button class="btn btn-pri" style="width: auto; padding: 8px 24px;">继续阅读</button>
+              <button class="btn btn-sec" style="width: auto;" onclick="document.querySelectorAll('.book-card')[0].click()">查看详情</button>
+            </div>
+          </div>
+        </div>
+        <div class="side-widgets">
+          <div class="widget">
+            <h3>今日目标</h3>
+            <div class="stat-row"><span class="stat-val">48 <span style="font-size: 12px; font-weight: normal; color: var(--ink-mute);">分钟</span></span></div>
+            <div class="stat-row"><span class="stat-val">12 <span style="font-size: 12px; font-weight: normal; color: var(--ink-mute);">天连续</span></span></div>
+          </div>
+          <div class="widget" style="flex: 1;">
+            <h3>最近动态</h3>
+            <div style="font-size: 12px; color: var(--ink-mute); margin-bottom: 8px;">• 划线了《人类简史》</div>
+            <div style="font-size: 12px; color: var(--ink-mute);">• 导入 3 本，补全 2 条元数据</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 书架区域 -->
+      <div class="bookshelf-section">
+        <div class="section-header">
+          <h2>在读书架</h2>
+          <div class="view-toggles">
+            <button class="view-btn active" onclick="toggleView('grid')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+            <button class="view-btn" onclick="toggleView('list')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>
+          </div>
+        </div>
+
+        <div class="book-scroll-area">
+          
+          <!-- 网格视图 -->
+          <div id="view-grid" class="grid-view">
+            <div class="book-card selected" onclick="selectBook(this, '百年孤独', '加西亚·马尔克斯 [哥伦比亚]', 'EPUB 3.0', '2.8 MB', '38% (249页)', '南海出版公司 / 2011-06', 'reading')">
+              <div class="book-cover" style="background: linear-gradient(155deg, #8c4a2a, #3d2114);"><span class="badge-fmt">EPUB</span></div>
+              <div class="book-title">百年孤独</div>
+              <div class="book-author">马尔克斯 [哥伦比亚]</div>
+              <div class="mini-progress"><div class="fill" style="width: 38%;"></div></div>
+            </div>
+            <div class="book-card" onclick="selectBook(this, '人类简史', '尤瓦尔·赫拉利 [以色列]', 'PDF', '18.6 MB', '12% (53页)', '中信出版社 / 2014-11', 'reading')">
+              <div class="book-cover" style="background: linear-gradient(155deg, #2f5a80, #172c40);">人类简史<span class="badge-fmt">PDF</span></div>
+              <div class="book-title">人类简史</div>
+              <div class="book-author">赫拉利 [以色列]</div>
+              <div class="mini-progress"><div class="fill" style="width: 12%;"></div></div>
+            </div>
+            <div class="book-card" onclick="selectBook(this, '置身事内', '兰小欢', 'EPUB', '1.2 MB', '0% (0页)', '上海人民出版社 / 2021-08', 'unread')">
+              <div class="book-cover" style="background: linear-gradient(155deg, #3f6b57, #1e3328);">置身事内<span class="badge-fmt">EPUB</span></div>
+              <div class="book-title">置身事内</div>
+              <div class="book-author">兰小欢</div>
+              <div class="mini-progress"><div class="fill" style="width: 0%;"></div></div>
+            </div>
+          </div>
+
+          <!-- 列表视图（已更新列） -->
+          <div id="view-list" class="list-view">
+            <div class="list-row head">
+              <div>选择</div>
+              <div>封面</div>
+              <div>书名</div>
+              <div>作者</div>
+              <div>格式</div>
+              <div>大小</div>
+              <div>状态</div>
+              <div>进度</div>
+              <div>出版日期</div>
+              <div>出版社</div>
+              <div>添加时间</div>
+              <div>文件路径</div>
+            </div>
+            
+            <!-- 数据行 1 -->
+            <div class="list-row selected" onclick="selectBook(this, '百年孤独', '加西亚·马尔克斯 [哥伦比亚]', 'EPUB 3.0', '2.8 MB', '38% (249页)', '南海出版公司 / 2011-06', 'reading')">
+              <div><input type="checkbox" checked></div>
+              <div><div class="row-cover" style="background: linear-gradient(155deg, #8c4a2a, #3d2114);">百</div></div>
+              <div class="row-title" title="百年孤独">百年孤独</div>
+              <div class="row-text" title="加西亚·马尔克斯">加西亚·马尔克斯</div>
+              <div>EPUB</div>
+              <div>2.8 MB</div>
+              <div><span class="status-tag reading">在读</span></div>
+              <div>38%</div>
+              <div>2011-06-01</div>
+              <div class="row-text" title="南海出版公司">南海出版公司</div>
+              <div>2023-09-12</div>
+              <div class="row-text" title="E:\BookLibrary\百年孤独.epub">E:\BookLibrary\百年孤独.epub</div>
+            </div>
+            
+            <!-- 数据行 2 -->
+            <div class="list-row" onclick="selectBook(this, '人类简史', '尤瓦尔·赫拉利 [以色列]', 'PDF', '18.6 MB', '12% (53页)', '中信出版社 / 2014-11', 'reading')">
+              <div><input type="checkbox"></div>
+              <div><div class="row-cover" style="background: linear-gradient(155deg, #2f5a80, #172c40);">人</div></div>
+              <div class="row-title" title="人类简史">人类简史</div>
+              <div class="row-text" title="尤瓦尔·赫拉利">尤瓦尔·赫拉利</div>
+              <div>PDF</div>
+              <div>18.6 MB</div>
+              <div><span class="status-tag reading">在读</span></div>
+              <div>12%</div>
+              <div>2014-11-01</div>
+              <div class="row-text" title="中信出版社">中信出版社</div>
+              <div>2023-10-01</div>
+              <div class="row-text" title="E:\BookLibrary\人类简史.pdf">E:\BookLibrary\人类简史.pdf</div>
+            </div>
+
+            <!-- 数据行 3 (未读状态) -->
+            <div class="list-row" onclick="selectBook(this, '置身事内', '兰小欢', 'EPUB', '1.2 MB', '0% (0页)', '上海人民出版社 / 2021-08', 'unread')">
+              <div><input type="checkbox"></div>
+              <div><div class="row-cover" style="background: linear-gradient(155deg, #3f6b57, #1e3328);">置</div></div>
+              <div class="row-title" title="置身事内">置身事内</div>
+              <div class="row-text" title="兰小欢">兰小欢</div>
+              <div>EPUB</div>
+              <div>1.2 MB</div>
+              <div><span class="status-tag unread">未读</span></div>
+              <div>0%</div>
+              <div>2021-08-01</div>
+              <div class="row-text" title="上海人民出版社">上海人民出版社</div>
+              <div>2023-11-20</div>
+              <div class="row-text" title="E:\BookLibrary\置身事内.epub">E:\BookLibrary\置身事内.epub</div>
+            </div>
+          </div>
+          
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧 Inspector 详情面板 -->
+    <aside class="inspector">
+      <div class="insp-header">
+        图书详情
+        <button style="color: var(--ink-light);">×</button>
+      </div>
+      <div class="insp-body">
+        <div id="insp-content">
+          <div class="insp-hero">
+            <div class="insp-cover" id="insp-cover"></div>
+            <div class="insp-info">
+              <h2 id="insp-title">百年孤独</h2>
+              <div class="author" id="insp-author">加西亚·马尔克斯 [哥伦比亚]</div>
+              <span class="tag" id="insp-fmt">EPUB 3.0</span>
+            </div>
+          </div>
+
+          <div class="insp-tags">
+            <span class="tag">小说</span><span class="tag">魔幻现实主义</span>
+          </div>
+
+          <div class="insp-desc" id="insp-desc">
+            《百年孤独》是魔幻现实主义文学的代表作，描写了布恩迪亚家族七代人的传奇故事，以及加勒比海沿岸小镇马孔多的百年兴衰，反映了拉丁美洲一个世纪以来风云变幻的历史。
+          </div>
+
+          <div class="insp-section">
+            <h4>阅读状态</h4>
+            <div class="meta-row"><span class="meta-label">阅读进度</span><span class="meta-val" id="insp-progress">38% (249 / 656 页)</span></div>
+            <div class="progress-bar" style="height: 4px; margin: 8px 0;"><div class="progress-fill" id="insp-bar" style="width: 38%;"></div></div>
+            <div class="meta-row"><span class="meta-label">最近阅读</span><span class="meta-val">2023-10-25 14:30</span></div>
+          </div>
+
+          <div class="insp-section">
+            <h4>出版信息</h4>
+            <div class="meta-row"><span class="meta-label">出版社</span><span class="meta-val" id="insp-pub">南海出版公司</span></div>
+            <div class="meta-row"><span class="meta-label">出版日期</span><span class="meta-val" id="insp-date">2011-06-01</span></div>
+            <div class="meta-row"><span class="meta-label">ISBN</span><span class="meta-val">9787544253998</span></div>
+          </div>
+
+          <div class="insp-section">
+            <h4>文件信息</h4>
+            <div class="meta-row"><span class="meta-label">文件大小</span><span class="meta-val" id="insp-size">2.8 MB</span></div>
+            <div class="meta-row"><span class="meta-label">添加时间</span><span class="meta-val">2023-09-12</span></div>
+            <div class="meta-row"><span class="meta-label" style="cursor:pointer; text-decoration:underline;" title="点击在文件夹中显示">文件路径</span><span class="meta-val" style="font-size:10px; color:var(--ink-light);" id="insp-path">E:\Books\百年孤独.epub</span></div>
+            <button class="btn btn-sec" style="margin-top:8px; font-size:12px; padding:4px;">移动文件位置</button>
+          </div>
+
+          <div style="margin-top: 24px; display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; gap: 8px;">
+              <button class="btn btn-sec" style="flex:1;">🌐 翻译</button>
+              <button class="btn btn-sec" style="flex:1;">🔊 语音朗读</button>
+            </div>
+            <button class="btn btn-pri">开始阅读</button>
+            <button class="btn btn-sec">编辑元数据</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+</div>
+
+<script>
+  // 视图切换
+  function toggleView(type) {
+    const grid = document.getElementById('view-grid');
+    const list = document.getElementById('view-list');
+    const btns = document.querySelectorAll('.view-btn');
+    
+    btns.forEach(b => b.classList.remove('active'));
+    if (type === 'grid') {
+      grid.style.display = 'grid';
+      list.style.display = 'none';
+      btns[0].classList.add('active');
+    } else {
+      grid.style.display = 'none';
+      list.style.display = 'block';
+      btns[1].classList.add('active');
+    }
+  }
+
+  // 导航选中
+  function switchNav(el) {
+    document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+    el.classList.add('active');
+  }
+
+  // 左侧分类折叠
+  function toggleCategory(el) {
+    el.classList.toggle('collapsed');
+    const items = el.nextElementSibling;
+    items.style.display = el.classList.contains('collapsed') ? 'none' : 'flex';
+  }
+
+  // 点击书籍，联动右侧数据
+  function selectBook(el, title, author, fmt, size, progress, pubData, status) {
+    document.querySelectorAll('.book-card, .list-row').forEach(item => item.classList.remove('selected'));
+    el.classList.add('selected');
+
+    const chk = el.querySelector('input[type="checkbox"]');
+    if(chk) chk.checked = true;
+
+    document.getElementById('insp-title').textContent = title;
+    document.getElementById('insp-author').textContent = author;
+    document.getElementById('insp-fmt').textContent = fmt;
+    document.getElementById('insp-size').textContent = size;
+    document.getElementById('insp-progress').textContent = progress;
+    document.getElementById('insp-bar').style.width = progress.split('%')[0] + '%';
+    
+    let pub = pubData.split(' / ')[0];
+    let date = pubData.split(' / ')[1] || '未知';
+    document.getElementById('insp-pub').textContent = pub;
+    document.getElementById('insp-date').textContent = date;
+    document.getElementById('insp-path').textContent = `E:\\Books\\${title}.epub`;
+
+    const covers = {
+      '百年孤独': 'linear-gradient(135deg, #8c4a2a, #3d2114)',
+      '人类简史': 'linear-gradient(135deg, #2f5a80, #172c40)',
+      '置身事内': 'linear-gradient(135deg, #3f6b57, #1e3328)'
+    };
+    document.getElementById('insp-cover').style.background = covers[title] || covers['百年孤独'];
+  }
+</script>
+</body>
+</html>
