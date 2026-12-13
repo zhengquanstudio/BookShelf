@@ -32,6 +32,14 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 构建前端资源（cargo check 需要 ui/dist）
+        run: node apps/desktop/ui/build.mjs
+
       - name: 缓存 cargo 依赖
         uses: Swatinem/rust-cache@v2
         with:
@@ -60,6 +68,14 @@ jobs:
 
       - name: 装 Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 构建前端资源（desktop 测试需要 ui/dist）
+        run: node apps/desktop/ui/build.mjs
 
       - name: 缓存 cargo 依赖
         uses: Swatinem/rust-cache@v2
