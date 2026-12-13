@@ -20,7 +20,7 @@ Set-Location ../..
 if (!(Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
 $nsisExe = "target/release/bundle/nsis/BookShelf_${version}_x64-setup.exe"
-$setupName = "BookShelf $version Windows 64 setup.exe"
+$setupName = "BookShelf_${version}_Windows_64_setup.exe"
 if (Test-Path $nsisExe) {
     Copy-Item $nsisExe (Join-Path $distDir $setupName) -Force
     Write-Host "已复制 NSIS 安装包到 $distDir/$setupName"
@@ -28,7 +28,7 @@ if (Test-Path $nsisExe) {
     Write-Host "未找到 NSIS 安装包，构建可能失败。"
 }
 
-$portableName = "BookShelf $version Windows 64 portable.zip"
+$portableName = "BookShelf_${version}_Windows_64_portable.zip"
 $portableZip = "target/release/$portableName"
 if (!(Test-Path $portableZip)) {
     Write-Host "-- 生成便携版 zip"
