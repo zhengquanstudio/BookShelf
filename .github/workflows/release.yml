@@ -1,12 +1,16 @@
 name: Release
+
+# 0.2.1 起：正式资产只由本机 scripts/build_release.ps1 产出、用 gh release upload 上传。
+# 这里不再响应 tag push，也不再给 tauri-action 传 tagName / releaseId / GITHUB_TOKEN，
+# 避免它往同一个 Release 里再塞一份 BookShelf_<版本>_x64-setup.exe。
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
-  publish-tauri:
+  build-tauri:
     strategy:
       fail-fast: false
       matrix:
@@ -24,14 +28,10 @@ jobs:
         run: |
           cd apps/desktop
           node ui/build.mjs
+      - name: 单元测试
+        run: cargo test --workspace
+      # 只构建产物，不发布：没有 GITHUB_TOKEN 与 release 相关参数，tauri-action 不会建/改 Release
       - name: Build Tauri App
         uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'BookShelf v__VERSION__'
-          releaseBody: 'See the assets below for the latest release.'
-          releaseDraft: false
-          prerelease: false
           args: --bundles nsis

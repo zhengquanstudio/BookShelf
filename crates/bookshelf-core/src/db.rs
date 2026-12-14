@@ -107,12 +107,7 @@ pub const MIGRATIONS: &[MigrationStep] = &[
 /// v11：书库视图模块（0.2.1）—— 分类与待读清单都落到 books 自己的列上，
 /// 不再用「标签第一项」「未读且无进度」这类推导口径。
 fn m_v11_book_category_toread(conn: &Connection) -> Result<()> {
-    ensure_column(
-        conn,
-        "books",
-        "category",
-        "TEXT NOT NULL DEFAULT '未分类'",
-    )?;
+    ensure_column(conn, "books", "category", "TEXT NOT NULL DEFAULT '未分类'")?;
     ensure_column(conn, "books", "toread", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS ix_books_category ON books(category);")?;
     Ok(())
@@ -885,7 +880,12 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         }
     }
     // 0.2.1：分类 / 待读清单
-    if let Some(v) = f.category.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(v) = f
+        .category
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         push(
             &mut conds,
             &mut vals,
@@ -1212,8 +1212,7 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
     out.pending = view_count("AND COALESCE(status, '') = 'pending'");
     out.archived = view_count("AND COALESCE(status, '') = 'archived'");
     // 0.2.1：待读清单计数（归档里的不算，避免两处重复）
-    out.toread =
-        view_count("AND COALESCE(toread, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
+    out.toread = view_count("AND COALESCE(toread, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
     out.failed = view_count(
         "AND COALESCE(status, '') <> 'archived'
          AND TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01",
@@ -2564,12 +2563,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )?;
     // v11 的两列：新库由 DDL 建好，这里兜住「DDL 之后又被老代码建过」的库
-    ensure_column(
-        conn,
-        "books",
-        "category",
-        "TEXT NOT NULL DEFAULT '未分类'",
-    )?;
+    ensure_column(conn, "books", "category", "TEXT NOT NULL DEFAULT '未分类'")?;
     ensure_column(conn, "books", "toread", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
