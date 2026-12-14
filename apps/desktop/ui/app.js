@@ -161,8 +161,27 @@ let curKey = null;
 let curTitle = "";
 let curHref = null;
 let pendingSeek = null;
-// 默认视图：网格；用户切过后记住
-let viewMode = localStorage.getItem("bookshelf.view") || "grid";
+// 默认视图：卡片；兼容 0.2.1 之前存下的 grid / flow
+function normalizeViewMode(v) {
+  if (v === "list") return "list";
+  if (v === "cover" || v === "flow") return "cover";
+  return "card";
+}
+let viewMode = normalizeViewMode(localStorage.getItem("bookshelf.view") || "card");
+let libLoadSeq = 0;   // 异步取数序号，防止旧请求覆盖新页面
+
+// 0.2.1：主页与五个筛选页共用同一视图模式，任一页切换即全局同步
+function setViewMode(mode, opts) {
+  const o = opts || {};
+  viewMode = normalizeViewMode(mode);
+  localStorage.setItem("bookshelf.view", viewMode);
+  const sw = $("viewsw");
+  if (sw) for (const b of sw.querySelectorAll("button")) b.classList.toggle("on", b.dataset.view === viewMode);
+  const uv = $("uiViews");
+  if (uv) for (const b of uv.children) b.classList.toggle("on", b.dataset.view === viewMode);
+  if (!o.fromHome && typeof homeController !== "undefined" && homeController) homeController.setView(viewMode);
+  if (o.render !== false) render(books);
+}
 
 // 0.1.72 补全：自动阅读 rAF 状态。必须放在模块最前面 —— 初始化时
 // applyRset() 会走 syncAutoState() → stopAuto()，晚声明会踩 TDZ 让整个 app 起不来。
@@ -179,9 +198,6 @@ function refresh() {
 
   let list = baseBooks;
   if (q) list = list.filter((b) => matchQuery(b, q));
-  if (activeFilter && activeFilter.kind === "view" && activeFilter.value === "wish") {
-    list = list.filter((b) => (b.state || "unread") === "unread" && !(Number(b.percent) > 0));
-  }
   // R7 B2-02：格式 / 状态 / 标签都改成多选，命中任一即可
   if (filterState.fmt.length) {
     const set = new Set(filterState.fmt);
@@ -692,10 +708,13 @@ function curRoot() {
   return allRootsMode() ? "" : (defaultRoot()?.path || DEFAULT_ROOT);
 }
 
-async function loadLibrary() {
+async function loadLibrary(opts) {
+  const preserveHome = !!(opts && opts.preserveHome);
+  // 异步取数序号：晚到的旧请求不得覆盖新页面
+  const seq = ++libLoadSeq;
   // 切换到书库 / 文件夹时，先把「主页 / 统计 / 笔记」这些整页视图收掉，
   // 否则点左栏书库目录后屏幕还停在统计页，得再点一次统计/笔记才能回去。
-  closeHome();
+  if (!preserveHome) closeHome();
   closeStats();
   closeNotes();
   const root = curRoot();
@@ -706,9 +725,11 @@ async function loadLibrary() {
   const t0 = performance.now();
   try {
     const view = await invoke("open_library", { root });
+    if (seq !== libLoadSeq) return;
     if (view && view.books && view.books.length) {
       baseBooks = view.books;
       await refreshBmCounts();
+      if (seq !== libLoadSeq) return;
       refreshNoteBadge();
       libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
       fillFormats();
@@ -719,6 +740,7 @@ async function loadLibrary() {
       return;
     }
   } catch (e) {
+    if (seq !== libLoadSeq) return;
     console.warn("open_library 失败", e);
     logLine("读库失败：" + e, "err");
     renderError("书库读不出来", e, [
@@ -728,11 +750,13 @@ async function loadLibrary() {
     ]);
     return;
   }
+  if (seq !== libLoadSeq) return;
   await scan();
 }
 
 // 兜底路径：现场扫描（Rust 侧已放阻塞线程池，窗口不会假死）
 async function scan() {
+  const seq = ++libLoadSeq;
   const root = curRoot();
   if (root) localStorage.setItem("bookshelf.root", root);
   const boot = $("boot");
@@ -744,7 +768,9 @@ async function scan() {
   const t0 = performance.now();
   try {
     baseBooks = await invoke("scan_books", { root });
+    if (seq !== libLoadSeq) return;
   } catch (e) {
+    if (seq !== libLoadSeq) return;
     logLine("扫描失败：" + e, "err");
     renderError("扫描失败", e, [
       { label: "重试", primary: true, fn: () => scan() },
@@ -877,10 +903,10 @@ function syncListPager(total, totalPages) {
 }
 
 function render(list) {
-  const viewTitles = { reading: "在读", favorite: "收藏", wish: "待读清单" };
+  const viewTitles = { reading: "在读", favorite: "收藏", archived: "归档", wish: "待读" };
   $("libraryTitle").textContent = activeFilter && activeFilter.kind === "view"
-    ? viewTitles[activeFilter.value] || VIEW_LABEL[activeFilter.value] || "全部图书"
-    : "全部图书";
+    ? viewTitles[activeFilter.value] || VIEW_LABEL[activeFilter.value] || "全部"
+    : activeFilter ? `分类：${activeFilter.value}` : "全部";
   const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(list.length / pageSize)) : 1;
   pageNo = Math.max(1, Math.min(totalPages, pageNo));
   const start = pageSize > 0 ? (pageNo - 1) * pageSize : 0;
@@ -891,12 +917,27 @@ function render(list) {
   resetVirtualView();
   if (viewMode === "list") {
     renderList(pageList);
-  } else if (viewMode === "flow") {
+  } else if (viewMode === "cover") {
     renderFlow(pageList);
   } else {
     renderGrid(pageList);
   }
   applySelMode();
+  if (!homeOpen) autoSelectFirst(pageList);
+}
+
+// 0.2.1：进入任意筛选页自动选中并高亮第一本书，右侧加载它的详情。
+function autoSelectFirst(list) {
+  if (!list || !list.length) {
+    clearDetail();
+    return;
+  }
+  const keep =
+    (currentKey && list.find((b) => b.key === currentKey)) ||
+    (detailBook && list.find((b) => b.key === detailBook.key));
+  const target = keep || list[0];
+  setCurrent(target.key);
+  if (!detailBook || detailBook.key !== target.key) showDetail(target);
 }
 
 // R7 B2：首屏骨架屏，按网格或列表给占位块，读库期间不空着
@@ -950,7 +991,9 @@ function renderEmpty(kind) {
   const grid = $("grid");
   grid.className = "";
   const info = {
-    favorite: ["还没有收藏的书", "在书架上单选或多选一本书，点批量栏的「收藏」，或按 Ctrl+D"],
+    favorite: ["还没有收藏的书", "在书架上单选或多选一本书，点批量栏的「收藏」，或在右键菜单里收藏"],
+    reading: ["还没有在读的书", "打开一本书读几页，有进度的书会出现在这里"],
+    wish: ["待读是空的", "在书籍右键菜单里点「加入待读」，这本书就会出现在这里"],
     pending: ["没有待整理的书", "导入后还没确认过元数据的书会出现在这里"],
     archived: ["归档里是空的", "批量栏「归档」可以把不常看的书从书架主视图收起来"],
     failed: ["没有识别失败的书", "扫描时读不出元数据（书名 / 作者 / 封面的来源都没有）的书会集中在这里"],
@@ -1046,6 +1089,11 @@ function gridCard(b, i) {
   const tick = document.createElement("span");
   tick.className = "tick";
   tick.textContent = "";
+  tick.title = "勾选（多选）";
+  tick.onclick = (ev) => {
+    ev.stopPropagation();
+    toggleChecked(b, i);
+  };
   card.appendChild(tick);
   const frame = document.createElement("div");
   frame.className = "frame book-cover";
@@ -1064,11 +1112,14 @@ function gridCard(b, i) {
   const t = document.createElement("div");
   t.className = "t";
   t.textContent = b.title || "(无标题)";
+  const foot = document.createElement("div");
+  foot.className = "card-foot";
   const a = document.createElement("div");
   a.className = "a";
   const vol = volText(b);
   a.textContent = vol ? `${vol} · ${authorLabel(b)}` : authorLabel(b);
-  card.append(frame, t, a);
+  foot.appendChild(a);
+  card.append(frame, t, foot);
   const bmN = bmCounts.get(b.key);
   if (bmN) {
     const badge = document.createElement("span");
@@ -1086,14 +1137,14 @@ function gridCard(b, i) {
     const pct = document.createElement("div");
     pct.className = "pct" + (done ? " done" : "");
     pct.textContent = done ? "✓ 已读完" : b.percent >= 0.01 ? `已读 ${Math.round(b.percent * 100)}%` : "在读";
-    card.append(prog, pct);
+    foot.append(prog, pct);
   }
   card.onclick = (ev) => handleItemClick(b, i, card, ev);
   card.ondblclick = () => {
     if (!selMode) openBook(b);
   };
   if (selection.has(b.key)) card.classList.add("sel");
-  if (b.key === currentKey) card.classList.add("cur");
+  if (b.key === currentKey) card.classList.add("selected");
   return card;
 }
 
@@ -1108,13 +1159,12 @@ function updateVirtualGrid(force = false) {
   const css = getComputedStyle(grid);
   const gapX = parseFloat(css.columnGap) || 0;
   const gapY = parseFloat(css.rowGap) || 0;
-  const min = parseFloat(css.getPropertyValue("--card-min")) || 160;
+  const min = parseFloat(css.getPropertyValue("--card-min")) || 135;
   const cols = Math.max(1, Math.floor((width + gapX) / (min + gapX)));
   const trackW = (width - gapX * (cols - 1)) / cols;
-  const cardW = Math.min(160, trackW);
-  // 卡片高度 = 封面 3:2 比例 + 两行书名/作者；有进度条的书再留一条的高度
-  const extra = v.list.some((b) => b.percent > 0) ? 96 : 72;
-  const rowH = Math.ceil(cardW * 1.5 + extra);
+  // 0.2.1：卡片最大 160px，封面固定 3 / 4.2，书名一行 + 作者/进度一行
+  const cardW = Math.min(trackW, 160);
+  const rowH = Math.ceil(cardW * (4.2 / 3) + 58);
   const rows = Math.ceil(v.list.length / cols);
   const changed = force || v.cols !== cols || Math.abs(v.trackW - trackW) > 0.5 || Math.abs(v.cardW - cardW) > 0.5 || v.rowH !== rowH || v.gapY !== gapY;
   if (changed) {
@@ -1152,19 +1202,19 @@ function renderGrid(list) {
   grid.innerHTML = "";
   grid.onwheel = null;
   if (!list.length) {
-    grid.className = "grid grid-view";
+    grid.className = "book-container view-card grid grid-view";
     const filtering = !!($("q").value.trim()) || hasAnyFilter();
     renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
     return;
   }
   if (list.length >= VIRTUAL_MIN) {
-    grid.className = "grid grid-view virtual-grid";
+    grid.className = "book-container view-card grid grid-view virtual-grid";
     grid.dataset.virtual = "grid";
     virtualState = { kind: "grid", list, grid, nodes: new Map(), start: -1, end: -1, cols: 0, trackW: 0, cardW: 0, rowH: 0, gapY: 0 };
     updateVirtualGrid(true);
     return;
   }
-  grid.className = "grid grid-view";
+  grid.className = "book-container view-card grid grid-view";
   for (let i = 0; i < list.length; i++) grid.appendChild(gridCard(list[i], i));
 }
 
@@ -1176,7 +1226,7 @@ function renderFlow(list) {
   const grid = $("grid");
   flowList = list;
   grid.innerHTML = "";
-  grid.className = "flowwrap";
+  grid.className = "book-container view-cover flowwrap";
   if (!list.length) {
     const filtering = !!($("q").value.trim()) || hasAnyFilter();
     renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
@@ -1195,9 +1245,21 @@ function renderFlow(list) {
     const it = document.createElement("div");
     it.className = "flc";
     it.dataset.key = b.key;
+    it.dataset.idx = String(i);
     it.title = `${b.title || "(无标题)"} · ${b.author || "未知作者"}`;
     const frame = document.createElement("div");
     frame.className = "fframe";
+    const flowPh = () => {
+      const ph = document.createElement("div");
+      ph.className = "fph";
+      const fmt = document.createElement("span");
+      fmt.className = "ph-fmt";
+      fmt.textContent = (b.fmt || "epub").toUpperCase();
+      const tt = document.createElement("span");
+      tt.textContent = (b.title || "").slice(0, 18);
+      ph.append(fmt, tt);
+      return ph;
+    };
     if (b.cover) {
       const img = document.createElement("img");
       img.loading = "lazy";
@@ -1206,34 +1268,23 @@ function renderFlow(list) {
       img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
       img.onerror = () => {
         img.remove();
-        const ph = document.createElement("div");
-        ph.className = "fph";
-        ph.textContent = (b.title || "").slice(0, 18);
-        frame.prepend(ph);
+        frame.prepend(flowPh());
       };
       frame.appendChild(img);
     } else {
-      const ph = document.createElement("div");
-      ph.className = "fph";
-      ph.textContent = (b.title || "").slice(0, 18);
-      frame.appendChild(ph);
+      frame.appendChild(flowPh());
     }
-    if (b.percent > 0) {
-      const prog = document.createElement("div");
-      prog.className = "fprog";
-      const fill = document.createElement("i");
-      fill.style.width = `${b.percent >= 0.99 ? 100 : Math.round(b.percent * 100)}%`;
-      prog.appendChild(fill);
-      frame.appendChild(prog);
-    }
-    const cap = document.createElement("div");
-    cap.className = "ft";
-    cap.textContent = b.title || "(无标题)";
-    const by = document.createElement("div");
-    by.className = "fa";
-    by.textContent = b.author || (b.fmt || "epub").toUpperCase();
-    it.append(frame, cap, by);
+    // 0.2.1：封面模式只保留封面本身，书名 / 作者 / 进度 / 说明文字全部不渲染
+    const tick = document.createElement("span");
+    tick.className = "tick";
+    tick.title = "勾选（多选）";
+    tick.onclick = (ev) => {
+      ev.stopPropagation();
+      toggleChecked(b, i);
+    };
+    it.append(frame, tick);
     if (selection.has(b.key)) it.classList.add("sel");
+    if (b.key === currentKey) it.classList.add("selected");
     it.onclick = (ev) => {
       // 自己判定双击：不依赖原生 dblclick（首击若引起滚动/布局变化会丢事件）
       const now = Date.now();
@@ -1248,16 +1299,6 @@ function renderFlow(list) {
     track.appendChild(it);
   }
   grid.appendChild(track);
-
-  const info = document.createElement("div");
-  info.className = "flowinfo";
-  info.id = "flowInfo";
-  const t = document.createElement("b");
-  const meta = document.createElement("span");
-  const hint = document.createElement("em");
-  hint.textContent = "↑↓ / ←→ 切换 · Enter 阅读 · 双击打开";
-  info.append(t, meta, hint);
-  grid.appendChild(info);
 
   setFlowActive(flowIndex, false);
 }
@@ -1284,7 +1325,7 @@ function setFlowActive(i, smooth, center = true) {
 
 // 封面流键盘：← → 切换，Enter 打开
 document.addEventListener("keydown", (ev) => {
-  if (viewMode !== "flow") return;
+  if (viewMode !== "cover") return;
   if ($("reader").classList.contains("on")) return;
   if (document.querySelector(".modal.on")) return;
   const tag = (ev.target && ev.target.tagName || "").toLowerCase();
@@ -1312,7 +1353,7 @@ const LIST_COLS = [
   { key: "publisher", label: "出版社", w: 150, min: 90 },
   { key: "publish_date", label: "出版日期", w: 108, min: 84 },
   { key: "added", label: "添加时间", w: 122, min: 92 },
-  { key: "page_count", label: "页数", w: 72, min: 56, hidden: true },
+  { key: "page_count", label: "页数", w: 72, min: 56 },
   { key: "language", label: "语言", w: 76, min: 56, hidden: true },
   { key: "tags", label: "标签", w: 140, min: 80, hidden: true },
 ];
@@ -1322,13 +1363,15 @@ let colState = LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden })
 function defaultCols() {
   return LIST_COLS.map((c) => ({ key: c.key, w: c.w, hidden: !!c.hidden }));
 }
-// 0.1.79：这几列是「书的身份信息」，任何文件夹、任何列设置下都必须显示，
-// 避免出现某个目录只剩封面/书名/作者三列的情况。
-const CORE_COLS = new Set(["cover", "title", "author", "fmt", "size", "state", "percent"]);
+// 0.2.1：列表固定展示 12 个核心列，列设置只保留语言 / 标签两个可选列
+const CORE_COLS = new Set([
+  "cover", "title", "author", "category", "fmt", "size",
+  "state", "percent", "publisher", "publish_date", "added", "page_count",
+]);
 
 function loadCols() {
   try {
-    const saved = JSON.parse(localStorage.getItem("bookshelf.cols.v3") || "[]");
+    const saved = JSON.parse(localStorage.getItem("bookshelf.cols.v4") || "[]");
     if (!Array.isArray(saved) || !saved.length) return;
     const seen = new Set();
     const out = [];
@@ -1350,7 +1393,7 @@ function loadCols() {
   }
 }
 function saveCols() {
-  localStorage.setItem("bookshelf.cols.v3", JSON.stringify(colState));
+  localStorage.setItem("bookshelf.cols.v4", JSON.stringify(colState));
 }
 function visibleCols() {
   // 核心列强制显示（列设置里只能调整顺序/宽度，不能隐藏）
@@ -1370,12 +1413,13 @@ function timeText(t) {
 
 function authorLabel(b) {
   const raw = String(b.author || "").trim() || "未知作者";
-  const nationality = String(b.nationality || "").trim();
-  const isCn = (n) => n === "中国" || n === "中";
-  if (nationality) return isCn(nationality) ? raw : `${raw} [${nationality}]`;
-  const m = raw.match(/^(.*?)\s*[（(【[]\s*([^）)】\]]+?)\s*[）)】\]]$/);
-  if (!m) return raw;
-  return isCn(m[2]) ? m[1] : `${m[1]} [${m[2]}]`;
+  // 作者名里已经用中英文括号写了国籍的，先拆出来，避免重复拼一次
+  const m = raw.match(/^(.*?)\s*[（(【\[]\s*([^）)】\]]+?)\s*[）)】\]]$/);
+  const name = (m ? m[1] : raw).trim() || raw;
+  const nationality = String(b.nationality || "").trim() || (m ? m[2] : "");
+  const isCn = (n) => ["中国", "中", "CN", "CHN", "ZH", "ZH-CN"].includes(String(n).toUpperCase());
+  if (!nationality) return name;
+  return isCn(nationality) ? name : `${name} [${nationality}]`;
 }
 
 function colText(key, b) {
@@ -1384,10 +1428,8 @@ function colText(key, b) {
       return b.title || "(无标题)";
     case "author":
       return authorLabel(b);
-    case "category": {
-      const tag = Array.isArray(b.tags) ? b.tags.find((t) => t && String(t).trim()) : "";
-      return tag ? String(tag) : "—";
-    }
+    case "category":
+      return b.category || "未分类";
     case "fmt":
       return (b.fmt || "epub").toUpperCase();
     case "size":
@@ -1396,11 +1438,10 @@ function colText(key, b) {
       if (b.state === "finished" || b.percent >= 0.99) return "已读完";
       if (b.state === "reading" || b.percent > 0) return "在读";
       return "未读";
-    case "percent": {
-      if (b.percent >= 0.99 || b.state === "finished") return "已读完";
+    case "percent":
+      if (b.percent >= 0.99 || b.state === "finished") return "100%";
       if (b.percent > 0) return `${Math.round(b.percent * 100)}%`;
       return "—";
-    }
     case "added":
       return timeText(b.added);
     // 0.1.77：Calibre 式扩充列
@@ -1530,11 +1571,48 @@ function afterColChange() {
   if (currentList) renderList(currentList);
 }
 
-// 表格使用明确像素宽度：向右拖加宽，向左拖也能真实缩窄，不被 min-width 重新分配掉。
-function syncListTableWidth(table) {
+// 0.2.1：列表弹性列宽 —— 封面/格式/大小/状态/进度/日期/页数固定，书名限额，
+// 作者/分类/出版社吸收剩余空间；总宽超过容器时外层横向滚动。
+const LIST_FIXED = {
+  cover: 56, fmt: 76, size: 90, state: 88, percent: 76,
+  publish_date: 108, added: 122, page_count: 72,
+  language: 76, tags: 140,
+};
+function layoutListCols(cols, hostW) {
+  const out = new Map();
+  let fixedSum = 0;
+  for (const c of cols) {
+    if (LIST_FIXED[c.key] != null) {
+      const w = Math.max(44, Number(c.w) || LIST_FIXED[c.key]);
+      out.set(c.key, w);
+      fixedSum += w;
+    }
+  }
+  const avail = Math.max(430, (hostW || 960) - 30 - fixedSum);
+  const title = Math.max(140, Math.min(360, avail * 0.30));
+  const author = Math.max(90, Math.min(220, avail * 0.22));
+  const category = Math.max(80, Math.min(160, avail * 0.16));
+  const publisher = Math.max(120, avail - title - author - category);
+  for (const c of cols) {
+    if (c.key === "title") out.set(c.key, Math.round(title));
+    else if (c.key === "author") out.set(c.key, Math.round(author));
+    else if (c.key === "category") out.set(c.key, Math.round(category));
+    else if (c.key === "publisher") out.set(c.key, Math.round(publisher));
+    else if (!out.has(c.key)) out.set(c.key, c.w);
+  }
+  return out;
+}
+function syncListTableWidth(table, cols, widths) {
   if (!table) return;
-  const width = 30 + visibleCols().reduce((sum, c) => sum + c.w, 0);
-  table.style.width = `${width}px`;
+  let total;
+  if (cols && widths) {
+    total = 30 + cols.reduce((sum, c) => sum + (widths.get(c.key) || c.w), 0);
+  } else {
+    total = 30;
+    for (const el of table.querySelectorAll("colgroup col[data-col]")) total += parseFloat(el.style.width) || 0;
+  }
+  table.style.width = "100%";
+  table.style.minWidth = `${Math.round(total)}px`;
 }
 
 // 表头拖拽调宽：用 pointer capture，保证每一列的竖线都能拖（不只是第一列）
@@ -1589,6 +1667,7 @@ function listRowHeight() {
 function listRow(b, i, cols, rowH) {
   const tr = document.createElement("tr");
   tr.dataset.key = b.key;
+  tr.dataset.idx = String(i);
   if (rowH) tr.style.height = `${rowH}px`;
 
   const tdTick = document.createElement("td");
@@ -1596,6 +1675,11 @@ function listRow(b, i, cols, rowH) {
   const tick = document.createElement("span");
   tick.className = "tick";
   tick.textContent = "";
+  tick.title = "勾选（多选）";
+  tick.onclick = (ev) => {
+    ev.stopPropagation();
+    toggleChecked(b, i);
+  };
   tdTick.appendChild(tick);
   tr.appendChild(tdTick);
 
@@ -1631,7 +1715,7 @@ function listRow(b, i, cols, rowH) {
     if (!selMode) openBook(b);
   };
   if (selection.has(b.key)) tr.classList.add("sel");
-  if (b.key === currentKey) tr.classList.add("cur");
+  if (b.key === currentKey) tr.classList.add("selected");
   return tr;
 }
 
@@ -1673,7 +1757,7 @@ function renderList(list) {
   const grid = $("grid");
   grid.innerHTML = "";
   grid.onwheel = null;
-  grid.className = "";
+  grid.className = "book-container view-list";
   if (!list.length) {
     const filtering = !!($("q").value.trim()) || hasAnyFilter();
     renderEmpty(activeFilter ? activeFilter.value : filtering ? "search" : "none");
@@ -1682,44 +1766,12 @@ function renderList(list) {
   const box = document.createElement("div");
   box.className = "list";
 
-  const bar = document.createElement("div");
-  bar.className = "lbar";
-  const hint = document.createElement("span");
-  hint.textContent = `${list.length} 本 · 拖表头右边缘可调列宽`;
-  const sp = document.createElement("span");
-  sp.className = "sp";
-  const cbtn = document.createElement("button");
-  cbtn.className = "cbtn";
-  cbtn.textContent = "列 ▾";
-  cbtn.title = "显示哪些列、列的顺序";
-  cbtn.onclick = (ev) => {
-    ev.stopPropagation();
-    if (!$("colPop").hidden) closeColPop();
-    else openColPop(cbtn);
-  };
-  // 0.1.80：行高密度；虚拟列表下要同步重算行高
-  const dens = document.createElement("select");
-  dens.className = "ldens";
-  dens.title = "列表行高";
-  for (const [v, l] of [["compact", "紧凑"], ["normal", "标准"], ["loose", "宽松"]])
-    dens.add(new Option(l, v));
-  dens.value = getDensity();
-  dens.onchange = () => {
-    applyDensity(dens.value);
-    localStorage.setItem("bookshelf.density", dens.value);
-    if (virtualState && virtualState.kind === "list") {
-      virtualState.rowH = listRowHeight();
-      for (const tr of virtualState.nodes.values()) tr.style.height = `${virtualState.rowH}px`;
-      updateVirtualList(true);
-    }
-  };
-  bar.append(hint, sp, dens, cbtn);
-
   const table = document.createElement("table");
   const cols = visibleCols();
-  syncListTableWidth(table);
+  const widths = layoutListCols(cols, grid.clientWidth || 960);
+  syncListTableWidth(table, cols, widths);
 
-  // 列宽靠 colgroup 定，拖拽只改这一列的宽度
+  // 列宽由 colgroup 定；弹性列每次渲染按容器宽度重新分配
   const cg = document.createElement("colgroup");
   const cTick = document.createElement("col");
   cTick.style.width = "30px";
@@ -1727,7 +1779,7 @@ function renderList(list) {
   for (const c of cols) {
     const col = document.createElement("col");
     col.dataset.col = c.key;
-    col.style.width = `${c.w}px`;
+    col.style.width = `${widths.get(c.key)}px`;
     cg.appendChild(col);
   }
   table.appendChild(cg);
@@ -1735,21 +1787,22 @@ function renderList(list) {
   const thead = document.createElement("thead");
   const hr = document.createElement("tr");
   hr.appendChild(document.createElement("th")).className = "tickcell";
-  for (const c of cols) {
+  cols.forEach((c, idx) => {
     const th = document.createElement("th");
     const hn = document.createElement("span");
     hn.className = "hn";
     hn.textContent = COL_DEF.get(c.key).label;
     th.appendChild(hn);
-    bindColGrip(th, c);
+    // 固定列可拖拽；最后一列不挂竖线，避免表格右侧出现多余小竖线
+    if (LIST_FIXED[c.key] != null && idx < cols.length - 1) bindColGrip(th, c);
     hr.appendChild(th);
-  }
+  });
   thead.appendChild(hr);
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
   table.appendChild(tbody);
-  box.append(bar, table);
+  box.append(table);
   grid.appendChild(box);
 
   if (list.length >= VIRTUAL_MIN) {
@@ -1783,11 +1836,11 @@ let currentList = [];        // 当前渲染出来的书（全选要用）
 let undoAvail = false;
 
 function applySelMode() {
-  // 0.1.76：右上角「批量」按钮移除，批量态由「有没有选中书」决定。
-  // selMode 仍是内部状态（点击行为：选中 vs 打开详情），但入口改为点卡片即进。
-  $("grid").classList.toggle("selmode", selMode);
+  // 批量栏只在真的有勾选时出现；单击高亮不触发批量态。
+  const showBar = selection.size > 0;
+  $("grid").classList.toggle("selmode", selMode || showBar);
   const bb = $("batchbar");
-  if (bb) bb.classList.toggle("on", selMode);
+  if (bb) bb.classList.toggle("on", showBar);
   updateBar();
 }
 
@@ -1808,21 +1861,32 @@ function setSelMode(on) {
 function clearSelection() {
   selection.clear();
   lastIdx = -1;
+  selMode = false;
   for (const el of document.querySelectorAll(".card.sel, tbody tr.sel, .flc.sel")) el.classList.remove("sel");
-  updateBar();
+  applySelMode();
 }
 
-// 0.1.76：批量按钮移除后，Ctrl / Shift 点选即进入批量态；单击仍看详情。
+// 勾选框：只有点它（或 Ctrl/Shift 点选、框选）才进入多选
+function toggleChecked(b, i) {
+  if (selection.has(b.key)) selection.delete(b.key);
+  else { selection.add(b.key); lastIdx = i; }
+  selMode = selection.size > 0;
+  refreshSelClasses();
+  applySelMode();
+}
+
+// 单击 = 高亮 + 右侧详情，绝不自动勾选
 function handleItemClick(b, i, el, ev) {
   // 0.1.77：刚从行起拖完，mouseup 可能落回同一行触发 click，别让单击覆盖框选结果
   if (marquee.suppressClickUntil && Date.now() < marquee.suppressClickUntil) return;
-  if (!selMode && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) {
-    setSelMode(true);
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+    ev.preventDefault();
+    selMode = true;
     clickSelect(b, i, el, ev);
     return;
   }
-  if (selMode) clickSelect(b, i, el, ev);
-  else { setCurrent(b.key); showDetail(b); }
+  setCurrent(b.key);
+  showDetail(b);
 }
 
 function clickSelect(b, i, el, ev) {
@@ -1840,7 +1904,7 @@ function clickSelect(b, i, el, ev) {
     lastIdx = i;
   }
   refreshSelClasses();
-  updateBar();
+  applySelMode();
 }
 
 function refreshSelClasses() {
@@ -1849,8 +1913,23 @@ function refreshSelClasses() {
   }
 }
 
+// 点页面空白处立即清空多选，批量栏随之消失（框选刚结束的那一下不算）
+document.addEventListener("click", (ev) => {
+  if (!selection.size) return;
+  if (marquee.suppressClickUntil && Date.now() < marquee.suppressClickUntil) return;
+  const t = ev.target;
+  if (!t.closest) return;
+  // 只有真正点空白才清空；点顶栏/左栏/详情/按钮/表格行都不清空
+  if (t.closest(".topbar, .nav, #right-panel, #batchbar, .modal, button, a, input, select, textarea, #grid .card, #grid tbody tr, #grid .flc")) return;
+  if (!(t.closest("#grid") || t.closest("main"))) return;
+  clearSelection();
+});
+
 // ---------- R7 B2-03 网格 / 列表空白处拖框多选 ----------
-const marquee = { on: false, sx: 0, sy: 0, moved: false, el: null, base: null, additive: false, suppressClickUntil: 0 };
+const marquee = {
+  on: false, sx: 0, sy: 0, ax: 0, ay: 0, moved: false, el: null, base: null,
+  additive: false, suppressClickUntil: 0, scrollRaf: 0, row: null,
+};
 
 function marqStart(ev) {
   if (ev.button !== 0) return;
@@ -1862,14 +1941,98 @@ function marqStart(ev) {
   marquee.on = true;
   marquee.sx = ev.clientX;
   marquee.sy = ev.clientY;
+  marquee.ax = ev.clientX;
+  marquee.ay = ev.clientY;
   marquee.moved = false;
   marquee.el = null;
   marquee.base = new Set(selection);
   marquee.additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+  const tr = t.closest("tbody tr[data-key]");
+  marquee.row = tr ? { idx: Number(tr.dataset.idx) || 0, key: tr.dataset.key } : null;
+}
+
+/// 按当前指针位置重算框选命中（拖选与自动滚动共用）
+function marqUpdate() {
+  if (!marquee.moved || !marquee.el) return;
+  const l = Math.min(marquee.sx, marquee.ax);
+  const tp = Math.min(marquee.sy, marquee.ay);
+  const w = Math.abs(marquee.ax - marquee.sx);
+  const h = Math.abs(marquee.ay - marquee.sy);
+  marquee.el.style.left = `${l}px`;
+  marquee.el.style.top = `${tp}px`;
+  marquee.el.style.width = `${w}px`;
+  marquee.el.style.height = `${h}px`;
+  const box = { l, t: tp, r: l + w, b: tp + h };
+  // 每次移动按「起点集合 ∪ 框内」重算，拖出去的条件会自己退掉
+  const next = marquee.additive ? new Set(marquee.base) : new Set();
+  for (const node of document.querySelectorAll("#grid .card, #grid tbody tr, #grid .flc")) {
+    const key = node.dataset.key;
+    // 虚拟滚动的占位行没有 key，不参与框选
+    if (!key) continue;
+    const q = node.getBoundingClientRect();
+    const hit = !(q.right < box.l || q.left > box.r || q.bottom < box.t || q.top > box.b);
+    if (hit) {
+      next.add(key);
+      node.classList.add("sel");
+    } else if (!next.has(key)) {
+      node.classList.remove("sel");
+    }
+  }
+  selection = next;
+  applySelMode();
+}
+
+/// 列表行拖选：按 anchor 到当前命中行计算完整区间（虚拟列表滚出屏幕也不丢）
+function marqRowUpdate() {
+  if (!marquee.row || !marquee.moved) return;
+  const rows = [...document.querySelectorAll("#grid tbody tr[data-key]")];
+  if (!rows.length) return;
+  let best = rows[0];
+  let bestD = Infinity;
+  for (const r of rows) {
+    const q = r.getBoundingClientRect();
+    const d = Math.abs(q.top + q.height / 2 - marquee.ay);
+    if (d < bestD) { bestD = d; best = r; }
+  }
+  const cur = Number(best.dataset.idx);
+  const a = marquee.row.idx;
+  const lo = Math.min(a, cur);
+  const hi = Math.max(a, cur);
+  const next = marquee.additive ? new Set(marquee.base) : new Set();
+  for (let k = lo; k <= hi; k++) {
+    const item = currentList[k];
+    if (item) next.add(item.key);
+  }
+  selection = next;
+  refreshSelClasses();
+  applySelMode();
+}
+
+/// 指针贴住容器上/下 20px 时持续滚动，支持跨屏连续选中
+function marqScrollTick() {
+  marquee.scrollRaf = 0;
+  if (!marquee.on || !marquee.moved) return;
+  const main = document.querySelector("main");
+  if (!main) return;
+  const r = main.getBoundingClientRect();
+  let dy = 0;
+  if (marquee.ay < r.top + 20) dy = -Math.ceil((r.top + 20 - marquee.ay) / 2) - 6;
+  else if (marquee.ay > r.bottom - 20) dy = Math.ceil((marquee.ay - (r.bottom - 20)) / 2) + 6;
+  if (dy) {
+    const before = main.scrollTop;
+    main.scrollTop = Math.max(0, before + dy);
+    if (main.scrollTop !== before) {
+      if (marquee.row) marqRowUpdate();
+      else marqUpdate();
+    }
+    marquee.scrollRaf = requestAnimationFrame(marqScrollTick);
+  }
 }
 
 function marqMove(ev) {
   if (!marquee.on) return;
+  marquee.ax = ev.clientX;
+  marquee.ay = ev.clientY;
   const dx = ev.clientX - marquee.sx;
   const dy = ev.clientY - marquee.sy;
   if (!marquee.moved) {
@@ -1885,48 +2048,29 @@ function marqMove(ev) {
     $("grid").classList.add("dragging");
     const sel = window.getSelection && window.getSelection();
     if (sel) sel.removeAllRanges();
+    if (!marquee.scrollRaf) marquee.scrollRaf = requestAnimationFrame(marqScrollTick);
   }
-  const l = Math.min(marquee.sx, ev.clientX);
-  const tp = Math.min(marquee.sy, ev.clientY);
-  const w = Math.abs(dx);
-  const h = Math.abs(dy);
-  marquee.el.style.left = `${l}px`;
-  marquee.el.style.top = `${tp}px`;
-  marquee.el.style.width = `${w}px`;
-  marquee.el.style.height = `${h}px`;
-  const box = { l, t: tp, r: l + w, b: tp + h };
-  // 每次移动按「起点集合 ∪ 框内」重算，拖出去的条件会自己退掉
-  const next = marquee.additive ? new Set(marquee.base) : new Set();
-  for (const node of document.querySelectorAll("#grid .card, #grid tbody tr")) {
-    const key = node.dataset.key;
-    // 虚拟滚动的占位行没有 key，不参与框选
-    if (!key) continue;
-    const q = node.getBoundingClientRect();
-    const hit = !(q.right < box.l || q.left > box.r || q.bottom < box.t || q.top > box.b);
-    if (hit) {
-      next.add(key);
-      node.classList.add("sel");
-    } else if (!next.has(key)) {
-      node.classList.remove("sel");
-    }
-  }
-  selection = next;
-  updateBar();
+  if (marquee.row) marqRowUpdate();
+  else marqUpdate();
+  if (!marquee.scrollRaf) marquee.scrollRaf = requestAnimationFrame(marqScrollTick);
 }
 
 function marqEnd() {
   if (!marquee.on) return;
   const moved = marquee.moved;
   if (marquee.el) marquee.el.remove();
+  if (marquee.scrollRaf) cancelAnimationFrame(marquee.scrollRaf);
+  marquee.scrollRaf = 0;
   $("grid").classList.remove("dragging");
   marquee.on = false;
   marquee.moved = false;
   marquee.el = null;
+  marquee.row = null;
   if (moved) {
     // 从行起拖后紧随的 click 会落在同一行上，短时抑制，避免覆盖框选
     marquee.suppressClickUntil = Date.now() + 250;
     refreshSelClasses();
-    updateBar();
+    applySelMode();
     toast(selection.size ? `框选 ${selection.size} 本` : "框选没框到书");
   }
 }
@@ -2555,6 +2699,8 @@ function scheduleAutoBackup() {
 // ---------- 详情面板 ----------
 let detailBook = null;   // 当前详情面板对应的书
 let detailData = null;   // 最近一次读到的完整详情（编辑弹窗的初值）
+// 0.2.0：单击「当前」高亮，与批量 selection 完全分离
+let currentKey = "";
 
 // 0.1.76：出版日期显示层兜底 —— 历史数据里的 ISO 时间戳只留年月日。
 function fmtDate(v) {
@@ -2565,6 +2711,15 @@ function fmtDate(v) {
 }
 
 window.addEventListener("resize", () => scheduleVirtualRender(true));
+// 0.2.1：窗口变宽变窄时列表弹性列重算，始终保持铺满
+let listResizeRaf = 0;
+window.addEventListener("resize", () => {
+  if (listResizeRaf) return;
+  listResizeRaf = requestAnimationFrame(() => {
+    listResizeRaf = 0;
+    if (!homeOpen && viewMode === "list" && books.length) render(books);
+  });
+});
 
 function showDetailPane() {
   $("shell").classList.remove("no-detail");
@@ -2597,9 +2752,9 @@ function clearDetail() {
 // 列表变了以后，保证右栏那本还在当前列表里；不在就跟到第一本，列表空了就留空态
 function syncDetailToList() {
   if ($("shell").classList.contains("no-detail")) return;
+  // 0.2.1：不再自动展示第一本书；没选中就回到「请选择一本书查看详情」
   if (detailBook && books.some((x) => x.key === detailBook.key)) return;
-  if (books.length) showDetail(books[0]);
-  else clearDetail();
+  clearDetail();
 }
 
 function setDetailActions(on) {
@@ -2893,6 +3048,16 @@ function openMetaEditor(b, d) {
   setLangSelect(d.language || "");
   H("fSeries").value = d.series || "";
   H("fVolume").value = d.volume || "";
+  // 0.2.1：手动编辑时也能归入分类
+  if (H("fCategory")) H("fCategory").value = b.category || d.category || "未分类";
+  if (H("fCategoryList")) {
+    H("fCategoryList").innerHTML = "";
+    for (const c of categoryData) {
+      const opt = document.createElement("option");
+      opt.value = c.name;
+      H("fCategoryList").appendChild(opt);
+    }
+  }
   H("fDesc").value = d.description || "";
   H("mCover").dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; H("mCover").dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; H("mCover").src = getCvOpt().fit === "contain" ? H("mCover").dataset.fit : H("mCover").dataset.thumb;
   H("mCoverHint").textContent = "当前封面";
@@ -3033,6 +3198,11 @@ $("mSave").onclick = async () => {
   $("mSave").disabled = true;
   try {
     await invoke("save_metadata", { key: b.key, patch });
+    // 0.2.1：分类单独写（未填按「未分类」）
+    const cat = (($("fCategory") && $("fCategory").value) || "").trim() || "未分类";
+    if (cat !== (b.category || "未分类")) {
+      await invoke("set_category", { keys: [b.key], category: cat });
+    }
     if (pendingCover) {
       await invoke("save_cover", { key: b.key, data: pendingCover });
       coverV += 1;
@@ -7684,6 +7854,11 @@ let facetsData = null;
 let activeFilter = null;
 // R7 B2：当前是否停在四个专用视图之一（favorite / pending / archived / failed）
 let bookView = null;
+// 0.2.1：五个书库入口共用一个 filter 状态（全部 / 在读 / 收藏 / 归档 / 待读）
+let currentFilter = "all";
+// filter → 后端 library_books 的 view 值
+const FILTER_VIEW = { reading: "reading", favorite: "favorite", archived: "archived", toread: "wish" };
+const FILTER_NAV = { all: "navAll", reading: "navReading", favorite: "navFav", archived: "navArchived", toread: "navWish" };
 
 async function loadFacets(root) {
   try {
@@ -7934,7 +8109,8 @@ function renderSide() {
   setText("allCount", facetsData.total != null ? facetsData.total : "—");
   setText("favCount", facetsData.favorite != null ? facetsData.favorite : "—");
   setText("readingCount", facetsData.reading != null ? facetsData.reading : "—");
-  setText("wishCount", baseBooks.filter((b) => (b.state || "unread") === "unread" && !(Number(b.percent) > 0)).length);
+  setText("archCount", facetsData.archived != null ? facetsData.archived : "—");
+  setText("wishCount", facetsData.toread != null ? facetsData.toread : "—");
   fillSide("list-series", facetsData.series, "series");
   fillSide("list-tags", facetsData.tags, "tag");
   // 0.1.83：作者 / 丛书 / 文件夹 / 语言 / 格式 / 出版方 分面不再显示；
@@ -7945,6 +8121,8 @@ function renderSide() {
   setCnt("cnt-tags", (facetsData.tags || []).length);
   renderLibraries(); // 0.1.74：书库目录分组跟着书库刷新（每库计数会变）
   markActive();
+  // 0.2.1：分类计数跟书库一起刷新
+  loadCategories();
 }
 
 // ---------- 0.1.74 左栏「书库目录」分组 ----------
@@ -8167,9 +8345,13 @@ function markActive() {
 }
 
 async function applyFilter(kind, value) {
+  const seq = ++libLoadSeq;
   closeHome();
   closeStats();
   closeNotes();
+  // 0.2.1：任何入口切换都先清空高亮 / 勾选 / 批量栏
+  await clearAllSelection();
+  if (seq !== libLoadSeq) return;
   activeFilter = { kind, value };
   closeAbcPop();
   markActive();
@@ -8179,9 +8361,11 @@ async function applyFilter(kind, value) {
   renderSkeleton(8);
   try {
     const view = await invoke("library_books", { root, kind, value });
+    if (seq !== libLoadSeq) return;
     baseBooks = view.books;
     libInfo = { kind: "库", ms: Math.round(performance.now() - t0) };
   } catch (e) {
+    if (seq !== libLoadSeq) return;
     logLine("筛选失败：" + e, "err");
     renderError("这个视图读不出来", e, [
       { label: "重试", primary: true, fn: () => applyFilter(kind, value) },
@@ -8203,28 +8387,43 @@ async function reloadCurrent() {
   else await loadLibrary();
 }
 
-$("navAll").onclick = () => {
+// 0.2.1：五个书库入口（全部 / 在读 / 收藏 / 归档 / 待读）共用同一套渲染。
+// 切换时先清空高亮、勾选与批量栏，再按 filter 重新取数 + 渲染。
+async function clearAllSelection() {
+  selection.clear();
+  lastIdx = -1;
+  currentKey = "";
+  for (const el of document.querySelectorAll(
+    "#grid .card.sel, #grid .card.selected, #grid tbody tr.sel, #grid tbody tr.selected, #grid .flc.sel, #grid .flc.selected"
+  )) el.classList.remove("sel", "selected");
+  applySelMode();
+  clearDetail();
+}
+window.clearAllSelection = clearAllSelection;
+
+async function handleFilterSwitch(filter) {
+  currentFilter = Object.prototype.hasOwnProperty.call(FILTER_VIEW, filter) ? filter : "all";
   closeStats();
   closeNotes();
   closeHome();
-  activeFilter = null;
-  bookView = null;
-  markActive();
-  loadLibrary();
-};
-
-// 专用视图：收藏 / 在读 / 待整理（已归档 / 识别失败 保留后端能力，不再占主导航）
-for (const id of ["navFav", "navReading", "navWish"]) {
-  const el = $(id);
-  if (el) {
-    el.onclick = () => {
-      closeStats();
-      closeNotes();
-      closeHome();
-      bookView = el.dataset.view;
-      applyFilter("view", el.dataset.view);
-    };
+  await clearAllSelection();
+  if (currentFilter === "all") {
+    activeFilter = null;
+    bookView = null;
+    markActive();
+    await loadLibrary();
+    return;
   }
+  bookView = FILTER_VIEW[currentFilter];
+  await applyFilter("view", bookView);
+}
+window.handleFilterSwitch = handleFilterSwitch;
+
+// 所有入口都走 handleFilterSwitch，不再各写一套 onclick
+$("navAll").onclick = () => handleFilterSwitch("all");
+for (const f of ["reading", "favorite", "archived", "toread"]) {
+  const el = $(FILTER_NAV[f]);
+  if (el) el.onclick = () => handleFilterSwitch(f);
 }
 
 // 0.1.83：最近添加 = 全部视图 + 按加入时间排序，一次点击直达
@@ -8493,6 +8692,8 @@ $("statPage").addEventListener("click", (ev) => {
 let homeOpen = false;
 const homeController = createMainHome({
   coverUrl: (book) => `${BASE}/fit/${encodeURIComponent(book.key)}?v=${coverV}`,
+  initialView: viewMode,
+  onViewChange: (mode) => setViewMode(mode, { render: false, fromHome: true }),
   onOpenBook: (book) => openBook(book),
   onShowDetail: (book) => {
     setCurrent(book.key);
@@ -8500,16 +8701,20 @@ const homeController = createMainHome({
   },
 });
 
-function openHome() {
+async function openHome() {
   homeOpen = true;
   closeStats();
   closeNotes();
   activeFilter = null;
   bookView = null;
+  await clearAllSelection();
+  if (!homeOpen) return;
   $("libraryView").hidden = true;
   $("shell").classList.remove("no-detail");
   markActive();
+  // 先用缓存立即出画面，再完整重取全库，避免从筛选页切回主页时空白或只显示子集
   homeController.open(baseBooks);
+  await loadLibrary({ preserveHome: true });
 }
 
 function closeHome() {
@@ -9296,11 +9501,8 @@ $("nmTpl").value = nmTpl;
 for (const btn of $("viewsw").querySelectorAll("button")) {
   btn.classList.toggle("on", btn.dataset.view === viewMode);
   btn.onclick = () => {
-    viewMode = btn.dataset.view;
-    localStorage.setItem("bookshelf.view", viewMode);
     closeColPop();
-    for (const other of $("viewsw").querySelectorAll("button")) other.classList.toggle("on", other === btn);
-    render(books);
+    setViewMode(btn.dataset.view);
   };
 }
 
@@ -10014,10 +10216,9 @@ $("pages").addEventListener("click", (ev) => {
     setSelMode(true);
     for (let i = 0; i < Math.min(wantSel, currentList.length); i++) selection.add(currentList[i].key);
     refreshSelClasses();
-    updateBar();
+    applySelMode();
   }
-  // 0.1.71：详情栏默认常驻并展示第一本书，不再需要 --detail 参数
-  if (wantDetail && !$("shell").classList.contains("no-detail") && books.length) showDetail(books[0]);
+  // 0.2.1：详情栏由 render() 的 autoSelectFirst 统一选中第一本
 })();
 
 // ======================================================================
@@ -10626,14 +10827,8 @@ $("uiViews").addEventListener("click", (ev) => {
   if (!b) return;
   for (const x of $("uiViews").children) x.classList.remove("on");
   b.classList.add("on");
-  // 0.1.76：启动视图也即时生效
-  if (b.dataset.view !== viewMode) {
-    viewMode = b.dataset.view;
-    localStorage.setItem("bookshelf.view", viewMode);
-    const sw = $("viewsw");
-    if (sw) for (const x of sw.children) x.classList.toggle("on", x.dataset.view === viewMode);
-    refresh();
-  }
+  // 0.1.76：启动视图即时生效，并与主页共用同一状态
+  if (b.dataset.view !== viewMode) setViewMode(b.dataset.view);
 });
 // 0.1.76：封面大小三档，点选即时生效并落库
 $("uiCardSize").addEventListener("click", (ev) => {
@@ -10892,47 +11087,79 @@ window.setTimeout(() => { pxLoadLib().catch(() => {}); }, 2500);
 // ============================================================
 
 // ---- 单击「当前」高亮：只加背景，不勾选（与批量 selection 完全分离） ----
-let currentKey = "";
 function setCurrent(key) {
   currentKey = key;
-  for (const el of document.querySelectorAll("#grid .card, #grid tbody tr")) {
-    el.classList.toggle("cur", el.dataset.key === key);
+  for (const el of document.querySelectorAll("#grid .card, #grid tbody tr, #grid .flc")) {
+    el.classList.toggle("selected", el.dataset.key === key);
   }
 }
 
-// ---- 左侧分类：真实 tags 动态生成 + 折叠 ----
+// ---- 左侧分类：books.category 真实分类，可新建 / 右键重命名 / 删除 ----
+let categoryData = [];   // [{ name, count }]
+const CAT_EXTRA_KEY = "bookshelf.categories.extra";
+
+function extraCategories() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CAT_EXTRA_KEY) || "[]");
+    return Array.isArray(v) ? v.filter((s) => typeof s === "string" && s.trim()) : [];
+  } catch (e) {
+    return [];
+  }
+}
+function saveExtraCategories(list) {
+  try {
+    localStorage.setItem(CAT_EXTRA_KEY, JSON.stringify([...new Set((list || []).filter(Boolean))]));
+  } catch (e) {}
+}
+
+/// 分类清单 = 库里真实分类（含书数）+ 用户新建但还没有书的空分类
+async function loadCategories() {
+  let rows = [];
+  try {
+    rows = await invoke("category_list");
+  } catch (e) {
+    rows = [];
+  }
+  const map = new Map();
+  for (const r of rows || []) map.set(r.name, r.count || 0);
+  for (const n of extraCategories()) if (!map.has(n)) map.set(n, 0);
+  categoryData = [...map.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) =>
+      (a.name === "未分类") - (b.name === "未分类") ||
+      b.count - a.count ||
+      a.name.localeCompare(b.name, "zh"));
+  buildNavCats();
+}
+
 function buildNavCats() {
   const box = $("navCats");
   if (!box) return;
-  const counts = new Map();
-  for (const b of baseBooks) for (const t of b.tags || []) counts.set(t, (counts.get(t) || 0) + 1);
-  const tags = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
   box.innerHTML = "";
-  if (!tags.length) {
+  if (!categoryData.length) {
     const d = document.createElement("div");
     d.className = "recent-empty";
     d.style.padding = "4px 12px";
-    d.textContent = "还没有标签分类";
+    d.textContent = "还没有分类";
     box.appendChild(d);
     return;
   }
-  for (const [tag, n] of tags) {
+  for (const c of categoryData) {
     const btn = document.createElement("button");
     btn.className = "row cat";
+    btn.dataset.kind = "category";
+    btn.dataset.value = c.name;
     const dot = document.createElement("span"); dot.className = "dot";
-    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = tag;
-    const c = document.createElement("span"); c.className = "c"; c.textContent = String(n);
-    btn.append(dot, nm, c);
-    if (filterState.tags.length === 1 && filterState.tags[0] === tag) btn.classList.add("on");
-    btn.title = `筛选标签「${tag}」`;
-    btn.onclick = () => {
-      filterState.tags = filterState.tags.length === 1 && filterState.tags[0] === tag ? [] : [tag];
-      saveFilters();
-      if (homeOpen) {
-        closeHome();
-        markActive();
-      }
-      refresh();
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = c.name;
+    const cnt = document.createElement("span"); cnt.className = "c"; cnt.textContent = String(c.count);
+    btn.append(dot, nm, cnt);
+    if (activeFilter && activeFilter.kind === "category" && activeFilter.value === c.name) btn.classList.add("on");
+    btn.title = `按分类「${c.name}」筛选（右键重命名 / 删除）`;
+    btn.onclick = () => applyFilter("category", c.name);
+    btn.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openCatMenu(ev.clientX, ev.clientY, c.name);
     };
     box.appendChild(btn);
   }
@@ -10952,6 +11179,171 @@ function buildNavCats() {
     localStorage.setItem("bookshelf.navcat", collapsed ? "1" : "");
   };
 })();
+
+// ---------- 0.2.1：自定义分类弹窗（纳入 / 新建 / 重命名） ----------
+let catModalMode = "pick";
+let catModalKeys = [];
+let catModalOld = "";
+let catModalSel = "未分类";
+
+function closeCategoryModal() { $("catModal").classList.remove("on"); }
+
+function catModalNames() {
+  const names = categoryData.map((c) => c.name);
+  if (!names.includes("未分类")) names.unshift("未分类");
+  return names;
+}
+
+function renderCatList() {
+  const box = $("catList");
+  box.replaceChildren();
+  for (const name of catModalNames()) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "cat-opt" + (name === catModalSel ? " on" : "");
+    const bx = document.createElement("span");
+    bx.className = "bx";
+    bx.textContent = name === catModalSel ? "✓" : "";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = name;
+    const cnt = document.createElement("span");
+    cnt.className = "c";
+    cnt.textContent = String(categoryData.find((c) => c.name === name)?.count ?? 0);
+    row.append(bx, nm, cnt);
+    row.onclick = () => { catModalSel = name; renderCatList(); };
+    box.appendChild(row);
+  }
+}
+
+async function openCategoryModal(opts) {
+  const o = opts || {};
+  catModalMode = o.mode || "pick";
+  catModalKeys = o.keys || [];
+  catModalOld = o.old || "";
+  catModalSel = o.current || "未分类";
+  const isPick = catModalMode === "pick";
+  $("catModal").classList.add("on");
+  $("catTitle").textContent = isPick ? "纳入分类" : catModalMode === "rename" ? "重命名分类" : "新建分类";
+  $("catHint").textContent = isPick
+    ? `把 ${catModalKeys.length} 本书归入分类；也可以直接新建一个。`
+    : catModalMode === "rename"
+      ? `把「${catModalOld}」改成新名称，分类下的书会一起更新。`
+      : "新建一个空分类，之后可在右键菜单把书纳入。";
+  $("catList").hidden = !isPick;
+  $("catNewBtn").hidden = !isPick;
+  $("catNewInputWrap").hidden = isPick;
+  $("catNewInput").value = catModalMode === "rename" ? catModalOld : "";
+  if (isPick) {
+    await loadCategories();
+    if (!catModalNames().includes(catModalSel)) catModalSel = "未分类";
+    renderCatList();
+  } else {
+    window.setTimeout(() => { $("catNewInput").focus(); $("catNewInput").select(); }, 30);
+  }
+}
+
+$("catClose").onclick = closeCategoryModal;
+$("catCancel").onclick = closeCategoryModal;
+$("catModal").addEventListener("click", (ev) => { if (ev.target === $("catModal")) closeCategoryModal(); });
+$("catNewBtn").onclick = () => {
+  $("catNewInputWrap").hidden = false;
+  $("catNewInput").focus();
+};
+$("catNewInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("catOk").click(); });
+
+$("catOk").onclick = async () => {
+  const typed = $("catNewInput").value.trim();
+  if (catModalMode === "create" || catModalMode === "rename") {
+    if (!typed) return toast("分类名称不能为空");
+    if (typed === "未分类") return toast("「未分类」是系统分类");
+    const exists = categoryData.some((c) => c.name === typed);
+    if (catModalMode === "create") {
+      if (exists) return toast(`分类「${typed}」已存在`);
+      saveExtraCategories([...extraCategories(), typed]);
+      await loadCategories();
+      closeCategoryModal();
+      toast(`分类「${typed}」已创建`);
+      return;
+    }
+    if (typed === catModalOld) { closeCategoryModal(); return; }
+    try {
+      const n = await invoke("rename_category", { old: catModalOld, new: typed });
+      saveExtraCategories(extraCategories().map((v) => (v === catModalOld ? typed : v)));
+      closeCategoryModal();
+      await loadCategories();
+      if (activeFilter && activeFilter.kind === "category" && activeFilter.value === catModalOld) {
+        await applyFilter("category", typed);
+      } else {
+        await reloadCurrent();
+      }
+      toast(`已重命名，${n} 本书同步更新`);
+    } catch (e) {
+      toast("重命名失败：" + e);
+    }
+    return;
+  }
+  if (!catModalKeys.length) return toast("没有可操作的书");
+  const name = typed || catModalSel || "未分类";
+  if (name !== "未分类" && !categoryData.some((c) => c.name === name)) {
+    saveExtraCategories([...extraCategories(), name]);
+  }
+  $("catOk").disabled = true;
+  try {
+    const n = await invoke("set_category", { keys: catModalKeys, category: name });
+    closeCategoryModal();
+    await loadCategories();
+    toast(`已归入「${name}」，共 ${n} 本`);
+    await ctxAfterRefresh();
+  } catch (e) {
+    toast("设置分类失败：" + e);
+  } finally {
+    $("catOk").disabled = false;
+  }
+};
+
+// 0.2.1：分类标题右侧「+」新建分类，走自定义弹窗
+$("navCatAdd") && ($("navCatAdd").onclick = (ev) => {
+  ev.stopPropagation();
+  openCategoryModal({ mode: "create" });
+});
+
+// 0.2.1：分类右键 → 重命名 / 删除
+function openCatMenu(x, y, name) {
+  const m = $("ctxMenu");
+  m.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "ctx-h";
+  head.textContent = name;
+  m.appendChild(head);
+  m.appendChild(ctxItem("重命名分类…", () => openCategoryModal({ mode: "rename", old: name })));
+  m.appendChild(ctxItem("删除分类", () => {
+    if (name === "未分类") return toast("「未分类」不能删除");
+    openConfirm({
+      title: "删除分类",
+      text: `删除分类「${name}」后，该分类下的所有书籍会自动归入「未分类」。`,
+      warn: "只改分类归属，不删除任何书籍或文件。",
+      okText: "删除分类",
+      danger: true,
+      onOk: async () => {
+        try {
+          const n = await invoke("delete_category", { name });
+          saveExtraCategories(extraCategories().filter((v) => v !== name));
+          await loadCategories();
+          if (activeFilter && activeFilter.kind === "category" && activeFilter.value === name) {
+            await handleFilterSwitch("all");
+          } else {
+            await reloadCurrent();
+          }
+          toast(`分类已删除，${n} 本书归入未分类`);
+        } catch (e) {
+          toast("删除分类失败：" + e);
+        }
+      },
+    });
+  }));
+  ctxPlace(x, y);
+}
 
 // ============================================================================
 // 0.1.77：右键菜单 / 分面重命名合并 / 批量编辑 / 新建书库
@@ -10998,7 +11390,7 @@ function ctxSelectOnly(b) {
   selection.clear();
   selection.add(b.key);
   refreshSelClasses();
-  updateBar();
+  applySelMode();
 }
 // 0.1.78：右键在已选中的书上 → 整批；否则只这一本
 function ctxTargets() {
@@ -11016,6 +11408,10 @@ async function ctxBatch(kind, args, confirmText) {
   const text = typeof confirmText === "function" ? confirmText() : confirmText;
   await runBatch(kind, args, text);
 }
+async function ctxAfterRefresh() {
+  clearAllSelection();
+  await reloadCurrent();
+}
 function openBookCtx(x, y) {
   const m = $("ctxMenu");
   m.innerHTML = "";
@@ -11027,35 +11423,43 @@ function openBookCtx(x, y) {
   head.textContent = many ? `已选 ${selection.size} 本` : (b.title || "(无标题)").slice(0, 22);
   m.appendChild(head);
   m.appendChild(ctxItem("打开阅读", () => openBook(b)));
-  m.appendChild(ctxItem("编辑元数据（单本）", async () => {
+  // 收藏 / 待读 / 归档：按目标书当前状态动态切换文案
+  m.appendChild(ctxItem(b.favorite ? "取消收藏" : "收藏", () =>
+    ctxBatch("batch_favorite", { value: !b.favorite })));
+  m.appendChild(ctxItem(b.toread ? "取消待读" : "加入待读", async () => {
+    const keys = ctxTargets();
+    try {
+      const n = await invoke("batch_toread", { keys, value: !b.toread });
+      toast(n ? `已更新 ${n} 本` : "没有可更新的书");
+      await ctxAfterRefresh();
+    } catch (e) {
+      toast("更新待读失败：" + e);
+    }
+  }));
+  const archived = (b.status || "") === "archived";
+  m.appendChild(ctxItem(archived ? "取消归档" : "归档", () =>
+    ctxBatch("batch_archive", { value: !archived })));
+  m.appendChild(ctxSep());
+  m.appendChild(ctxItem("编辑元数据", async () => {
     try {
       const d = await invoke("book_detail", { key: b.key });
       detailBook = b;
       openMetaEditor(b, d || {});
     } catch (e) { toast("读取详情失败：" + e); }
   }));
-  m.appendChild(ctxItem("批量编辑元数据…", () => {
-    if (!many) ctxSelectOnly(b);
-    openBulkEditModal();
+  m.appendChild(ctxItem("纳入分类…", () => {
+    const keys = ctxTargets();
+    const cur = (currentList || []).find((x) => x.key === b.key)?.category || "未分类";
+    openCategoryModal({ mode: "pick", keys, current: cur });
+  }));
+  m.appendChild(ctxItem("在文件夹中显示", async () => {
+    try {
+      await invoke("reveal_in_folder", { path: b.path || "" });
+    } catch (e) {
+      toast("定位文件失败：" + e);
+    }
   }));
   m.appendChild(ctxSep());
-  m.appendChild(ctxItem("收藏", () => ctxBatch("batch_favorite", { value: true })));
-  // 0.1.77：归档按当前视图翻转（与批量栏 bArchive 一致），否则在「已归档」里永远取消不掉
-  m.appendChild(ctxItem("归档 / 取消归档", () => {
-    const unarchive = activeFilter && activeFilter.kind === "view" && activeFilter.value === "archived";
-    ctxBatch("batch_archive", { value: !unarchive });
-  }));
-  m.appendChild(ctxItem("加标签…", () => {
-    if (!(selection.has(b.key) && selection.size > 1)) ctxSelectOnly(b);
-    // 不走 bTag 的 toggle（右键场景下上次的显示状态可能残留），直接把输入框摆出来
-    $("bTagInput").style.display = "";
-    $("bTagOk").style.display = "";
-    $("bTagInput").focus();
-  }));
-  m.appendChild(ctxItem("移入回收站", () => ctxBatch("batch_trash", {},
-    () => `把选中的 ${selection.size} 本书移进回收站？文件会搬到本机应用数据目录，可撤销。`)));
-  m.appendChild(ctxSep());
-  m.appendChild(ctxItem("转换书籍…", null, true, "后续版本"));
   // 0.1.78：两个删除类动作实装，二次确认弹窗里逐条列真实路径
   m.appendChild(ctxItem("从书库移除（只删记录）", () => {
     const keys = ctxTargets();
@@ -11070,8 +11474,7 @@ function openBookCtx(x, y) {
         try {
           const r = await invoke("remove_from_library", { keys });
           toast(`已移除 ${r.count} 条记录，文件仍在盘上`);
-          clearSelection();
-          await loadLibrary();
+          await ctxAfterRefresh();
         } catch (e) { toast("移除失败：" + e); }
       },
     });
@@ -11090,8 +11493,7 @@ function openBookCtx(x, y) {
           const r = await invoke("purge_local_files", { keys });
           toast(`已删除 ${r.removed_files} 个文件 / ${r.removed_rows} 条记录`);
           if (r.errors && r.errors.length) toast(r.errors[0]);
-          clearSelection();
-          await loadLibrary();
+          await ctxAfterRefresh();
         } catch (e) { toast("删除失败：" + e); }
       },
     });
@@ -11116,11 +11518,11 @@ function openFacetMenu(x, y) {
   ctxPlace(x, y);
 }
 
-// 书籍右键委托：只认 #grid 内的卡片 / 列表行
+// 书籍右键委托：卡片 / 封面 / 列表三种视图统一生效，且不弹浏览器默认菜单
 $("grid").addEventListener("contextmenu", (ev) => {
-  const el = ev.target.closest(".card, tbody tr");
-  if (!el || !el.dataset.key) return;
   ev.preventDefault();
+  const el = ev.target.closest(".card, tbody tr, .flc");
+  if (!el || !el.dataset.key) return;
   ctxFacet = null;
   ctxBook = (currentList || []).find((b) => b.key === el.dataset.key) || null;
   if (!ctxBook) { toast("这本书不在当前列表里"); return; }

@@ -184,29 +184,23 @@
   main { flex: 1; overflow: auto; padding: 20px 26px 60px; min-width: 0; position: relative; }
   /* 0.1.76：封面三档（小/中/大）+ auto 随窗口。只改 --card-min，不动缩略图尺寸。 */
   .grid {
-    --card-min: 150px;
+    --card-min: 135px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 24px 20px;
+    grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+    gap: 22px 18px;
+    width: 100%;
   }
   #grid.virtual-grid { display: block; position: relative; min-width: 0; }
   #grid.virtual-grid .card { position: absolute; box-sizing: border-box; }
   #grid.virtual-grid .card .a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  html[data-cardsize="s"] .grid { --card-min: 104px; gap: 18px 14px; }
-  html[data-cardsize="m"] .grid { --card-min: 150px; gap: 24px 20px; }
-  html[data-cardsize="l"] .grid { --card-min: 240px; gap: 32px 28px; }
-  /* auto：按窗口宽度断点切档（<1100 小 / 1100-1700 中 / >1700 大） */
+  html[data-cardsize="s"] .grid,
+  html[data-cardsize="m"] .grid,
+  html[data-cardsize="l"] .grid,
   html[data-cardsize="auto"] .grid,
-  html:not([data-cardsize]) .grid { --card-min: 150px; gap: 24px 20px; }
-  @media (max-width: 1099px) {
-    html[data-cardsize="auto"] .grid { --card-min: 104px; gap: 18px 14px; }
-  }
-  @media (min-width: 1700px) {
-    html[data-cardsize="auto"] .grid { --card-min: 240px; gap: 32px 28px; }
-  }
-  .card { cursor: pointer; }
+  html:not([data-cardsize]) .grid { --card-min: 135px; gap: 22px 18px; }
+  .card { cursor: pointer; position: relative; }
   .card .frame {
-    position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden;
+    position: relative; width: 100%; aspect-ratio: 3 / 4.2; border-radius: 6px; overflow: hidden;
     background: var(--cover-bg); box-shadow: var(--shadow-sm);
     transition: transform .18s ease, box-shadow .18s ease;
   }
@@ -214,22 +208,30 @@
   .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .card .ph {
     position: absolute; inset: 0; display: flex; flex-direction: column;
-    align-items: center; justify-content: flex-end; padding: 12px 9px 14px;
-    text-align: center; background: #fff; border: 1px solid var(--line-2);
+    align-items: center; justify-content: center; padding: 14px 10px;
+    text-align: center; background: var(--cover-bg); border: 1px solid var(--line-2);
   }
   .card .ph .ph-fmt {
-    position: absolute; top: 8px; left: 8px; padding: 2px 6px; border-radius: 3px;
+    position: absolute; top: 8px; right: 8px; padding: 2px 6px; border-radius: 3px;
     font-size: 9px; font-weight: 700; letter-spacing: .04em; color: #fff; background: #4f8bf0;
   }
   .card .ph .ph-t {
-    font-size: 10.5px; line-height: 1.45; color: var(--muted);
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    font-size: 11.5px; line-height: 1.45; color: var(--ink-2);
+    display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   }
   .card .t {
     margin-top: 9px; font-size: 13px; font-weight: 600; line-height: 1.4;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .card .a { margin-top: 2px; font-size: 11px; color: var(--muted); }
+  /* 0.2.1：作者行与进度条同一基线，书名单行截断 */
+  .card .card-foot { display: flex; align-items: center; gap: 8px; margin-top: 3px; min-height: 16px; }
+  .card .card-foot .a {
+    margin: 0; flex: 0 1 auto; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card .card-foot .prog { flex: 1 1 34%; margin: 0; }
+  .card .card-foot .pct { margin: 0; flex: none; }
   /* R5-05 进度条 */
   .card .prog { height: 3px; margin-top: 6px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .card .prog i { display: block; height: 100%; background: var(--accent); }
@@ -240,9 +242,11 @@
 
   /* ---------- 视图切换与列表 ---------- */
   .viewsw { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--card); }
-  .viewsw button { border: 0; border-radius: 0; padding: 5px 13px; background: transparent; }
+  .viewsw button { border: 0; border-radius: 0; padding: 5px 9px; background: transparent; display: inline-flex; align-items: center; }
+  .viewsw button svg { width: 16px; height: 16px; display: block; }
   .viewsw button.on { background: var(--accent); color: var(--accent-fg); }
-  .list { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; overflow-x: auto; }
+  .filters .viewsw { margin-left: 4px; }
+  .list { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; overflow-x: auto; width: 100%; max-width: 100%; }
   .list table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .list thead th {
     position: sticky; top: 0; z-index: 2; text-align: left; font-weight: 600; color: var(--ink-2);
@@ -259,23 +263,15 @@
   /* ---------- 0.1.86：封面流视图（纵向瀑布流，无横向滚动条） ---------- */
   #grid.flowwrap { padding-top: 4px; }
   .flowtrack {
-    column-width: 150px; column-gap: 22px;
+    column-width: 118px; column-gap: 14px;
     padding: 4px 2px 12px;
   }
-  html[data-cardsize="s"] .flowtrack { column-width: 110px; column-gap: 16px; }
-  html[data-cardsize="l"] .flowtrack { column-width: 210px; column-gap: 28px; }
-  @media (max-width: 1099px) {
-    html[data-cardsize="auto"] .flowtrack { column-width: 110px; column-gap: 16px; }
-  }
-  @media (min-width: 1700px) {
-    html[data-cardsize="auto"] .flowtrack { column-width: 210px; column-gap: 28px; }
-  }
   .flc {
-    display: inline-block; width: 100%; margin: 0 0 20px; break-inside: avoid;
-    cursor: pointer; vertical-align: top;
+    display: inline-block; width: 100%; margin: 0 0 14px; break-inside: avoid;
+    cursor: pointer; vertical-align: top; position: relative;
   }
   .flc .fframe {
-    position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden;
+    position: relative; width: 100%; aspect-ratio: 3 / 4.2; border-radius: 8px; overflow: hidden;
     background: linear-gradient(160deg, var(--cover-a), var(--cover-b));
     box-shadow: var(--shadow-sm);
     transition: transform .18s ease, box-shadow .18s ease;
@@ -283,8 +279,13 @@
   .flc:hover .fframe { transform: translateY(-2px); box-shadow: var(--shadow-md); }
   .flc img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .flc .fph {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
+    align-items: center; justify-content: center;
     padding: 10px; text-align: center; font-size: 12px; color: var(--muted-2);
+  }
+  .flc .fph .ph-fmt {
+    position: absolute; top: 7px; right: 7px; padding: 2px 6px; border-radius: 3px;
+    font-size: 9px; font-weight: 700; letter-spacing: .04em; color: #fff; background: #4f8bf0;
   }
   /* 卡片下方：一行标题、一行作者，长书名省略，绝不撑破卡片 */
   .flc .ft {
@@ -297,8 +298,9 @@
   }
   .flc .fprog { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.25); }
   .flc .fprog i { display: block; height: 100%; background: var(--accent); }
-  .flc.on .fframe { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .flc.sel .fframe { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .flc.on .fframe { box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  .flc.selected { background: var(--bg-hover); border-radius: 10px; }
+  .flc.sel { background: var(--bg-hover); border-radius: 10px; }
   .flowinfo {
     position: sticky; left: 0;
     display: flex; align-items: baseline; justify-content: center; gap: 10px; flex-wrap: wrap;
@@ -318,27 +320,30 @@
   }
 
   #selmode.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-  /* ---------- 批量选择 ---------- */
+  /* ---------- 批量选择：方形勾选框，仅在悬浮/已选时出现 ---------- */
   .grid.selmode .card { cursor: pointer; }
-  .grid.selmode .card.sel, #grid.selmode tbody tr.sel {
-    /* 选中改成整条色带（背景高亮），比描边更容易一眼分辨 */
-    background: color-mix(in srgb, var(--accent) 14%, var(--card));
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent) inset;
+  .grid.selmode .card.sel, #grid.selmode tbody tr.sel,
+  .card.sel, #grid tbody tr.sel {
+    background: var(--bg-hover);
   }
   .card .tick {
-    position: absolute; top: 6px; left: 6px; z-index: 3; width: 20px; height: 20px;
-    border-radius: 50%; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--line-3);
-    display: none; align-items: center; justify-content: center; font-size: 12px; color: var(--muted-2);
+    position: absolute; top: 6px; left: 6px; z-index: 3; width: 18px; height: 18px;
+    border-radius: 4px; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--line-3);
+    display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted-2);
+    opacity: 0; transition: opacity .15s ease;
   }
-  .grid.selmode .card .tick { display: flex; }
-  #grid.selmode .card .tick, #grid.selmode tbody .tick { display: flex; }
+  .card:hover .tick, .card.sel .tick { opacity: 1; }
   .card.sel .tick, tbody tr.sel .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   .card.sel .tick::after, tbody tr.sel .tick::after { content: "✓"; }
   .list .tickcell { width: 30px; }
-  tbody .tick { position: static; margin: 0 auto; }
+  tbody .tick { position: static; margin: 0 auto; opacity: 1; }
 
   /* ---------- R7 B2-03 列表列设置 / 网格框选 ---------- */
-  .list table { table-layout: fixed; width: max-content; min-width: 0; }
+  .list table { table-layout: fixed; width: 100%; min-width: 0; }
+  /* 0.2.1：列表末尾空列吸收剩余宽度，最后一列不再出现多余竖线 */
+  .list col.filler { width: auto; }
+  .list th.filler, .list td.filler { padding: 0; border: 0; }
+  .list thead th:last-child .grip { display: none; }
   /* 虚拟列表的上下占位行：只负责撑高度，不参与边框与内边距 */
   .list tbody tr.vsp td { padding: 0; border: 0; line-height: 0; }
   .list thead th { position: relative; }
@@ -471,9 +476,10 @@
   html[data-cvshadow="off"] .card:hover .frame,
   html[data-cvshadow="off"] .list .cover,
   html[data-cvshadow="off"] .insp-cover { box-shadow: none; }
+  /* 0.2.1：封面一律裁切铺满，避免白边 / 黑边 / 杂边 */
   html[data-cvfit="contain"] .card img,
   html[data-cvfit="contain"] .list .cover img,
-  html[data-cvfit="contain"] .insp-cover img { object-fit: contain; background: var(--cover-bg); }
+  html[data-cvfit="contain"] .insp-cover img { object-fit: cover; }
 
   /* ---------- 元数据编辑弹窗（R4-05） ---------- */
   .modal { position: fixed; inset: 0; background: var(--overlay); display: none; align-items: center; justify-content: center; z-index: 60; }
@@ -694,6 +700,8 @@
   .list-pager button { min-width: 26px; padding: 3px 6px; font-size: 15px; line-height: 18px; }
   .list-pager button:disabled { opacity: .38; cursor: default; }
   .list-pager span { min-width: 48px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pager-bottom { display: flex; justify-content: center; gap: 6px; padding: 20px 0 10px; }
+  .pager-bottom[hidden] { display: none; }
   .flowtrack, .flowinfo { justify-content: flex-start; }
   /* 分面 Top5：末尾的「显示其余 N 项」 */
   aside.nav .facet-more {
@@ -795,6 +803,14 @@ aside.nav { gap: 14px; padding: 16px 12px 40px; }
 .nav-title.collapsible { cursor: pointer; }
 .nav-title .caret-ic { width: 12px; height: 12px; transition: transform .2s; flex: none; }
 .nav-title.collapsed .caret-ic { transform: rotate(-90deg); }
+/* 0.2.1：分类标题右侧「+」新建分类；点它不触发折叠 */
+.nav-title .cat-add {
+  margin-left: auto; margin-right: 4px; width: 18px; height: 18px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); border-radius: 4px; background: var(--card);
+  color: var(--ink-2); font-size: 13px; line-height: 1; cursor: pointer;
+}
+.nav-title .cat-add:hover { border-color: var(--accent); color: var(--accent); }
 .nav-items { display: flex; flex-direction: column; gap: 2px; }
 .nav-group.collapsed .nav-items { display: none; }
 aside.nav .row { gap: 10px; }
@@ -810,10 +826,11 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .hero-card {
   background: var(--bg-panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm); padding: 24px;
-  display: flex; gap: 20px; align-items: center; min-width: 0;
+  display: flex; gap: 20px; align-items: stretch; min-width: 0;
 }
 .hero-cover {
-  width: 140px; aspect-ratio: 3 / 4.2; flex-shrink: 0; object-fit: cover;
+  width: 150px; height: auto; aspect-ratio: 3 / 4.2; flex-shrink: 0; object-fit: cover;
+  align-self: flex-end;
   border-radius: 4px 12px 12px 4px; box-shadow: var(--shadow-md);
   overflow: hidden; position: relative; background: var(--cover-bg);
   display: flex; align-items: center; justify-content: center;
@@ -842,13 +859,13 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 }
 .hero-desc {
   font-size: 12.5px; color: var(--ink-mute); line-height: 1.6; margin-bottom: 12px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .progress-bar { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
 .progress-fill { height: 100%; background: var(--accent); border-radius: 3px; }
 .progress-text { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-mute); margin-bottom: 12px; }
 .hero-actions {
-  display: flex; gap: 12px; margin-top: 12px; flex-wrap: nowrap;
+  display: flex; gap: 12px; margin-top: auto; padding-top: 12px; flex-wrap: nowrap;
 }
 .hero-actions .btn { white-space: nowrap; flex-shrink: 0; padding: 8px 16px; }
 #heroDetail, #heroRead { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
@@ -870,10 +887,17 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .recent-empty { font-size: 12px; color: var(--ink-light); }
 @media (max-width: 1180px) { .hero { grid-template-columns: minmax(0, 1fr); } .hero-side { flex-direction: row; } .hero-side .widget { flex: 1; } }
 
-/* ---------- 列表：单击「当前行」高亮（只改背景，不勾选；与批量 .sel 区分） ---------- */
-.list tbody tr.cur { background: var(--accent-soft); }
-.list tbody tr.cur:hover { background: var(--accent-soft); }
-.grid .card.cur .frame { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* ---------- 列表 / 网格：单击高亮（只改背景，不勾选；与批量 .sel 分离） ---------- */
+.list tbody tr.selected { background: var(--bg-hover); }
+.grid .card.selected { background: var(--bg-hover); border-radius: 10px; box-shadow: none; }
+
+/* 0.2.1：右侧详情封面彻底去掉书脊阴影与不对称圆角 */
+.insp-cover, .inspector-cover, .right-panel-cover, #detail-cover {
+  border-radius: 4px !important;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1) !important;
+  border: none !important;
+}
+#detail-cover::after, .insp-cover::after { display: none !important; content: none !important; }
 
 /* ---------- 主页 / 全部图书：两个互斥内容页 ---------- */
 .home-view, .library-view { min-height: 100%; }
@@ -891,14 +915,18 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .book-scroll-area { flex: 1; min-height: 0; padding-bottom: 20px; }
 
 /* ---------- 在读书架 · 封面模式：只展示封面，悬浮浮现书名与进度 ---------- */
-.home-cover-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px; }
+.home-cover-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px; }
 .cover-cell {
   position: relative; aspect-ratio: 3 / 4.2; border-radius: 3px; overflow: hidden;
   background: var(--bg-hover); cursor: pointer; box-shadow: var(--shadow-sm);
   display: flex; align-items: center; justify-content: center;
 }
 .cover-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.cover-cell .cover-ph { font-size: 12px; color: var(--ink-mute); text-align: center; padding: 12px; }
+.cover-cell .cover-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--ink-mute); text-align: center; padding: 12px; }
+.cover-cell .cover-ph .ph-fmt {
+  position: absolute; top: 7px; right: 7px; padding: 2px 6px; border-radius: 3px;
+  font-size: 9px; font-weight: 700; letter-spacing: .04em; color: #fff; background: #4f8bf0;
+}
 .cover-cell .cover-mask {
   position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px;
   padding: 10px; color: #fff; opacity: 0; transition: opacity .2s ease;
@@ -940,13 +968,8 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .home-empty { padding: 48px 0; }
 .insp-empty { padding: 40px 10px; text-align: center; font-size: 12.5px; color: var(--ink-mute); }
 
-/* 卡片严格限宽；虚拟网格的 JS 定位也使用同一个 160px 上限。 */
-body .grid.grid-view:not([hidden]) {
-  --card-min: 150px;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 24px 20px;
-}
-.grid .card.book-card { width: 100%; max-width: 160px; min-width: 0; margin: 0 auto; transition: transform .18s ease; }
+/* 0.2.1：卡片统一尺寸，最大 160px 居中 */
+.grid .card.book-card { width: 100%; max-width: 160px; margin: 0 auto; min-width: 0; transition: transform .18s ease, box-shadow .18s ease; }
 /* 卡片封面：严格长方形，不加书脊内阴影；容器统一裁切并居中封面图 */
 .card .frame.book-cover {
   border-radius: 2px;
@@ -967,3 +990,41 @@ body .grid.grid-view:not([hidden]) {
 #navCats .row:nth-child(6n+5) .dot { background: var(--ink-3); }
 #navCats .row:nth-child(6n) .dot { background: var(--muted); }
 #navCats .row.cat.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* 0.2.1：封面模式勾选徽章（与卡片一致），以及禁止原生文本/图片拖选 */
+.flc .tick {
+  position: absolute; top: 6px; left: 6px; z-index: 3; width: 18px; height: 18px;
+  border-radius: 4px; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--line-3);
+  display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted-2);
+  opacity: 0; transition: opacity .15s ease;
+}
+.flc:hover .tick, .flc.sel .tick { opacity: 1; }
+.flc.sel .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.flc.sel .tick::after { content: "✓"; }
+.card, .flc, .list tbody tr, .home-list .list-row, .card img, .flc img, .list img {
+  user-select: none; -webkit-user-select: none; -webkit-user-drag: none;
+}
+.catbox { max-width: 430px; }
+.catlist { max-height: 280px; overflow: auto; margin: 10px 0; display: flex; flex-direction: column; gap: 4px; }
+.cat-opt {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  border: 1px solid transparent; border-radius: 8px; background: var(--bg-panel);
+  color: var(--ink-main); text-align: left; cursor: pointer;
+}
+.cat-opt:hover { border-color: var(--line); background: var(--bg-hover); }
+.cat-opt.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.cat-opt .bx { width: 16px; flex: none; }
+.cat-opt .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-opt .c { color: var(--muted); font-variant-numeric: tabular-nums; }
+.catnew { margin-top: 6px; }
+.catnew-btn {
+  width: 100%; padding: 8px 10px; border: 1px dashed var(--line-3); border-radius: 8px;
+  background: transparent; color: var(--ink-2); cursor: pointer;
+}
+.catnew-btn:hover { border-color: var(--accent); color: var(--accent); }
+.catnew-input { margin-top: 8px; }
+.catnew-input input { width: 100%; }
+/* 封面模式：即使旧数据带标题 / 作者 / 进度节点，也不在封面上展示任何额外文字 */
+.book-container.view-cover .flc .ft,
+.book-container.view-cover .flc .fa,
+.book-container.view-cover .flowinfo { display: none !important; }

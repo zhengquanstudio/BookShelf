@@ -72,7 +72,7 @@ function agoText(value) {
   return dateTimeText(value);
 }
 
-export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
+export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView, onViewChange }) {
   const page = $("homePage");
   const coverWall = $("homeCover");
   const grid = $("homeGrid");
@@ -81,16 +81,17 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
   let books = [];
   let opened = false;
   let heroRequest = 0;
-  let view = HOME_VIEWS.includes(localStorage.getItem(HOME_VIEW_KEY))
-    ? localStorage.getItem(HOME_VIEW_KEY)
-    : "cover";
+  const savedView = localStorage.getItem("bookshelf.view") || localStorage.getItem(HOME_VIEW_KEY) || "card";
+  let view = HOME_VIEWS.includes(initialView)
+    ? initialView
+    : HOME_VIEWS.includes(savedView) ? savedView : "card";
   let emptyBox = null;
 
   function setText(id, value) {
     $(id).textContent = value;
   }
 
-  // 无封面占位：白底 + 左上角格式角标 + 底部小字书名
+  // 无封面占位：白底 + 居中书名 + 左上角格式角标
   function makePlaceholder(book) {
     const ph = document.createElement("div");
     ph.className = "ph";
@@ -100,6 +101,18 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
     const title = document.createElement("span");
     title.className = "ph-t";
     title.textContent = book.title || "未命名";
+    ph.append(fmt, title);
+    return ph;
+  }
+
+  function makeCoverPh(book) {
+    const ph = document.createElement("div");
+    ph.className = "cover-ph";
+    const fmt = document.createElement("span");
+    fmt.className = "ph-fmt";
+    fmt.textContent = (book.fmt || "epub").toUpperCase();
+    const title = document.createElement("span");
+    title.textContent = (book.title || "未命名").slice(0, 8);
     ph.append(fmt, title);
     return ph;
   }
@@ -153,10 +166,13 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
     title.className = "t";
     title.textContent = book.title || "(无标题)";
     title.title = book.title || "";
+    const foot = document.createElement("div");
+    foot.className = "card-foot";
     const author = document.createElement("div");
     author.className = "a";
     author.textContent = authorText(book);
-    card.append(cover, title, author, progressFill(book));
+    foot.append(author, progressFill(book));
+    card.append(cover, title, foot);
     card.onclick = () => selectBook(book, card);
     card.ondblclick = () => onOpenBook(book);
     return card;
@@ -174,26 +190,12 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
       img.src = coverUrl(book);
       img.onerror = () => {
         img.remove();
-        const ph = document.createElement("div");
-        ph.className = "cover-ph";
-        ph.textContent = (book.title || "未命名").slice(0, 8);
-        cell.prepend(ph);
+        cell.prepend(makeCoverPh(book));
       };
       cell.appendChild(img);
     } else {
-      const ph = document.createElement("div");
-      ph.className = "cover-ph";
-      ph.textContent = (book.title || "未命名").slice(0, 8);
-      cell.appendChild(ph);
+      cell.appendChild(makeCoverPh(book));
     }
-    const mask = document.createElement("div");
-    mask.className = "cover-mask";
-    const name = document.createElement("strong");
-    name.textContent = book.title || "(无标题)";
-    const pct = document.createElement("span");
-    pct.textContent = `已读 ${percentOf(book)}%`;
-    mask.append(name, pct);
-    cell.appendChild(mask);
     cell.onclick = () => selectBook(book, cell);
     cell.ondblclick = () => onOpenBook(book);
     return cell;
@@ -275,6 +277,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
   }
 
   function renderShelf() {
+    const prevKey = page.querySelector(".cover-cell.cur, .card.cur, .list-row.cur")?.dataset.key || "";
     const reading = books
       .filter((book) => (book.status || "") !== "archived" && book.state !== "finished" && (book.state === "reading" || Number(book.percent) > 0))
       .slice()
@@ -296,6 +299,13 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
     if (view === "cover") renderCovers(reading);
     else if (view === "card") renderCards(reading);
     else renderList(reading);
+    // 0.2.1：进入主页自动选中并高亮第一本，右侧加载它的详情；刷新时保留原选中
+    if (opened) {
+      const keep = prevKey && reading.find((book) => book.key === prevKey);
+      const target = keep || reading[0];
+      const el = page.querySelector(`[data-key="${String(target.key).replace(/["\\]/g, "\\$&")}"]`);
+      if (el) selectBook(target, el);
+    }
   }
 
   async function renderHero() {
@@ -400,14 +410,26 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail }) {
     const button = event.target.closest("button[data-home-view]");
     if (!button) return;
     view = button.dataset.homeView;
-    localStorage.setItem(HOME_VIEW_KEY, view);
+    // 与五个筛选页共用同一个全局视图模式
+    localStorage.setItem("bookshelf.view", view);
+    if (onViewChange) onViewChange(view);
     renderShelf();
   };
+
+  function setView(next) {
+    if (!HOME_VIEWS.includes(next)) return;
+    view = next;
+    for (const button of $("homeViewSw").querySelectorAll("button")) {
+      button.classList.toggle("on", button.dataset.homeView === view);
+    }
+    if (opened) renderShelf();
+  }
 
   return {
     open,
     close,
     render,
+    setView,
     get isOpen() { return opened; },
   };
 }

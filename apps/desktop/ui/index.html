@@ -95,10 +95,11 @@
     <div class="nav-title">书库</div>
     <div class="nav-items">
       <button class="row on" id="navHome"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span class="nm">主页</span></button>
-      <button class="row" id="navAll"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg><span class="nm">全部图书</span><span class="c" id="allCount">—</span></button>
+      <button class="row" id="navAll"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
       <button class="row view" id="navReading" data-view="reading"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
+      <button class="row view" id="navWish" data-view="wish"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">待读</span><span class="c" id="wishCount">—</span></button>
       <button class="row view" id="navFav" data-view="favorite"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.2 9.4l6.1-.8z"/></svg><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
-      <button class="row view" id="navWish" data-view="wish"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">待读清单</span><span class="c" id="wishCount">—</span></button>
+      <button class="row view" id="navArchived" data-view="archived"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg><span class="nm">归档</span><span class="c" id="archCount">—</span></button>
     </div>
   </div>
   <div class="nav-group">
@@ -110,7 +111,7 @@
     </div>
   </div>
   <div class="nav-group" id="navCatGroup">
-    <div class="nav-title collapsible" id="navCatTitle">分类 <svg class="caret-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="nav-title collapsible" id="navCatTitle">分类 <button class="cat-add" id="navCatAdd" title="新建分类">+</button> <svg class="caret-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
     <div class="nav-items" id="navCats"></div>
   </div>
 </aside>
@@ -150,8 +151,8 @@
       <div class="section-header">
         <h2>在读书架</h2>
         <div class="view-toggles" id="homeViewSw">
-          <button class="view-btn on" data-home-view="cover" title="封面模式" aria-label="封面模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>
           <button class="view-btn" data-home-view="card" title="卡片模式" aria-label="卡片模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+          <button class="view-btn" data-home-view="cover" title="封面模式" aria-label="封面模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>
           <button class="view-btn" data-home-view="list" title="列表模式" aria-label="列表模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
         </div>
       </div>
@@ -164,13 +165,8 @@
   </section>
   <section class="library-view" id="libraryView">
     <div class="library-head">
-      <h2 id="libraryTitle">全部图书</h2>
+      <h2 id="libraryTitle">全部</h2>
       <div class="filters" id="filters">
-        <div class="viewsw" id="viewsw">
-          <button data-view="grid" class="on">网格</button>
-          <button data-view="list">列表</button>
-          <button data-view="flow">封面流</button>
-        </div>
         <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
         <button class="fgroup" data-kind="state" title="按阅读状态筛（可多选）">状态 <i>▾</i></button>
         <button class="fgroup" data-kind="cover" title="按有没有封面筛">封面 <i>▾</i></button>
@@ -194,15 +190,20 @@
           <option value="96">96</option>
           <option value="0">全部</option>
         </select>
-        <div class="list-pager" id="listPager" hidden>
-          <button id="fPrev" title="上一页">‹</button>
-          <span id="fPageLabel">1 / 1</span>
-          <button id="fNext" title="下一页">›</button>
-        </div>
         <div class="cnt" id="fCount"></div>
+        <div class="viewsw" id="viewsw" role="group" aria-label="视图切换">
+          <button data-view="card" class="on" title="卡片模式" aria-label="卡片模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+          <button data-view="cover" title="封面模式" aria-label="封面模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>
+          <button data-view="list" title="列表模式" aria-label="列表模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
+        </div>
       </div>
     </div>
     <div class="grid grid-view" id="grid"></div>
+    <div class="list-pager pager-bottom" id="listPager" hidden>
+      <button id="fPrev" title="上一页">‹</button>
+      <span id="fPageLabel">1 / 1</span>
+      <button id="fNext" title="下一页">›</button>
+    </div>
   </section>
   <section class="statpage" id="statPage" hidden>
     <div class="sp-head">
@@ -460,6 +461,27 @@
   </div>
 </div>
 
+<!-- 0.2.1：自定义分类弹窗（纳入分类 / 新建 / 重命名，不使用原生 prompt） -->
+<div class="modal" id="catModal">
+  <div class="modalbox pastebox catbox">
+    <div class="mh"><b id="catTitle">纳入分类</b><button class="x" id="catClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uihint" id="catHint"></div>
+      <div class="catlist" id="catList"></div>
+      <div class="catnew" id="catNewRow">
+        <button id="catNewBtn" class="catnew-btn">+ 新建分类…</button>
+        <div class="catnew-input" id="catNewInputWrap" hidden>
+          <input id="catNewInput" type="text" placeholder="输入新分类名称" spellcheck="false">
+        </div>
+      </div>
+    </div>
+    <div class="mf">
+      <button id="catCancel">取消</button>
+      <button class="primary" id="catOk">确定</button>
+    </div>
+  </div>
+</div>
+
 <!-- 0.1.78：导入即归档向导 -->
 <div class="modal" id="archiveModal">
   <div class="modalbox pastebox archivebox">
@@ -630,9 +652,9 @@
           <div class="uiset" style="margin-top:10px">
             <div class="k"><b>启动视图</b><div>打开书库时默认使用的视图</div></div>
             <div class="uiseg" id="uiViews">
-              <button data-view="grid">网格</button>
+              <button data-view="card">卡片</button>
+              <button data-view="cover">封面</button>
               <button data-view="list">列表</button>
-              <button data-view="flow">封面流</button>
             </div>
           </div>
           <div class="uiset">
@@ -717,7 +739,7 @@
           <h4>关于</h4>
           <p class="pd">书格 BookShelf · 本地离线书库</p>
           <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.2.0</div></div>
+            <div class="k"><b>版本</b><div>当前 0.2.1</div></div>
             <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
           </div>
           <div class="uiset">
@@ -843,6 +865,8 @@
         <input id="fLangOther" placeholder="自定义语言代码" style="display:none" />
         <label for="fSeries">系列</label><input id="fSeries" />
         <label for="fVolume">卷</label><input id="fVolume" />
+        <label for="fCategory">分类</label><input id="fCategory" list="fCategoryList" placeholder="未分类" />
+        <datalist id="fCategoryList"></datalist>
         <label for="fDesc">简介</label><textarea id="fDesc"></textarea>
       </div>
       <div class="origrow">
@@ -1461,7 +1485,7 @@
     <div class="mb aboutbody">
       <div class="ablogo">书</div>
       <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.2.0</div>
+      <div class="abver" id="aboutVer">版本 0.2.1</div>
       <button class="primary abcheck" id="aboutCheck">检查更新</button>
       <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
       <div class="abmsg" id="aboutMsg"></div>

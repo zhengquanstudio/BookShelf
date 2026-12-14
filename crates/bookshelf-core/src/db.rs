@@ -12,10 +12,11 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v10 = 元数据清洗留原值 `original_*`（0.1.85）；
+/// 数据库结构版本。v11 = 书库视图模块：books 增 `category`（分类）与 `toread`（待读标记）；
+/// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -100,7 +101,22 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (8, m_v8_settings),
     (9, m_v9_library_roots),
     (10, m_v10_original_meta),
+    (11, m_v11_book_category_toread),
 ];
+
+/// v11：书库视图模块（0.2.1）—— 分类与待读清单都落到 books 自己的列上，
+/// 不再用「标签第一项」「未读且无进度」这类推导口径。
+fn m_v11_book_category_toread(conn: &Connection) -> Result<()> {
+    ensure_column(
+        conn,
+        "books",
+        "category",
+        "TEXT NOT NULL DEFAULT '未分类'",
+    )?;
+    ensure_column(conn, "books", "toread", "INTEGER NOT NULL DEFAULT 0")?;
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS ix_books_category ON books(category);")?;
+    Ok(())
+}
 
 fn m_v1_base_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(DDL).map_err(friendly)?;
@@ -555,6 +571,10 @@ pub struct BookRow {
     pub publish_date: Option<String>,
     pub page_count: Option<i64>,
     pub language: Option<String>,
+    /// 0.2.1：书籍分类，默认「未分类」
+    pub category: String,
+    /// 0.2.1：是否在待读清单里
+    pub toread: bool,
 }
 
 /// 库里的时间戳是文本（RFC3339 或 `YYYY-MM-DD HH:MM:SS`），统一折成秒给前端排序。
@@ -594,7 +614,8 @@ pub fn list_books_in_root(
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
                 COALESCE(b.volume, 0),
-                b.publisher, b.publish_date, b.page_count, b.language
+                b.publisher, b.publish_date, b.page_count, b.language,
+                COALESCE(b.category, '未分类'), COALESCE(b.toread, 0)
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')
@@ -626,6 +647,8 @@ pub fn list_books_in_root(
             publish_date: row.get(19)?,
             page_count: row.get(20)?,
             language: row.get(21)?,
+            category: row.get(22)?,
+            toread: row.get::<_, i64>(23).unwrap_or(0) != 0,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -667,6 +690,10 @@ pub struct BookFilter {
     /// 区间分面：档位名 → query_books 里映射成数值范围
     pub size_range: Option<String>,
     pub page_range: Option<String>,
+    /// 0.2.1：分类精确匹配
+    pub category: Option<String>,
+    /// 0.2.1：只看待读清单
+    pub toread: Option<bool>,
 }
 
 /// 大小档位名 → SQL 数值范围片段（常量，非用户输入，无注入风险）。
@@ -857,6 +884,22 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             conds.push(cond.to_string());
         }
     }
+    // 0.2.1：分类 / 待读清单
+    if let Some(v) = f.category.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push(
+            &mut conds,
+            &mut vals,
+            "COALESCE(category, '未分类') = ?{}",
+            v.to_string(),
+        );
+    }
+    if let Some(v) = f.toread {
+        conds.push(if v {
+            "COALESCE(toread, 0) <> 0".to_string()
+        } else {
+            "COALESCE(toread, 0) = 0".to_string()
+        });
+    }
 
     let where_sql = if conds.is_empty() {
         "1=1".to_string()
@@ -874,7 +917,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
                 COALESCE(rs.percent, 0), COALESCE(rs.last_read_at, ''),
                 COALESCE(b.status, ''), COALESCE(b.confidence, 0), b.meta_source,
                 COALESCE(b.volume, 0),
-                b.publisher, b.publish_date, b.page_count, b.language
+                b.publisher, b.publish_date, b.page_count, b.language,
+                COALESCE(b.category, '未分类'), COALESCE(b.toread, 0)
          FROM books b
          LEFT JOIN reading_state rs ON rs.book_id = b.id
          WHERE {where_sql}
@@ -906,6 +950,8 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
             publish_date: row.get(19)?,
             page_count: row.get(20)?,
             language: row.get(21)?,
+            category: row.get(22)?,
+            toread: row.get::<_, i64>(23).unwrap_or(0) != 0,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -974,6 +1020,8 @@ pub struct Facets {
     pub failed: i64,
     /// 0.1.83：在读（已开始但未读完）计数
     pub reading: i64,
+    /// 0.2.1：待读清单计数
+    pub toread: i64,
     /// 0.1.77 分类段新增的 6 个分面（全部从现有列聚合，零 DB 迁移）。
     /// 丛书 = 含 ≥2 本的系列（成套书），与「系列」（全部）区分开。
     pub series_sets: Vec<Facet>,
@@ -1163,6 +1211,9 @@ pub fn facets(conn: &Connection, root: Option<&str>) -> Result<Facets> {
         view_count("AND COALESCE(favorite, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
     out.pending = view_count("AND COALESCE(status, '') = 'pending'");
     out.archived = view_count("AND COALESCE(status, '') = 'archived'");
+    // 0.2.1：待读清单计数（归档里的不算，避免两处重复）
+    out.toread =
+        view_count("AND COALESCE(toread, 0) <> 0 AND COALESCE(status, '') <> 'archived'");
     out.failed = view_count(
         "AND COALESCE(status, '') <> 'archived'
          AND TRIM(COALESCE(meta_source, '')) = '' AND COALESCE(confidence, 0) <= 0.01",
@@ -1978,6 +2029,7 @@ pub fn set_field_for_keys(
         "publisher" => "publisher",
         "language" => "language",
         "publish_date" => "publish_date",
+        "category" => "category",
         _ => "",
     };
     if simple_col.is_empty() && !matches!(field, "author" | "series") {
@@ -2031,6 +2083,96 @@ pub fn set_field_for_keys(
                    WHERE quick_hash = ?2";
         for k in keys {
             n += tx.execute(sql, rusqlite::params![sid, k])?;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
+// ---------------------------------------------------------------- 0.2.1 分类 / 待读清单
+
+/// 分类名归一：去空白，空值一律落「未分类」。
+pub fn norm_category(name: &str) -> String {
+    let t = name.trim();
+    if t.is_empty() {
+        "未分类".to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// 全库分类及各自书数（含「未分类」）。
+pub fn categories(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE(NULLIF(TRIM(category), ''), '未分类') AS c, COUNT(*)
+           FROM books
+          WHERE COALESCE(status, '') NOT IN ('trash', 'archived')
+          GROUP BY c
+          ORDER BY (c = '未分类') ASC, COUNT(*) DESC, c ASC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// 把一批书归入指定分类，返回受影响行数。
+pub fn set_category(conn: &mut Connection, keys: &[String], category: &str) -> Result<usize> {
+    let cat = norm_category(category);
+    let tx = conn.transaction()?;
+    let mut n = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "UPDATE books SET category = ?1, updated_at = datetime('now','localtime')
+             WHERE quick_hash = ?2",
+        )?;
+        for k in keys {
+            n += stmt.execute(rusqlite::params![cat, k])?;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
+/// 分类改名：新名字已存在时等价于合并。
+pub fn rename_category(conn: &mut Connection, old: &str, new: &str) -> Result<usize> {
+    let old = norm_category(old);
+    let new = norm_category(new);
+    if old == new {
+        return Ok(0);
+    }
+    let n = conn.execute(
+        "UPDATE books SET category = ?1, updated_at = datetime('now','localtime')
+         WHERE COALESCE(NULLIF(TRIM(category), ''), '未分类') = ?2",
+        rusqlite::params![new, old],
+    )?;
+    Ok(n)
+}
+
+/// 删除分类：该分类下的书统一回到「未分类」。
+pub fn delete_category(conn: &mut Connection, name: &str) -> Result<usize> {
+    let name = norm_category(name);
+    if name == "未分类" {
+        anyhow::bail!("「未分类」不能删除");
+    }
+    let n = conn.execute(
+        "UPDATE books SET category = '未分类', updated_at = datetime('now','localtime')
+         WHERE COALESCE(NULLIF(TRIM(category), ''), '未分类') = ?1",
+        [name],
+    )?;
+    Ok(n)
+}
+
+/// 加入 / 移出待读清单，返回受影响行数。
+pub fn set_toread(conn: &mut Connection, keys: &[String], value: bool) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let mut n = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "UPDATE books SET toread = ?1, updated_at = datetime('now','localtime')
+             WHERE quick_hash = ?2",
+        )?;
+        let v = if value { 1 } else { 0 };
+        for k in keys {
+            n += stmt.execute(rusqlite::params![v, k])?;
         }
     }
     tx.commit()?;
@@ -2421,6 +2563,14 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "auto",
         "INTEGER NOT NULL DEFAULT 0",
     )?;
+    // v11 的两列：新库由 DDL 建好，这里兜住「DDL 之后又被老代码建过」的库
+    ensure_column(
+        conn,
+        "books",
+        "category",
+        "TEXT NOT NULL DEFAULT '未分类'",
+    )?;
+    ensure_column(conn, "books", "toread", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
@@ -2511,6 +2661,8 @@ CREATE TABLE IF NOT EXISTS books (
   original_title     TEXT,
   original_intro     TEXT,
   original_publisher TEXT,
+  category       TEXT NOT NULL DEFAULT '未分类',
+  toread         INTEGER NOT NULL DEFAULT 0,
   added_at       TEXT,
   updated_at     TEXT
 );

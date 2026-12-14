@@ -218,6 +218,8 @@ struct BookCard {
     key: String,
     title: String,
     author: String,
+    /// 0.2.1：作者国籍中文单字（美 / 日 / …），中文作者为空，前端拼「作者 [国籍]」
+    nationality: String,
     cover: bool,
     /// 格式，列表视图用（epub / pdf …）
     fmt: String,
@@ -252,6 +254,9 @@ struct BookCard {
     publish_date: Option<String>,
     page_count: Option<i64>,
     language: Option<String>,
+    /// 0.2.1：分类与待读标记
+    category: String,
+    toread: bool,
 }
 
 #[derive(Serialize)]
@@ -771,6 +776,11 @@ fn cards_from_rows(
         let path = PathBuf::from(&row.file_path);
         let key = row.quick_hash.clone();
         let tag_list = tag_map.get(&key).cloned().unwrap_or_default();
+        let author = row.author_raw.clone().unwrap_or_default();
+        // 0.2.1：卡片也带国籍，列表 / 卡片 / 右侧详情显示同一格式
+        let nationality = bookshelf_core::naming::country_label(
+            &bookshelf_core::naming::infer_country(&author, row.language.as_deref().unwrap_or("")),
+        );
         map.insert(key.clone(), Entry { path: path.clone() });
         cards.push(BookCard {
             key,
@@ -782,7 +792,8 @@ fn cards_from_rows(
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_else(|| "(无标题)".to_string())
                 }),
-            author: row.author_raw.unwrap_or_default(),
+            author,
+            nationality,
             // 库里不记有没有封面，一律先当真，前端图片 404 时退化成占位块
             cover: true,
             fmt: if row.format.trim().is_empty() {
@@ -807,6 +818,8 @@ fn cards_from_rows(
             publish_date: row.publish_date,
             page_count: row.page_count,
             language: row.language,
+            category: row.category,
+            toread: row.toread,
         });
     }
     cards
@@ -1792,6 +1805,8 @@ fn library_books_impl(
         Some("language") => f.language = value.clone(),
         Some("format") => f.format = value.clone(),
         Some("publisher") => f.publisher = value.clone(),
+        Some("category") => f.category = value.clone(),
+        Some("toread") => f.toread = Some(true),
         Some("size") => f.size_range = value.clone(),
         Some("pages") => f.page_range = value.clone(),
         Some("folder") => {
@@ -1815,6 +1830,8 @@ fn library_books_impl(
             Some("failed") => f.failed_only = true,
             // 0.1.83：在读（进度 > 0 且未读完）
             Some("reading") => f.reading_only = true,
+            // 0.2.1：待读清单（books.toread）
+            Some("wish") | Some("toread") => f.toread = Some(true),
             _ => {}
         },
         _ => {}
@@ -3877,6 +3894,79 @@ fn facet_rename(kind: String, old: String, new: String) -> Result<usize, String>
     db::rename_facet(&mut conn, &kind, &old, &new).map_err(|e| format!("重命名失败: {e:#}"))
 }
 
+// ---------------------------------------------------------------- 0.2.1 分类 / 待读清单
+
+#[derive(Serialize)]
+struct CategoryCount {
+    name: String,
+    count: i64,
+}
+
+/// 左栏「分类」段：每个分类及其书数（含「未分类」）。
+#[tauri::command]
+fn category_list() -> Result<Vec<CategoryCount>, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let rows = db::categories(&conn).map_err(|e| format!("读分类失败: {e:#}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, count)| CategoryCount { name, count })
+        .collect())
+}
+
+/// 把选中的书归入某个分类；分类名为空按「未分类」处理。
+#[tauri::command]
+fn set_category(keys: Vec<String>, category: String) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::set_category(&mut conn, &keys, &category).map_err(|e| format!("设置分类失败: {e:#}"))
+}
+
+/// 分类重命名（新名字已存在即合并）。
+#[tauri::command]
+fn rename_category(old: String, new: String) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::rename_category(&mut conn, &old, &new).map_err(|e| format!("重命名分类失败: {e:#}"))
+}
+
+/// 删除分类：该分类下的书自动回到「未分类」。
+#[tauri::command]
+fn delete_category(name: String) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::delete_category(&mut conn, &name).map_err(|e| format!("删除分类失败: {e:#}"))
+}
+
+/// 加入 / 移出待读清单。
+#[tauri::command]
+fn batch_toread(keys: Vec<String>, value: bool) -> Result<usize, String> {
+    let mut conn = rw_conn()?;
+    db::set_toread(&mut conn, &keys, value).map_err(|e| format!("更新待读清单失败: {e:#}"))
+}
+
+/// 在系统文件管理器中定位这本书。
+#[tauri::command]
+fn reveal_in_folder(path: String) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("这本书没有可定位的文件路径".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{path}\""))
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("打开文件夹失败: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前平台暂不支持定位文件".into())
+    }
+}
+
 /// 0.1.77 批量编辑：对选中的书只改一个字段（白名单），返回受影响书数。
 #[tauri::command]
 fn batch_set_field(keys: Vec<String>, field: String, value: String) -> Result<usize, String> {
@@ -4871,7 +4961,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     serde_json::json!({
         "name": "书格",
-        "stage": "0.2.0 主界面重构与列表视图精修",
+        "stage": "0.2.1 全部图书页重构与分页",
         "base": base_url(),
         "root": root.inner().clone(),
         // 启动时可用 --search 预填搜索框、--sort 指定排序（也方便自动化核对）
@@ -6919,8 +7009,14 @@ fn main() {
             batch_state,
             batch_favorite,
             batch_archive,
+            batch_toread,
             batch_tags,
             batch_trash,
+            category_list,
+            set_category,
+            rename_category,
+            delete_category,
+            reveal_in_folder,
             dup_scan,
             dup_trash,
             trash_list,
