@@ -44,6 +44,14 @@ struct Locator {
     href: String,
     #[serde(default)]
     ratio: f64,
+    /// 定位格式版本（0.2.3 起写入）。旧记录没有这个字段，读时按 1 处理，
+    /// 以后换定位算法可以据此做兼容迁移，不用猜。
+    #[serde(default = "locator_version")]
+    ver: u8,
+}
+
+fn locator_version() -> u8 {
+    1
 }
 
 pub(crate) fn default_location_type() -> String {
@@ -54,6 +62,7 @@ fn locator(href: &str, ratio: f64) -> String {
     serde_json::to_string(&Locator {
         href: href.to_string(),
         ratio: ratio.clamp(0.0, 1.0),
+        ver: locator_version(),
     })
     .unwrap_or_default()
 }

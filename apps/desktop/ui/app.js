@@ -1317,7 +1317,7 @@ function renderFlow(list) {
     it.className = "flc";
     it.dataset.key = b.key;
     it.dataset.idx = String(i);
-    it.title = `${b.title || "(无标题)"} · ${b.author || "未知作者"}`;
+    it.title = `${b.title || "(无标题)"} · ${authorLabel(b)}`;
     const frame = document.createElement("div");
     frame.className = "fframe";
     const flowPh = () => {
@@ -1386,7 +1386,7 @@ function setFlowActive(i, smooth, center = true) {
   if (info && b) {
     info.querySelector("b").textContent = b.title || "(无标题)";
     const pct = b.percent > 0 ? ` · ${Math.round(b.percent * 100)}%` : "";
-    info.querySelector("span").textContent = `${b.author || "未知作者"} · ${(b.fmt || "epub").toUpperCase()}${pct}`;
+    info.querySelector("span").textContent = `${authorLabel(b)} · ${(b.fmt || "epub").toUpperCase()}${pct}`;
   }
   const el = track.children[flowIndex];
   if (el && center) {
@@ -2296,7 +2296,7 @@ function renderTrash() {
     const b = document.createElement("b");
     b.textContent = r.title || "(无标题)";
     const sub = document.createElement("span");
-    sub.textContent = r.author || "未知作者";
+    sub.textContent = authorLabel(r);
     tt.append(b, sub);
     const op = document.createElement("div");
     op.className = "op";
@@ -3334,7 +3334,7 @@ function setReaderBookMeta(b) {
   const author = (b && b.author) || "";
   const key = b && b.key;
   if ($("rsbTitle")) $("rsbTitle").textContent = title;
-  if ($("rsbAuthor")) $("rsbAuthor").textContent = author || "未知作者";
+  if ($("rsbAuthor")) $("rsbAuthor").textContent = authorLabel({ author }) || "未知作者";
   const cv = $("rsbCover");
   if (cv) {
     if (key) {
@@ -9146,7 +9146,7 @@ function renderNotesPage(raw) {
     trow.appendChild(tbtn);
     const au = document.createElement("div");
     au.className = "np2-au";
-    au.textContent = b.author || "未知作者";
+    au.textContent = b.author ? authorLabel({ author: b.author, nationality: b.nationality }) : "未知作者";
     const cnt = document.createElement("div");
     cnt.className = "np2-cnt";
     const bits = [];
@@ -9184,6 +9184,40 @@ function renderNotesPage(raw) {
       locBtn.title = "在阅读窗口中定位到这里";
       locBtn.onclick = () => np2Locate(b.key, b.title, it.href, it.ratio);
       right.appendChild(locBtn);
+      // 0.2.3：卡片右侧补齐「编辑 / 删除」，直接改库，不用再开阅读器
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "np2-mini";
+      editBtn.textContent = "编辑";
+      editBtn.title = "编辑这条的笔记内容";
+      editBtn.onclick = async () => {
+        const v = prompt("编辑笔记内容（留空则清空备注）", String(it.note || ""));
+        if (v === null) return;
+        try {
+          await invoke("update_bookmark_note", { key: b.key, id: it.id, note: v.trim() });
+          toast(v.trim() ? "笔记已保存" : "已清空笔记");
+          await loadNotesPage();
+        } catch (e) {
+          toast("保存笔记失败：" + e);
+        }
+      };
+      right.appendChild(editBtn);
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "np2-mini danger";
+      delBtn.textContent = "删除";
+      delBtn.title = "删除这条标记";
+      delBtn.onclick = async () => {
+        if (!confirm("删除这条标记？删除后阅读器里的高亮/书签也会一起消失，且不可恢复。")) return;
+        try {
+          await invoke("delete_bookmark", { key: b.key, id: it.id });
+          toast("已删除");
+          await loadNotesPage();
+        } catch (e) {
+          toast("删除失败：" + e);
+        }
+      };
+      right.appendChild(delBtn);
       top.appendChild(right);
       row.appendChild(top);
 

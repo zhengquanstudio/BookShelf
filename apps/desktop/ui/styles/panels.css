@@ -495,6 +495,12 @@
     font-size: 11.5px; padding: 2px 9px; border-radius: 999px; cursor: pointer;
   }
   .np2-locate:hover { border-color: var(--accent); }
+  .np2-mini {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font-size: 11.5px; padding: 1px 8px; border-radius: 999px; cursor: pointer;
+  }
+  .np2-mini:hover { color: var(--accent); border-color: var(--accent-line); }
+  .np2-mini.danger:hover { color: #b14444; border-color: color-mix(in srgb, #b14444 40%, transparent); }
   .np2-body { margin-top: 4px; }
   .np2-expand {
     margin-top: 3px; border: 0; background: transparent; color: var(--muted-2);
