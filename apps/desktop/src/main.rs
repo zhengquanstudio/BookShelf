@@ -3903,14 +3903,15 @@ struct CategoryCount {
 }
 
 /// 左栏「分类」段：每个分类及其书数（含「未分类」）。
+/// `root` 限定当前书库，与书库列表同一过滤口径，避免虚高计数。
 #[tauri::command]
-fn category_list() -> Result<Vec<CategoryCount>, String> {
+fn category_list(root: Option<String>) -> Result<Vec<CategoryCount>, String> {
     let db_path = library_db();
     if !db_path.exists() {
         return Ok(Vec::new());
     }
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
-    let rows = db::categories(&conn).map_err(|e| format!("读分类失败: {e:#}"))?;
+    let rows = db::categories(&conn, root.as_deref()).map_err(|e| format!("读分类失败: {e:#}"))?;
     Ok(rows
         .into_iter()
         .map(|(name, count)| CategoryCount { name, count })
@@ -4616,6 +4617,7 @@ fn save_position(
 /// R7 B3-02：统计总览。`goal_minutes` 由前端传（今日目标分钟），后端算出环与里程碑。
 #[tauri::command]
 fn stats_overview(
+    root: Option<String>,
     goal_minutes: Option<i64>,
 ) -> Result<bookshelf_core::stats::StatsOverview, String> {
     let db_path = library_db();
@@ -4625,6 +4627,7 @@ fn stats_overview(
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     bookshelf_core::stats::overview(
         &conn,
+        root.as_deref(),
         bookshelf_core::stats::local_today(),
         goal_minutes.unwrap_or(30),
     )
@@ -4782,6 +4785,7 @@ fn export_notes(key: String) -> Result<String, String> {
 /// R7 B3-03：跨书聚合的笔记与高亮（只读）。
 #[tauri::command]
 fn notes_overview(
+    root: Option<String>,
     kind: Option<String>,
     only_note: Option<bool>,
     query: Option<String>,
@@ -4793,6 +4797,7 @@ fn notes_overview(
     }
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let filter = bookshelf_core::notes::Filter {
+        root,
         kind,
         only_note: only_note.unwrap_or(false),
         query: query.unwrap_or_default(),
@@ -4825,6 +4830,7 @@ fn write_note_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// R7 B3-03：把当前筛选或选中书籍的笔记导出成 MD / DOCX / JSON，返回文件路径。
 #[tauri::command]
 fn export_notes_all(
+    root: Option<String>,
     format: Option<String>,
     kind: Option<String>,
     only_note: Option<bool>,
@@ -4837,6 +4843,7 @@ fn export_notes_all(
     }
     let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let filter = bookshelf_core::notes::Filter {
+        root,
         kind,
         only_note: only_note.unwrap_or(false),
         query: query.unwrap_or_default(),
@@ -4854,6 +4861,17 @@ fn export_notes_all(
                 .map_err(|e| format!("导出失败: {e:#}"))?
                 .into_bytes(),
             "json",
+        ),
+        "txt" => (
+            bookshelf_core::notes::export_txt(&conn, &filter)
+                .map_err(|e| format!("导出失败: {e:#}"))?
+                .into_bytes(),
+            "txt",
+        ),
+        "csv" => (
+            bookshelf_core::notes::export_csv(&conn, &filter)
+                .map_err(|e| format!("导出失败: {e:#}"))?,
+            "csv",
         ),
         "docx" | "office" => (
             bookshelf_core::notes::export_docx(&conn, &filter)
@@ -6105,11 +6123,21 @@ async fn open_reader_window(
     app: tauri::AppHandle,
     key: String,
     title: Option<String>,
+    href: Option<String>,
+    ratio: Option<f64>,
 ) -> Result<String, String> {
     let label = reader_label(&key);
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.unminimize();
         let _ = w.set_focus();
+        // 0.2.2：窗口已开着时，把「定位」目标作为事件发过去，让阅读页自己跳转
+        if let Some(h) = href.filter(|h| !h.trim().is_empty()) {
+            use tauri::Emitter;
+            let _ = w.emit(
+                "reader-seek",
+                serde_json::json!({ "href": h, "ratio": ratio.unwrap_or(0.0) }),
+            );
+        }
         return Ok(label);
     }
     // 0.1.72 第三轮（用户指令）：默认不再是全屏无边框，而是「带标题栏的普通窗口」，
@@ -6119,7 +6147,19 @@ async fn open_reader_window(
     let w = if geom.w > 300.0 { geom.w } else { 1180.0 };
     let h = if geom.h > 200.0 { geom.h } else { 820.0 };
     let restore_pos = geom.w > 300.0;
-    let url = WebviewUrl::App(format!("index.html?mode=reader&key={key}&windowed=1").into());
+    // 0.2.2：从笔记/书签页「定位」打开时携带目标位置。href 走 base64url，
+    // 避免章节地址里的空格 / 中文 / 特殊符号在 query 里被截断或误解码。
+    let mut url = format!("index.html?mode=reader&key={key}&windowed=1");
+    if let Some(h) = href.filter(|h| !h.trim().is_empty()) {
+        use base64::Engine as _;
+        let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(h.as_bytes());
+        url.push_str("&href=");
+        url.push_str(&enc);
+        if let Some(r) = ratio {
+            url.push_str(&format!("&ratio={r}"));
+        }
+    }
+    let url = WebviewUrl::App(url.into());
     let name = title.unwrap_or_default();
     let mut builder = WebviewWindowBuilder::new(&app, &label, url)
         .title(if name.trim().is_empty() {

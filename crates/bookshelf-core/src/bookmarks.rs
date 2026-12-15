@@ -144,10 +144,13 @@ pub fn add(
     let now = chrono::Local::now().to_rfc3339();
     let mut first: Option<i64> = None;
 
+    // 0.2.2：重复文件可能有多条记录，整批写入放在一个事务里，
+    // 中途失败不会留下"只写了一半"的标记。
+    let tx = conn.unchecked_transaction()?;
     for id in &ids {
-        let out = match find_same_spot(conn, *id, href, ratio, kind, text)? {
+        let out = match find_same_spot(&tx, *id, href, ratio, kind, text)? {
             Some(bid) => {
-                conn.execute(
+                tx.execute(
                     "UPDATE bookmarks SET chapter = ?1, text = ?2, note = ?3, color = ?4,
                        created_at = ?5 WHERE id = ?6",
                     params![chapter, text, note, color, now, bid],
@@ -155,7 +158,7 @@ pub fn add(
                 bid
             }
             None => {
-                conn.execute(
+                tx.execute(
                     "INSERT INTO bookmarks
                        (book_id, locator_json, chapter, text, note, color, kind, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -170,13 +173,14 @@ pub fn add(
                         now
                     ],
                 )?;
-                conn.last_insert_rowid()
+                tx.last_insert_rowid()
             }
         };
         if first.is_none() {
             first = Some(out);
         }
     }
+    tx.commit()?;
     Ok(first)
 }
 
@@ -257,11 +261,14 @@ pub fn delete(conn: &Connection, quick_hash: &str, id: i64) -> rusqlite::Result<
     let (href, ratio) = parse_locator(&loc);
 
     let mut removed = 0;
+    // 0.2.2：删同一处的所有副本，用事务保证要么全删要么全不删
+    let tx = conn.unchecked_transaction()?;
     for bid in ids {
-        if let Some(same) = find_same_spot(conn, bid, &href, ratio, &kind, Some(&text))? {
-            removed += conn.execute("DELETE FROM bookmarks WHERE id = ?1", [same])?;
+        if let Some(same) = find_same_spot(&tx, bid, &href, ratio, &kind, Some(&text))? {
+            removed += tx.execute("DELETE FROM bookmarks WHERE id = ?1", [same])?;
         }
     }
+    tx.commit()?;
     Ok(removed)
 }
 
@@ -289,14 +296,16 @@ pub fn update_note(
     };
     let (href, ratio) = parse_locator(&loc);
     let mut changed = 0;
+    let tx = conn.unchecked_transaction()?;
     for bid in ids {
-        if let Some(same) = find_same_spot(conn, bid, &href, ratio, &kind, Some(&text))? {
-            changed += conn.execute(
+        if let Some(same) = find_same_spot(&tx, bid, &href, ratio, &kind, Some(&text))? {
+            changed += tx.execute(
                 "UPDATE bookmarks SET note = ?1 WHERE id = ?2",
                 params![note, same],
             )?;
         }
     }
+    tx.commit()?;
     Ok(changed > 0)
 }
 

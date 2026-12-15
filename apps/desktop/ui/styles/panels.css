@@ -412,6 +412,8 @@
     padding: 5px 11px; font-size: 12px; border-radius: 7px;
     border: 1px solid var(--line); background: var(--btn-soft); color: var(--ink);
   }
+  .np2-exp:disabled { opacity: .45; cursor: default; }
+  .np2-exp:disabled:hover { border-color: var(--line); color: var(--ink); }
   .np2-books { display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; }
   .np2-bk {
     background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -440,6 +442,125 @@
     margin: 6px 0 0 2px; padding: 5px 10px; font-size: 12.5px; color: var(--ink-2);
     line-height: 1.7; background: var(--soft); border-left: 2px solid var(--accent-line); border-radius: 0 6px 6px 0;
   }
+
+  /* ---------- 0.2.2：分类面包屑操作 / 导出下拉 / 卡片补全信息 / 状态栏三段 ---------- */
+  /* 分类标题旁「重命名 / 删除」 */
+  .cat-actions { display: flex; align-items: center; gap: 4px; margin-left: 4px; }
+  .cat-actions[hidden] { display: none; }
+  .cat-actions .link {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    font-size: 12px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+  }
+  .cat-actions .link:hover { color: var(--accent); border-color: var(--line); }
+  .cat-actions .link.danger:hover { color: #b14444; border-color: color-mix(in srgb, #b14444 40%, transparent); }
+
+  /* 导出下拉：一个按钮收五种格式，全部 / 选中分两组 */
+  .dd { position: relative; display: inline-flex; }
+  .dd-menu {
+    position: absolute; right: 0; top: calc(100% + 5px); z-index: 30; min-width: 190px;
+    display: flex; flex-direction: column; padding: 5px; gap: 1px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+    box-shadow: 0 14px 32px rgba(20, 16, 10, .18);
+  }
+  .dd-menu[hidden] { display: none; }
+  .dd-menu button {
+    border: 0; background: transparent; color: var(--ink-2); text-align: left;
+    font-size: 12px; padding: 6px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  .dd-menu button:hover { background: var(--hover-bg); color: var(--accent); }
+  .dd-sep { height: 1px; margin: 4px 2px; background: var(--line-2); }
+
+  /* 笔记 / 书签卡片顶部：小封面 + 书名作者 */
+  .np2-thumb {
+    width: 34px; height: 46px; flex: none; border-radius: 3px; overflow: hidden;
+    background: var(--bg-hover); display: flex; align-items: center; justify-content: center;
+    font-size: 14px; color: var(--muted-2);
+  }
+  .np2-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .np2-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .np2-trow { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .np2-link {
+    border: 0; padding: 0; background: transparent; color: var(--ink); cursor: pointer;
+    font-size: 14px; font-weight: 600; text-align: left; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .np2-link:hover { color: var(--accent); }
+  .np2-au { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np2-cnt { font-size: 11.5px; color: var(--muted-2); }
+  .np2-bh .np2-cnt { margin-left: 0; }
+  .np2-it-top { display: flex; align-items: center; gap: 6px; }
+  .np2-it-right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .np2-locate {
+    border: 1px solid var(--line); background: var(--btn-soft); color: var(--accent);
+    font-size: 11.5px; padding: 2px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .np2-locate:hover { border-color: var(--accent); }
+  .np2-body { margin-top: 4px; }
+  .np2-expand {
+    margin-top: 3px; border: 0; background: transparent; color: var(--muted-2);
+    font-size: 11.5px; padding: 0; cursor: pointer;
+  }
+  .np2-expand:hover { color: var(--accent); }
+  .np2-badge {
+    font-size: 10.5px; padding: 0 6px; border-radius: 999px; line-height: 16px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line);
+  }
+  .np2-it .tx.clamp {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .chip {
+    display: inline-block; font-size: 10.5px; padding: 0 6px; border-radius: 999px;
+    background: var(--btn-soft); color: var(--muted); vertical-align: 1px;
+  }
+
+  /* 统计：柱状图空数据弱化提示 */
+  .bars { position: relative; }
+  .bars.empty-bars { opacity: .55; }
+  .bars .bars-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: var(--muted); pointer-events: none;
+  }
+
+  /* 统计：里程碑折叠未达成 */
+  .mile-more {
+    grid-column: 1 / -1; justify-self: start;
+    border: 1px dashed var(--line-3); background: transparent; color: var(--muted);
+    font-size: 11.5px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .mile-more:hover { color: var(--accent); border-color: var(--accent-line); }
+  .miles-wall { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px; }
+  .miles-wall[hidden] { display: none; }
+
+  /* 统计：高级统计折叠区 */
+  .sp-adv { margin-top: 14px; border-top: 1px solid var(--line-2); padding-top: 8px; }
+  .sp-adv[open] { padding-bottom: 4px; }
+  .sp-adv summary {
+    cursor: pointer; font-size: 11.5px; color: var(--muted-2); letter-spacing: .04em;
+    padding: 2px 0; list-style: none;
+  }
+  .sp-adv summary::-webkit-details-marker { display: none; }
+  .sp-adv summary::before { content: "▸ "; }
+  .sp-adv[open] summary::before { content: "▾ "; }
+  .sp-adv summary:hover { color: var(--accent); }
+  .sp-adv .sp-libmetrics { margin-top: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+
+  /* 底栏三段：左（书库/当前/显示）· 中（选中/后台任务）· 右（同步点/扫描/日志） */
+  .statusbar .sb-left, .statusbar .sb-right { display: flex; align-items: center; gap: 10px; flex: none; }
+  .statusbar .sb-mid {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .statusbar .sb-mid:empty { visibility: hidden; }
+  .statusbar .sb-sync { display: inline-flex; align-items: center; flex: none; }
+  .statusbar .sb-sync .dot {
+    width: 7px; height: 7px; border-radius: 50%; display: block;
+    background: var(--ok, #4a8a5c); opacity: .55;
+  }
+  .statusbar .sb-sync.on .dot { opacity: 1; }
+
+  /* 分页器固定在内容底部 */
+  #listPager.pager-bottom { position: sticky; bottom: 0; z-index: 6; background: var(--panel); }
+
   .np2-it .mt { margin-top: 5px; font-size: 11.5px; color: var(--muted-2); }
   .np2-empty { padding: 40px 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 2; }
 

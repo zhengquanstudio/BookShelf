@@ -12,7 +12,7 @@ import {
   DEFAULT_ROOT, UI_THEMES, UI_ACCENTS, CV_DEFAULT,
   FILTER_LABEL, VIEW_LABEL, STATE_OPTIONS, COVER_OPTIONS,
 } from "./js/constants.js";
-import { sizeText, stateText, fileNameOf, matchQuery } from "./js/format.js";
+import { sizeText, stateText, fileNameOf, matchQuery, formatAuthor as fmtAuthor } from "./js/format.js";
 import { createMainHome } from "./js/main-home.js";
 import {
   currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, setDefaultRoot, defaultRoot, warmThumbs,
@@ -148,7 +148,32 @@ let bmCounts = new Map(); // R5-06：每本书的书签数，卡片角标用
 let books = [];       // 搜索之后真正渲染的书
 let pageNo = 1;       // 书库当前页（所有视图共用）
 const storedPageSize = localStorage.getItem("bookshelf.pageSize");
-let pageSize = storedPageSize === null ? 48 : Math.max(0, Number(storedPageSize) || 0);
+// 0.2.2：自适应分页——按窗口高度与视图项预估高度估算每页数量
+function autoPageSize() {
+  const h = window.innerHeight || 800;
+  const w = window.innerWidth || 1200;
+  const avail = Math.max(120, h - 300); // 顶栏 / 标题 / 底栏占去约 300px
+  if (viewMode === "list") return Math.max(10, Math.min(200, Math.floor(avail / 44)));
+  const cols = Math.max(1, Math.floor(w / 180));
+  const rows = Math.max(1, Math.floor(avail / 240));
+  return Math.max(12, Math.min(480, rows * cols));
+}
+let pageSize = storedPageSize === null ? 48 : storedPageSize === "-1" ? autoPageSize() : Math.max(0, Number(storedPageSize) || 0);
+let bgTaskText = ""; // 后台任务（扫描/导入）状态文案，显示在状态栏中间
+function fmtScanTime(iso) {
+  if (!iso) return "尚未扫描";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "尚未扫描";
+  const day = d.toLocaleDateString("sv-SE");
+  const today = new Date().toLocaleDateString("sv-SE");
+  const hm = d.toTimeString().slice(0, 5);
+  return day === today ? `今日 ${hm}` : `${day.slice(5)} ${hm}`;
+}
+function setLastScan() {
+  localStorage.setItem("bookshelf.lastScan", new Date().toISOString());
+  const s = $("sScan");
+  if (s) s.textContent = `最近扫描 ${fmtScanTime(localStorage.getItem("bookshelf.lastScan"))}`;
+}
 let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 // 上次取数的来源与耗时，只用于顶栏提示
 let libInfo = { kind: "库", ms: 0 };
@@ -337,15 +362,31 @@ async function fillPdfCovers() {
 function updateStatus() {
   const bar = $("statusbar");
   if (!bar) return;
-  const viewName = activeFilter
-    ? activeFilter.kind === "view"
-      ? VIEW_LABEL[activeFilter.value] || activeFilter.value
-      : `${FILTER_LABEL[activeFilter.kind] || ""}：${activeFilter.value}`
-    : "全部";
-  // 全库总量看 facets，当前视图里的数量看 books，别把筛选后的数量当总数
-  const totalAll = facetsData && facetsData.total != null ? facetsData.total : baseBooks.length;
+  // 0.2.2：总数只用当前书库真实条目，和列表同口径（不再拿全库 facets 糊弄）
+  const totalAll = baseBooks.length || (facetsData && facetsData.total) || 0;
   $("sTotal").textContent = `书库 ${totalAll} 本`;
-  $("sShown").textContent = `${viewName} · 显示 ${books.length} 本`;
+  const mid = $("sMid");
+  if (mid) {
+    if (selection && selection.size > 0) mid.textContent = `已选 ${selection.size} 本`;
+    else mid.textContent = bgTaskText || "";
+  }
+  const homeVisible = !!$("homePage") && !$("homePage").hidden;
+  if (homeVisible) {
+    // 主页：当前视图就是主页，只报在读书的数量
+    const reading = baseBooks.filter(
+      (b) => (b.status || "") !== "archived" && b.state !== "finished" && (b.state === "reading" || Number(b.percent) > 0)
+    ).length;
+    $("sShown").textContent = `当前：主页 · 在读 ${reading} 本`;
+  } else {
+    const viewLabel = activeFilter
+      ? activeFilter.kind === "view"
+        ? (VIEW_LABEL[activeFilter.value] || activeFilter.value)
+        : activeFilter.value
+      : "全部";
+    $("sShown").textContent = `当前：${viewLabel}(${baseBooks.length}) · 显示 ${books.length} 本`;
+  }
+  const sc = $("sScan");
+  if (sc && !sc.textContent) sc.textContent = `最近扫描 ${fmtScanTime(localStorage.getItem("bookshelf.lastScan"))}`;
 }
 
 // ---------- 筛选与排序 ----------
@@ -531,6 +572,11 @@ function renderChips() {
     box.appendChild(chip);
   }
   $("fReset").hidden = !hasAnyFilter();
+  // 0.2.2：待读/收藏/归档这类集合页本身就是状态集合，再给「状态」筛选只会互相打架
+  const coll = !!(activeFilter && activeFilter.kind === "view"
+    && ["toread", "favorite", "archived", "reading"].includes(activeFilter.value));
+  const stBtn = document.querySelector('.filters .fgroup[data-kind="state"]');
+  if (stBtn) stBtn.style.display = coll ? "none" : "";
   for (const btn of document.querySelectorAll(".filters .fgroup")) {
     const k = btn.dataset.kind;
     const on = k === "cover" ? !!filterState.cover : filterState[k] === undefined ? false : filterState[k].length > 0;
@@ -638,13 +684,21 @@ function bindFilters() {
     saveFilters();
     refresh();
   };
-  $("fPageSize").value = String(pageSize);
+  $("fPageSize").value = localStorage.getItem("bookshelf.pageSize") === "-1" ? "-1" : String(pageSize);
   $("fPageSize").onchange = () => {
-    pageSize = Math.max(0, Number($("fPageSize").value) || 0);
-    localStorage.setItem("bookshelf.pageSize", String(pageSize));
+    const v = Number($("fPageSize").value);
+    localStorage.setItem("bookshelf.pageSize", String(v));
+    pageSize = v === -1 ? autoPageSize() : Math.max(0, v || 0);
     pageNo = 1;
     render(books);
   };
+  // 自适应模式下，窗口尺寸变化时重算每页数量并刷新
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (localStorage.getItem("bookshelf.pageSize") !== "-1") return;
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { pageSize = autoPageSize(); pageNo = 1; render(books); }, 180);
+  });
   $("fPrev").onclick = () => {
     if (pageNo > 1) { pageNo--; render(books); }
   };
@@ -780,6 +834,7 @@ async function scan() {
   }
   libInfo = { kind: "扫描", ms: Math.round(performance.now() - t0) };
   logLine(`扫描完成：${baseBooks.length} 本 · ${libInfo.ms} ms`);
+  setLastScan();
   fillFormats();
   refresh();
   loadFacets(root);
@@ -810,6 +865,7 @@ async function scanAllRoots() {
   baseBooks = out.books || [];
   libInfo = { kind: "扫描", ms: Math.round(performance.now() - t0) };
   logLine(`扫描完成：${baseBooks.length} 本 · ${roots.length} 个目录 · ${libInfo.ms} ms`);
+  setLastScan();
   if (out.errors && out.errors.length) {
     for (const msg of out.errors) logLine("目录扫描失败：" + msg, "err");
     toast(`${out.errors.length} 个目录扫不进去，详情见操作日志`);
@@ -859,6 +915,8 @@ async function rescan() {
   // 多目录模式：每个目录各跑一次增量扫描，汇总一行提示
   if (!root && allRootsMode()) {
     let added = 0, changed = 0, removed = 0, scanned = 0, failed = 0, dup = 0;
+    bgTaskText = "正在扫描书库…";
+    updateStatus();
     for (const r of libRoots()) {
       try {
         const x = await invoke("rescan_library", { root: r });
@@ -869,6 +927,9 @@ async function rescan() {
         logLine(`增量扫描失败：${r} · ${e}`, "err");
       }
     }
+    bgTaskText = "";
+    setLastScan();
+    updateStatus();
     toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added}${dup ? ` · 跳过重复 ${dup}` : ""} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
     await loadLibrary();
     return;
@@ -880,6 +941,8 @@ async function rescan() {
     $("grid").before(boot);
   }
   boot.textContent = "正在增量扫描（没变过的书不会重读）…";
+  bgTaskText = "正在扫描书库…";
+  updateStatus();
   try {
     const r = await invoke("rescan_library", { root });
     libInfo = { kind: "增量扫描", ms: r.ms };
@@ -889,6 +952,10 @@ async function rescan() {
   } catch (e) {
     console.warn("rescan_library 失败，退回全量扫描", e);
     await scan();
+  } finally {
+    bgTaskText = "";
+    setLastScan();
+    updateStatus();
   }
 }
 
@@ -904,9 +971,13 @@ function syncListPager(total, totalPages) {
 
 function render(list) {
   const viewTitles = { reading: "在读", favorite: "收藏", archived: "归档", wish: "待读" };
+  const isCat = !!(activeFilter && activeFilter.kind === "category");
   $("libraryTitle").textContent = activeFilter && activeFilter.kind === "view"
     ? viewTitles[activeFilter.value] || VIEW_LABEL[activeFilter.value] || "全部"
-    : activeFilter ? `分类：${activeFilter.value}` : "全部";
+    : isCat ? `分类 / ${activeFilter.value}` : "全部";
+  // 仅在非系统分类下显示「重命名 / 删除」入口
+  const ca = $("catActions");
+  if (ca) ca.hidden = !(isCat && activeFilter.value !== "未分类");
   const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(list.length / pageSize)) : 1;
   pageNo = Math.max(1, Math.min(totalPages, pageNo));
   const start = pageSize > 0 ? (pageNo - 1) * pageSize : 0;
@@ -1411,15 +1482,9 @@ function timeText(t) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// 0.2.2：全站唯一作者展示实现，见 js/format.js 的 formatAuthor
 function authorLabel(b) {
-  const raw = String(b.author || "").trim() || "未知作者";
-  // 作者名里已经用中英文括号写了国籍的，先拆出来，避免重复拼一次
-  const m = raw.match(/^(.*?)\s*[（(【\[]\s*([^）)】\]]+?)\s*[）)】\]]$/);
-  const name = (m ? m[1] : raw).trim() || raw;
-  const nationality = String(b.nationality || "").trim() || (m ? m[2] : "");
-  const isCn = (n) => ["中国", "中", "CN", "CHN", "ZH", "ZH-CN"].includes(String(n).toUpperCase());
-  if (!nationality) return name;
-  return isCn(nationality) ? name : `${name} [${nationality}]`;
+  return fmtAuthor(b && b.author, b && b.nationality);
 }
 
 function colText(key, b) {
@@ -1578,27 +1643,43 @@ const LIST_FIXED = {
   publish_date: 108, added: 122, page_count: 72,
   language: 76, tags: 140,
 };
+// 0.2.2：列宽先按声明宽度排版，宽了就等比压到各自下限，窄窗口才出现横向滚动；
+// 还有余量就补给书名/出版社，保证表格 100% 铺满右侧，不留空白列。
 function layoutListCols(cols, hostW) {
   const out = new Map();
-  let fixedSum = 0;
+  const avail = Math.max(320, Math.round(hostW || 960) - 30);
+  const declared = (c) => Math.max(44, Number(c.w) || (COL_DEF.get(c.key) || {}).w || 90);
+  const minOf = (c) => {
+    if (c.key === "title") return 110;
+    if (c.key === "author") return 70;
+    if (c.key === "category") return 64;
+    if (c.key === "publisher") return 80;
+    const d = COL_DEF.get(c.key) || {};
+    return Math.max(44, Math.round((d.min || 56) * 0.85));
+  };
+  let total = 0;
   for (const c of cols) {
-    if (LIST_FIXED[c.key] != null) {
-      const w = Math.max(44, Number(c.w) || LIST_FIXED[c.key]);
-      out.set(c.key, w);
-      fixedSum += w;
-    }
+    const w = declared(c);
+    out.set(c.key, w);
+    total += w;
   }
-  const avail = Math.max(430, (hostW || 960) - 30 - fixedSum);
-  const title = Math.max(140, Math.min(360, avail * 0.30));
-  const author = Math.max(90, Math.min(220, avail * 0.22));
-  const category = Math.max(80, Math.min(160, avail * 0.16));
-  const publisher = Math.max(120, avail - title - author - category);
-  for (const c of cols) {
-    if (c.key === "title") out.set(c.key, Math.round(title));
-    else if (c.key === "author") out.set(c.key, Math.round(author));
-    else if (c.key === "category") out.set(c.key, Math.round(category));
-    else if (c.key === "publisher") out.set(c.key, Math.round(publisher));
-    else if (!out.has(c.key)) out.set(c.key, c.w);
+  if (total > avail) {
+    const slack = cols.reduce((s, c) => s + Math.max(0, out.get(c.key) - minOf(c)), 0);
+    if (slack > 0) {
+      const k = Math.min(1, (total - avail) / slack);
+      for (const c of cols) {
+        const cur = out.get(c.key);
+        out.set(c.key, Math.round(cur - (cur - minOf(c)) * k));
+      }
+    }
+  } else if (total < avail) {
+    // 余量平分给书名和出版社（都在就各一半，只有一个就全给它）
+    const growable = ["title", "publisher"].filter((k) => out.has(k));
+    if (growable.length) {
+      const rest = avail - total;
+      const each = Math.floor(rest / growable.length);
+      for (const k of growable) out.set(k, out.get(k) + each);
+    }
   }
   return out;
 }
@@ -2550,6 +2631,8 @@ $("selGo") && ($("selGo").onclick = async () => {
   if (!path) return;
   btn.disabled = true;
   $("selHint").textContent = "正在导入…";
+  bgTaskText = "正在导入…";
+  updateStatus();
   try {
     const r = await invoke("import_selective_package", { path, ...opts });
     const lines = [
@@ -2570,6 +2653,8 @@ $("selGo") && ($("selGo").onclick = async () => {
     $("selHint").textContent = "导入失败：" + e;
   } finally {
     btn.disabled = false;
+    bgTaskText = "";
+    updateStatus();
   }
 });
 
@@ -4388,6 +4473,7 @@ const FLOW_CSS = `
     .chap h2 { font-size: 1.24em; }
     .broken { color:var(--danger); font-size:13px; }
     .flow .chap:first-child { border-top:0; margin-top:0; }
+    ::selection { background: rgba(242,200,107,.38); color: inherit; }
     ::highlight(hl-gold) { background: rgba(242,200,107,var(--r-hla,.45)); }
     ::highlight(hl-green) { background: rgba(169,215,160,var(--r-hla,.45)); }
     ::highlight(hl-blue) { background: rgba(156,199,234,var(--r-hla,.45)); }
@@ -4462,6 +4548,7 @@ const PAGE_CSS = `
     .chap h1 { font-size: 1.45em; }
     .chap h2 { font-size: 1.24em; }
     .broken { color:var(--danger); font-size:13px; }
+    ::selection { background: rgba(242,200,107,.38); color: inherit; }
     ::highlight(hl-gold) { background: rgba(242,200,107,var(--r-hla,.45)); }
     ::highlight(hl-green) { background: rgba(169,215,160,var(--r-hla,.45)); }
     ::highlight(hl-blue) { background: rgba(156,199,234,var(--r-hla,.45)); }
@@ -5723,6 +5810,86 @@ function applyAnnotHighlights() {
   }
 }
 
+// ---------- 0.2.2：点已有高亮 → 查看 / 编辑 / 删除笔记 ----------
+let annPopItem = null;
+
+// 点击点是否落在某条高亮（摘录）上：逐条比对 Range 的屏幕矩形
+function annAtPoint(x, y) {
+  const root = $("bookHost").shadowRoot;
+  if (!root) return null;
+  for (const a of annots) {
+    if (!a.text || !a.href) continue;
+    const sec = root.querySelector(`.chap[data-href="${CSS.escape(a.href)}"]`);
+    if (!sec) continue;
+    const r = rangeOfQuote(sec, a.text, a.ratio, a.char_offset);
+    if (!r) continue;
+    for (const rc of r.getClientRects()) {
+      if (x >= rc.left - 1 && x <= rc.right + 1 && y >= rc.top - 1 && y <= rc.bottom + 1) return a;
+    }
+  }
+  return null;
+}
+
+function closeAnnPop() {
+  annPopItem = null;
+  const p = $("annPop");
+  if (p) p.hidden = true;
+}
+
+function openAnnPop(a, x, y) {
+  annPopItem = a;
+  $("annPopKind").textContent = a.kind === "excerpt" ? "摘录" : "书签";
+  $("annPopQuote").textContent = (a.text || "").trim() || "（这条没有摘录原文）";
+  $("annPopNote").value = a.note || "";
+  const p = $("annPop");
+  p.hidden = false;
+  const w = p.offsetWidth || 300;
+  const h = p.offsetHeight || 220;
+  p.style.left = Math.min(Math.max(12, x - 24), window.innerWidth - w - 12) + "px";
+  p.style.top = Math.min(Math.max(12, y + 14), window.innerHeight - h - 12) + "px";
+}
+
+/** 高亮点击入口：选区为空时才响应，避免和划词菜单抢事件 */
+function bindAnnPop() {
+  $("annPopClose").onclick = closeAnnPop;
+  $("annPopSave").onclick = async () => {
+    const a = annPopItem;
+    if (!a) return;
+    const note = $("annPopNote").value.trim();
+    try {
+      await invoke("update_bookmark_note", { key: curKey, id: a.id, note });
+      closeAnnPop();
+      await loadBms();
+      toast(note ? "笔记已保存" : "已清空笔记");
+    } catch (e) {
+      toast("保存笔记失败：" + e);
+    }
+  };
+  $("annPopDel").onclick = async () => {
+    const a = annPopItem;
+    if (!a) return;
+    try {
+      await invoke("delete_bookmark", { key: curKey, id: a.id });
+      closeAnnPop();
+      await loadBms();
+      await refreshBmCounts();
+      toast("已删除这条标记");
+    } catch (e) {
+      toast("删除失败：" + e);
+    }
+  };
+  $("pages").addEventListener("click", (ev) => {
+    if (!curKey || !chapters.length) return;
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return; // 正在选字，交给划词菜单
+    const a = annAtPoint(ev.clientX, ev.clientY);
+    if (a) openAnnPop(a, ev.clientX, ev.clientY);
+    else closeAnnPop();
+  });
+  $("pages").addEventListener("scroll", closeAnnPop, { passive: true });
+}
+bindAnnPop();
+
 async function refreshBmCounts() {
   try {
     const rows = await invoke("bookmark_counts");
@@ -6054,17 +6221,17 @@ $("selCopy").onclick = async () => {
 $("selQuote").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
-  const title = curTitle || (chapters[spot.idx] || {}).title || "未知书名";
-  const quote = `“${spot.text}” ——《${title}》`;
+  const title = curTitle || "未知书名";
+  const ch = ((chapters[spot.idx] || {}).title || "").trim();
+  const where = [ch, `${Math.round((spot.ratio || 0) * 100)}%`].filter(Boolean).join(" ");
+  const quote = `“${spot.text}” ——《${title}》${where ? " " + where : ""}`;
   hideSelBtn();
   toast((await copyText(quote)) ? "引用已复制" : "复制失败，请手动 Ctrl+C");
 };
-$("selWriteNote").onclick = () => {
+// 0.2.2：「笔记」直接落库（bookmarks.kind=excerpt + note），不再只写 localStorage
+$("selWriteNote").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
-  // prompt 会打断选区，先把当前 range 留一份，写完笔记再在原位插标记
-  const sel = document.getSelection();
-  const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   hideSelBtn();
   const input = prompt("写笔记（保存在本机，同一位置再次保存会覆盖）", "");
   if (input === null) return;
@@ -6073,42 +6240,26 @@ $("selWriteNote").onclick = () => {
     toast("笔记为空，未保存");
     return;
   }
-  const offset = spot.charOffset != null ? spot.charOffset : Math.round(spot.ratio * 10000);
-  const key = `${curKey || "book"}_note_${offset}`;
-  try {
-    localStorage.setItem(key, note);
-  } catch (e) {
-    toast("笔记保存失败");
-    return;
-  }
-  if (range) {
-    try {
-      const sup = document.createElement("sup");
-      sup.className = "nmark";
-      sup.textContent = "✎";
-      sup.title = note;
-      range.collapse(false);
-      range.insertNode(sup);
-    } catch (e) {}
-  }
-  if (isPaged()) {
-    measurePaged();
-    goPage(Math.min(paged.page, paged.total - 1), true);
-  }
-  toast("笔记已保存");
+  const id = await addAnnotation(spot, "gold", false, note);
+  if (id == null) toast("笔记保存失败");
 };
+// 翻译占位：菜单先留位置，后续接入
+$("selTranslate") && ($("selTranslate").onclick = () => {
+  hideSelBtn();
+  toast("划词翻译将在后续版本接入");
+});
 // 选区浮层只保留复制、高亮、书签与笔记读后感。
 $("selBookmark").onclick = async () => {
   if (!selSpot) return;
   hideSelBtn();
   try { await addBmHere(); toast("已在此处加书签"); } catch (e) { toast("加书签失败"); }
 };
-$("selNote").onclick = async () => {
+$("selNote") && ($("selNote").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
   hideSelBtn();
   try { await addExcerpt(spot); toast("已加入札记 / 摘录"); } catch (e) { toast("写札记失败"); }
-};
+});
 document.addEventListener("mousedown", (ev) => {
   if (!ev.target.closest || !ev.target.closest("#selBar")) hideSelBtn();
 });
@@ -6247,7 +6398,7 @@ async function loadNotes() {
   syncAnnots();
 }
 
-async function addAnnotation(spot, colorKey, openNotes) {
+async function addAnnotation(spot, colorKey, openNotes, noteText = "") {
   if (!curKey || !spot || !String(spot.text || "").trim()) return null;
   const key = HLS[colorKey] ? colorKey : "gold";
   try {
@@ -6259,7 +6410,7 @@ async function addAnnotation(spot, colorKey, openNotes) {
       ratio: spot.ratio,
       chapter: spot.chapter,
       text: spot.text,
-      note: "",
+      note: noteText || "",
       color: HLS[key].color,
       kind: "excerpt",
     });
@@ -6273,6 +6424,8 @@ async function addAnnotation(spot, colorKey, openNotes) {
       const row = $("npList").querySelector(`.brow[data-id="${newId}"]`);
       if (row && row.__expandNote) row.__expandNote();
       toast(`已摘录（${HLS[key].label}）`);
+    } else if (noteText) {
+      toast("笔记已保存");
     } else {
       toast(`已高亮 · ${HLS[key].label}`);
     }
@@ -8415,6 +8568,11 @@ async function handleFilterSwitch(filter) {
     return;
   }
   bookView = FILTER_VIEW[currentFilter];
+  // 0.2.2：集合页不再叠加「状态」筛选，进页时清掉旧的状态条件，避免隐藏条件继续生效
+  if (["toread", "favorite", "archived", "reading"].includes(currentFilter) && filterState.state.length) {
+    filterState.state = [];
+    saveFilters();
+  }
   await applyFilter("view", bookView);
 }
 window.handleFilterSwitch = handleFilterSwitch;
@@ -8442,7 +8600,9 @@ $("navRecentAdded") && ($("navRecentAdded").onclick = () => {
 
 // 0.1.83：书签提升为一级入口，打开笔记页并直接筛「书签」
 $("navBookmarks") && ($("navBookmarks").onclick = () => {
-  np2Kind = "bookmark";
+  if (notesOpen && np2Entry === "bookmarks") return closeNotes();
+  np2Entry = "bookmarks";
+  np2Pill = "bookmark";
   openNotes();
 });
 
@@ -8498,9 +8658,11 @@ function closeStats() {
   $("navStats").classList.remove("on");
 }
 
-function statBars(host, items, opts) {
+function statBars(host, items) {
   const max = Math.max(1, ...items.map((x) => x.seconds));
+  const hasData = items.some((x) => x.seconds > 0);
   host.innerHTML = "";
+  host.classList.toggle("empty-bars", !hasData);
   items.forEach((it) => {
     const col = document.createElement("div");
     col.className = "col" + (it.on ? " on" : "") + (it.future ? " future" : "");
@@ -8519,43 +8681,75 @@ function statBars(host, items, opts) {
     lab.className = "lab";
     lab.textContent = it.label;
     col.append(val, stem, lab);
-    col.title = it.future ? "还没到" : `${it.label}：${fmtDur(it.seconds)}`;
+    const tipDate = it.date || it.label;
+    col.title = it.future ? `${tipDate} · 还没到` : `${tipDate} · ${fmtDur(it.seconds)}`;
     host.appendChild(col);
   });
+  if (!hasData) {
+    const e = document.createElement("div");
+    e.className = "bars-empty";
+    e.textContent = "这段时间还没有阅读记录，去读几页吧。";
+    host.appendChild(e);
+  }
 }
 
+/// 里程碑：单位按 id 判定（时长 / 天 / 本），未达成的折叠收起，不占满版面
 function statMiles(host, miles) {
   host.innerHTML = "";
-  for (const m of miles) {
+  if (!miles || !miles.length) return;
+  const unitOf = (m) =>
+    m.id.startsWith("streak") ? "天" : m.id.startsWith("books") ? "本" : "小时";
+  const valueOf = (m) => {
+    if (m.id.startsWith("time")) {
+      const h = (v) => `${+(v / 3600).toFixed(1)}`;
+      return `${h(m.current)} / ${h(m.target)}`;
+    }
+    return `${m.current} / ${m.target}`;
+  };
+  const card = (m) => {
     const d = document.createElement("div");
     d.className = "mile" + (m.done ? " done" : "");
     const b = document.createElement("b");
     b.textContent = m.label;
     const t = document.createElement("div");
-    const isTime = m.target > 300; // 时长类阈值都远大于天数/本数
-    t.textContent = isTime
-      ? `${(m.current / 3600).toFixed(1)} / ${m.target / 3600} 小时`
-      : `${m.current} / ${m.target}${m.id.startsWith("streak") ? " 天" : " 本"}`;
+    t.textContent = `${valueOf(m)} ${unitOf(m)}`;
     const pg = document.createElement("div");
     pg.className = "pg";
     const i = document.createElement("i");
-    i.style.width = `${Math.min(100, Math.round((m.current / m.target) * 100))}%`;
+    i.style.width = `${Math.min(100, Math.round((m.current / (m.target || 1)) * 100))}%`;
     pg.appendChild(i);
     d.append(b, t, pg);
-    host.appendChild(d);
-  }
+    return d;
+  };
+  const done = miles.filter((m) => m.done);
+  const todo = miles.filter((m) => !m.done);
+  for (const m of done) host.appendChild(card(m));
+  if (!todo.length) return;
+  // 未达成项默认折叠：达成一个才让它「跳」出来，版面不被灰卡占满
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "mile-more";
+  btn.textContent = `未达成 ${todo.length} 项 ▾`;
+  const box = document.createElement("div");
+  box.className = "miles-wall";
+  box.hidden = true;
+  for (const m of todo) box.appendChild(card(m));
+  btn.onclick = () => {
+    box.hidden = !box.hidden;
+    btn.textContent = box.hidden ? `未达成 ${todo.length} 项 ▾` : "收起未达成 ▴";
+  };
+  host.append(btn, box);
 }
 
 function renderLibraryStats(o) {
   const host = $("spLibrary");
   host.innerHTML = "";
   const metrics = [
-    ["藏书", `${o.library_books || 0} 本`, "不含回收站"],
-    ["书记载页数", (o.library_pages || 0).toLocaleString(), `${o.books_with_pages || 0} 本有页数 · 单位：页`],
+    ["藏书", `${o.library_books || 0} 本`, "当前书库，不含回收站"],
+    ["已统计页数", (o.library_pages || 0).toLocaleString(), `已解析页数书籍的总页数 · ${o.books_with_pages || 0} 本有页数`],
     ["累计阅读", fmtDurLong(o.total_seconds || 0), `${o.total_sessions || 0} 次阅读记录`],
-    ["累计翻页", `${o.total_pages || 0} 页`, "阅读行为，不等于藏书页数"],
-    ["笔记与高亮", `${o.notes_total || 0} 条`, `带备注 ${o.notes_with_note || 0} 条`],
-    ["精确重复组", `${o.duplicate_groups || 0} 组`, "仅完整内容哈希已确认"],
+    ["累计翻页", `${o.total_pages || 0} 页`, "阅读行为，单位：页"],
+    ["笔记与高亮", `${o.notes_total || 0} 条`, `笔记 ${o.notes_with_note || 0} 条`],
   ];
   for (const [name, value, detail] of metrics) {
     const card = document.createElement("div");
@@ -8568,6 +8762,26 @@ function renderLibraryStats(o) {
     sm.textContent = detail;
     card.append(s, b, sm);
     host.appendChild(card);
+  }
+  // 精确重复组等次要指标归入「高级统计」折叠区，不占核心 KPI
+  const adv = $("spAdvanced");
+  if (adv) {
+    adv.innerHTML = "";
+    const advMetrics = [
+      ["精确重复组", `${o.duplicate_groups || 0} 组`, "仅完整内容哈希已确认的重复"],
+    ];
+    for (const [name, value, detail] of advMetrics) {
+      const card = document.createElement("div");
+      card.className = "sp-libmetric";
+      const s = document.createElement("span");
+      s.textContent = name;
+      const b = document.createElement("b");
+      b.textContent = value;
+      const sm = document.createElement("small");
+      sm.textContent = detail;
+      card.append(s, b, sm);
+      adv.appendChild(card);
+    }
   }
   const formats = $("spFormats");
   formats.innerHTML = "";
@@ -8600,7 +8814,7 @@ async function loadStats() {
   }
   let o;
   try {
-    o = await invoke("stats_overview", { goalMinutes: goal });
+    o = await invoke("stats_overview", { root: curRoot(), goalMinutes: goal });
   } catch (e) {
     $("spSub").textContent = "读取失败：" + e;
     return;
@@ -8625,6 +8839,7 @@ async function loadStats() {
     $("spWeek"),
     o.week.map((d, i) => ({
       label: weekLabels[i],
+      date: d.day,
       seconds: d.seconds,
       on: d.day === todayKey,
       future: d.day > todayKey,
@@ -8637,6 +8852,7 @@ async function loadStats() {
     $("spMonths"),
     o.months.map((m) => ({
       label: `${Number(m.month.slice(5))} 月`,
+      date: m.month,
       seconds: m.seconds,
       on: m.month === todayKey.slice(0, 7),
     }))
@@ -8693,6 +8909,7 @@ let homeOpen = false;
 const homeController = createMainHome({
   coverUrl: (book) => `${BASE}/fit/${encodeURIComponent(book.key)}?v=${coverV}`,
   initialView: viewMode,
+  getRoot: () => curRoot(),
   onViewChange: (mode) => setViewMode(mode, { render: false, fromHome: true }),
   onOpenBook: (book) => openBook(book),
   onShowDetail: (book) => {
@@ -8727,13 +8944,49 @@ function closeHome() {
 
 $("navHome").onclick = () => openHome();
 
-// ---------- R7 B3-03 笔记与高亮一级页 ----------
+// ---------- R7 B3-03 笔记 / 书签一级页（0.2.2 共用页面组件） ----------
 let notesOpen = false;
-let np2Kind = "";
-let np2OnlyNote = false;
+// 入口：notes=笔记（默认划线 + 笔记） / bookmarks=书签（默认书签）
+let np2Entry = "notes";
+// 筛选胶囊：all / excerpt / note / bookmark；空串表示跟随入口默认
+let np2Pill = "";
 let np2Query = "";
 let np2Last = null;
 let np2Selected = new Set();
+
+function np2HasNote(it) {
+  return !!(it && it.note && String(it.note).trim());
+}
+
+// 客户端过滤：后端取当前 root 全部条目，这里按入口/胶囊决定显隐
+function np2ItemVisible(it) {
+  if (np2Pill === "excerpt") return it.kind === "excerpt";
+  if (np2Pill === "note") return np2HasNote(it);
+  if (np2Pill === "bookmark") return it.kind === "bookmark";
+  if (np2Pill === "all") return true;
+  // 未选胶囊：跟随入口默认
+  if (np2Entry === "bookmarks") return it.kind === "bookmark";
+  return it.kind === "excerpt" || np2HasNote(it); // 笔记入口：划线 + 笔记
+}
+
+// 对 overview 结果做客户端过滤，返回可见 books（重算每本书可见计数）
+function np2FilterOverview(o) {
+  if (!o || !Array.isArray(o.books)) return { total: 0, excerpt: 0, bookmark: 0, with_note: 0, books: [] };
+  const books = [];
+  let total = 0, excerpt = 0, bookmark = 0, with_note = 0;
+  for (const b of o.books) {
+    const items = (b.items || []).filter(np2ItemVisible);
+    if (!items.length) continue;
+    let ex = 0, bm = 0, wn = 0;
+    for (const it of items) {
+      if (it.kind === "excerpt") ex++; else bm++;
+      if (np2HasNote(it)) wn++;
+    }
+    total += items.length; excerpt += ex; bookmark += bm; with_note += wn;
+    books.push({ ...b, items, excerpt: ex, bookmark: bm, with_note: wn });
+  }
+  return { total, excerpt, bookmark, with_note, books };
+}
 
 async function openNotes() {
   notesOpen = true;
@@ -8742,8 +8995,9 @@ async function openNotes() {
   $("notePage").hidden = false;
   $("libraryView").hidden = true;
   $("shell") && $("shell").classList.add("no-detail"); // 笔记页不展示右侧书籍详情
-  $("navNotes") && $("navNotes").classList.toggle("on", np2Kind !== "bookmark");
-  $("navBookmarks") && $("navBookmarks").classList.toggle("on", np2Kind === "bookmark");
+  $("navNotes") && $("navNotes").classList.toggle("on", np2Entry === "notes");
+  $("navBookmarks") && $("navBookmarks").classList.toggle("on", np2Entry === "bookmarks");
+  if ($("np2Title")) $("np2Title").textContent = np2Entry === "bookmarks" ? "书签" : "笔记";
   await loadNotesPage();
 }
 
@@ -8757,19 +9011,31 @@ function closeNotes() {
   $("navBookmarks") && $("navBookmarks").classList.remove("on");
 }
 
+// 取当前 root 下的条目，前端再按胶囊/入口过滤；query 与选中 keys 交后端减少回传。
+// root 与书库列表同口径，避免虚高计数。
+// 导出时把胶囊翻成后端能表达的过滤（excerpt / bookmark / 仅带备注），
+// 「笔记」入口的「划线 + 笔记」后端表达不了，交给导出后的全量更安全 —— 保持不过滤。
 function np2Args(forExport = false) {
+  let kind = null;
+  let onlyNote = false;
+  if (forExport) {
+    if (np2Pill === "excerpt") kind = "excerpt";
+    else if (np2Pill === "bookmark") kind = "bookmark";
+    else if (np2Pill === "note") onlyNote = true;
+    else if (!np2Pill && np2Entry === "bookmarks") kind = "bookmark";
+  }
   return {
-    kind: np2Kind || null,
-    onlyNote: np2OnlyNote,
+    kind,
+    onlyNote,
     query: np2Query.trim() || null,
     keys: forExport && np2Selected.size ? [...np2Selected] : null,
+    root: curRoot(),
   };
 }
 
 function syncNp2Filters() {
   for (const b of $("np2Filters").querySelectorAll("button")) {
-    if (b.dataset.kind !== undefined) b.classList.toggle("on", (b.dataset.kind || "") === np2Kind);
-    else b.classList.toggle("on", np2OnlyNote);
+    b.classList.toggle("on", b.dataset.pill === np2Pill);
   }
 }
 
@@ -8782,15 +9048,59 @@ function np2When(iso) {
   return day.slice(5);
 }
 
-function renderNotesPage(o) {
+// 在当前书库里找这本书（取封面 / 标签 / 定位打开用）
+function np2FindBook(key) {
+  return baseBooks.find((x) => x.key === key) || null;
+}
+
+function np2BookCover(key) {
+  return `${BASE}/thumb/${encodeURIComponent(key)}?v=${coverV}`;
+}
+
+// 定位打开：开阅读窗口并跳到该条目的 href/ratio
+function np2Locate(key, title, href, ratio) {
+  const bk = np2FindBook(key);
+  const arg = { key, title: title || (bk && bk.title) || "" };
+  if (href) {
+    // 章节地址去掉 char_offset 尾巴，阅读窗口按 href 匹配章节
+    arg.href = String(href).split("#char_offset=")[0];
+    arg.ratio = Number(ratio) || 0;
+  }
+  invoke("open_reader_window", arg).catch(async (e) => {
+    console.warn("阅读窗口开不出来，退回内嵌", e);
+    if (bk) { closeNotes(); await openBook(bk); }
+  });
+}
+
+/// 位置文案：绝不把 `OPS/chapter19.xhtml` 这类内部路径展示给用户
+function np2LocText(it) {
+  const pct = `${Math.round((Number(it && it.ratio) || 0) * 100)}%`;
+  const href = String((it && it.href) || "");
+  const lt = String((it && it.location_type) || "");
+  if (lt === "char_offset" || href.startsWith("md:") || href.startsWith("docx-")) {
+    const off = it && it.char_offset;
+    return off != null ? `第 ${off} 字 · ${pct}` : pct;
+  }
+  return pct;
+}
+
+function renderNotesPage(raw) {
   const host = $("np2Books");
   host.innerHTML = "";
-  if (!o || !o.books.length) {
+  const o = np2FilterOverview(raw);
+  if (!o.books.length) {
     const e = document.createElement("div");
     e.className = "np2-empty";
-    e.textContent = np2Query || np2Kind || np2OnlyNote
-      ? "这个筛选下没有笔记。换个条件试试，或点「全部」。"
-      : "还没有笔记与高亮。读书时选中文字可以摘录，点书签按钮可以留一条书签，这里会按书收齐。";
+    const noExcerpt = !(raw && raw.excerpt);
+    if (np2Query) {
+      e.textContent = "没有匹配的内容，换个关键词试试。";
+    } else if (np2Entry === "bookmarks" && (!np2Pill || np2Pill === "bookmark")) {
+      e.textContent = "还没有书签。阅读时想记下某一页，点书签按钮就能留一条，这里会按书收齐。";
+    } else if ((np2Pill === "excerpt" || (np2Entry === "notes" && !np2Pill)) && noExcerpt) {
+      e.textContent = "还没有划线摘录，阅读时选中文字即可添加。";
+    } else {
+      e.textContent = "这个筛选下没有内容。换个条件试试，或点「全部」。";
+    }
     host.appendChild(e);
     return;
   }
@@ -8800,96 +9110,165 @@ function renderNotesPage(o) {
 
     const head = document.createElement("div");
     head.className = "np2-bh";
+
+    // 顶部：小封面缩略图 + 书名/作者（可点击定位）
+    const thumb = document.createElement("div");
+    thumb.className = "np2-thumb";
+    const im = document.createElement("img");
+    im.src = np2BookCover(b.key);
+    im.alt = "";
+    im.onerror = () => { im.style.display = "none"; thumb.classList.add("noimg"); thumb.textContent = (b.title || "?").slice(0, 1); };
+    thumb.appendChild(im);
+
     const pick = document.createElement("label");
     pick.className = "np2-pick";
-    pick.title = "选中后，三种导出格式都只包含这本书";
+    pick.title = "选中后导出只包含这本书";
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = np2Selected.has(b.key);
     cb.onchange = () => {
-      if (cb.checked) np2Selected.add(b.key);
-      else np2Selected.delete(b.key);
-      updateNp2Summary();
+      if (cb.checked) np2Selected.add(b.key); else np2Selected.delete(b.key);
+      updateNp2Summary(o);
     };
-    pick.append(cb, document.createTextNode("导出"));
-    const t = document.createElement("b");
-    t.textContent = `《${b.title}》`;
-    const au = document.createElement("span");
-    au.className = "au";
-    au.textContent = b.author || "";
-    const cnt = document.createElement("span");
-    cnt.className = "cnt";
+    pick.appendChild(cb);
+
+    const meta = document.createElement("div");
+    meta.className = "np2-meta";
+    const trow = document.createElement("div");
+    trow.className = "np2-trow";
+    const tbtn = document.createElement("button");
+    tbtn.type = "button";
+    tbtn.className = "np2-link";
+    tbtn.textContent = `《${b.title}》`;
+    tbtn.title = "定位打开这本书";
+    const firstIt = b.items[0];
+    tbtn.onclick = () => np2Locate(b.key, b.title, firstIt && firstIt.href, firstIt && firstIt.ratio);
+    trow.appendChild(tbtn);
+    const au = document.createElement("div");
+    au.className = "np2-au";
+    au.textContent = b.author || "未知作者";
+    const cnt = document.createElement("div");
+    cnt.className = "np2-cnt";
     const bits = [];
     if (b.excerpt) bits.push(`摘录 ${b.excerpt}`);
     if (b.bookmark) bits.push(`书签 ${b.bookmark}`);
-    if (b.with_note) bits.push(`带备注 ${b.with_note}`);
+    if (b.with_note) bits.push(`笔记 ${b.with_note}`);
     cnt.textContent = bits.join(" · ");
-    const open = document.createElement("button");
-    open.className = "open";
-    open.textContent = "打开书";
-    open.onclick = () => {
-      const bk = baseBooks.find((x) => x.key === b.key);
-      if (!bk) return toast("这本书不在当前书库里");
-      closeNotes();
-      openBook(bk);
-    };
-    head.append(pick, t, au, cnt, open);
+    meta.append(trow, au, cnt);
+
+    head.append(thumb, pick, meta);
     card.appendChild(head);
 
+    // 主体：每条摘录 / 书签
     for (const it of b.items) {
       const row = document.createElement("div");
       row.className = "np2-it";
+      const top = document.createElement("div");
+      top.className = "np2-it-top";
       const tag = document.createElement("span");
       tag.className = "tag" + (it.kind === "excerpt" ? "" : " bm");
       tag.textContent = it.kind === "excerpt" ? "摘录" : "书签";
-      const tx = document.createElement("span");
-      tx.className = "tx";
-      const text = (it.text || "").trim();
-      if (text) tx.textContent = text;
-      else {
-        tx.classList.add("dim");
-        tx.textContent = `（第 ${Math.round((it.ratio || 0) * 100)}% 处）`;
+      top.appendChild(tag);
+      if (np2HasNote(it)) {
+        const bd = document.createElement("span");
+        bd.className = "np2-badge";
+        bd.textContent = "笔记";
+        top.appendChild(bd);
       }
-      row.append(tag, tx);
-      const note = (it.note || "").trim();
+      const right = document.createElement("span");
+      right.className = "np2-it-right";
+      const locBtn = document.createElement("button");
+      locBtn.type = "button";
+      locBtn.className = "np2-locate";
+      locBtn.textContent = "定位";
+      locBtn.title = "在阅读窗口中定位到这里";
+      locBtn.onclick = () => np2Locate(b.key, b.title, it.href, it.ratio);
+      right.appendChild(locBtn);
+      top.appendChild(right);
+      row.appendChild(top);
+
+      const body = document.createElement("div");
+      body.className = "np2-body";
+      const text = (it.text || "").trim();
+      if (text) {
+        const tx = document.createElement("div");
+        tx.className = "tx clamp";
+        tx.textContent = text;
+        const expand = document.createElement("button");
+        expand.type = "button";
+        expand.className = "np2-expand";
+        expand.textContent = "展开";
+        expand.onclick = () => {
+          const on = tx.classList.toggle("clamp");
+          expand.textContent = on ? "展开" : "收起";
+        };
+        body.append(tx, expand);
+      } else {
+        // 无摘录的书签：补全章节 / 位置 / 百分比 / 时间 上下文，不只显示「第 0% 处」
+        const ctx = document.createElement("div");
+        ctx.className = "tx dim";
+        const parts = [];
+        const ch0 = (it.chapter || "").trim();
+        if (ch0) parts.push(`章节：${ch0}`);
+        parts.push(`位置：${np2LocText(it)}`);
+        if (it.created_at) parts.push(np2When(it.created_at));
+        ctx.textContent = parts.join(" · ");
+        body.appendChild(ctx);
+      }
+      const note = np2HasNote(it) ? String(it.note).trim() : "";
       if (note) {
         const nt = document.createElement("div");
         nt.className = "nt";
         nt.textContent = note;
-        row.appendChild(nt);
+        body.appendChild(nt);
       }
+      row.appendChild(body);
+
+      // 底部：章节 · 位置/百分比 · 时间 · 标签 chips
       const mt = document.createElement("div");
       mt.className = "mt";
-      mt.textContent = [
-        (it.chapter || "").trim() || "（未分章）",
-        `${Math.round((it.ratio || 0) * 100)}%`,
-        np2When(it.created_at),
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      const ch = (it.chapter || "").trim() || "（未分章）";
+      const pos = np2LocText(it);
+      mt.textContent = [ch, pos, np2When(it.created_at)].filter(Boolean).join(" · ");
+      const bk = np2FindBook(b.key);
+      const tags = (bk && bk.tags) || [];
+      for (const tg of tags.slice(0, 5)) {
+        mt.appendChild(document.createTextNode(" · "));
+        const c = document.createElement("span");
+        c.className = "chip";
+        c.textContent = tg;
+        mt.appendChild(c);
+      }
       row.appendChild(mt);
+
       card.appendChild(row);
     }
     host.appendChild(card);
   }
 }
 
-/// 左栏角标：总条数。失败就留空，不打扰
+/// 左栏角标：当前书库总条数（root 同口径，避免读全库虚高）。失败留空，不打扰
 async function refreshNoteBadge() {
   try {
-    const o = await invoke("notes_overview", {});
+    const o = await invoke("notes_overview", { root: curRoot() });
     $("noteCount").textContent = String(o.total || 0);
+    // 0.2.2：书签单独一个角标，和「笔记」入口各显各的
+    if ($("bmCount")) $("bmCount").textContent = String(o.bookmark || 0);
   } catch (e) {}
 }
 
-function updateNp2Summary() {
-  const o = np2Last;
-  let sub = o && o.total
-    ? `共 ${o.total} 条 · 摘录 ${o.excerpt} · 书签 ${o.bookmark} · 带备注 ${o.with_note} · ${o.books.length} 本书`
+function updateNp2Summary(raw) {
+  const o = np2FilterOverview(raw || np2Last);
+  let sub = o.total
+    ? `共 ${o.total} 条 · 摘录 ${o.excerpt} · 书签 ${o.bookmark} · 笔记 ${o.with_note} · ${o.books.length} 本书`
     : "共 0 条";
   if (np2Selected.size) sub += ` · 已选 ${np2Selected.size} 本用于导出`;
   $("np2Sub").textContent = sub;
-  $("np2ClearSel").hidden = np2Selected.size === 0;
+  const cs = $("np2ClearSel");
+  if (cs) cs.hidden = np2Selected.size === 0;
+  // 0.2.2：没有可导出的内容时直接禁用导出入口
+  const eb = $("np2ExportBtn");
+  if (eb) eb.disabled = !o.total;
 }
 
 async function loadNotesPage() {
@@ -8904,13 +9283,20 @@ async function loadNotesPage() {
   }
   np2Last = o;
   $("noteCount").textContent = o.total ? `${o.total}` : "0";
+  if ($("bmCount")) $("bmCount").textContent = o.bookmark ? `${o.bookmark}` : "0";
   updateNp2Summary();
   renderNotesPage(o);
 }
 
-async function np2Export(fmt) {
+async function np2Export(fmt, scope) {
+  const useSel = scope === "sel";
+  const vis = np2FilterOverview(np2Last);
+  if (!vis.total) { toast("当前没有可导出的内容"); return; }
+  if (useSel && !np2Selected.size) { toast("还没有选中任何书"); return; }
   try {
-    const path = await invoke("export_notes_all", { format: fmt, ...np2Args(true) });
+    const arg = np2Args(useSel);
+    if (!useSel) arg.keys = null; // 导出全部忽略选中
+    const path = await invoke("export_notes_all", { format: fmt, ...arg });
     toast(`已导出到 ${path}`);
   } catch (e) {
     toast("导出失败：" + e);
@@ -8918,8 +9304,9 @@ async function np2Export(fmt) {
 }
 
 $("navNotes").onclick = () => {
-  if (notesOpen && np2Kind !== "bookmark") return closeNotes();
-  np2Kind = "";
+  if (notesOpen && np2Entry === "notes") return closeNotes();
+  np2Entry = "notes";
+  np2Pill = "";
   openNotes();
 };
 // R7 B4-03：清空最近打开
@@ -8927,9 +9314,8 @@ $("recentClear") && ($("recentClear").onclick = clearRecent);
 $("np2Close").onclick = () => closeNotes();
 $("np2Filters").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
-  if (!b) return;
-  if (b.dataset.kind !== undefined) np2Kind = b.dataset.kind || "";
-  else np2OnlyNote = !np2OnlyNote;
+  if (!b || !b.dataset.pill) return;
+  np2Pill = b.dataset.pill;
   loadNotesPage();
 });
 let np2Timer = null;
@@ -8946,14 +9332,31 @@ $("np2Query").addEventListener("keydown", (ev) => {
     loadNotesPage();
   }
 });
-$("np2Md").onclick = () => np2Export("md");
-$("np2Office").onclick = () => np2Export("docx");
-$("np2Json").onclick = () => np2Export("json");
-$("np2ClearSel").onclick = () => {
+// 导出下拉：Markdown / TXT / Word / JSON / CSV，区分全部与选中
+(() => {
+  const btn = $("np2ExportBtn");
+  const menu = $("np2ExportMenu");
+  if (!btn || !menu) return;
+  const close = () => { menu.hidden = true; };
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    menu.hidden = !menu.hidden;
+  };
+  menu.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-fmt]");
+    if (!b) return;
+    close();
+    np2Export(b.dataset.fmt, b.dataset.scope === "sel" ? "sel" : "all");
+  });
+  document.addEventListener("click", (ev) => {
+    if (!menu.hidden && !menu.contains(ev.target) && ev.target !== btn) close();
+  });
+})();
+$("np2ClearSel") && ($("np2ClearSel").onclick = () => {
   np2Selected.clear();
   for (const cb of $("np2Books").querySelectorAll(".np2-pick input")) cb.checked = false;
   updateNp2Summary();
-};
+});
 
 // ---------- 搜索框事件 ----------
 $("q").addEventListener("input", refresh);
@@ -9758,12 +10161,75 @@ async function bootReaderWindow() {
   setReaderBookMeta({ key: READER_KEY, title: b.title, author: b.author });
   bindReaderInfo();
   await openBook(b);
+  // 0.2.2：从笔记/书签页「定位」打开时，落在对应章节 + 比例
+  const seek0 = readerSeekFromUrl();
+  if (seek0) applyReaderSeek(seek0);
+  // 这个窗口已经开着时，书库再点「定位」改走事件通知，避免重复开窗
+  try {
+    await listen("reader-seek", (e) => applyReaderSeek(e && e.payload));
+  } catch (e) {}
   // 默认切到目录 tab
   try {
     const tocTab = document.querySelector('#rsbTabs button[data-tab="toc"]');
     if (tocTab) tocTab.click();
   } catch (e) {}
   // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
+}
+
+/// 0.2.2：URL 里的 href 用 base64url 传（章节地址可能含空格 / 中文）
+function b64urlText(s) {
+  let t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  while (t.length % 4) t += "=";
+  try {
+    const bin = atob(t);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch (e) {
+    return "";
+  }
+}
+
+function readerSeekFromUrl() {
+  const raw = (URL_Q.get("href") || "").trim();
+  if (!raw) return null;
+  const href = b64urlText(raw);
+  if (!href) return null;
+  return { href, ratio: Number(URL_Q.get("ratio")) || 0 };
+}
+
+/// 跳到指定章节 + 比例；分页模式整章重建，滚动模式直接定位锚点
+function applyReaderSeek(seek) {
+  if (!seek || !seek.href || !chapters.length) return;
+  // 章节地址可能带 `#char_offset=N`，匹配章节时只用前半段
+  const base = String(seek.href).split("#char_offset=")[0];
+  const ratio = Math.min(1, Math.max(0, Number(seek.ratio) || 0));
+  const idx = chapters.findIndex((c) => c.href === base);
+  if (isPaged()) {
+    if (idx >= 0) buildPagedChapter(idx, ratio);
+    return;
+  }
+  // 连续模式是从「上次位置」开始分批铺的，目标章可能在已铺范围之前 —— 先补铺
+  const root = $("bookHost").shadowRoot;
+  const inDom = root && root.querySelector(`.chap[data-href="${CSS.escape(base)}"]`);
+  if (!inDom && idx >= 0) buildFlow(chapters, idx);
+  scrollToHref(base, ratio);
+  // 摘录类：等书签读完，用原文把位置对齐到字（Markdown / DOCX 的 char_offset 也走这里）
+  const precise = () => {
+    const sec = $("bookHost").shadowRoot
+      && $("bookHost").shadowRoot.querySelector(`.chap[data-href="${CSS.escape(base)}"]`);
+    if (!sec) return false;
+    const hit = (annots || []).find(
+      (a) => String(a.href || "").split("#char_offset=")[0] === base
+        && Math.abs((Number(a.ratio) || 0) - ratio) < 0.03
+        && a.text
+    );
+    if (!hit) return false;
+    const r = rangeOfQuote(sec, hit.text, ratio, hit.char_offset);
+    const el = r && r.startContainer.parentElement;
+    if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); return true; }
+    return false;
+  };
+  if (!precise()) setTimeout(() => { if (!precise()) scrollToHref(base, ratio); }, 340);
 }
 
 /// 结算位置并把自己这个窗口关掉
@@ -11116,7 +11582,7 @@ function saveExtraCategories(list) {
 async function loadCategories() {
   let rows = [];
   try {
-    rows = await invoke("category_list");
+    rows = await invoke("category_list", { root: curRoot() });
   } catch (e) {
     rows = [];
   }
@@ -11317,33 +11783,48 @@ function openCatMenu(x, y, name) {
   head.textContent = name;
   m.appendChild(head);
   m.appendChild(ctxItem("重命名分类…", () => openCategoryModal({ mode: "rename", old: name })));
-  m.appendChild(ctxItem("删除分类", () => {
-    if (name === "未分类") return toast("「未分类」不能删除");
-    openConfirm({
-      title: "删除分类",
-      text: `删除分类「${name}」后，该分类下的所有书籍会自动归入「未分类」。`,
-      warn: "只改分类归属，不删除任何书籍或文件。",
-      okText: "删除分类",
-      danger: true,
-      onOk: async () => {
-        try {
-          const n = await invoke("delete_category", { name });
-          saveExtraCategories(extraCategories().filter((v) => v !== name));
-          await loadCategories();
-          if (activeFilter && activeFilter.kind === "category" && activeFilter.value === name) {
-            await handleFilterSwitch("all");
-          } else {
-            await reloadCurrent();
-          }
-          toast(`分类已删除，${n} 本书归入未分类`);
-        } catch (e) {
-          toast("删除分类失败：" + e);
-        }
-      },
-    });
-  }));
+  m.appendChild(ctxItem("删除分类", () => deleteCatFlow(name)));
   ctxPlace(x, y);
 }
+
+// 0.2.2：删除分类流程（右键菜单与标题旁按钮共用，保证两处行为一致）
+function deleteCatFlow(name) {
+  if (!name) return;
+  if (name === "未分类") return toast("「未分类」不能删除");
+  openConfirm({
+    title: "删除分类",
+    text: `删除分类「${name}」后，该分类下的所有书籍会自动归入「未分类」。`,
+    warn: "只改分类归属，不删除任何书籍或文件。",
+    okText: "删除分类",
+    danger: true,
+    onOk: async () => {
+      try {
+        const n = await invoke("delete_category", { name });
+        saveExtraCategories(extraCategories().filter((v) => v !== name));
+        await loadCategories();
+        if (activeFilter && activeFilter.kind === "category" && activeFilter.value === name) {
+          await handleFilterSwitch("all");
+        } else {
+          await reloadCurrent();
+        }
+        toast(`分类已删除，${n} 本书归入未分类`);
+      } catch (e) {
+        toast("删除分类失败：" + e);
+      }
+    },
+  });
+}
+
+// 0.2.2：分类面包屑旁的「重命名 / 删除」入口，与右键菜单走同一套逻辑
+$("catRename") && ($("catRename").onclick = () => {
+  const name = activeFilter && activeFilter.kind === "category" ? activeFilter.value : "";
+  if (!name || name === "未分类") return;
+  openCategoryModal({ mode: "rename", old: name });
+});
+$("catDelete") && ($("catDelete").onclick = () => {
+  const name = activeFilter && activeFilter.kind === "category" ? activeFilter.value : "";
+  deleteCatFlow(name);
+});
 
 // ============================================================================
 // 0.1.77：右键菜单 / 分面重命名合并 / 批量编辑 / 新建书库
@@ -11519,15 +12000,25 @@ function openFacetMenu(x, y) {
 }
 
 // 书籍右键委托：卡片 / 封面 / 列表三种视图统一生效，且不弹浏览器默认菜单
-$("grid").addEventListener("contextmenu", (ev) => {
-  ev.preventDefault();
-  const el = ev.target.closest(".card, tbody tr, .flc");
-  if (!el || !el.dataset.key) return;
-  ctxFacet = null;
-  ctxBook = (currentList || []).find((b) => b.key === el.dataset.key) || null;
-  if (!ctxBook) { toast("这本书不在当前列表里"); return; }
-  openBookCtx(ev.clientX, ev.clientY);
-});
+// 0.2.2：卡片 / 封面 / 列表（含主页）统一自定义右键菜单
+function bindBookCtx(hostEl, listFn, itemSel) {
+  if (!hostEl) return;
+  hostEl.addEventListener("contextmenu", (ev) => {
+    const el = ev.target.closest(itemSel);
+    if (!el || !el.dataset.key) return; // 空白处的右键留给系统菜单
+    ev.preventDefault();
+    ctxFacet = null;
+    const list = listFn() || [];
+    ctxBook = list.find((b) => b.key === el.dataset.key) || null;
+    if (!ctxBook) { toast("这本书不在当前列表里"); return; }
+    openBookCtx(ev.clientX, ev.clientY);
+  });
+}
+
+bindBookCtx($("grid"), () => currentList, ".card, tbody tr, .flc");
+bindBookCtx($("homeGrid"), () => baseBooks, ".card");
+bindBookCtx($("homeCover"), () => baseBooks, ".cover-cell");
+bindBookCtx($("homeList"), () => baseBooks, ".list-row");
 
 // 全局关闭：点外部 / Esc / 滚轮 / 窗口缩放
 document.addEventListener("mousedown", (ev) => {

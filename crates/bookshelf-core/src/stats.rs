@@ -107,11 +107,15 @@ fn seconds_of_month(conn: &Connection, month: &str) -> rusqlite::Result<i64> {
 }
 
 /// 生成统计总览。`today` 由调用方传入，方便测试固定日期。
+/// `root` 限定当前书库：藏书 / 页数 / 笔记 / 格式 / 重复组 / 已读完都按 root 前缀过滤，
+/// 与 `query_books` 同一口径；`root` 为空读全库。阅读时长类指标保持跨库累计。
 pub fn overview(
     conn: &Connection,
+    root: Option<&str>,
     today: NaiveDate,
     goal_minutes: i64,
 ) -> rusqlite::Result<StatsOverview> {
+    let prefix = crate::db::norm_prefix(root.unwrap_or(""));
     let goal_seconds = goal_minutes.clamp(1, 24 * 60) * 60;
     let today_key = day_key(today);
 
@@ -200,40 +204,49 @@ pub fn overview(
         .optional()?;
     let (best_day, best_seconds) = best.unwrap_or_default();
     let books_finished: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM books WHERE COALESCE(read_state,'') = 'finished' AND COALESCE(status,'') <> 'trash'",
-        [],
+        "SELECT COUNT(*) FROM books WHERE COALESCE(read_state,'') = 'finished'
+           AND COALESCE(status,'') NOT IN ('trash','archived')
+           AND (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\')",
+        [&prefix],
         |r| r.get(0),
     )?;
     let (library_books, library_pages, books_with_pages): (i64, i64, i64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN page_count > 0 THEN page_count ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN page_count > 0 THEN 1 ELSE 0 END), 0)
-           FROM books WHERE COALESCE(status,'') <> 'trash'",
-        [],
+           FROM books
+          WHERE COALESCE(status,'') NOT IN ('trash','archived')
+            AND (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\')",
+        [&prefix],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let (notes_total, notes_with_note): (i64, i64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN TRIM(COALESCE(bm.note,'')) <> '' THEN 1 ELSE 0 END), 0)
            FROM bookmarks bm JOIN books b ON b.id = bm.book_id
-          WHERE COALESCE(b.status,'') <> 'trash'",
-        [],
+          WHERE COALESCE(b.status,'') NOT IN ('trash','archived')
+            AND (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')",
+        [&prefix],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let duplicate_groups: i64 = conn.query_row(
         "SELECT COUNT(*) FROM (
              SELECT full_hash FROM books
-              WHERE COALESCE(status,'') <> 'trash' AND TRIM(COALESCE(full_hash,'')) <> ''
+              WHERE COALESCE(status,'') NOT IN ('trash','archived')
+                AND TRIM(COALESCE(full_hash,'')) <> ''
+                AND (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\')
               GROUP BY full_hash HAVING COUNT(*) > 1
          )",
-        [],
+        [&prefix],
         |r| r.get(0),
     )?;
     let mut format_stmt = conn.prepare(
         "SELECT LOWER(TRIM(COALESCE(NULLIF(format,''), 'unknown'))) AS fmt, COUNT(*)
-           FROM books WHERE COALESCE(status,'') <> 'trash'
+           FROM books
+          WHERE COALESCE(status,'') NOT IN ('trash','archived')
+            AND (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\')
           GROUP BY fmt ORDER BY COUNT(*) DESC, fmt",
     )?;
     let formats = format_stmt
-        .query_map([], |r| {
+        .query_map([&prefix], |r| {
             Ok(FormatStat {
                 format: r.get(0)?,
                 count: r.get(1)?,
@@ -324,7 +337,7 @@ mod tests {
     #[test]
     fn empty_library_reports_zeros_not_fake_bars() {
         let conn = db();
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.today, 0);
         assert_eq!(o.week.len(), 7);
         assert!(o.week.iter().all(|x| x.seconds == 0));
@@ -349,7 +362,7 @@ mod tests {
         add(&conn, "2026-12-04", 600, false, 3);
         add(&conn, "2026-11-30", 1200, false, 5); // 本周一
         add(&conn, "2026-11-29", 999, false, 1); // 上周日，不算本周
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.week[0].day, "2026-11-30");
         assert_eq!(o.week[0].seconds, 1200);
         assert_eq!(o.week[4].day, "2026-12-04");
@@ -364,16 +377,16 @@ mod tests {
         add(&conn, "2026-12-02", 60, false, 1);
         add(&conn, "2026-12-03", 60, false, 1);
         // 今天(12-04)还没读 → 从昨天开始算，连续 2 天
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.streak, 2);
         add(&conn, "2026-12-04", 120, false, 1);
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.streak, 3);
         // 中间断一天
         let conn2 = db();
         add(&conn2, "2026-12-04", 60, false, 1);
         add(&conn2, "2026-12-02", 60, false, 1);
-        let o = overview(&conn2, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn2, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.streak, 1);
     }
 
@@ -383,7 +396,7 @@ mod tests {
         add(&conn, "2026-12-01", 100, false, 1);
         add(&conn, "2026-07-01", 200, false, 1); // 6 个月前，不含
         add(&conn, "2026-06-30", 300, false, 1); // 7 个月前，不含
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         let keys: Vec<&str> = o.months.iter().map(|m| m.month.as_str()).collect();
         assert_eq!(
             keys,
@@ -399,7 +412,7 @@ mod tests {
         let conn = db();
         add(&conn, "2026-12-04", 600, false, 4);
         add(&conn, "2026-12-04", 300, true, 2);
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.today, 900);
         assert_eq!(o.today_auto, 300);
         assert_eq!(o.today_pages, 6);
@@ -410,7 +423,7 @@ mod tests {
     fn milestones_flip_when_targets_hit() {
         let conn = db();
         add(&conn, "2026-12-04", 3600, false, 10);
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         let first = o.milestones.iter().find(|m| m.id == "time-1h").unwrap();
         assert!(first.done);
         let ten = o.milestones.iter().find(|m| m.id == "time-10h").unwrap();
@@ -425,7 +438,7 @@ mod tests {
         add(&conn, "2026-12-01", 100, false, 1);
         add(&conn, "2026-12-02", 500, false, 1);
         add(&conn, "2026-12-03", 300, false, 1);
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.best_day.day, "2026-12-02");
         assert_eq!(o.best_day.seconds, 500);
         assert_eq!(o.total_days, 3);
@@ -436,15 +449,21 @@ mod tests {
     fn goal_is_clamped_to_sane_range() {
         let conn = db();
         assert_eq!(
-            overview(&conn, d("2026-12-04"), 0).unwrap().goal_seconds,
+            overview(&conn, None, d("2026-12-04"), 0)
+                .unwrap()
+                .goal_seconds,
             60
         );
         assert_eq!(
-            overview(&conn, d("2026-12-04"), 9999).unwrap().goal_seconds,
+            overview(&conn, None, d("2026-12-04"), 9999)
+                .unwrap()
+                .goal_seconds,
             86_400
         );
         assert_eq!(
-            overview(&conn, d("2026-12-04"), 45).unwrap().goal_seconds,
+            overview(&conn, None, d("2026-12-04"), 45)
+                .unwrap()
+                .goal_seconds,
             2700
         );
     }
@@ -482,7 +501,7 @@ mod tests {
         )
         .unwrap();
 
-        let o = overview(&conn, d("2026-12-04"), 30).unwrap();
+        let o = overview(&conn, None, d("2026-12-04"), 30).unwrap();
         assert_eq!(o.library_books, 4);
         assert_eq!(o.library_pages, 320);
         assert_eq!(o.books_with_pages, 2);

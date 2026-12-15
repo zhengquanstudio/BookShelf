@@ -1,5 +1,5 @@
 import { invoke, $ } from "./ipc.js";
-import { sizeText } from "./format.js";
+import { sizeText, authorOf } from "./format.js";
 
 const HOME_VIEW_KEY = "bookshelf.home.view";
 const HOME_VIEWS = ["cover", "card", "list"];
@@ -12,20 +12,9 @@ function recentStamp(book) {
   return Number(book.last_read || book.updated || book.added || 0) || 0;
 }
 
-// 国籍展示：中国或空不显示括号；其余用半角方括号 `作者 [国籍]`
-export function formatAuthor(author, nationality) {
-  const name = String(author || "").trim() || "未知作者";
-  const nation = String(nationality || "").trim();
-  const isCn = (n) => n === "中国" || n === "中";
-  if (nation) return isCn(nation) ? name : `${name} [${nation}]`;
-  const m = name.match(/^(.*?)\s*[（(【[]\s*([^）)】\]]+?)\s*[）)】\]]$/);
-  if (!m) return name;
-  return isCn(m[2]) ? m[1] : `${m[1]} [${m[2]}]`;
-}
-
-export function authorText(book) {
-  return formatAuthor(book.author, book.nationality);
-}
+// 国籍展示统一走 js/format.js 的 formatAuthor（全站唯一实现）
+export { formatAuthor } from "./format.js";
+export const authorText = (book) => authorOf(book);
 
 export function stateLabel(book) {
   if (book.state === "finished" || Number(book.percent) >= 0.99) return "已读完";
@@ -72,7 +61,7 @@ function agoText(value) {
   return dateTimeText(value);
 }
 
-export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView, onViewChange }) {
+export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView, onViewChange, getRoot }) {
   const page = $("homePage");
   const coverWall = $("homeCover");
   const grid = $("homeGrid");
@@ -81,6 +70,8 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
   let books = [];
   let opened = false;
   let heroRequest = 0;
+  // 0.2.2：Hero 选中的那本，书架同步选中它，右侧详情与 Hero 始终一致
+  let heroPick = null;
   const savedView = localStorage.getItem("bookshelf.view") || localStorage.getItem(HOME_VIEW_KEY) || "card";
   let view = HOME_VIEWS.includes(initialView)
     ? initialView
@@ -302,7 +293,9 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     // 0.2.1：进入主页自动选中并高亮第一本，右侧加载它的详情；刷新时保留原选中
     if (opened) {
       const keep = prevKey && reading.find((book) => book.key === prevKey);
-      const target = keep || reading[0];
+      // 0.2.2：没保留原选中时，优先跟 Hero 那本对齐
+      const hero = heroPick && reading.find((book) => book.key === heroPick.key);
+      const target = keep || hero || reading[0];
       const el = page.querySelector(`[data-key="${String(target.key).replace(/["\\]/g, "\\$&")}"]`);
       if (el) selectBook(target, el);
     }
@@ -313,6 +306,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     const reading = available.filter((book) => book.state !== "finished" && Number(book.percent) > 0);
     const pool = reading.length ? reading : available;
     const pick = pool.slice().sort((a, b) => recentStamp(b) - recentStamp(a))[0];
+    heroPick = pick || null;
     const hero = $("hero");
     if (!pick) {
       hero.hidden = true;
@@ -352,7 +346,9 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
   async function renderActivity() {
     try {
       const goal = Number(localStorage.getItem("bookshelf.stat.goal")) || 30;
-      const stats = await invoke("stats_overview", { goalMinutes: goal });
+      // 0.2.2：带上当前 root，主页的"今日阅读"与书库计数同口径
+      const root = getRoot ? getRoot() : null;
+      const stats = await invoke("stats_overview", { goalMinutes: goal, root: root || null });
       if (!opened) return;
       const minutes = Math.max(0, Math.round((Number(stats.today) || 0) / 60));
       setText("heroToday", `${minutes} 分钟`);

@@ -64,6 +64,8 @@ pub struct Filter {
     pub query: String,
     /// 选中的书籍 quick_hash；不影响同书重复副本的去重口径
     pub keys: Vec<String>,
+    /// 0.2.2：限定当前书库（路径前缀），空=全库，与书库列表同一口径
+    pub root: Option<String>,
 }
 
 impl Filter {
@@ -110,6 +112,7 @@ fn parse_locator(json: &str) -> (String, f64) {
 
 /// 跨书聚合，新的在前。
 pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOverview> {
+    let prefix = crate::db::norm_prefix(filter.root.as_deref().unwrap_or(""));
     let mut stmt = conn.prepare(
         "SELECT bm.id, b.quick_hash, bm.locator_json, COALESCE(bm.chapter, ''),
                 bm.text, bm.note, COALESCE(bm.color, '#ffe08a'),
@@ -118,9 +121,11 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
          FROM bookmarks bm
          JOIN books b ON b.id = bm.book_id
          LEFT JOIN authors a ON a.id = b.author_id
+         WHERE COALESCE(b.status,'') NOT IN ('trash','archived')
+           AND (?1 = '' OR b.file_path LIKE ?1 || '%' ESCAPE '\\')
          ORDER BY bm.created_at DESC, bm.id DESC",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map([&prefix], |r| {
         let loc: String = r.get(2)?;
         let (stored_href, ratio) = parse_locator(&loc);
         let (href, char_offset) = crate::bookmarks::split_char_offset(&stored_href);
@@ -332,6 +337,131 @@ pub fn export_json(conn: &Connection, filter: &Filter) -> rusqlite::Result<Strin
         );
     }
     Ok(serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".to_string()))
+}
+
+/// 导出为纯文本：按书 → 按章，不带 Markdown 符号，方便贴到笔记应用。
+pub fn export_txt(conn: &Connection, filter: &Filter) -> rusqlite::Result<String> {
+    let o = overview(conn, filter)?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    let mut out = String::new();
+    out.push_str("书格 笔记与高亮\n");
+    out.push_str(&format!(
+        "共 {} 条 · 摘录 {} · 书签 {} · 带备注 {} · 导出于 {}\n\n",
+        o.total, o.excerpt, o.bookmark, o.with_note, now
+    ));
+    if o.books.is_empty() {
+        out.push_str("（当前筛选下没有笔记）\n");
+        return Ok(out);
+    }
+    for b in &o.books {
+        let head = if b.author.trim().is_empty() {
+            format!("《{}》", b.title)
+        } else {
+            format!("《{}》 — {}", b.title, b.author)
+        };
+        out.push_str(&format!("{head}\n"));
+        out.push_str(&format!(
+            "摘录 {} · 书签 {} · 带备注 {}\n\n",
+            b.excerpt, b.bookmark, b.with_note
+        ));
+        let mut last_chapter = String::from("\u{0}");
+        for it in &b.items {
+            if it.chapter != last_chapter {
+                out.push_str(&format!(
+                    "[{}]\n",
+                    if it.chapter.trim().is_empty() {
+                        "（未分章）"
+                    } else {
+                        it.chapter.trim()
+                    }
+                ));
+                last_chapter = it.chapter.clone();
+            }
+            let text = it.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            match text {
+                Some(t) => out.push_str(&format!("【{}】{}\n", kind_tag(&it.kind), t)),
+                None => out.push_str(&format!(
+                    "【{}】（第 {}% 处）\n",
+                    kind_tag(&it.kind),
+                    (it.ratio * 100.0).round() as i64
+                )),
+            }
+            if let Some(n) = it.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                out.push_str(&format!("  备注：{}\n", n.replace('\n', " ")));
+            }
+            out.push_str(&format!(
+                "  位置：{} @ {:.0}%{}\n\n",
+                it.href,
+                it.ratio * 100.0,
+                if it.created_at.len() >= 10 {
+                    format!(" · {}", &it.created_at[..10])
+                } else {
+                    String::new()
+                }
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn csv_field(s: &str) -> String {
+    let needs_quote = s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r');
+    let escaped = s.replace('"', "\"\"");
+    if needs_quote {
+        format!("\"{escaped}\"")
+    } else {
+        escaped
+    }
+}
+
+/// 导出为 CSV（UTF-8 带 BOM，Excel 可直接识别中文）：一行一条标记。
+pub fn export_csv(conn: &Connection, filter: &Filter) -> rusqlite::Result<Vec<u8>> {
+    let o = overview(conn, filter)?;
+    let mut rows: Vec<String> = Vec::new();
+    rows.push(
+        [
+            "书名",
+            "作者",
+            "章节",
+            "类型",
+            "位置",
+            "百分比",
+            "正文",
+            "备注",
+            "创建时间",
+        ]
+        .iter()
+        .map(|s| csv_field(s))
+        .collect::<Vec<_>>()
+        .join(","),
+    );
+    for b in &o.books {
+        for it in &b.items {
+            let text = it.text.as_deref().unwrap_or("").replace('\n', " ");
+            let note = it.note.as_deref().unwrap_or("").replace('\n', " ");
+            let row = [
+                b.title.as_str(),
+                b.author.as_str(),
+                it.chapter.as_str(),
+                kind_tag(&it.kind),
+                it.href.as_str(),
+                &format!("{:.0}%", it.ratio * 100.0),
+                text.as_str(),
+                note.as_str(),
+                it.created_at.as_str(),
+            ]
+            .iter()
+            .map(|s| csv_field(s))
+            .collect::<Vec<_>>()
+            .join(",");
+            rows.push(row);
+        }
+    }
+    let body = rows.join("\r\n");
+    let mut out = Vec::with_capacity(body.len() + 3);
+    out.extend_from_slice(b"\xEF\xBB\xBF");
+    out.extend_from_slice(body.as_bytes());
+    Ok(out)
 }
 
 /// XML 1.0 文本转义，同时去掉笔记里可能混入的非法控制字符。

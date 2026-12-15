@@ -889,7 +889,9 @@ pub fn query_books(conn: &Connection, f: &BookFilter, limit: i64) -> Result<Vec<
         push(
             &mut conds,
             &mut vals,
-            "COALESCE(category, '未分类') = ?{}",
+            // 与 `categories()` 的分组表达式保持一致：空串 / 纯空白也归「未分类」，
+            // 否则左栏计数有它、点进去列表却少几本。
+            "COALESCE(NULLIF(TRIM(category), ''), '未分类') = ?{}",
             v.to_string(),
         );
     }
@@ -1048,7 +1050,7 @@ fn prefix_of(root: Option<&str>) -> String {
 /// - **不补分隔符会把同级目录吃进来**：前缀 `…\local-books` 能匹配
 ///   `…\local-books2\a.epub`，于是扫 `local-books` 时把 `local-books2` 的书全判成
 ///   「文件已不在」标进回收站（0.1.70 实机验证时踩到的真 bug）。
-fn norm_prefix(p: &str) -> String {
+pub fn norm_prefix(p: &str) -> String {
     let key = crate::platform::norm_key(p);
     if key.is_empty() {
         return String::new();
@@ -2100,16 +2102,22 @@ pub fn norm_category(name: &str) -> String {
     }
 }
 
-/// 全库分类及各自书数（含「未分类」）。
-pub fn categories(conn: &Connection) -> Result<Vec<(String, i64)>> {
+/// 当前书库（root 前缀）下的分类及各自书数（含「未分类」）。
+/// root 为空读全库；与 `query_books` / `list_books_in_root` 同一过滤口径，
+/// 否则左栏「未分类」会把其它根目录 / 回收站外的书全算进来，出现虚高计数。
+pub fn categories(conn: &Connection, root: Option<&str>) -> Result<Vec<(String, i64)>> {
+    let prefix = norm_prefix(root.unwrap_or(""));
     let mut stmt = conn.prepare(
         "SELECT COALESCE(NULLIF(TRIM(category), ''), '未分类') AS c, COUNT(*)
            FROM books
-          WHERE COALESCE(status, '') NOT IN ('trash', 'archived')
+          WHERE (?1 = '' OR file_path LIKE ?1 || '%' ESCAPE '\\')
+            AND COALESCE(status, '') NOT IN ('trash', 'archived')
           GROUP BY c
           ORDER BY (c = '未分类') ASC, COUNT(*) DESC, c ASC",
     )?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let rows = stmt.query_map([prefix], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 

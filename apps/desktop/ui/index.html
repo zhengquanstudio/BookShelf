@@ -105,9 +105,9 @@
   <div class="nav-group">
     <div class="nav-title">内容管理</div>
     <div class="nav-items">
-      <button class="row statrow" id="navNotes"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v13l-4-2.5L12 17 8 14.5 4 17z"/></svg><span class="nm">笔记与划线</span><span class="c" id="noteCount">—</span></button>
-      <button class="row statrow" id="navBookmarks"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span class="nm">书签/标签</span><span class="c"></span></button>
-      <button class="row statrow" id="navStats"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7"/></svg><span class="nm">阅读统计</span><span class="c" id="statStreak">—</span></button>
+      <button class="row statrow" id="navNotes"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v13l-4-2.5L12 17 8 14.5 4 17z"/></svg><span class="nm">笔记</span><span class="c" id="noteCount">—</span></button>
+      <button class="row statrow" id="navBookmarks"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span class="nm">书签</span><span class="c" id="bmCount">—</span></button>
+      <button class="row statrow" id="navStats"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7"/></svg><span class="nm">统计</span><span class="c" id="statStreak">—</span></button>
     </div>
   </div>
   <div class="nav-group" id="navCatGroup">
@@ -166,6 +166,10 @@
   <section class="library-view" id="libraryView">
     <div class="library-head">
       <h2 id="libraryTitle">全部</h2>
+      <div class="cat-actions" id="catActions" hidden>
+        <button id="catRename" class="link" title="重命名当前分类">重命名</button>
+        <button id="catDelete" class="link danger" title="删除当前分类（书籍归入未分类）">删除</button>
+      </div>
       <div class="filters" id="filters">
         <button class="fgroup" data-kind="fmt" title="按格式筛（可多选）">格式 <i>▾</i></button>
         <button class="fgroup" data-kind="state" title="按阅读状态筛（可多选）">状态 <i>▾</i></button>
@@ -188,6 +192,7 @@
           <option value="24">24</option>
           <option value="48">48</option>
           <option value="96">96</option>
+          <option value="-1">自适应</option>
           <option value="0">全部</option>
         </select>
         <div class="cnt" id="fCount"></div>
@@ -250,22 +255,39 @@
         <div class="miles" id="spMiles"></div>
       </div>
     </div>
+    <details class="sp-adv">
+      <summary>高级统计</summary>
+      <div class="sp-libmetrics" id="spAdvanced"></div>
+    </details>
   </section>
   <section class="statpage notepage" id="notePage" hidden>
     <div class="sp-head">
-      <div class="sp-t"><b>笔记与高亮</b><span id="np2Sub">—</span></div>
+      <div class="sp-t"><b id="np2Title">笔记</b><span id="np2Sub">—</span></div>
       <div class="sp-tools">
         <span class="np2-filters" id="np2Filters">
-          <button data-kind="" class="on">全部</button>
-          <button data-kind="excerpt">摘录</button>
-          <button data-kind="bookmark">书签</button>
-          <button data-only="1">带备注</button>
+          <button data-pill="all" class="on">全部</button>
+          <button data-pill="excerpt">划线</button>
+          <button data-pill="note">笔记</button>
+          <button data-pill="bookmark">书签</button>
         </span>
         <input id="np2Query" type="text" placeholder="搜笔记 / 备注 / 书名" spellcheck="false">
         <button class="np2-exp" id="np2ClearSel" hidden>清除选书</button>
-        <button class="np2-exp" id="np2Md" title="导出 Markdown">导出 MD</button>
-        <button class="np2-exp" id="np2Office" title="导出 Word DOCX">导出 Office</button>
-        <button class="np2-exp" id="np2Json" title="导出 JSON">导出 JSON</button>
+        <div class="dd" id="np2ExportWrap">
+          <button class="np2-exp" id="np2ExportBtn" type="button">导出 ▾</button>
+          <div class="dd-menu" id="np2ExportMenu" hidden>
+            <button data-fmt="md" data-scope="all">导出全部 · Markdown</button>
+            <button data-fmt="txt" data-scope="all">导出全部 · TXT</button>
+            <button data-fmt="docx" data-scope="all">导出全部 · Word</button>
+            <button data-fmt="json" data-scope="all">导出全部 · JSON</button>
+            <button data-fmt="csv" data-scope="all">导出全部 · CSV</button>
+            <div class="dd-sep"></div>
+            <button data-fmt="md" data-scope="sel">导出选中 · Markdown</button>
+            <button data-fmt="txt" data-scope="sel">导出选中 · TXT</button>
+            <button data-fmt="docx" data-scope="sel">导出选中 · Word</button>
+            <button data-fmt="json" data-scope="sel">导出选中 · JSON</button>
+            <button data-fmt="csv" data-scope="sel">导出选中 · CSV</button>
+          </div>
+        </div>
         <button class="x" id="np2Close" title="关闭">✕</button>
       </div>
     </div>
@@ -322,11 +344,16 @@
 </div>
 
 <div class="statusbar" id="statusbar">
-  <span class="sg" id="sTotal">—</span>
-  <span class="sg" id="sShown">—</span>
-  <span class="sg" id="sSel"></span>
-  <div class="sp"></div>
-  <button id="logBtn" title="查看本次会话的日志">日志</button>
+  <div class="sb-left">
+    <span class="sg" id="sTotal">—</span>
+    <span class="sg" id="sShown">—</span>
+  </div>
+  <div class="sb-mid" id="sMid"></div>
+  <div class="sb-right">
+    <span class="sb-sync" id="sSync" title="同步状态"><i class="dot"></i></span>
+    <span class="sg" id="sScan">—</span>
+    <button id="logBtn" title="查看本次会话的日志">日志</button>
+  </div>
   <div class="logpop" id="logPop" hidden>
     <div class="lh"><b>会话日志</b><div class="sp"></div><button id="logClear">清空</button><button id="logClose">✕</button></div>
     <div class="lb" id="logBody"></div>
@@ -1434,10 +1461,19 @@
   <button class="dot" data-color="rose" style="background:#efa6b0" title="樱粉高亮"></button>
   <span class="sep"></span>
   <button class="act" id="selCopy" title="复制选中文字">复制文本</button>
-  <button class="act" id="selQuote" title="复制带书名的引用">复制引用</button>
-  <button class="act" id="selWriteNote" title="在选中位置写笔记">✎ 写笔记</button>
+  <button class="act" id="selQuote" title="复制带书名与章节的引用">复制引用</button>
+  <button class="act" id="selWriteNote" title="在选中位置写笔记（入库）">✎ 笔记</button>
+  <button class="act" id="selTranslate" title="划词翻译（规划中）">翻译</button>
   <button class="act" id="selBookmark" title="在此处加书签">★ 书签</button>
-  <button class="act" id="selNote" title="摘录选中文字并写笔记读后感">✎ 笔记读后感</button>
+</div>
+<div class="annpop" id="annPop" hidden>
+  <div class="annpop-h"><b id="annPopKind">摘录</b><button class="annpop-x" id="annPopClose" title="关闭">✕</button></div>
+  <div class="annpop-q" id="annPopQuote"></div>
+  <textarea id="annPopNote" rows="4" placeholder="写点想法，保存后可在笔记页看到…"></textarea>
+  <div class="annpop-f">
+    <button class="annpop-del" id="annPopDel">删除</button>
+    <button class="annpop-save" id="annPopSave">保存笔记</button>
+  </div>
 </div>
 <div class="ruler" id="ruler"><i class="rsh" id="rShadeU"></i><i class="rsh" id="rShadeD"></i><b class="rband" id="rBand"></b><b class="rline" id="rLine"></b></div>
 
