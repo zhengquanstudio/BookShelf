@@ -30,7 +30,7 @@
 | 0.2.1 | [全部图书页与待读清单](v0.2.1.md) | 全部图书页重构落地，补分类视图与待读清单；产物改 `Windows-x64` 命名；Release 工作流不再自动上传安装包 | `59e157f` | [v0.2.1](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.1) |
 | 0.2.2 | [笔记闭环与主修](v0.2.2.md) | 笔记 / 书签 / 统计计数口径统一，主界面残留格式与交互修复，笔记从只读推进到闭环 | `4e6ad95` | [v0.2.2](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.2) |
 | 0.2.3 | [笔记编辑删除与作者统一](v0.2.3.md) | 笔记页支持编辑 / 删除，作者展示口径统一，版本信息补定位字段 | `4cfe5da` | [v0.2.3](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.3) |
-| 0.2.4 | [PDF 修复与视图尺寸统一](v0.2.4.md) | PDF 改字节直读 + pdf.js 绝对 URL（修 `Unexpected token '<'`）；卡片 130–150 / 封面 grid 150 / 列表 12 列；默认分页 24 + 自适应 clamp 12–120；柔和选中态；README 按 GitHub 标准重写 | 待提交 | 本地封版（未发布，等测试确认） |
+| 0.2.4 | [PDF 修复与视图尺寸统一](v0.2.4.md) | PDF 改字节直读 + pdf.js 绝对 URL（修 `Unexpected token '<'`）；卡片 130–150 / 封面 grid 150 / 列表 12 列；默认分页 24 + 自适应 clamp 12–120；柔和选中态；README 按 GitHub 标准重写 | `06a929c` | 本地封版（未发布，等测试确认） |
 
 ## 写法
 
