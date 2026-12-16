@@ -1202,7 +1202,12 @@
     <span class="px-title" id="pxTitle"></span>
     <span class="grow"></span>
     <span class="px-count" id="pxCount">1 / —</span>
-    <button id="pxMode" title="单页 / 双页 / 连续（M）">单页</button>
+    <div class="vmodes" id="pxViewModes" title="单页 / 双页 / 连续（M）">
+      <button data-mode="single" class="on">单页</button>
+      <button data-mode="double">双页</button>
+      <button data-mode="cont">连续</button>
+    </div>
+    <button id="pxMode" title="单页 / 双页 / 连续（M）" hidden>单页</button>
     <button id="pxFit" title="适应宽度 / 整页（F）">宽度</button>
     <button id="pxZoomOut" title="缩小（-）">−</button>
     <span class="px-zoom" id="pxZoom">100%</span>

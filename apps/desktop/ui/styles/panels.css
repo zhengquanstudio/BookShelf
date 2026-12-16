@@ -564,8 +564,9 @@
   }
   .statusbar .sb-sync.on .dot { opacity: 1; }
 
-  /* 分页器固定在内容底部 */
-  #listPager.pager-bottom { position: sticky; bottom: 0; z-index: 6; background: var(--panel); }
+  /* 0.2.4：分页条改为正常文档流底栏，不再 sticky 悬浮遮住列表最后几行。
+     它作为 main 滚动区的末尾子项，列表内容完整可见后才出现。 */
+  #listPager.pager-bottom { position: static; bottom: auto; z-index: auto; background: transparent; }
 
   .np2-it .mt { margin-top: 5px; font-size: 11.5px; color: var(--muted-2); }
   .np2-empty { padding: 40px 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 2; }
@@ -659,7 +660,11 @@
     background: #14120e; color: #e9e1d2; }
   .pdfx[hidden] { display: none; }
   .pdfx > header { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
-    background: rgba(20,18,14,.95); border-bottom: 1px solid #332c22; font-size: 12.5px; }
+    background: rgba(20,18,14,.95); border-bottom: 1px solid #332c22; font-size: 12.5px;
+    /* 0.2.4：与 EPUB 顶栏共用同一套自动隐藏行为（默认收起，触顶滑出） */
+    transform: translateY(-100%); opacity: 0; pointer-events: none;
+    transition: transform .28s cubic-bezier(.32,.72,0,1), opacity .18s ease; }
+  .pdfx.show-chrome > header { transform: translateY(0); opacity: 1; pointer-events: auto; }
   .pdfx > header button { padding: 5px 10px; font-size: 12px; border: 1px solid #453b2d;
     border-radius: 7px; background: #241f18; color: #e9e1d2; cursor: pointer; }
   .pdfx > header button:hover { background: #2f2820; }
@@ -667,6 +672,11 @@
   .px-title { font-weight: 600; max-width: 34vw; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; }
   .pdfx .grow { flex: 1; }
+  /* 0.2.4：PDF 顶栏模式切换与 EPUB 同款三按钮（单页 / 双页 / 连续） */
+  .pdfx .vmodes { display: flex; border: 1px solid #453b2f; border-radius: 7px; overflow: hidden; }
+  .pdfx .vmodes button { border: 0; border-radius: 0; background: #241f18; color: #d8cfbe; }
+  .pdfx .vmodes button + button { border-left: 1px solid #453b2f; }
+  .pdfx .vmodes button.on { background: #d8cfbe; color: #201c16; }
   .px-count, .px-zoom { color: #a99b84; font-variant-numeric: tabular-nums; }
   .px-zoom { min-width: 42px; text-align: center; }
   .px-body { flex: 1; min-height: 0; display: flex; }
@@ -701,6 +711,9 @@
   .px-page .txt span.hl { background: rgba(255,214,102,.42); border-radius: 2px; }
   .px-page .txt span.cur { background: rgba(255,160,60,.6); }
   .px-page .txt ::selection { background: rgba(120,170,255,.5); }
+  /* 0.2.4：PDF 归一化高亮层，按百分比投影，缩放 / 重排无需重算像素 */
+  .px-page .px-annot { position: absolute; z-index: 2; pointer-events: auto;
+    mix-blend-mode: multiply; border-radius: 2px; cursor: pointer; opacity: .42; }
   /* 反色只翻纸面，彩色页保留原色（JS 检测色度后加 .keepcolor） */
   .px-stage.dark .px-page canvas { filter: invert(1) hue-rotate(180deg); }
   .px-stage.dark .px-page { background: #101010; }

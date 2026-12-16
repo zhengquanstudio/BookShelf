@@ -148,17 +148,21 @@ let bmCounts = new Map(); // R5-06：每本书的书签数，卡片角标用
 let books = [];       // 搜索之后真正渲染的书
 let pageNo = 1;       // 书库当前页（所有视图共用）
 const storedPageSize = localStorage.getItem("bookshelf.pageSize");
-// 0.2.2：自适应分页——按窗口高度与视图项预估高度估算每页数量
+// 0.2.4：自适应分页按滚动容器实际高度计算，不再用 window.innerHeight
 function autoPageSize() {
-  // 0.2.4：自适应每页数量按当前窗口高度估算一屏，统一夹紧到 [12, 120]
   const clamp = (n) => Math.max(12, Math.min(120, n));
-  const h = window.innerHeight || 800;
-  const w = window.innerWidth || 1200;
-  const avail = Math.max(120, h - 300); // 顶栏 / 标题 / 底栏占去约 300px
-  if (viewMode === "list") return clamp(Math.floor(avail / 44));
-  const cols = Math.max(1, Math.floor(w / 180));
-  const rows = Math.max(1, Math.floor(avail / 240));
-  return clamp(rows * cols);
+  const area = document.querySelector("main");
+  const avail = Math.max(180, (area && area.clientHeight) || window.innerHeight - 300);
+  if (viewMode === "list") {
+    // 列表用真实行高（随密度变化），留出表头与分页条高度
+    const itemH = listRowHeight() + 2;
+    return clamp(Math.floor((avail - 60) / itemH));
+  }
+  // 卡片 / 封面：一行约 240px，按容器宽度估列数再算行数
+  const w = Math.max(320, (area && area.clientWidth) || window.innerWidth - 360);
+  const cols = Math.max(1, Math.floor(w / 190));
+  const rows = Math.max(1, Math.floor((avail - 60) / 240));
+  return clamp(Math.max(1, rows) * cols);
 }
 let pageSize = storedPageSize === null ? 24 : storedPageSize === "-1" ? autoPageSize() : Math.max(0, Number(storedPageSize) || 0);
 let bgTaskText = ""; // 后台任务（扫描/导入）状态文案，显示在状态栏中间
@@ -701,7 +705,7 @@ function bindFilters() {
     const v = Number($("fPageSize").value);
     localStorage.setItem("bookshelf.pageSize", String(v));
     pageSize = v === -1 ? autoPageSize() : Math.max(0, v || 0);
-    pageNo = 1;
+    // 切换每页数量时保留当前页，由 render() 夹紧到合法范围
     render(books);
   };
   // 自适应模式下，窗口尺寸变化时重算每页数量并刷新
@@ -709,7 +713,7 @@ function bindFilters() {
   window.addEventListener("resize", () => {
     if (localStorage.getItem("bookshelf.pageSize") !== "-1") return;
     if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { pageSize = autoPageSize(); pageNo = 1; render(books); }, 180);
+    resizeTimer = setTimeout(() => { pageSize = autoPageSize(); render(books); }, 180);
   });
   $("fPrev").onclick = () => {
     if (pageNo > 1) { pageNo--; render(books); }
@@ -1675,6 +1679,11 @@ function layoutListCols(cols, hostW) {
     out.set(c.key, w);
     total += w;
   }
+  // 0.2.4：书名设上限，不吃满整行余量；固定列保持窄，弹性列吸收剩余宽度
+  const titleMax = 220;
+  if (out.has("title") && out.get("title") > titleMax) out.set("title", titleMax);
+  total = 0;
+  for (const c of cols) total += out.get(c.key);
   if (total > avail) {
     const slack = cols.reduce((s, c) => s + Math.max(0, out.get(c.key) - minOf(c)), 0);
     if (slack > 0) {
@@ -1685,12 +1694,18 @@ function layoutListCols(cols, hostW) {
       }
     }
   } else if (total < avail) {
-    // 余量平分给书名和出版社（都在就各一半，只有一个就全给它）
-    const growable = ["title", "publisher"].filter((k) => out.has(k));
+    // 余量按权重分给作者 / 分类 / 出版社（弹性列），书名不再参与平分
+    const weights = { author: 1.4, category: 1, publisher: 1.4 };
+    const growable = cols.filter((c) => weights[c.key] && out.has(c.key));
     if (growable.length) {
       const rest = avail - total;
-      const each = Math.floor(rest / growable.length);
-      for (const k of growable) out.set(k, out.get(k) + each);
+      const sum = growable.reduce((s, c) => s + weights[c.key], 0);
+      let used = 0;
+      growable.forEach((c, i) => {
+        const add = i === growable.length - 1 ? rest - used : Math.floor(rest * weights[c.key] / sum);
+        used += add;
+        out.set(c.key, out.get(c.key) + add);
+      });
     }
   }
   return out;
@@ -3366,8 +3381,8 @@ async function openBookInPlace(b) {
   bindReaderInfo();
   $("rstat").textContent = b.key.slice(0, 8);
   $("reader").classList.add("on");
-  showReaderBars();
-  armReaderBars();
+  // 0.2.4：进入阅读器顶栏默认隐藏，鼠标移到顶部热区再滑出（EPUB / PDF 同一套）
+  $("reader").classList.remove("show-chrome");
   applyRuler();
   $("toc").innerHTML = "";
   $("pages").scrollTop = 0;
@@ -3725,6 +3740,7 @@ async function openPdf(b, view) {
     page = Math.round(pos.ratio * (doc.numPages - 1)) + 1;
   }
   page = Math.max(1, Math.min(doc.numPages, page));
+  curKey = b.key;
   pdfx = {
     key: b.key,
     title: b.title || "PDF",
@@ -3743,6 +3759,7 @@ async function openPdf(b, view) {
     resIdx: -1,
     q: "",
     contW: 0,
+    annots: [],
   };
   $("pxTotal").textContent = "/ " + pdfx.pages;
   $("pxJump").max = String(pdfx.pages);
@@ -3755,6 +3772,10 @@ async function openPdf(b, view) {
   loading.classList.remove("err");
   if (pdfx.mode === "cont") await pxRenderCont();
   else await pxRenderPaged();
+  // 顶栏默认隐藏，触顶再滑出（与 EPUB 同一套隐藏状态机）
+  $("pdfx").classList.remove("show-chrome");
+  // 加载本书 PDF 高亮并按归一化坐标叠加到已渲染页面
+  await pxLoadAnnots(b.key);
   $("statusText").textContent = `PDF · 共 ${doc.numPages} 页`;
   renderRecent();
 }
@@ -3869,6 +3890,8 @@ async function pxPaint(box, n, token) {
   box.dataset.color = pxHasColor(canvas) ? "1" : "0";
   box.classList.toggle("keepcolor", pxInvertOn() && box.dataset.color === "1");
   await pxTextLayer(box, page, vp, n);
+  // 0.2.4：本页高亮按归一化坐标叠加，缩放 / 重排后自动重投影
+  pxApplyAnnots(box, n - 1);
 }
 
 function pxHasColor(canvas) {
@@ -4195,6 +4218,9 @@ function pxSyncButtons() {
   const label = { single: "单页", double: "双页", cont: "连续" }[pdfx.mode] || "单页";
   $("pxMode").textContent = label;
   $("pxMode").title = "单页 / 双页 / 连续（M）";
+  // 与 EPUB 顶栏同款三按钮，状态来自同一个 pdfx.mode
+  const vm = $("pxViewModes");
+  if (vm) for (const b of vm.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === pdfx.mode);
   $("pxFit").textContent = pdfx.fit === "page" ? "整页" : "宽度";
   $("pxZoom").textContent = Math.round(pdfx.zoom * 100) + "%";
   $("pxInvert").classList.toggle("on", pdfx.invert);
@@ -4216,6 +4242,95 @@ function pxUpdateChrome() {
   let cur = -1;
   pdfx.toc.forEach((it, i) => { if (it.page > 0 && it.page <= pdfx.page) cur = i; });
   btns.forEach((b, i) => b.classList.toggle("cur", i === cur));
+}
+
+// ---- 0.2.4 PDF 划词：复用 #selBar / addAnnotation，定位信息走 pdf 分支 ----
+// 选区矩形按所在 .px-page 宽高归一化到 0..1，多行保存多个矩形。
+const PX_LOCATOR_VERSION = 1;
+function pxEncodeNote(extra, userNote) {
+  // 结构化定位信息写进 note 字段（JSON），不新增数据库列 / Tauri 命令。
+  const base = extra && typeof extra === "object" ? extra : {};
+  if (userNote) base.userNote = userNote;
+  return JSON.stringify(base);
+}
+function pxDecodeNote(raw) {
+  try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" ? o : {}; }
+  catch (e) { return {}; }
+}
+
+function pdfSelectionSpot() {
+  if (!pdfx) return null;
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  const text = sel.toString().replace(/\s+/g, " ").trim();
+  if (text.length < 2) return null;
+  const range = sel.getRangeAt(0);
+  let node = range.startContainer;
+  if (node.nodeType !== 1) node = node.parentElement;
+  const pageBox = node && node.closest && node.closest(".px-page");
+  if (!pageBox || !$("pxStage").contains(pageBox)) return null;
+  const pageIndex = (parseInt(pageBox.dataset.n, 10) || 1) - 1;
+  const pr = pageBox.getBoundingClientRect();
+  if (!(pr.width > 0 && pr.height > 0)) return null;
+  const rects = [];
+  for (const rc of range.getClientRects()) {
+    if (rc.width < 1 || rc.height < 1) continue;
+    rects.push({
+      x: +Math.max(0, Math.min(1, (rc.left - pr.left) / pr.width)).toFixed(5),
+      y: +Math.max(0, Math.min(1, (rc.top - pr.top) / pr.height)).toFixed(5),
+      w: +Math.min(1, rc.width / pr.width).toFixed(5),
+      h: +Math.min(1, rc.height / pr.height).toFixed(5),
+    });
+  }
+  if (!rects.length) return null;
+  const cache = pdfx.textCache.get(pageIndex + 1) || { text: "" };
+  const full = String(cache.text || "");
+  const at = full.indexOf(sel.toString().replace(/\s+/g, " ").trim());
+  const prefix = at >= 0 ? full.slice(Math.max(0, at - 40), at) : "";
+  const suffix = at >= 0 ? full.slice(at + text.length, at + text.length + 40) : "";
+  return {
+    locatorType: "pdf", bookId: pdfx.key, pageIndex, rects,
+    text: text.slice(0, 1200), prefix, suffix,
+    ratio: pdfx.pages > 1 ? pageIndex / (pdfx.pages - 1) : 0,
+    chapter: `第 ${pageIndex + 1} 页`, href: `pdf:page=${pageIndex}`,
+    locatorVersion: PX_LOCATOR_VERSION,
+  };
+}
+
+/// 重开 PDF 时按 pageIndex + 归一化 rects 叠加高亮；缩放后按百分比重新投影
+function pxApplyAnnots(box, pageIndex) {
+  if (!box) return;
+  box.querySelectorAll(".px-annot").forEach((n) => n.remove());
+  if (!pdfx) return;
+  const list = pdfx.annots || [];
+  for (const a of list) {
+    if (a.kind !== "excerpt") continue;
+    const meta = pxDecodeNote(a.note);
+    if (meta.locatorType !== "pdf" || meta.pageIndex !== pageIndex) continue;
+    const rects = Array.isArray(meta.rects) ? meta.rects : [];
+    const color = (meta.color && HLS[meta.color] ? HLS[meta.color].color : a.color) || "#f2c86b";
+    for (const r of rects) {
+      if (!r || !Number.isFinite(r.x) || !Number.isFinite(r.y)) continue;
+      const hl = document.createElement("div");
+      hl.className = "px-annot";
+      hl.dataset.id = String(a.id);
+      hl.style.left = (r.x * 100).toFixed(3) + "%";
+      hl.style.top = (r.y * 100).toFixed(3) + "%";
+      hl.style.width = (r.w * 100).toFixed(3) + "%";
+      hl.style.height = (r.h * 100).toFixed(3) + "%";
+      hl.style.background = color;
+      box.appendChild(hl);
+    }
+  }
+}
+
+async function pxLoadAnnots(key) {
+  if (!pdfx || pdfx.key !== key) return;
+  try { pdfx.annots = (await invoke("list_bookmarks", { key })) || []; }
+  catch (e) { pdfx.annots = []; }
+  for (const box of $("pxList").querySelectorAll(".px-page")) {
+    pxApplyAnnots(box, (parseInt(box.dataset.n, 10) || 1) - 1);
+  }
 }
 
 let pxSaveTimer = null;
@@ -4375,6 +4490,11 @@ $("pxMode").onclick = () => {
   const i = order.indexOf(pdfx.mode);
   pxSetMode(order[(i + 1) % order.length]);
 };
+const pxVM = $("pxViewModes");
+if (pxVM) pxVM.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-mode]");
+  if (b) pxSetMode(b.dataset.mode);
+});
 $("pxFit").onclick = () => pxSetFit(pdfx.fit === "page" ? "width" : "page");
 $("pxZoomIn").onclick = () => pxZoom(0.2);
 $("pxZoomOut").onclick = () => pxZoom(-0.2);
@@ -4393,8 +4513,30 @@ $("pxQGo").onclick = () => pxSearch($("pxQ").value);
 $("pxQ").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); pxSearch($("pxQ").value); }
 });
+// 0.2.4 PDF 划词：选区监听挂到 #pxStage，复用同一个 #selBar / updateSelBtn
+let pxNoTextTipAt = 0;
+for (const evt of ["mouseup", "keyup"]) $("pxStage").addEventListener(evt, () => {
+  scheduleSelCheck();
+  if (evt !== "mouseup" || !pdfx) return;
+  const sel = window.getSelection();
+  const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+  if (!text) return;
+  const n = pdfx.mode === "cont" ? pxContCurPage() : pdfx.page;
+  const cached = pdfx.textCache.get(n);
+  // 扫描页：canvas 上虽有选区动作，但该页文本层为空 → 明确提示，不报错
+  if ((!cached || !String(cached.text || "").trim()) && Date.now() - pxNoTextTipAt > 2500) {
+    pxNoTextTipAt = Date.now();
+    toast("该页无文本层，暂不支持划词");
+    return;
+  }
+});
+if (document.selection) document.addEventListener("selectionchange", scheduleSelCheck);
+$("pxStage").addEventListener("mousedown", (ev) => {
+  if (!ev.target.closest || !ev.target.closest("#selBar")) hideSelBtn();
+});
 let pxScrollTick = null;
 $("pxStage").addEventListener("scroll", () => {
+  hideSelBtn();
   if (!pdfx || pdfx.mode !== "cont") return;
   if (pxScrollTick) return;
   pxScrollTick = requestAnimationFrame(() => {
@@ -4580,6 +4722,8 @@ function prepareShadow(paged) {
   const base = document.createElement("style");
   base.textContent = paged ? PAGE_CSS : FLOW_CSS;
   root.appendChild(base);
+  // 0.2.4：影子树重建后重新挂划词选区监听（用 __selBound 防止重复绑定）
+  try { if (typeof bindShadowSelection === "function") bindShadowSelection(); } catch (e) {}
   const seenCss = new Set();
   const addCss = (href) => {
     if (!href || seenCss.has(href)) return;
@@ -5869,7 +6013,7 @@ function bindAnnPop() {
     try {
       await invoke("update_bookmark_note", { key: curKey, id: a.id, note });
       closeAnnPop();
-      await loadBms();
+      if (pdfx && !$("pdfx").hidden) await pxLoadAnnots(pdfx.key); else await loadBms();
       toast(note ? "笔记已保存" : "已清空笔记");
     } catch (e) {
       toast("保存笔记失败：" + e);
@@ -5881,7 +6025,7 @@ function bindAnnPop() {
     try {
       await invoke("delete_bookmark", { key: curKey, id: a.id });
       closeAnnPop();
-      await loadBms();
+      if (pdfx && !$("pdfx").hidden) await pxLoadAnnots(pdfx.key); else await loadBms();
       await refreshBmCounts();
       toast("已删除这条标记");
     } catch (e) {
@@ -5897,6 +6041,16 @@ function bindAnnPop() {
     else closeAnnPop();
   });
   $("pages").addEventListener("scroll", closeAnnPop, { passive: true });
+  // 0.2.4：点 PDF 高亮块 → 复用同一个笔记弹窗查看 / 编辑 / 删除
+  $("pxStage").addEventListener("click", (ev) => {
+    if (!pdfx) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return;
+    const hl = ev.target.closest && ev.target.closest(".px-annot");
+    if (!hl) { closeAnnPop(); return; }
+    const a = (pdfx.annots || []).find((x) => String(x.id) === hl.dataset.id);
+    if (a) openAnnPop(a, ev.clientX, ev.clientY);
+  });
 }
 bindAnnPop();
 
@@ -6127,9 +6281,26 @@ function hideSelBtn() {
 }
 
 // 选中文字的位置：所在章 + 章内比例 + 章标题 + 文字
+/// 0.2.4：正文在 #bookHost 的 Shadow DOM 里，选区要从 shadowRoot 取，
+/// 顶层 document.getSelection 在很多 WebView 里拿不到影子树内的 range。
+function readerSelection() {
+  const host = $("bookHost");
+  const root = host && host.shadowRoot;
+  try {
+    if (root && typeof root.getSelection === "function") {
+      const s = root.getSelection();
+      if (s && s.rangeCount) return s;
+    }
+  } catch (e) {}
+  const top = window.getSelection();
+  // 顶层选区只有落在影子树内才算正文选区
+  if (top && top.rangeCount && root && root.contains(top.anchorNode)) return top;
+  return null;
+}
+
 function selectionSpot() {
   if (!curKey || !chapters.length) return null;
-  const sel = document.getSelection();
+  const sel = readerSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
   const text = sel.toString().replace(/\s+/g, " ").trim();
   if (text.length < 2) return null;
@@ -6171,11 +6342,13 @@ function selectionSpot() {
 }
 
 function updateSelBtn() {
-  if (!$("reader").classList.contains("on")) return hideSelBtn();
-  const spot = selectionSpot();
+  const inPdf = !!(pdfx && !$("pdfx").hidden);
+  if (!inPdf && !$("reader").classList.contains("on")) return hideSelBtn();
+  const spot = inPdf ? pdfSelectionSpot() : selectionSpot();
   if (!spot) return hideSelBtn();
   selSpot = spot;
-  const sel = document.getSelection();
+  const sel = inPdf ? window.getSelection() : readerSelection();
+  if (!sel || !sel.rangeCount) return hideSelBtn();
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   const bar = $("selBar");
   bar.classList.add("on");
@@ -6187,11 +6360,36 @@ function updateSelBtn() {
   bar.style.top = top + "px";
 }
 
-document.addEventListener("mouseup", () => setTimeout(updateSelBtn, 12));
+// 0.2.4：选区监听必须覆盖 Shadow DOM。rAF 合并 mouseup/keyup/selectionchange，
+// 顶层 document 只做兜底；正文的 mouseup/keyup 绑到 bookHost.shadowRoot。
+let selRaf = 0;
+function scheduleSelCheck() {
+  if (selRaf) return;
+  selRaf = requestAnimationFrame(() => { selRaf = 0; updateSelBtn(); });
+}
+document.addEventListener("mouseup", scheduleSelCheck);
+document.addEventListener("keyup", scheduleSelCheck);
 document.addEventListener("selectionchange", () => {
-  const sel = document.getSelection();
+  const sel = readerSelection();
   if (!sel || sel.isCollapsed || !sel.toString().trim()) hideSelBtn();
+  else scheduleSelCheck();
 });
+function bindShadowSelection() {
+  const root = $("bookHost") && $("bookHost").shadowRoot;
+  if (!root || root.__selBound) return;
+  root.__selBound = true;
+  root.addEventListener("mouseup", scheduleSelCheck);
+  root.addEventListener("keyup", scheduleSelCheck);
+  if (typeof root.getSelection === "function") {
+    try {
+      root.addEventListener("selectionchange", () => {
+        const sel = root.getSelection();
+        if (!sel || sel.isCollapsed || !sel.toString().trim()) hideSelBtn();
+        else scheduleSelCheck();
+      });
+    } catch (e) {}
+  }
+}
 
 $("selBar").onmousedown = (ev) => ev.preventDefault(); // 别把选区点没了
 $("selBar").onclick = (ev) => {
@@ -6231,10 +6429,11 @@ $("selCopy").onclick = async () => {
 $("selQuote").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
-  const title = curTitle || "未知书名";
-  const ch = ((chapters[spot.idx] || {}).title || "").trim();
-  const where = [ch, `${Math.round((spot.ratio || 0) * 100)}%`].filter(Boolean).join(" ");
-  const quote = `“${spot.text}” ——《${title}》${where ? " " + where : ""}`;
+  const isPdf = spot.locatorType === "pdf";
+  const title = isPdf ? (pdfx ? pdfx.title : "") : (curTitle || "未知书名");
+  const ch = isPdf ? (spot.chapter || "") : (((chapters[spot.idx] || {}).title || "").trim());
+  const where = isPdf ? ch : [ch, `${Math.round((spot.ratio || 0) * 100)}%`].filter(Boolean).join(" ");
+  const quote = `“${spot.text}” ——《${title || "未知书名"}》${where ? " " + where : ""}`;
   hideSelBtn();
   toast((await copyText(quote)) ? "引用已复制" : "复制失败，请手动 Ctrl+C");
 };
@@ -6409,24 +6608,39 @@ async function loadNotes() {
 }
 
 async function addAnnotation(spot, colorKey, openNotes, noteText = "") {
-  if (!curKey || !spot || !String(spot.text || "").trim()) return null;
+  const bookKey = (spot && spot.bookId) || curKey;
+  if (!bookKey || !spot || !String(spot.text || "").trim()) return null;
   const key = HLS[colorKey] ? colorKey : "gold";
+  const isPdf = spot.locatorType === "pdf";
   try {
     const newId = await invoke("add_bookmark", {
-      key: curKey,
-      href: spot.locationType === "char_offset"
-        ? `${spot.href}#char_offset=${spot.charOffset}`
-        : spot.href,
+      key: bookKey,
+      href: isPdf ? spot.href
+        : spot.locationType === "char_offset"
+          ? `${spot.href}#char_offset=${spot.charOffset}`
+          : spot.href,
       ratio: spot.ratio,
       chapter: spot.chapter,
       text: spot.text,
-      note: noteText || "",
+      note: isPdf
+        ? pxEncodeNote({
+            locatorType: "pdf", locatorVersion: spot.locatorVersion,
+            pageIndex: spot.pageIndex, rects: spot.rects,
+            prefix: spot.prefix, suffix: spot.suffix, color: key,
+          }, noteText)
+        : noteText || "",
       color: HLS[key].color,
       kind: "excerpt",
     });
     hideSelBtn();
-    const sel = document.getSelection();
+    const sel = window.getSelection();
     if (sel) sel.removeAllRanges();
+    if (isPdf) {
+      await pxLoadAnnots(bookKey);
+      await refreshBmCounts();
+      toast(noteText ? "笔记已保存" : `已高亮 · ${HLS[key].label}`);
+      return newId;
+    }
     await loadAnnots();
     await refreshBmCounts();
     if (openNotes) {
@@ -7299,93 +7513,100 @@ async function setImmersive(on) {
 }
 
 let barTimer = null;
+let immersChromeTimer = null; // 旧调用点保留，避免 TDZ / 未声明
 
-function showReaderBars() {
-  clearTimeout(barTimer);
+// 0.2.4：阅读器顶栏自动隐藏 —— EPUB(#reader) 与 PDF(#pdfx) 共用同一套 show/hide。
+// 参数：距宿主顶部 <= 72px 热区滑出，离开 1.2s 自动收起；拖进度条 / 焦点在菜单 /
+// 划词菜单打开 / header 悬停时不收。两套阅读器只共用这里的函数，不再各写一套。
+const CHROME_HIDE_MS = 1200;
+const CHROME_HOT_ZONE = 72;
+
+/// 当前活跃阅读器外壳：PDF 打开时优先 PDF，否则 EPUB
+function activeChromeHost() {
+  const pdf = $("pdfx");
+  if (pdf && !pdf.hidden) return pdf;
   const rd = $("reader");
-  if (!rd) return;
-  rd.classList.remove("bar-idle");
-  // 阅读窗口：控件平时在屏幕外，这里只负责「请出来」
-  if (autoChrome) {
-    clearTimeout(chromeTimer);
-    rd.classList.add("show-chrome");
-  }
+  if (rd && rd.classList.contains("on")) return rd;
+  return null;
 }
 
-function armReaderBars(ms = 2000) {
+/// 这些状态下顶栏锁住不自动收起：进度条拖拽 / 焦点在菜单 / 划词条打开 / header 悬停
+function chromeLocked(host) {
+  const prog = $("rProg");
+  if (prog && prog.classList.contains("drag")) return true;
+  const sel = $("selBar");
+  if (sel && sel.classList.contains("on")) return true;
+  const rset = $("rsetPanel");
+  if (rset && rset.classList.contains("on")) return true;
+  const rj = $("rJump");
+  if (rj && rj.classList.contains("on")) return true;
+  const head = host && host.querySelector("header");
+  if (head && (head.matches(":hover") || head.contains(document.activeElement))) return true;
+  return false;
+}
+
+/// 显示顶栏；传 ms 则顺便安排收起
+function chromeShow(host, ms) {
+  if (!host) return;
   clearTimeout(barTimer);
-  const rd = $("reader");
-  if (!rd || !rd.classList.contains("on")) return;
-  if (autoChrome) {
-    clearTimeout(chromeTimer);
-    chromeTimer = setTimeout(() => {
-      if (!rd.classList.contains("on")) return;
-      // 设置面板 / 划词条 / 跳转框开着时就别收，免得改到一半工具栏没了
-      if ($("rsetPanel").classList.contains("on")) return;
-      if ($("selBar").classList.contains("on")) return;
-      if ($("rJump") && $("rJump").classList.contains("on")) return;
-      if (rd.querySelector("header:hover") || document.querySelector("#reader .status:hover")) return;
-      rd.classList.remove("show-chrome");
-    }, ms);
-    return;
-  }
-  if (rd.classList.contains("immers")) return;
+  host.classList.add("show-chrome");
+  host.classList.remove("bar-idle");
+  if (ms) chromeArm(host, ms);
+}
+
+/// 安排顶栏在 ms 后收起；被锁住则继续等，避免改到一半工具栏消失
+function chromeArm(host, ms = CHROME_HIDE_MS) {
+  clearTimeout(barTimer);
+  if (!host) return;
   barTimer = setTimeout(() => {
-    if (!rd.classList.contains("on") || rd.classList.contains("immers")) return;
-    if ($("rsetPanel").classList.contains("on") || $("selBar").classList.contains("on")) return;
-    const h = rd.querySelector("header");
-    if (h && h.matches(":hover")) return;
-    rd.classList.add("bar-idle");
+    if (!host.classList.contains("show-chrome")) return;
+    if (chromeLocked(host)) { chromeArm(host, ms); return; }
+    host.classList.remove("show-chrome");
   }, ms);
 }
 
-document.addEventListener("mousemove", (ev) => {
+// 兼容既有调用点（不新建第二套实现）
+function showReaderBars() {
+  const host = activeChromeHost();
+  if (!host) return;
+  chromeShow(host);
   const rd = $("reader");
-  if (!rd || !rd.classList.contains("on")) return;
-  // 0.1.71 沉浸模式 / 0.1.72 独立阅读窗口（对标 Readest）：工具栏与底栏都在屏幕外，
-  // 鼠标移到上/下边缘才滑出来，移开就收回。不做"点一下才出现"，看正文时屏幕上没有多余控件。
-  if (immers || autoChrome) {
-    const edge = autoChrome ? 8 : 44;
-    const nearTop = ev.clientY <= edge;
-    const nearBottom = ev.clientY >= window.innerHeight - edge;
-    if (nearTop || nearBottom) {
-      rd.classList.add("show-chrome");
-      clearTimeout(immersChromeTimer);
-      clearTimeout(chromeTimer);
-    } else if (rd.classList.contains("show-chrome")) {
-      clearTimeout(immersChromeTimer);
-      clearTimeout(chromeTimer);
-      immersChromeTimer = setTimeout(() => {
-        // 鼠标还在栏里（点按钮、拖进度）就别收回去
-        const overBar =
-          document.querySelector("#reader header:hover") ||
-          document.querySelector("#reader .status:hover");
-        if (overBar) return;
-        if (autoChrome && $("rsetPanel").classList.contains("on")) return;
-        if (autoChrome && $("rJump") && $("rJump").classList.contains("on")) return;
-        rd.classList.remove("show-chrome");
-      }, 900);
-    }
+  if (rd && rd !== host) rd.classList.remove("bar-idle");
+}
+function armReaderBars(ms = CHROME_HIDE_MS) {
+  chromeArm(activeChromeHost(), ms);
+}
+
+document.addEventListener("mousemove", (ev) => {
+  const host = activeChromeHost();
+  if (!host) return;
+  const rd = $("reader");
+  const r = host.getBoundingClientRect();
+  const nearTop = ev.clientY - r.top <= CHROME_HOT_ZONE;
+  const nearBottom = host === rd && ev.clientY >= r.bottom - CHROME_HOT_ZONE;
+  const head = host.querySelector("header");
+  if (nearTop || nearBottom || (head && head.contains(ev.target))) {
+    chromeShow(host);
     return;
   }
-  if (ev.clientY <= 12) return showReaderBars();
-  const h = rd.querySelector("header");
-  if (h && h.matches(":hover")) return showReaderBars();
-  armReaderBars();
+  if (host.classList.contains("show-chrome")) chromeArm(host);
 });
-let immersChromeTimer = null;
-document.querySelector("#reader header").addEventListener("mouseenter", showReaderBars);
-document.querySelector("#reader header").addEventListener("mouseleave", () => armReaderBars(2000));
-// 0.1.79：点正文任意处直接收起悬浮栏，不用等计时（和 Readest 一致）
+document.querySelector("#reader header").addEventListener("mouseenter", () => chromeShow($("reader")));
+document.querySelector("#reader header").addEventListener("mouseleave", () => chromeArm($("reader")));
+const pxHeaderEl = document.querySelector("#pdfx > header");
+if (pxHeaderEl) {
+  pxHeaderEl.addEventListener("mouseenter", () => chromeShow($("pdfx")));
+  pxHeaderEl.addEventListener("mouseleave", () => chromeArm($("pdfx")));
+}
+// 点正文任意处直接收起悬浮栏（和 Readest 一致）；菜单/进度条内点击不算
 document.addEventListener("pointerdown", (ev) => {
-  const rd = $("reader");
-  if (!rd || !rd.classList.contains("show-chrome")) return;
+  const host = activeChromeHost();
+  if (!host || !host.classList.contains("show-chrome")) return;
   const t = ev.target;
   if (!t || !t.closest) return;
-  if (t.closest("#reader header") || t.closest("#reader .status")) return;
-  if (t.closest("#rsetPanel") || t.closest("#selBar") || t.closest("#rJump")) return;
-  if (t.closest("#rInfoPanel") || t.closest("#rInfoMask")) return;
-  rd.classList.remove("show-chrome");
+  if (t.closest("header, .status, .px-foot")) return;
+  if (t.closest("#rsetPanel,#selBar,#rJump,#rInfoPanel,#rInfoMask,#annPop")) return;
+  host.classList.remove("show-chrome");
 });
 $("immersBtn").onclick = () => setImmersive(!immers);
 $("immersExit").onclick = () => setImmersive(false);

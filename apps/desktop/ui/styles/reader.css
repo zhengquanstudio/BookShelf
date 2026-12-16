@@ -27,6 +27,17 @@
     padding: 10px 20px; overflow: visible; max-height: none; flex-wrap: wrap;
     transition: padding .23s ease, opacity .18s ease, border-color .23s ease;
   }
+  /* 0.2.4：内嵌阅读顶栏也走「默认隐藏、触顶滑出」，与独立窗口 / PDF 共用
+     .show-chrome 状态机。改为 fixed 悬浮，避免 translateY 时挤压正文布局。 */
+  #reader.on:not(.windows-mode):not(.immers) header {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 58;
+    transform: translateY(-100%); opacity: 0; pointer-events: none;
+    transition: transform .28s cubic-bezier(.32,.72,0,1), opacity .18s ease;
+    background: var(--panel-2);
+  }
+  #reader.on:not(.windows-mode):not(.immers).show-chrome header {
+    transform: translateY(0); opacity: 1; pointer-events: auto;
+  }
   .reader h1 { margin: 0; font-size: 15px; font-weight: 600; max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .reader .by { font-size: 11.5px; color: var(--muted); }
   .body { flex: 1; display: flex; min-height: 0; }
