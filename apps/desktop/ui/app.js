@@ -150,15 +150,17 @@ let pageNo = 1;       // 书库当前页（所有视图共用）
 const storedPageSize = localStorage.getItem("bookshelf.pageSize");
 // 0.2.2：自适应分页——按窗口高度与视图项预估高度估算每页数量
 function autoPageSize() {
+  // 0.2.4：自适应每页数量按当前窗口高度估算一屏，统一夹紧到 [12, 120]
+  const clamp = (n) => Math.max(12, Math.min(120, n));
   const h = window.innerHeight || 800;
   const w = window.innerWidth || 1200;
   const avail = Math.max(120, h - 300); // 顶栏 / 标题 / 底栏占去约 300px
-  if (viewMode === "list") return Math.max(10, Math.min(200, Math.floor(avail / 44)));
+  if (viewMode === "list") return clamp(Math.floor(avail / 44));
   const cols = Math.max(1, Math.floor(w / 180));
   const rows = Math.max(1, Math.floor(avail / 240));
-  return Math.max(12, Math.min(480, rows * cols));
+  return clamp(rows * cols);
 }
-let pageSize = storedPageSize === null ? 48 : storedPageSize === "-1" ? autoPageSize() : Math.max(0, Number(storedPageSize) || 0);
+let pageSize = storedPageSize === null ? 24 : storedPageSize === "-1" ? autoPageSize() : Math.max(0, Number(storedPageSize) || 0);
 let bgTaskText = ""; // 后台任务（扫描/导入）状态文案，显示在状态栏中间
 function fmtScanTime(iso) {
   if (!iso) return "尚未扫描";
@@ -179,6 +181,15 @@ let coverV = 0;       // 换封面后递增，避免 WebView 复用旧图
 let libInfo = { kind: "库", ms: 0 };
 // 协议地址由 Rust 侧给出（Windows 是 http://bookshelf.localhost）
 let BASE = "bookshelf://localhost";
+// 0.2.4：内置 pdf.js 静态资源。dev(http/https) 与打包后(Tauri 资源根)都挂在文档根，
+// 统一用 document.baseURI 解析成绝对地址；裸相对 "./vendor/..." 在打包后会从 js/app.js
+// 解析成 js/vendor/... 而取到 HTML（Unexpected token '<'），这是 0.2.4 之前的报错根因。
+const PX_LIB = "vendor/pdfjs/pdf.min.mjs";
+const PX_WORKER = "vendor/pdfjs/pdf.worker.min.mjs";
+const PX_CMAPS = "vendor/pdfjs/cmaps/";
+const PX_FONTS = "vendor/pdfjs/standard_fonts/";
+const pxUrl = (p) => new URL(p, document.baseURI).href;
+const pxIsDev = location.protocol === "http:" || location.protocol === "https:";
 /// 0.1.72 第三轮：阅读窗口当前书的 book_detail 缓存（ⓘ 详情浮层用）
 let readerDetail = null;
 // 当前正在读的书与章节，用来落位置
@@ -328,12 +339,13 @@ async function fillPdfCovers() {
     pdfCoverTried.add(b.key);
     let doc = null;
     try {
+      // 0.2.4：同样改为字节直读，避免打包后 url 回退成 HTML（Unexpected token '<'）。
+      const bytes = await invoke("read_book_bytes", { key: b.key });
       doc = await lib.getDocument({
-        url: `${BASE}/pdf/${encodeURIComponent(b.key)}`,
-        cMapUrl: PX_CMAPS,
+        data: new Uint8Array(bytes),
+        cMapUrl: pxUrl(PX_CMAPS),
         cMapPacked: true,
-        standardFontDataUrl: PX_FONTS,
-        disableAutoFetch: true,
+        standardFontDataUrl: pxUrl(PX_FONTS),
       }).promise;
       const page = await doc.getPage(1);
       const v0 = page.getViewport({ scale: 1 });
@@ -1230,11 +1242,11 @@ function updateVirtualGrid(force = false) {
   const css = getComputedStyle(grid);
   const gapX = parseFloat(css.columnGap) || 0;
   const gapY = parseFloat(css.rowGap) || 0;
-  const min = parseFloat(css.getPropertyValue("--card-min")) || 135;
+  const min = parseFloat(css.getPropertyValue("--card-min")) || 130;
   const cols = Math.max(1, Math.floor((width + gapX) / (min + gapX)));
   const trackW = (width - gapX * (cols - 1)) / cols;
-  // 0.2.1：卡片最大 160px，封面固定 3 / 4.2，书名一行 + 作者/进度一行
-  const cardW = Math.min(trackW, 160);
+  // 0.2.4：卡片封面宽约 130–150px，最大 150，封面固定 3 / 4.2，书名一行 + 作者/进度一行
+  const cardW = Math.min(trackW, 150);
   const rowH = Math.ceil(cardW * (4.2 / 3) + 58);
   const rows = Math.ceil(v.list.length / cols);
   const changed = force || v.cols !== cols || Math.abs(v.trackW - trackW) > 0.5 || Math.abs(v.cardW - cardW) > 0.5 || v.rowH !== rowH || v.gapY !== gapY;
@@ -2963,7 +2975,7 @@ function renderBookDetailOverview(m) {
   title.textContent = m.title;
   const sub = document.createElement("div");
   sub.className = "ri-sub";
-  sub.textContent = [m.author, formatLabel(m.fmt), sizeText(m.size)].join(" · ");
+  sub.textContent = [authorLabel(m), formatLabel(m.fmt), sizeText(m.size)].join(" · ");
   main.append(title, sub);
 
   riSec(main, "阅读进度与笔记");
@@ -3618,21 +3630,21 @@ addEventListener("keydown", (e) => {
 }, true);
 
 // ---------------------------------------------------------------- R7 B6 PDF 视图
-// 内置 pdf.js（ui/vendor/pdfjs），Rust 侧只按 Range 把字节喂过来。
+// 内置 pdf.js（ui/vendor/pdfjs），0.2.4 起 Rust 侧直接把整本字节交给前端。
 // 大文件策略：单页/双页只画当前页；连续模式用占位块，只渲染可视区 ±2 页，
 // 滑远了就把 canvas 拆掉换回占位，500 页也只挂几张大图。
-const PX_LIB = "./vendor/pdfjs/pdf.min.mjs";
-const PX_WORKER = "./vendor/pdfjs/pdf.worker.min.mjs";
-const PX_CMAPS = "./vendor/pdfjs/cmaps/";
-const PX_FONTS = "./vendor/pdfjs/standard_fonts/";
 let pxLib = null;
 let pdfx = null;
 let pxToken = 0;
 
 async function pxLoadLib() {
   if (pxLib) return pxLib;
-  const mod = await import(PX_LIB);
-  mod.GlobalWorkerOptions.workerSrc = new URL(PX_WORKER, document.baseURI).href;
+  // 0.2.4：动态 import 必须传绝对 URL。裸相对 "./vendor/..." 是相对当前脚本 js/app.js
+  // 解析的，打包后落在 js/ 下会去找 js/vendor/pdf.min.mjs（不存在→HTML fallback→Unexpected token '<'）。
+  const mod = await import(/* @vite-ignore */ pxUrl(PX_LIB));
+  // dev 与生产都指向打包后的同一相对资源根，用 baseURI 解析可同时覆盖两种环境；
+  // 生产环境指向 Tauri 打包资源（http://bookshelf.localhost/vendor/pdfjs/），不再是 HTML 错误页。
+  mod.GlobalWorkerOptions.workerSrc = pxIsDev ? "/vendor/pdfjs/pdf.worker.min.mjs" : pxUrl(PX_WORKER);
   pxLib = mod;
   return mod;
 }
@@ -3681,19 +3693,17 @@ async function openPdf(b, view) {
   }
   let doc;
   try {
+    // 0.2.4：不再用 url + Range fetch（打包后协议地址可能回退成 HTML），
+    // 直接让 Rust command 把整本字节读出来交给 pdf.js。text layer 由 pdf.js 自己渲染，
+    // 划词/高亮仍基于页面真实文字，不用 Rust 文本覆盖。
+    const bytes = await invoke("read_book_bytes", { key: b.key });
+    pxSay("正在解析 PDF…");
     const task = lib.getDocument({
-      url: `${BASE}/pdf/${encodeURIComponent(b.key)}`,
-      cMapUrl: new URL(PX_CMAPS, document.baseURI).href,
+      data: new Uint8Array(bytes),
+      cMapUrl: pxUrl(PX_CMAPS),
       cMapPacked: true,
-      standardFontDataUrl: new URL(PX_FONTS, document.baseURI).href,
-      disableAutoFetch: true,
-      rangeChunkSize: 262144,
+      standardFontDataUrl: pxUrl(PX_FONTS),
     });
-    task.onProgress = (p) => {
-      if (!p || !p.total) return;
-      const pct = Math.max(1, Math.min(100, Math.round((p.loaded / p.total) * 100)));
-      pxSay(`正在载入 PDF… ${pct}%`);
-    };
     doc = await task.promise;
   } catch (e) {
     const name = (e && e.name) || "";
@@ -8878,7 +8888,7 @@ async function loadStats() {
     t.className = "title";
     t.textContent = cand.title || "(无标题)";
     const p = document.createElement("div");
-    p.textContent = `已读 ${Math.round(cand.percent * 100)}%${cand.author ? " · " + cand.author : ""}`;
+    p.textContent = `已读 ${Math.round(cand.percent * 100)}%${cand.author ? " · " + authorLabel(cand) : ""}`;
     const bar = document.createElement("div");
     bar.className = "bar";
     const i = document.createElement("i");
@@ -10934,7 +10944,7 @@ function renderDup() {
       t.textContent = b.title || "（无书名）";
       const meta = document.createElement("small");
       const kb = b.size ? `${Math.round(b.size / 1024)} KB` : "大小未知";
-      meta.textContent = [b.author || "作者未知", (b.format || "").toUpperCase(), kb].filter(Boolean).join(" · ");
+      meta.textContent = [authorLabel(b) || "作者未知", (b.format || "").toUpperCase(), kb].filter(Boolean).join(" · ");
       const p = document.createElement("small");
       p.className = "dp";
       p.textContent = b.path;

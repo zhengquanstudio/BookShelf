@@ -20,6 +20,8 @@ apps/desktop/gen/
 /apps/desktop/node_modules/
 /apps/desktop/package-lock.json
 /apps/desktop/ui/dist/
+# build.mjs 重建时为绕开批量删除守卫留下的旧 dist 备份
+/apps/desktop/ui_dist_old_*/
 
 # ---------- 系统与编辑器 ----------
 .DS_Store

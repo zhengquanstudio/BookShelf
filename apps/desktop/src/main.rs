@@ -3069,6 +3069,18 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
     })
 }
 
+/// 0.2.4：把整本 PDF 的原始字节交给前端 pdf.js（`getDocument({ data })`）。
+/// 这样不再依赖 `blob:` URL / 自定义协议 fetch，避免打包后协议地址取不到而回退成 HTML。
+#[tauri::command]
+fn read_book_bytes(key: String) -> Result<Vec<u8>, String> {
+    bookshelf_core::checked_key(&key)?;
+    let entry = entry_of(&key).ok_or_else(|| "找不到这本书".to_string())?;
+    if !is_pdf_book(&entry.path) {
+        return Err("只有 PDF 支持字节直读".into());
+    }
+    std::fs::read(&entry.path).map_err(|e| format!("读取 PDF 失败: {e}"))
+}
+
 /// R7 B6：pdf.js 解出页数后回填，书库卡片、统计、进度条都靠它。
 #[tauri::command]
 fn save_pdf_pages(key: String, pages: i64) -> Result<(), String> {
@@ -7026,6 +7038,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_library,
             fill_covers,
+            read_book_bytes,
             save_pdf_pages,
             set_pdf_cover,
             library_facets,

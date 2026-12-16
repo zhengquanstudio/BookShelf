@@ -220,7 +220,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     list.replaceChildren();
     const head = document.createElement("div");
     head.className = "list-row head";
-    for (const label of ["封面", "书名", "作者", "分类", "格式", "大小", "状态", "进度", "出版社", "出版日期", "添加时间"]) {
+    for (const label of ["封面", "书名", "作者", "分类", "格式", "大小", "状态", "进度", "出版社", "出版日期", "添加时间", "页数"]) {
       head.appendChild(listCell(label));
     }
     list.appendChild(head);
@@ -249,6 +249,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       row.appendChild(listCell(book.publisher || "—", "row-text"));
       row.appendChild(listCell(dateOnly(book.publish_date)));
       row.appendChild(listCell(dateOnly(book.added)));
+      row.appendChild(listCell(book.page_count ? String(book.page_count) : "—", "row-text"));
       row.onclick = () => selectBook(book, row);
       row.ondblclick = () => onOpenBook(book);
       list.appendChild(row);
