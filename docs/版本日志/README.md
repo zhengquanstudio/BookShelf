@@ -19,6 +19,17 @@
 | 0.1.78 | [元数据优先与导入归档](v0.1.78.md) | P1 第 3 步：书内 OPF / CIP 版权页优先（在线候选不覆盖、`copyright-page`/85 只补空缺）、从书库移除、彻底删除本地文件（二次确认·不进撤销栈）、导入即归档向导（预览 / 校验 / 低置信拦截 / 可选删源）、外国作者 `[美]`、外部备份 zip 恢复；新增 9 个 Rust 命令 + `copyright.rs`，零 DB 迁移 | `d678a30` | [472209253](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.78) |
 | 0.1.81 | [稳定性补强与阅读方向](v0.1.81.md) | 撤销与查重分档、统一事务导入、布局/统计/笔记/虚拟滚动、更新检查与选择性同步、阅读器切书结算；新增横排右起与竖排右起（`writing-mode: vertical-rl` + 横向滚动，分页回落连续滚动） | `2a91e27` | [475238101](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.81) |
 | 0.1.87 | [管理器界面精简](v0.1.87.md) | 左栏从 20+ 项三段折叠砍成 6 项扁平（书架 / 收藏 / 在读 / 笔记 / 书签 / 统计），去视图小图标与横线；顶栏「整理▾」升级「⋯」收拢整理/数据/帮助三组，新增离线帮助页与 Ctrl+K；保留 3 个灰显网络导入预留项；补 6 处 DOM 移除后的空值保护、清 Rust 1.100 遗留 lint | `c266956` | [478277394](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.87) |
+| 0.1.88 | [解析层与存储层抽象](v0.1.88.md) | `EbookParser` trait 统一元数据 / 正文 / 资源 API（EPUB / TXT trait 对象分派）；`StorageBackend` 只读存储抽象 + 本地文件系统实现，旧导入 / 打开行为不变 | `b7953fe` | [书格-BookShelf-v0.1.88](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.88) |
+| 0.1.89 | [Markdown 一等支持](v0.1.89.md) | comrak 输出 GFM HTML、H1 切章 H2/H3 进目录、本地图片可读；复用 EPUB 阅读容器，`char_offset` 划线跨重开恢复 | `c22b6d1` | [书格-BookShelf-v0.1.89](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.89) |
+| 0.1.90 | [DOCX 一等支持](v0.1.90.md) | 纯 Rust docboss 输出语义 HTML，H1 切章 H2/H3 保层级、列表 / 表格 / 脚注 / 图片可读；复用 HTML 阅读容器与 `char_offset` 划线 | `669917e` | [书格-BookShelf-v0.1.90](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.90) |
+| 0.1.91 | [Markdown/DOCX 元数据兜底](v0.1.91.md) | Markdown 解析 YAML Front Matter 的 title / author，DOCX 读 `docProps/core.xml`，缺字段回退 H1 与文件名；DOCX 残缺表格补 `td` / `tr` | `cc6587c` | [书格-BookShelf-v0.1.91](https://github.com/zhengquanstudio/BookShelf/releases/tag/书格-BookShelf-v0.1.91) |
+| 0.1.92 | [元数据统一回退与自动发版](v0.1.92.md) | `parse_metadata` 统一 YAML → H1 → 文件名、作者缺补「未知作者」；DOCX 表格 html5ever 二次清洗 + 宽表横向滚动；推 `v*` tag 自动构建发布 NSIS | `6f4674f` | [v0.1.92](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.92) |
+| 0.1.93 | [Markdown/DOCX 阅读修复](v0.1.93.md) | 修分页边界、宽表布局溢出、H1/H2/H3 目录加载与跳转三个阅读残留问题 | `190e8c9` | [v0.1.93](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.93) |
+| 0.1.94 | [视觉精修与测试加固](v0.1.94.md) | 三份 CSS 视觉统一、选区菜单扩展、解析器小修、测试清理加固，为 0.2.0 大改准备干净基线 | `8291365` | [v0.1.94](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.1.94) |
+| 0.2.0 | [主界面重构与产物命名](v0.2.0.md) | 主界面信息架构重构，新增 `ui/js/main-home.js` 独立主页模块；产物改下划线命名；新增 `PROJECT_CONSTRAINTS.md` 与 `prototype.html` | `2c2e0e8` | [v0.2.0](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.0) |
+| 0.2.1 | [全部图书页与待读清单](v0.2.1.md) | 全部图书页重构落地，补分类视图与待读清单；产物改 `Windows-x64` 命名；Release 工作流不再自动上传安装包 | `59e157f` | [v0.2.1](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.1) |
+| 0.2.2 | [笔记闭环与主修](v0.2.2.md) | 笔记 / 书签 / 统计计数口径统一，主界面残留格式与交互修复，笔记从只读推进到闭环 | `4e6ad95` | [v0.2.2](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.2) |
+| 0.2.3 | [笔记编辑删除与作者统一](v0.2.3.md) | 笔记页支持编辑 / 删除，作者展示口径统一，版本信息补定位字段 | `4cfe5da` | [v0.2.3](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.3) |
 
 ## 写法
 
