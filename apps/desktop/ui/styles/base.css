@@ -241,3 +241,5 @@
     flex-direction: column;
     overflow: hidden;
   }
+  /* 0.2.5：封面/图片不可拖拽，也不弹 WebView 原生「另存为」菜单 */
+  img { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }

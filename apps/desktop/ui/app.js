@@ -13,7 +13,7 @@ import {
   FILTER_LABEL, VIEW_LABEL, STATE_OPTIONS, COVER_OPTIONS,
 } from "./js/constants.js";
 import { sizeText, stateText, fileNameOf, matchQuery, formatAuthor as fmtAuthor } from "./js/format.js";
-import { createMainHome } from "./js/main-home.js";
+import { createMainHome, makeCoverPlaceholder, makeFormatBadge } from "./js/main-home.js";
 import {
   currentRoots, rootPaths, hydrateRoots, addRoots, renameRoot, removeRoot, setDefaultRoot, defaultRoot, warmThumbs,
 } from "./js/roots.js";
@@ -227,6 +227,14 @@ function setViewMode(mode, opts) {
 // applyRset() 会走 syncAutoState() → stopAuto()，晚声明会踩 TDZ 让整个 app 起不来。
 let autoRaf = 0, autoLast = 0, autoSpeed = 0, autoTarget = 0;
 let autoRemainder = 0, autoScrollAcc = 0, autoUiTick = 0;
+
+/// 0.2.5：当前是否有任一阅读器在前台（EPUB / PDF 共用自动翻页状态机）。
+/// 用 DOM 判断而非 pdfx 变量，避免模块初始化期 TDZ。
+function readerActive() {
+  const rd = $("reader");
+  const px = $("pdfx");
+  return !!(rd && rd.classList.contains("on")) || !!(px && !px.hidden);
+}
 
 // ---------- 搜索：内存过滤，输入即筛 ----------
 // R7 B2：左侧导航的四个专用视图
@@ -978,7 +986,10 @@ async function rescan() {
 function syncListPager(total, totalPages) {
   const pager = $("listPager");
   if (!pager) return;
-  pager.hidden = totalPages <= 1;
+  // 0.2.5：书库页才预留底栏高度，避免首页 / 统计页底部留空
+  const libraryOn = !!($("libraryView") && !$("libraryView").hidden);
+  $("shell")?.classList.toggle("has-pager", libraryOn && totalPages > 1);
+  pager.hidden = !libraryOn || totalPages <= 1;
   $("fPageLabel").textContent = `${pageNo} / ${totalPages}`;
   $("fPrev").disabled = pageNo <= 1;
   $("fNext").disabled = pageNo >= totalPages;
@@ -1155,19 +1166,8 @@ function scheduleVirtualRender(force = false) {
 const mainScroller = document.querySelector("main");
 if (mainScroller) mainScroller.addEventListener("scroll", () => scheduleVirtualRender(false), { passive: true });
 
-// 无封面占位：白底 + 左上角格式角标 + 底部小字书名
-function coverPlaceholder(b) {
-  const ph = document.createElement("div");
-  ph.className = "ph";
-  const fmt = document.createElement("span");
-  fmt.className = "ph-fmt";
-  fmt.textContent = (b.fmt || "epub").toUpperCase();
-  const t = document.createElement("span");
-  t.className = "ph-t";
-  t.textContent = b.title || "未命名";
-  ph.append(fmt, t);
-  return ph;
-}
+// 无封面占位 / 格式徽章：复用 main-home.js 的唯一实现，避免书库 / 首页两套视觉
+function coverPlaceholder(b) { return makeCoverPlaceholder(b); }
 
 function gridCard(b, i) {
   const card = document.createElement("div");
@@ -1184,15 +1184,18 @@ function gridCard(b, i) {
   card.appendChild(tick);
   const frame = document.createElement("div");
   frame.className = "frame book-cover";
+  frame.dataset.fmt = String((b.fmt || "epub").toLowerCase());
   if (b.cover) {
     const img = document.createElement("img");
     img.loading = "lazy";
+    img.draggable = false;
     img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
     img.onerror = () => {
       img.remove();
       frame.appendChild(coverPlaceholder(b));
     };
     frame.appendChild(img);
+    frame.appendChild(makeFormatBadge(b));
   } else {
     frame.appendChild(coverPlaceholder(b));
   }
@@ -1336,20 +1339,16 @@ function renderFlow(list) {
     it.title = `${b.title || "(无标题)"} · ${authorLabel(b)}`;
     const frame = document.createElement("div");
     frame.className = "fframe";
+    frame.dataset.fmt = String((b.fmt || "epub").toLowerCase());
     const flowPh = () => {
-      const ph = document.createElement("div");
-      ph.className = "fph";
-      const fmt = document.createElement("span");
-      fmt.className = "ph-fmt";
-      fmt.textContent = (b.fmt || "epub").toUpperCase();
-      const tt = document.createElement("span");
-      tt.textContent = (b.title || "").slice(0, 18);
-      ph.append(fmt, tt);
+      const ph = makeCoverPlaceholder(b);
+      ph.classList.add("fph");
       return ph;
     };
     if (b.cover) {
       const img = document.createElement("img");
       img.loading = "lazy";
+      img.draggable = false;
       img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`;
       img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
       img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
@@ -1358,6 +1357,7 @@ function renderFlow(list) {
         frame.prepend(flowPh());
       };
       frame.appendChild(img);
+      frame.appendChild(makeFormatBadge(b));
     } else {
       frame.appendChild(flowPh());
     }
@@ -3360,12 +3360,18 @@ function setReaderBookMeta(b) {
   const title = (b && b.title) || "(无标题)";
   const author = (b && b.author) || "";
   const key = b && b.key;
+  const authorText = authorLabel({ author }) || "未知作者";
   if ($("rsbTitle")) $("rsbTitle").textContent = title;
-  if ($("rsbAuthor")) $("rsbAuthor").textContent = authorLabel({ author }) || "未知作者";
-  const cv = $("rsbCover");
-  if (cv) {
-    if (key) {
-      cv.src = `${BASE}/thumb/${encodeURIComponent(key)}?v=${Date.now()}`;
+  if ($("rsbAuthor")) $("rsbAuthor").textContent = authorText;
+  // 0.2.5：PDF 顶栏信息区复用同一份元数据，不另写填充逻辑
+  if ($("pxRsbTitle")) $("pxRsbTitle").textContent = title;
+  if ($("pxRsbAuthor")) $("pxRsbAuthor").textContent = authorText;
+  const thumb = key ? `${BASE}/thumb/${encodeURIComponent(key)}?v=${Date.now()}` : "";
+  for (const id of ["rsbCover", "pxRsbCover"]) {
+    const cv = $(id);
+    if (!cv) continue;
+    if (thumb) {
+      cv.src = thumb;
       cv.onerror = () => cv.removeAttribute("src");
     } else {
       cv.removeAttribute("src");
@@ -3685,7 +3691,10 @@ function pxSay(msg, isErr) {
 
 async function openPdf(b, view) {
   $("pdfx").hidden = false;
-  $("pxTitle").textContent = b.title || "PDF";
+  // 0.2.5：左上信息区与 EPUB 同构 + 主题同步（去掉黑底）
+  setReaderBookMeta(b);
+  syncPdfPaper();
+  // 0.2.5：书名已由 setReaderBookMeta 填进 #pxRsbTitle；旧的 #pxTitle 已随"返回书库"按钮一并移除
   $("pxCount").textContent = "1 / —";
   $("pxTotal").textContent = "/ —";
   $("pxHit").textContent = "";
@@ -4166,6 +4175,14 @@ async function pxGoto(n) {
 function pxStep(delta) {
   if (!pdfx) return;
   const step = pdfx.mode === "double" ? 2 : 1;
+  // 轻量翻页过渡，与 EPUB 的 transform + opacity 观感一致
+  const list = $("pxList");
+  if (list && list.animate) {
+    list.animate([
+      { opacity: .68, transform: `translateX(${delta > 0 ? 14 : -14}px)` },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { duration: 220, easing: "ease-out" });
+  }
   pxGoto(pdfx.page + delta * step);
 }
 
@@ -4235,6 +4252,8 @@ function pxUpdateChrome() {
     ? `${pdfx.page}-${last} / ${pdfx.pages}`
     : `${pdfx.page} / ${pdfx.pages}`;
   $("pxJump").value = String(pdfx.page);
+  const fill = $("pxProgFill");
+  if (fill) fill.style.width = `${pdfx.pages > 1 ? (pdfx.page / pdfx.pages) * 100 : 100}%`;
   $("pxPrev").disabled = pdfx.page <= 1;
   $("pxNext").disabled = last >= pdfx.pages;
   // 目录里高亮当前所在条
@@ -4357,6 +4376,7 @@ async function pxSavePos() {
 
 async function closePdf() {
   if (!pdfx) return;
+  stopAuto(); // 0.2.5：离开 PDF 立刻停掉共用自动翻页节拍
   await pxSavePos();
   const doc = pdfx.doc;
   pdfx = null;
@@ -4482,9 +4502,45 @@ async function pxSearch(q) {
 }
 
 // ---- 事件
-$("pxBack").onclick = closePdf;
+// 0.2.5：PDF 顶栏按钮全部复用 EPUB 的既有函数，不另开新面板/新详情页。
+// i 信息 → 同一 openReaderInfo()（读数用 READER_KEY || curKey，openPdf 里已设 curKey）
+if ($("pxRsbInfoBtn")) $("pxRsbInfoBtn").onclick = (ev) => {
+  if (ev) ev.stopPropagation();
+  if (!$("pdfx") || $("pdfx").hidden) return;
+  openReaderInfo();
+};
+// Aa 设置 → 同一阅读设置面板
+if ($("pxSetBtn")) $("pxSetBtn").onclick = () => setRsetOpen(!$("rsetPanel").classList.contains("on"));
+// 全屏 → 同一 setWinFull
+if ($("pxFullBtn")) $("pxFullBtn").onclick = () => setWinFull(!winFull);
+// 自动翻页 → 复用 EPUB 的 rset.auto 状态；applyRset→syncAutoState→startAuto 统一调度，
+// 翻页动作由 autoAdvance 的 PDF 分支完成，不另建计时器。
+if ($("pxAutoBtn")) $("pxAutoBtn").onclick = () => {
+  rset.auto = !rset.auto;
+  applyRset();
+};
 $("pxPrev").onclick = () => pxStep(-1);
 $("pxNext").onclick = () => pxStep(1);
+// 0.2.5：PDF 底栏进度条，拖动/点击直接 pxGoto()，与 EPUB #rProg 等价
+const pxProg = $("pxProg");
+if (pxProg) {
+  const pxProgPage = (clientX) => {
+    if (!pdfx || !pdfx.pages) return 1;
+    const r = pxProg.getBoundingClientRect();
+    const f = r.width ? Math.max(0, Math.min(1, (clientX - r.left) / r.width)) : 0;
+    return Math.max(1, Math.min(pdfx.pages, Math.round(f * pdfx.pages)));
+  };
+  pxProg.addEventListener("pointerdown", (ev) => {
+    pxProg.classList.add("drag");
+    try { pxProg.setPointerCapture(ev.pointerId); } catch (e) {}
+    pxGoto(pxProgPage(ev.clientX));
+  });
+  pxProg.addEventListener("pointermove", (ev) => {
+    if (!pxProg.classList.contains("drag")) return;
+    pxGoto(pxProgPage(ev.clientX));
+  });
+  for (const evt of ["pointerup", "pointercancel"]) pxProg.addEventListener(evt, () => pxProg.classList.remove("drag"));
+}
 $("pxMode").onclick = () => {
   const order = ["single", "double", "cont"];
   const i = order.indexOf(pdfx.mode);
@@ -4513,6 +4569,23 @@ $("pxQGo").onclick = () => pxSearch($("pxQ").value);
 $("pxQ").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); pxSearch($("pxQ").value); }
 });
+// 0.2.5：PDF 点击左右 30% 区域翻页（Readest 式），只绑一次。
+// 正在划词 / 点的是按钮或浮层时不翻，避免和选区、高亮点击冲突。
+if ($("pxStage") && !$("pxStage").dataset.flipBound) {
+  $("pxStage").dataset.flipBound = "1";
+  $("pxStage").addEventListener("click", (ev) => {
+    if (!pdfx || $("pdfx").hidden) return;
+    const t = ev.target;
+    if (t && t.closest && t.closest("button,a,input,textarea,select,#selBar,.px-annot,.px-side,.px-results")) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return; // 划词中，交给划词菜单
+    const r = $("pxStage").getBoundingClientRect();
+    if (!r.width) return;
+    const f = (ev.clientX - r.left) / r.width;
+    if (f < 0.3) pxStep(-1);
+    else if (f > 0.7) pxStep(1);
+  });
+}
 // 0.2.4 PDF 划词：选区监听挂到 #pxStage，复用同一个 #selBar / updateSelBtn
 let pxNoTextTipAt = 0;
 for (const evt of ["mouseup", "keyup"]) $("pxStage").addEventListener(evt, () => {
@@ -5104,12 +5177,12 @@ function goPage(p, instant) {
       flow.style.transition = "";
     } else {
       flow.style.transform = `translateX(${-p * paged.step}px)`;
-      // 「覆盖」动画：滑动的同时纸面轻微淡入，接近翻页的观感
-      if (anim === "cover") {
-        const host = $("bookHost");
-        if (host && host.animate) {
-          host.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
-        }
+      // 0.2.5：所有格式统一「位移 + 轻微淡入」的翻页观感，不整页硬切
+      if (anim !== "none" && flow.animate) {
+        flow.animate(
+          [{ opacity: anim === "cover" ? .45 : .72 }, { opacity: 1 }],
+          { duration: anim === "cover" ? 260 : 220, easing: "ease-out" },
+        );
       }
     }
   }
@@ -7036,10 +7109,30 @@ function syncTex() {
   }
 }
 
+/// 0.2.5：把当前阅读主题同步到 PDF 外壳，去掉写死的黑底。
+/// 主题源仍是 activePaper()（与 EPUB 同一处），不新建第二套主题状态。
+function syncPdfPaper() {
+  const host = $("pdfx");
+  if (!host) return;
+  const paper = activePaper();
+  host.style.background = paper.bg;
+  host.style.color = paper.fg;
+  host.dataset.theme = paper.id;
+  host.style.setProperty("--r-paper", paper.bg);
+  host.style.setProperty("--r-fg", paper.fg);
+  for (const sel of [".px-stage", ".px-list", ".px-side", ".px-side .ph", ".px-foot"]) {
+    host.querySelectorAll(sel).forEach((el) => {
+      el.style.background = paper.bg;
+      el.style.color = paper.fg;
+    });
+  }
+}
+
 function applyRset(save = true) {
   const pages = $("pages");
   if (!pages) return;
   const paper = activePaper();
+  syncPdfPaper();
   const rd = $("reader");
   rd.dataset.theme = paper.id;
   // 顶栏 / 底栏 / 详情弹层跟阅读主题同色（Readest 无边框窗口的做法）
@@ -7400,11 +7493,27 @@ function rulerRgb() {
 }
 
 // 三层跟着鼠标走：可关的两侧压暗、色带、定位线；只覆盖正文区，不压顶栏和侧栏
+let rulerMouseX = -1;
 function moveRuler(y) {
   rulerY = y;
   const pages = $("pages");
   if (!pages || !rset.ruler) return;
-  const b = pages.getBoundingClientRect();
+  // 0.2.5：阅读尺只覆盖当前正文列，不再横贯整个阅读区（连续/双页都不压空白与侧栏）
+  let b = pages.getBoundingClientRect();
+  const host = $("bookHost");
+  const sr = host && host.shadowRoot;
+  if (sr) {
+    // 取鼠标所在的那一页 / 列；没有则取第一页
+    const sheets = [...sr.querySelectorAll(".sheet, section[data-sheet], .page, .column")];
+    const hit = sheets.find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && rulerMouseX >= r.left && rulerMouseX <= r.right;
+    }) || sheets.find((el) => el.getBoundingClientRect().width > 0);
+    if (hit) {
+      const r = hit.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) b = r;
+    }
+  }
   if (!b.height || !b.width) return;
   const h = Math.min(Math.max(20, +rset.rulerH || 56), b.height);
   const lw = Math.min(8, Math.max(1, +rset.rulerLW || 2));
@@ -7462,7 +7571,10 @@ document.addEventListener("keydown", (ev) => {
   applyRset();
 });
 
-$("pages").addEventListener("mousemove", (ev) => moveRuler(ev.clientY));
+$("pages").addEventListener("mousemove", (ev) => {
+  rulerMouseX = ev.clientX;
+  moveRuler(ev.clientY);
+});
 $("pages").addEventListener("scroll", () => {
   if (rset.ruler) moveRuler(rulerY);
 });
@@ -7659,11 +7771,13 @@ window.addEventListener("keydown", (ev) => {
 // ---------- R5-09 自动翻页 ----------
 
 function syncAutoBtn() {
-  const b = $("autoBtn");
-  if (!b) return;
   const running = !!rset.auto && (!!autoTimer || !!autoRaf);
-  b.classList.toggle("on", !!rset.auto);
-  b.textContent = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动");
+  const label = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动");
+  const b = $("autoBtn");
+  if (b) { b.classList.toggle("on", !!rset.auto); b.textContent = label; }
+  // 0.2.5：PDF 顶栏的自动按钮共用同一个 rset.auto 状态源
+  const pb = $("pxAutoBtn");
+  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.textContent = label; }
 }
 
 function stopAuto() {
@@ -7685,6 +7799,14 @@ function stopAuto() {
 
 function autoAdvance() {
   if (!curKey) return false;
+  // 0.2.5：PDF 复用同一套自动翻页节拍，只把"前进一页"换成 pxStep
+  const px = $("pdfx");
+  if (px && !px.hidden && pdfx) {
+    if (pdfx.page >= pdfx.pages) return false;
+    pxStep(1);
+    sessMarkAuto();
+    return true;
+  }
   if (isPaged()) {
     measurePaged();
     if (paged.page < paged.total - 1) {
@@ -7714,7 +7836,7 @@ function sessMarkAuto() {
 
 function autoTick() {
   autoTimer = null;
-  if (!rset.auto || !$("reader").classList.contains("on")) return syncAutoBtn();
+  if (!rset.auto || !readerActive()) return syncAutoBtn();
   if (autoLeft <= 1) {
     if (!autoAdvance()) {
       rset.auto = false;
@@ -7741,7 +7863,8 @@ function autoPxPerSec() {
 
 function autoFrame(ts) {
   autoRaf = 0;
-  if (!rset.auto || !$("reader").classList.contains("on") || !curKey || isPaged()) {
+  const pxOn = $("pdfx") && !$("pdfx").hidden;
+  if (!rset.auto || !$("reader").classList.contains("on") || !curKey || isPaged() || pxOn) {
     stopAuto();
     return;
   }
@@ -7793,8 +7916,9 @@ function autoNudge(faster) {
 function startAuto() {
   stopAuto();
   if (!rset.auto || !curKey) return syncAutoBtn();
-  if (isPaged()) {
-    // 分页是「每 N 秒翻一页」，保持原来的离散定时器
+  const pxOn = $("pdfx") && !$("pdfx").hidden;
+  if (pxOn || isPaged()) {
+    // 0.2.5：PDF 与 EPUB 分页一样走「每 N 秒翻一页」离散定时器，共用速度设置
     autoLeft = rset.autoSec;
     autoTimer = setTimeout(autoTick, 1000);
   } else {
@@ -7810,7 +7934,7 @@ function startAuto() {
 }
 
 function syncAutoState() {
-  const want = !!rset.auto && $("reader").classList.contains("on") && !!curKey;
+  const want = !!rset.auto && readerActive() && !!curKey;
   if (want) {
     if (!autoTimer) startAuto();
   } else {
@@ -9147,6 +9271,24 @@ const homeController = createMainHome({
     setCurrent(book.key);
     showDetail(book);
   },
+  // 0.2.5：三行「查看全部」跳对应筛选页；卡片操作统一右键，不再有 ⋯
+  onShelfJump: (target) => {
+    if (target === "reading" || target === "toread") {
+      handleFilterSwitch(target);
+    } else if (target === "recent") {
+      const nav = $("navRecentAdded");
+      if (nav) nav.click();
+    }
+  },
+  // 0.2.5：统计小组件跳转——统计页 / 在读筛选页
+  onStatJump: (target) => {
+    if (target === "reading") {
+      const nav = $("navReading");
+      if (nav) nav.click();
+    } else {
+      openStats();
+    }
+  },
 });
 
 async function openHome() {
@@ -9624,17 +9766,28 @@ $("np2ClearSel") && ($("np2ClearSel").onclick = () => {
 });
 
 // ---------- 搜索框事件 ----------
-$("q").addEventListener("input", refresh);
+// 0.2.5：输入 200ms 防抖；回车 / 清空立即刷新，保留当前筛选与排序（refresh 本身不重置）
+let qTimer = 0;
+$("q").addEventListener("input", () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => { qTimer = 0; refresh(); }, 200);
+});
 $("q").addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
+    clearTimeout(qTimer);
+    qTimer = 0;
     $("q").value = "";
     refresh();
   } else if (ev.key === "Enter") {
+    clearTimeout(qTimer);
+    qTimer = 0;
+    refresh(); // 回车立即搜索，不等防抖
     // 只有一本命中时直接打开，省一次点击
     if (books.length === 1) openBook(books[0]);
   }
 });
 $("qclear").onclick = () => {
+  clearTimeout(qTimer);
   $("q").value = "";
   $("q").focus();
   refresh();
@@ -12206,6 +12359,18 @@ function openBookCtx(x, y) {
     }
   }));
   m.appendChild(ctxSep());
+  // 0.2.5：更多操作子菜单 —— 未实现项置灰占位，不另建第二套动作实现
+  const more = document.createElement("button");
+  more.className = "ctx-i ctx-more";
+  more.disabled = true;
+  more.appendChild(Object.assign(document.createElement("span"), { textContent: "更多操作 ▸" }));
+  m.appendChild(more);
+  for (const label of ["导出笔记", "导出高亮", "导出封面", "复制图书链接", "预缓存", "删除预缓存"]) {
+    const it = ctxItem(label, null, true, "未实现");
+    it.classList.add("ctx-sub");
+    m.appendChild(it);
+  }
+  m.appendChild(ctxSep());
   // 0.1.78：两个删除类动作实装，二次确认弹窗里逐条列真实路径
   m.appendChild(ctxItem("从书库移除（只删记录）", () => {
     const keys = ctxTargets();
@@ -12284,6 +12449,19 @@ bindBookCtx($("grid"), () => currentList, ".card, tbody tr, .flc");
 bindBookCtx($("homeGrid"), () => baseBooks, ".card");
 bindBookCtx($("homeCover"), () => baseBooks, ".cover-cell");
 bindBookCtx($("homeList"), () => baseBooks, ".list-row");
+// 0.2.5：首页上方三行同样走统一右键菜单
+bindBookCtx($("shelfContinueList"), () => baseBooks, ".card");
+bindBookCtx($("shelfRecentList"), () => baseBooks, ".card");
+bindBookCtx($("shelfToreadList"), () => baseBooks, ".card");
+
+// 0.2.5：屏蔽 WebView 原生右键（图片「另存为 / 复制图片」），自定义菜单仍正常弹出。
+// 捕获阶段只 preventDefault，不 stopPropagation，分面/分类的自定义菜单照旧触发。
+document.addEventListener("contextmenu", (ev) => {
+  ev.preventDefault();
+  const img = ev.target && ev.target.closest && ev.target.closest("img");
+  if (img) img.draggable = false;
+}, { capture: true });
+document.querySelectorAll("img").forEach((im) => { im.draggable = false; });
 
 // 全局关闭：点外部 / Esc / 滚轮 / 窗口缩放
 document.addEventListener("mousedown", (ev) => {

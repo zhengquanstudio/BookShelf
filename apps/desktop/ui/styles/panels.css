@@ -564,9 +564,8 @@
   }
   .statusbar .sb-sync.on .dot { opacity: 1; }
 
-  /* 0.2.4：分页条改为正常文档流底栏，不再 sticky 悬浮遮住列表最后几行。
-     它作为 main 滚动区的末尾子项，列表内容完整可见后才出现。 */
-  #listPager.pager-bottom { position: static; bottom: auto; z-index: auto; background: transparent; }
+  /* 0.2.5：分页条已移出 main，作为 shell 的独立底栏固定在状态栏上方。 */
+  #listPager.pager-bottom { position: static; bottom: auto; z-index: auto; background: var(--bg-panel); }
 
   .np2-it .mt { margin-top: 5px; font-size: 11.5px; color: var(--muted-2); }
   .np2-empty { padding: 40px 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 2; }
@@ -656,35 +655,47 @@
   .cm-hint { color: #8c7f6b; }
 
   /* R7 B6：PDF 视图 —— 内置 pdf.js，单页 / 双页 / 连续，可反色 */
+  /* 0.2.5：背景走 EPUB 阅读主题变量（由 syncPdfPaper / applyRset 注入），不再写死黑底 */
   .pdfx { position: fixed; inset: 0; z-index: 71; display: flex; flex-direction: column;
-    background: #14120e; color: #e9e1d2; }
+    background: var(--r-paper, #fbf8f1); color: var(--r-fg, #26221c); }
   .pdfx[hidden] { display: none; }
   .pdfx > header { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
-    background: rgba(20,18,14,.95); border-bottom: 1px solid #332c22; font-size: 12.5px;
+    background: var(--r-paper, #fbf8f1); border-bottom: 1px solid var(--line, #d9d2c4); font-size: 12.5px;
     /* 0.2.4：与 EPUB 顶栏共用同一套自动隐藏行为（默认收起，触顶滑出） */
     transform: translateY(-100%); opacity: 0; pointer-events: none;
     transition: transform .28s cubic-bezier(.32,.72,0,1), opacity .18s ease; }
   .pdfx.show-chrome > header { transform: translateY(0); opacity: 1; pointer-events: auto; }
-  .pdfx > header button { padding: 5px 10px; font-size: 12px; border: 1px solid #453b2d;
-    border-radius: 7px; background: #241f18; color: #e9e1d2; cursor: pointer; }
-  .pdfx > header button:hover { background: #2f2820; }
-  .pdfx > header button.on { background: #3d3325; border-color: #7a6a4c; color: #f4e7c8; }
+  .pdfx > header button { padding: 5px 10px; font-size: 12px; border: 1px solid var(--line, #d9d2c4);
+    border-radius: 7px; background: var(--card, #fffdf8); color: var(--r-fg, #26221c); cursor: pointer; }
+  .pdfx > header button:hover { border-color: var(--accent, #8a6a3f); }
+  .pdfx > header button.on { background: var(--accent-soft, #efe4cd); border-color: var(--accent, #8a6a3f); color: var(--accent-ink, #5c4526); }
+  /* 0.2.5：PDF 顶栏左侧书信息区（与 EPUB .rsb-book 同构） */
+  .px-rsb-book { display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 30vw;
+    padding-right: 8px; border-right: 1px solid var(--line, #d9d2c4); }
+  .px-rsb-cover { width: 30px; height: 42px; object-fit: cover; border-radius: 3px; flex: none;
+    background: var(--cover-bg, #eae3d5); }
+  .px-rsb-cover:not([src]) { visibility: hidden; }
+  .px-rsb-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .px-rsb-meta b { font-size: 12.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .px-rsb-meta span { font-size: 11px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .px-rsb-info { width: 22px; height: 22px; min-width: 22px; padding: 0 !important;
+    border-radius: 50% !important; font-size: 11px !important; line-height: 1; }
   .px-title { font-weight: 600; max-width: 34vw; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; }
   .pdfx .grow { flex: 1; }
   /* 0.2.4：PDF 顶栏模式切换与 EPUB 同款三按钮（单页 / 双页 / 连续） */
-  .pdfx .vmodes { display: flex; border: 1px solid #453b2f; border-radius: 7px; overflow: hidden; }
-  .pdfx .vmodes button { border: 0; border-radius: 0; background: #241f18; color: #d8cfbe; }
-  .pdfx .vmodes button + button { border-left: 1px solid #453b2f; }
-  .pdfx .vmodes button.on { background: #d8cfbe; color: #201c16; }
-  .px-count, .px-zoom { color: #a99b84; font-variant-numeric: tabular-nums; }
+  .pdfx .vmodes { display: flex; border: 1px solid var(--line, #d9d2c4); border-radius: 7px; overflow: hidden; }
+  .pdfx .vmodes button { border: 0; border-radius: 0; background: var(--card, #fffdf8); color: var(--r-fg, #26221c); }
+  .pdfx .vmodes button + button { border-left: 1px solid var(--line, #d9d2c4); }
+  .pdfx .vmodes button.on { background: var(--accent, #8a6a3f); color: var(--accent-ink, #fffdf8); }
+  .px-count, .px-zoom { color: var(--muted, #8a8272); font-variant-numeric: tabular-nums; }
   .px-zoom { min-width: 42px; text-align: center; }
   .px-body { flex: 1; min-height: 0; display: flex; }
   .px-side { width: 244px; flex: 0 0 244px; display: none; overflow: auto;
-    background: #1b1712; border-right: 1px solid #332c22; }
+    background: var(--r-paper, #fbf8f1); border-right: 1px solid var(--line, #d9d2c4); }
   .px-side.on { display: block; }
-  .px-side .ph { padding: 8px 12px; font-size: 11.5px; color: #a99b84;
-    border-bottom: 1px solid #2b241c; position: sticky; top: 0; background: #1b1712; }
+  .px-side .ph { padding: 8px 12px; font-size: 11.5px; color: var(--muted, #8a8272);
+    border-bottom: 1px solid var(--line, #d9d2c4); position: sticky; top: 0; background: var(--r-paper, #fbf8f1); }
   .px-toc button { display: flex; align-items: center; gap: 8px; width: 100%;
     text-align: left; padding: 5px 11px;
     background: none; border: 0; color: #d8cfbe; font-size: 12px; cursor: pointer; }
@@ -724,28 +735,28 @@
     color: #6d6152; font-size: 12px; border-radius: 2px; }
   .px-loading { position: absolute; inset: 0; display: flex; align-items: center;
     justify-content: center; text-align: center; padding: 24px; font-size: 13px;
-    color: #cfc3ad; background: rgba(16,14,11,.72); z-index: 3; line-height: 1.8; }
+    color: var(--r-fg, #26221c); background: var(--r-paper, #fbf8f1); z-index: 3; line-height: 1.8; }
   .px-loading[hidden] { display: none; }
   /* 出错 / 加密这类要人看清楚的提示，单独做成纸色卡片 */
-  .px-loading.err { color: #3a332a; }
+  .px-loading.err { color: var(--r-fg, #26221c); }
   .px-loading.err::before { content: ""; }
-  .px-loading.err > span { background: #f7f2e8; border-radius: 10px;
-    padding: 22px 26px; max-width: 520px; box-shadow: 0 8px 26px rgba(0,0,0,.35);
+  .px-loading.err > span { background: var(--card, #fffdf8); border: 1px solid var(--line, #d9d2c4); border-radius: 10px;
+    padding: 22px 26px; max-width: 520px; box-shadow: 0 8px 26px rgba(0,0,0,.18);
     display: inline-block; font-size: 13.5px; line-height: 1.9; }
   .px-results { position: absolute; right: 12px; top: 12px; width: 300px; max-height: 62%;
-    overflow: auto; background: #1f1a14; border: 1px solid #3a3226; border-radius: 10px;
-    box-shadow: 0 12px 30px rgba(0,0,0,.45); display: none; z-index: 4; }
+    overflow: auto; background: var(--card, #fffdf8); border: 1px solid var(--line, #d9d2c4); border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(0,0,0,.2); display: none; z-index: 4; color: var(--r-fg, #26221c); }
   .px-results.on { display: block; }
-  .px-results .rh { padding: 7px 10px; font-size: 11.5px; color: #a99b84;
-    border-bottom: 1px solid #2b241c; position: sticky; top: 0; background: #1f1a14;
+  .px-results .rh { padding: 7px 10px; font-size: 11.5px; color: var(--muted, #8a8272);
+    border-bottom: 1px solid var(--line, #d9d2c4); position: sticky; top: 0; background: var(--card, #fffdf8);
     display: flex; align-items: center; gap: 8px; }
   .px-results .rh span { flex: 1; }
-  .px-results .rh button { width: auto; border: 0; background: none; color: #a99b84;
+  .px-results .rh button { width: auto; border: 0; background: none; color: var(--muted, #8a8272);
     font-size: 13px; padding: 0 2px; cursor: pointer; }
   .px-results button { display: block; width: 100%; text-align: left; background: none;
-    border: 0; border-bottom: 1px solid #2b241c; color: #d8cfbe; padding: 7px 10px;
+    border: 0; border-bottom: 1px solid var(--line, #d9d2c4); color: var(--r-fg, #26221c); padding: 7px 10px;
     font-size: 12px; cursor: pointer; line-height: 1.5; }
-  .px-results button:hover { background: #2a231a; }
+  .px-results button:hover { background: var(--accent-soft, #efe4cd); }
   .px-results .pg { color: #a99b84; font-size: 11px; margin-right: 6px; }
   .px-results mark { background: #7a6a3a; color: #fff8e2; padding: 0 1px; }
   .px-foot { display: flex; align-items: center; gap: 8px; padding: 6px 12px;
@@ -787,6 +798,55 @@
   .ctxmenu .ctx-i.off { opacity: .42; cursor: not-allowed; }
   .ctxmenu .ctx-i.off:hover { background: transparent; }
   .ctxmenu .ctx-sep { height: 1px; background: var(--line); margin: 4px 8px; }
+  /* 0.2.5：更多操作子菜单占位（未实现项置灰） */
+  .ctxmenu .ctx-more { opacity: .9; cursor: default; font-weight: 600; }
+  .ctxmenu .ctx-more span::after { content: ""; }
+  .ctxmenu .ctx-sub { padding-left: 26px !important; font-size: 12px; opacity: .38; }
+
+  /* ==========================================================================
+     0.2.5：PDF 阅读器视觉与层级修复
+     ========================================================================== */
+  /* 设置/详情/划词条必须盖在 #pdfx(z=71) 上，否则按钮「看起来没反应」 */
+  body:has(#pdfx:not([hidden])) #selBar { z-index: 90; }
+  body:has(#pdfx:not([hidden])) .rset-mask,
+  body:has(#pdfx:not([hidden])) .rinfo-mask { z-index: 88; }
+  body:has(#pdfx:not([hidden])) .rset,
+  body:has(#pdfx:not([hidden])) .rinfo { z-index: 89; }
+  /* 缩略封面放大到与 EPUB 一致 */
+  .px-rsb-cover { width: 38px; height: 52px; }
+  /* 底栏跟随阅读主题，不再写死深色 */
+  .px-foot {
+    background: var(--r-paper, #fbf8f1); border-top: 1px solid var(--line, #d9d2c4);
+    color: var(--r-fg, #26221c); flex: 0 0 auto;
+  }
+  .px-foot input[type=number], .px-search input, .px-search button {
+    background: var(--card, #fffdf8); color: var(--r-fg, #26221c);
+    border: 1px solid var(--line, #d9d2c4);
+  }
+  .px-hit, .px-hint { color: var(--muted, #8a8272); }
+  /* 与 EPUB 等价的阅读进度条：拖动跳页 */
+  .px-prog {
+    position: relative; flex: 1 1 220px; min-width: 120px; max-width: 420px;
+    height: 6px; border-radius: 99px; background: var(--track, #e6dfd2);
+    cursor: pointer; touch-action: none;
+  }
+  .px-prog i {
+    display: block; height: 100%; width: 0; border-radius: 99px;
+    background: var(--accent, #8a6a3f); transition: width .12s ease;
+  }
+  .px-prog.drag i { transition: none; }
+  /* 目录与占位跟随主题 */
+  .px-toc button { color: var(--r-fg, #26221c); }
+  .px-toc button:hover { background: var(--hover-bg-2, var(--accent-soft, #efe4cd)); }
+  .px-toc button.lv2 { color: var(--ink-2, #5a5346); }
+  .px-toc button.lv3, .px-toc button.lv4 { color: var(--muted, #8a8272); }
+  .px-toc button.cur { color: var(--accent, #8a6a3f); }
+  .px-ph {
+    background: repeating-linear-gradient(45deg, var(--bg-panel, #f1eee6), var(--bg-panel, #f1eee6) 10px, var(--soft, #e8e3d7) 10px, var(--soft, #e8e3d7) 20px);
+    color: var(--muted, #8a8272);
+  }
+  .px-page { background: var(--r-paper, #fff); border: 1px solid color-mix(in srgb, var(--line, #d9d2c4) 60%, transparent); }
+  .px-stage.dark .px-page { background: #101010; }
 
   /* ---------- 0.1.77：新建书库 / 重命名 / 批量编辑三个弹窗的表单 ----------
      .uirootrow 原本只在 .uibox（设置弹窗）内有 flex 规则，这里要补一份；

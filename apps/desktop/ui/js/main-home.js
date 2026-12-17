@@ -8,6 +8,37 @@ function percentOf(book) {
   return Math.max(0, Math.min(100, Math.round((Number(book.percent) || 0) * 100)));
 }
 
+// 0.2.5：格式徽章/无封面占位全站唯一实现，app.js 的书库卡片直接复用，不另建一套。
+export function fmtKey(book) {
+  return String((book && book.fmt) || "epub").toLowerCase();
+}
+export function fmtLabel(book) {
+  return fmtKey(book).toUpperCase();
+}
+export function makeFormatBadge(book) {
+  const b = document.createElement("span");
+  b.className = "fmt-badge";
+  b.dataset.fmt = fmtKey(book);
+  b.textContent = fmtLabel(book);
+  return b;
+}
+export function makeCoverPlaceholder(book) {
+  const ph = document.createElement("div");
+  ph.className = "ph";
+  ph.dataset.fmt = fmtKey(book);
+  const big = document.createElement("span");
+  big.className = "ph-fmt-big";
+  big.textContent = fmtLabel(book);
+  const initial = document.createElement("span");
+  initial.className = "ph-initial";
+  initial.textContent = ((book && book.title) || "未").trim().charAt(0) || "未";
+  const title = document.createElement("span");
+  title.className = "ph-t";
+  title.textContent = (book && book.title) || "未命名";
+  ph.append(big, initial, title);
+  return ph;
+}
+
 function recentStamp(book) {
   return Number(book.last_read || book.updated || book.added || 0) || 0;
 }
@@ -61,7 +92,7 @@ function agoText(value) {
   return dateTimeText(value);
 }
 
-export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView, onViewChange, getRoot }) {
+export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView, onViewChange, getRoot, onStatJump, onShelfJump }) {
   const page = $("homePage");
   const coverWall = $("homeCover");
   const grid = $("homeGrid");
@@ -82,47 +113,36 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     $(id).textContent = value;
   }
 
-  // 无封面占位：白底 + 居中书名 + 左上角格式角标
+  // 无封面占位：浅底 + 大格式块 + 衬线首字 + 两行书名，全站复用 makeCoverPlaceholder
   function makePlaceholder(book) {
-    const ph = document.createElement("div");
-    ph.className = "ph";
-    const fmt = document.createElement("span");
-    fmt.className = "ph-fmt";
-    fmt.textContent = (book.fmt || "epub").toUpperCase();
-    const title = document.createElement("span");
-    title.className = "ph-t";
-    title.textContent = book.title || "未命名";
-    ph.append(fmt, title);
-    return ph;
+    return makeCoverPlaceholder(book);
   }
 
   function makeCoverPh(book) {
-    const ph = document.createElement("div");
-    ph.className = "cover-ph";
-    const fmt = document.createElement("span");
-    fmt.className = "ph-fmt";
-    fmt.textContent = (book.fmt || "epub").toUpperCase();
-    const title = document.createElement("span");
-    title.textContent = (book.title || "未命名").slice(0, 8);
-    ph.append(fmt, title);
+    const ph = makeCoverPlaceholder(book);
+    ph.classList.add("cover-ph");
     return ph;
   }
 
   function makeCover(book, className) {
     const cover = document.createElement("div");
     cover.className = className;
+    cover.dataset.fmt = fmtKey(book);
     if (book.cover) {
       const img = document.createElement("img");
       img.alt = book.title || "书籍封面";
       img.loading = "lazy";
+      img.draggable = false;
       img.src = coverUrl(book);
       img.onerror = () => {
         img.remove();
-        cover.appendChild(makePlaceholder(book));
+        cover.appendChild(makeCoverPlaceholder(book));
       };
       cover.appendChild(img);
+      // 0.2.5：有封面也常驻小格式徽章，不只在无封面时显示
+      cover.appendChild(makeFormatBadge(book));
     } else {
-      cover.appendChild(makePlaceholder(book));
+      cover.appendChild(makeCoverPlaceholder(book));
     }
     return cover;
   }
@@ -173,17 +193,20 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     const cell = document.createElement("div");
     cell.className = "cover-cell";
     cell.dataset.key = book.key;
+    cell.dataset.fmt = fmtKey(book);
     cell.title = book.title || "(无标题)";
     if (book.cover) {
       const img = document.createElement("img");
       img.alt = book.title || "书籍封面";
       img.loading = "lazy";
+      img.draggable = false;
       img.src = coverUrl(book);
       img.onerror = () => {
         img.remove();
         cell.prepend(makeCoverPh(book));
       };
       cell.appendChild(img);
+      cell.appendChild(makeFormatBadge(book));
     } else {
       cell.appendChild(makeCoverPh(book));
     }
@@ -230,13 +253,20 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       row.dataset.key = book.key;
       const thumb = document.createElement("div");
       thumb.className = "row-cover";
+      thumb.dataset.fmt = fmtKey(book);
       if (book.cover) {
         const img = document.createElement("img");
         img.alt = "";
         img.loading = "lazy";
+        img.draggable = false;
         img.src = coverUrl(book);
-        img.onerror = () => img.remove();
+        img.onerror = () => {
+          img.remove();
+          thumb.appendChild(makeCoverPh(book));
+        };
         thumb.appendChild(img);
+      } else {
+        thumb.appendChild(makeCoverPh(book));
       }
       row.appendChild(thumb);
       row.appendChild(listCell(book.title || "(无标题)", "row-title"));
@@ -344,7 +374,37 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     }
   }
 
+  // 0.2.5：上方三行固定紧凑卡片（A 方案，不随 viewMode 切换），一行自适应网格。
+  // 复用 makeCard，只取前 8 本，更多走「查看全部」。
+  function renderShelfRows() {
+    const rows = [
+      ["shelfContinue", "shelfContinueList", books
+        .filter((b) => (b.status || "") !== "archived" && b.state !== "finished" &&
+          (b.state === "reading" || Number(b.percent) > 0))
+        .sort((a, b) => recentStamp(b) - recentStamp(a)).slice(0, 8)],
+      ["shelfRecent", "shelfRecentList", books
+        .filter((b) => (b.status || "") !== "archived")
+        .sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0)).slice(0, 8)],
+      ["shelfToread", "shelfToreadList", books
+        .filter((b) => b.toread && (b.status || "") !== "archived")
+        .sort((a, b) => recentStamp(b) - recentStamp(a)).slice(0, 8)],
+    ];
+    for (const [rowId, listId, items] of rows) {
+      const row = $(rowId), host = $(listId);
+      if (!row || !host) continue;
+      row.hidden = !items.length;
+      host.replaceChildren();
+      for (const book of items) {
+        const card = makeCard(book);
+        card.classList.add("shelf-card");
+        host.appendChild(card);
+      }
+    }
+  }
+
   async function renderActivity() {
+    // 0.2.5：4 个统计小组件（今日 / 本周 / 在读 / 连续），点击跳对应筛选 / 统计页
+    const setStat = (id, val) => { const el = $(id); if (el) el.textContent = val; };
     try {
       const goal = Number(localStorage.getItem("bookshelf.stat.goal")) || 30;
       // 0.2.2：带上当前 root，主页的"今日阅读"与书库计数同口径
@@ -352,13 +412,41 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       const stats = await invoke("stats_overview", { goalMinutes: goal, root: root || null });
       if (!opened) return;
       const minutes = Math.max(0, Math.round((Number(stats.today) || 0) / 60));
-      setText("heroToday", `${minutes} 分钟`);
-      setText("heroStreak", `连续 ${Number(stats.streak) || 0} 天`);
+      const weekSec = Array.isArray(stats.week)
+        ? stats.week.reduce((s, d) => s + (Number(d && d.seconds) || 0), 0)
+        : 0;
+      const weekH = Number((weekSec / 3600).toFixed(1));
+      setStat("heroToday", `${minutes} 分`);
+      setStat("heroWeek", `${weekH} 时`);
+      setStat("heroStreak", `${Number(stats.streak) || 0} 天`);
     } catch {
       if (opened) {
-        setText("heroToday", "—");
-        setText("heroStreak", "—");
+        setStat("heroToday", "—");
+        setStat("heroWeek", "—");
+        setStat("heroStreak", "—");
       }
+    }
+    // 在读本数直接从当前书库算，与右侧详情 / 书架同口径
+    const readingCount = books.filter((b) =>
+      (b.status || "") !== "archived" && b.state !== "finished" &&
+      (b.state === "reading" || Number(b.percent) > 0)).length;
+    setStat("heroReading", String(readingCount));
+    // 右栏辅助数据：累计读完 / 本月新增 / 待读，宽屏不留大片空白
+    const finished = books.filter((b) => b.state === "finished" || Number(b.percent) >= 0.99).length;
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+    const monthSec = Math.floor(monthStart.getTime() / 1000);
+    const addedThisMonth = books.filter((b) => (Number(b.added) || 0) >= monthSec).length;
+    const toreadCount = books.filter((b) => b.toread && (b.status || "") !== "archived").length;
+    setText("heroAux", `累计读完 ${finished} 本 · 本月新增 ${addedThisMonth} 本 · 待读 ${toreadCount} 本`);
+    const jumps = [
+      ["statToday", "stats"], ["statWeek", "stats"],
+      ["statReading", "reading"], ["statStreak", "stats"],
+    ];
+    for (const [id, target] of jumps) {
+      const el = $(id);
+      if (el) el.onclick = () => { if (onStatJump) onStatJump(target); };
     }
     try {
       const items = await invoke("recent_opens", { limit: 4 });
@@ -366,9 +454,12 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       const host = $("heroRecent");
       host.replaceChildren();
       if (!items?.length) {
+        // 无动态时给一行简短统计，别让右栏空一大块
+        const toread = books.filter((b) => b.toread && (b.status || "") !== "archived").length;
+        const fav = books.filter((b) => b.favorite && (b.status || "") !== "archived").length;
         const empty = document.createElement("div");
         empty.className = "recent-empty";
-        empty.textContent = "暂无最近动态";
+        empty.textContent = `待读 ${toread} 本 · 收藏 ${fav} 本 · 开始阅读后这里会记录动态`;
         host.appendChild(empty);
         return;
       }
@@ -388,6 +479,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     if (!opened) return;
     renderHero();
     renderShelf();
+    renderShelfRows();
     renderActivity();
   }
 
@@ -402,6 +494,11 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     page.hidden = true;
     heroRequest++;
   }
+
+  // 三行的「查看全部」跳对应筛选页，与左侧导航同一入口
+  page.querySelectorAll("[data-shelf-jump]").forEach((btn) => {
+    btn.onclick = () => { if (onShelfJump) onShelfJump(btn.dataset.shelfJump); };
+  });
 
   $("homeViewSw").onclick = (event) => {
     const button = event.target.closest("button[data-home-view]");

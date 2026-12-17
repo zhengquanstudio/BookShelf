@@ -28,7 +28,9 @@ export function fileNameOf(b) {
 
 
 export function matchQuery(b, q) {
-  const hay = `${b.title || ""}\n${b.author || ""}\n${fileNameOf(b)}`.toLowerCase();
+  // 0.2.5：覆盖书名 / 作者 / 标签 / ISBN / 文件名；列表没下发 isbn/tags 时自然为空。
+  const tags = Array.isArray(b.tags) ? b.tags.join(" ") : (b.tags || "");
+  const hay = `${b.title || ""}\n${b.author || ""}\n${tags}\n${b.isbn || ""}\n${fileNameOf(b)}`.toLowerCase();
   return q
     .toLowerCase()
     .split(/\s+/)

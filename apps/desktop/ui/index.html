@@ -136,15 +136,36 @@
         </div>
       </div>
       <div class="hero-side">
-        <div class="widget">
-          <h3>今日目标</h3>
-          <div class="stat-row"><span class="stat-val" id="heroToday">—</span></div>
-          <div class="stat-row"><span class="stat-val" id="heroStreak">—</span></div>
+        <!-- 0.2.5：4 个统计小组件，点击跳转对应筛选 / 统计页（不做复杂仪表盘） -->
+        <div class="widget stat-widgets">
+          <h3>阅读概览</h3>
+          <div class="mini-stats">
+            <button class="mini-stat" id="statToday" title="今日阅读时长"><span class="ms-label">今日</span><span class="ms-val" id="heroToday">—</span></button>
+            <button class="mini-stat" id="statWeek" title="本周阅读时长"><span class="ms-label">本周</span><span class="ms-val" id="heroWeek">—</span></button>
+            <button class="mini-stat" id="statReading" title="在读本数"><span class="ms-label">在读</span><span class="ms-val" id="heroReading">—</span></button>
+            <button class="mini-stat" id="statStreak" title="连续阅读天数"><span class="ms-label">连续</span><span class="ms-val" id="heroStreak">—</span></button>
+          </div>
+          <div class="hero-aux" id="heroAux">累计读完 — · 本月新增 — · 待读 —</div>
         </div>
         <div class="widget">
           <h3>最近动态</h3>
           <div id="heroRecent"></div>
         </div>
+      </div>
+    </section>
+    <!-- 0.2.5：横向书架行（继续阅读 / 最近添加 / 待读清单），复用卡片渲染与右侧菜单 -->
+    <section class="shelf-rows" id="shelfRows">
+      <div class="shelf-row" id="shelfContinue" hidden>
+        <div class="shelf-row-head"><h2>继续阅读</h2><span class="shelf-row-hint">最近打开的在读图书</span><button class="shelf-more" data-shelf-jump="reading">查看全部 ›</button></div>
+        <div class="shelf-scroll" id="shelfContinueList"></div>
+      </div>
+      <div class="shelf-row" id="shelfRecent" hidden>
+        <div class="shelf-row-head"><h2>最近添加</h2><span class="shelf-row-hint">新入库的图书</span><button class="shelf-more" data-shelf-jump="recent">查看全部 ›</button></div>
+        <div class="shelf-scroll" id="shelfRecentList"></div>
+      </div>
+      <div class="shelf-row" id="shelfToread" hidden>
+        <div class="shelf-row-head"><h2>待读清单</h2><span class="shelf-row-hint">标记为待读的图书</span><button class="shelf-more" data-shelf-jump="toread">查看全部 ›</button></div>
+        <div class="shelf-scroll" id="shelfToreadList"></div>
       </div>
     </section>
     <section class="bookshelf-section">
@@ -204,11 +225,6 @@
       </div>
     </div>
     <div class="grid grid-view" id="grid"></div>
-    <div class="list-pager pager-bottom" id="listPager" hidden>
-      <button id="fPrev" title="上一页">‹</button>
-      <span id="fPageLabel">1 / 1</span>
-      <button id="fNext" title="下一页">›</button>
-    </div>
   </section>
   <section class="statpage" id="statPage" hidden>
     <div class="sp-head">
@@ -294,6 +310,12 @@
     <div class="np2-books" id="np2Books"></div>
   </section>
 </main>
+<!-- 0.2.5：分页条独立于内容滚动区，固定在状态栏上方；只在书库页显示 -->
+<div class="list-pager pager-bottom" id="listPager" hidden>
+  <button id="fPrev" title="上一页">‹</button>
+  <span id="fPageLabel">1 / 1</span>
+  <button id="fNext" title="下一页">›</button>
+</div>
 <aside class="inspector" id="right-panel" aria-label="图书详情">
   <div class="insp-header">
     图书详情
@@ -1197,11 +1219,14 @@
 <!-- R7 B6：PDF 视图 —— pdf.js 渲染，单页/双页/连续 + 适应宽度/整页 + 缩放 + 反色 -->
 <div class="pdfx" id="pdfx" hidden>
   <header>
-    <button id="pxBack">← 返回书库</button>
-    <button id="pxTocBtn" title="目录（T）">目录</button>
-    <span class="px-title" id="pxTitle"></span>
-    <span class="grow"></span>
-    <span class="px-count" id="pxCount">1 / —</span>
+    <!-- 0.2.5：左上信息区与 EPUB 侧栏顶部同构（缩略封面 / 书名 / 作者 / i） -->
+    <div class="px-rsb-book" id="pxRsbBook">
+      <img class="px-rsb-cover" id="pxRsbCover" alt="封面">
+      <div class="px-rsb-meta"><b id="pxRsbTitle">—</b><span id="pxRsbAuthor"></span></div>
+      <button class="rsb-info px-rsb-info" id="pxRsbInfoBtn" title="书籍详情 · 元数据与阅读进度" aria-label="书籍详情">i</button>
+    </div>
+    <button id="pxTocBtn" title="目录（T）">≡ 目录</button>
+    <button id="pxAutoBtn" title="自动翻页">▷ 自动</button>
     <div class="vmodes" id="pxViewModes" title="单页 / 双页 / 连续（M）">
       <button data-mode="single" class="on">单页</button>
       <button data-mode="double">双页</button>
@@ -1213,6 +1238,9 @@
     <span class="px-zoom" id="pxZoom">100%</span>
     <button id="pxZoomIn" title="放大（+）">+</button>
     <button id="pxInvert" title="深色反色（I），彩色页保留原色">反色</button>
+    <button id="pxSetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
+    <button id="pxFullBtn" title="全屏 / 还原（F11）">⛶ 全屏</button>
+    <span class="px-count" id="pxCount">1 / —</span>
   </header>
   <div class="px-body">
     <aside class="px-side" id="pxSide">
@@ -1235,6 +1263,8 @@
       <button id="pxQGo">搜索</button>
       <span class="px-hit" id="pxHit"></span>
     </div>
+    <!-- 0.2.5：与 EPUB 等价的阅读进度条，拖动即 pxGoto() -->
+    <div class="px-prog" id="pxProg" title="拖动跳转页码"><i id="pxProgFill"></i></div>
     <span class="grow"></span>
     <span>跳到</span>
     <input id="pxJump" type="number" min="1" value="1">

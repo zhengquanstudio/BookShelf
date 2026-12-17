@@ -132,10 +132,11 @@ pub fn default_registry() -> ParserRegistry {
 pub fn parser_support_level(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "epub" | "kepub" => "full",
-        "txt" | "md" | "markdown" | "docx" => "full",
+        // 0.2.5：FB2 已由 fb2::render 整本渲染（章节 + 图片 + 目录），与文本类同为一等
+        "txt" | "md" | "markdown" | "html" | "htm" | "xhtml" | "docx" | "fb2" => "full",
         "pdf" => "meta",
         "mobi" | "azw3" | "azw" | "kf8" | "prc" => "full",
-        "kfx" | "fb2" | "cbz" | "doc" => "stub",
+        "kfx" | "cbz" | "cbr" | "doc" => "stub",
         _ => "unsupported",
     }
 }
