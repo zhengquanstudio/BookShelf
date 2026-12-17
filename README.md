@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.4-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.4)
+[![版本](https://img.shields.io/badge/version-0.2.5-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.5)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -68,9 +68,9 @@
 
 ### 下载运行
 
-到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载安装包 `BookShelf-Setup-Windows-x64-0.2.4.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.4.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.4/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载最新版安装包 `BookShelf-Setup-Windows-x64-0.2.5.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.5.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.5/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前 v0.2.4 为本地构建封版，发布链接与附件以最终 Release 页为准；已发布版本见上方版本徽章。
+> 当前 v0.2.5 已正式发布，见上方版本徽章或 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.5)。
 
 ### 从源码构建
 
@@ -80,7 +80,7 @@ npm i -g @tauri-apps/cli@2
 cd apps/desktop
 node ui/build.mjs          # 生成 ui/dist（frontendDist 指向它）
 tauri build --bundles nsis
-# 产物：target/release/bundle/nsis/BookShelf_0.2.4_x64-setup.exe
+# 产物：target/release/bundle/nsis/BookShelf_0.2.5_x64-setup.exe
 ```
 
 > 改了 `apps/desktop/ui/` 下任何一行，都必须先 `node ui/build.mjs` 再 `tauri build`——前端在编译期嵌入，`ui/dist` 不会自动刷新。CI 已加「测试前先构建 ui/dist」这一步。

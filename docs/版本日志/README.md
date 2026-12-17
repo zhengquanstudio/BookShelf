@@ -31,7 +31,7 @@
 | 0.2.2 | [笔记闭环与主修](v0.2.2.md) | 笔记 / 书签 / 统计计数口径统一，主界面残留格式与交互修复，笔记从只读推进到闭环 | `4e6ad95` | [v0.2.2](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.2) |
 | 0.2.3 | [笔记编辑删除与作者统一](v0.2.3.md) | 笔记页支持编辑 / 删除，作者展示口径统一，版本信息补定位字段 | `4cfe5da` | [v0.2.3](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.3) |
 | 0.2.4 | [PDF 修复与视图尺寸统一](v0.2.4.md) | PDF 改字节直读 + pdf.js 绝对 URL（修 `Unexpected token '<'`）；卡片 130–150 / 封面 grid 150 / 列表 12 列；默认分页 24 + 自适应 clamp 12–120；柔和选中态；README 按 GitHub 标准重写 | `06a929c` | [v0.2.4](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.4) |
-| 0.2.5 | [PDF 并入外壳与首页卡片交互](v0.2.5.md) | PDF 去黑底并入阅读主题 / 顶栏 / 左右 30% 翻页 / 自动翻页 / 信息区；阅读尺收窄到正文列；首页 4 统计组件 + 横向书架 + 卡片 ⋯；FB2/HTML 一等支持，README 矩阵如实标注 | 本地未提交 | **未发布（待测试）** |
+| 0.2.5 | [PDF 并入外壳与首页卡片交互](v0.2.5.md) | PDF 去黑底并入阅读主题 / 顶栏 / 左右 30% 翻页 / 自动翻页 / 信息区；阅读尺收窄到正文列；首页 4 统计组件 + 横向书架 + 卡片 ⋯；FB2/HTML 一等支持，README 矩阵如实标注；第二轮修首页布局 / 右键统一 / 格式徽章 / PDF/EPUB 顶栏与边距 / 分页条固定底栏 / 搜索防抖 | `08c2c32` | [v0.2.5](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.5) |
 
 ## 写法
 
