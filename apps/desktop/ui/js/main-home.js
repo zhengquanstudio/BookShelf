@@ -1,5 +1,6 @@
 import { invoke, $ } from "./ipc.js";
 import { sizeText, authorOf } from "./format.js";
+import { armLazyCover } from "./cover-lazy.js";
 
 const HOME_VIEW_KEY = "bookshelf.home.view";
 const HOME_VIEWS = ["cover", "card", "list"];
@@ -133,7 +134,8 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       img.alt = book.title || "书籍封面";
       img.loading = "lazy";
       img.draggable = false;
-      img.src = coverUrl(book);
+      // 0.2.6：进视口才请求缩略图，先让浅底占位撑住，不阻塞首屏
+      armLazyCover(img, coverUrl(book));
       img.onerror = () => {
         img.remove();
         cover.appendChild(makeCoverPlaceholder(book));
@@ -200,7 +202,8 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       img.alt = book.title || "书籍封面";
       img.loading = "lazy";
       img.draggable = false;
-      img.src = coverUrl(book);
+      // 0.2.6：进视口才请求缩略图
+      armLazyCover(img, coverUrl(book));
       img.onerror = () => {
         img.remove();
         cell.prepend(makeCoverPh(book));
@@ -259,7 +262,8 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
         img.alt = "";
         img.loading = "lazy";
         img.draggable = false;
-        img.src = coverUrl(book);
+        // 0.2.6：进视口才请求缩略图
+        armLazyCover(img, coverUrl(book));
         img.onerror = () => {
           img.remove();
           thumb.appendChild(makeCoverPh(book));
@@ -374,20 +378,21 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     }
   }
 
-  // 0.2.5：上方三行固定紧凑卡片（A 方案，不随 viewMode 切换），一行自适应网格。
-  // 复用 makeCard，只取前 8 本，更多走「查看全部」。
+  // 0.2.6 / 3.1：上方三行固定紧凑卡片（A 方案，不随 viewMode 切换），一行自适应网格。
+  // 复用 makeCard；不再 slice(0,8) 硬限制——列数由 CSS grid auto-fill 按容器宽度决定，
+  // 宽屏铺满、缩窗自动减列；超出一行由「查看全部」进入对应筛选页。
   function renderShelfRows() {
     const rows = [
       ["shelfContinue", "shelfContinueList", books
         .filter((b) => (b.status || "") !== "archived" && b.state !== "finished" &&
           (b.state === "reading" || Number(b.percent) > 0))
-        .sort((a, b) => recentStamp(b) - recentStamp(a)).slice(0, 8)],
+        .sort((a, b) => recentStamp(b) - recentStamp(a))],
       ["shelfRecent", "shelfRecentList", books
         .filter((b) => (b.status || "") !== "archived")
-        .sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0)).slice(0, 8)],
+        .sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0))],
       ["shelfToread", "shelfToreadList", books
         .filter((b) => b.toread && (b.status || "") !== "archived")
-        .sort((a, b) => recentStamp(b) - recentStamp(a)).slice(0, 8)],
+        .sort((a, b) => recentStamp(b) - recentStamp(a))],
     ];
     for (const [rowId, listId, items] of rows) {
       const row = $(rowId), host = $(listId);

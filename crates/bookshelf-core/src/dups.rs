@@ -305,7 +305,18 @@ fn to_group(kind: &str, label: String, list: Vec<Raw>, exact: bool) -> DupGroup 
 }
 
 /// 扫描全库重复书。返回按「本数多 → 标签」排序的组。
+/// 3.4：包装 `scan_with_cancel`，无取消标志（向后兼容既有调用 / CLI）。
 pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
+    scan_with_cancel(conn, &std::sync::atomic::AtomicBool::new(false))
+}
+
+/// 3.4：可取消版扫描。判同算法与 `scan` 完全一致——只在最耗时的 full_md5
+/// 循环里检查取消标志；取消时返回 Err("cancelled")，不产生半成品分组。
+pub fn scan_with_cancel(
+    conn: &Connection,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<DupGroup>> {
+    use std::sync::atomic::Ordering;
     let mut all = load(conn)?;
     let mut groups: Vec<DupGroup> = Vec::new();
     let mut used: HashMap<i64, bool> = HashMap::new();
@@ -325,6 +336,10 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
     // (桶成员, 是否字节级确认, 是否有不可读成员)
     let mut hash_groups: Vec<(Vec<usize>, bool, bool)> = Vec::new();
     for bucket in by_quick.into_values().filter(|v| v.len() > 1) {
+        // 3.4：每处理一个候选桶检查一次取消；此处是整段扫描最耗时（读整文件算 MD5）的地方。
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
         let mut exact = true;
         let mut unreadable = false;
         for &i in &bucket {
@@ -419,6 +434,9 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
         by_meta.into_iter().filter(|(_, v)| v.len() > 1).collect();
     meta_groups.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for ((_, _), idxs) in meta_groups {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
         let list = clone_raw(&all, &idxs);
         let formats: std::collections::HashSet<String> =
             list.iter().map(|b| b.format.to_lowercase()).collect();
@@ -483,6 +501,9 @@ pub fn scan(conn: &Connection) -> Result<Vec<DupGroup>> {
     }
     sim_groups.sort_by_key(|v| std::cmp::Reverse(v.len()));
     for idxs in sim_groups {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
         let list = clone_raw(&all, &idxs);
         for &i in &idxs {
             used.insert(all[i].id, true);

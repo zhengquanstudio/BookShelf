@@ -29,13 +29,28 @@ impl EbookParser for PdfParser {
     fn parse_content(&self, path: &Path) -> Result<ParsedContent> {
         // R8 A4：只取元数据却要整份读，先卡 1 GB，别为了个标题把内存吃光
         let bytes = crate::limits::read_file(path, crate::limits::MAX_FILE_BYTES)?;
-        let title = info_value(&bytes, "/Title");
-        let author = info_value(&bytes, "/Author");
+        // 2.4：Info dict 是最高优先级；下面逐项做垃圾值过滤，避免"版权信息/Microsoft Word - xxx"
+        // 这类常见脏值被当成书名。
+        let raw_title = info_value(&bytes, "/Title");
+        let raw_author = info_value(&bytes, "/Author");
         let subject = info_value(&bytes, "/Subject");
         let keywords = info_value(&bytes, "/Keywords");
+        let publisher_raw = info_value(&bytes, "/Publisher");
         let date = info_value(&bytes, "/CreationDate").and_then(|d| pdf_date(&d));
         let producer = info_value(&bytes, "/Producer");
         let page_count = count_pages(&bytes);
+
+        let title = clean_pdf_title(raw_title.as_deref());
+        let author = clean_pdf_author(raw_author.as_deref());
+        // ISBN 只从专门字段取，绝不用版权页整段文本覆盖书名/作者；做 10/13 位校验。
+        let isbn = info_value(&bytes, "/ISBN")
+            .or_else(|| subject.as_deref().and_then(extract_isbn))
+            .or_else(|| keywords.as_deref().and_then(extract_isbn))
+            .and_then(|s| normalize_isbn(&s));
+        let publisher = publisher_raw
+            .as_deref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !is_junk_meta(s) && !s.is_empty());
 
         // 文件名兜底：信息字典里经常是空串（`/Title()`），别把整串文件名当书名
         let mut fallback_manifest = fallback::FallbackParser.parse(path)?;
@@ -49,7 +64,9 @@ impl EbookParser for PdfParser {
             metadata: Metadata {
                 title: title.clone().or(file_meta.title),
                 author_raw: author.clone().or(file_meta.author_raw),
-                publish_date: date,
+                isbn: isbn.clone().or(file_meta.isbn),
+                publisher: publisher.clone().or(file_meta.publisher),
+                publish_date: date.or(file_meta.publish_date),
                 description: subject.clone().or_else(|| keywords.clone()),
                 page_count,
                 meta_source: Some(if has_info {
@@ -72,9 +89,143 @@ impl EbookParser for PdfParser {
         if title.is_none() {
             manifest
                 .warnings
-                .push("PDF 信息字典里没有标题，已用文件名".into());
+                .push("PDF 信息字典里没有可用的标题（可能为版权信息/空值），已用文件名".into());
         }
         Ok(ParsedContent::from_manifest(manifest))
+    }
+}
+
+/// 2.4：PDF 元数据垃圾值判定。这些词出现在 Title/Author 里一律视为无效。
+fn is_junk_meta(s: &str) -> bool {
+    let t = s.trim().to_ascii_lowercase();
+    if t.is_empty() || t.len() > 200 {
+        return true;
+    }
+    // 纯数字 / 纯符号（如书名被写成 "1" 或 "------"）
+    if !t.chars().any(|c| c.is_alphabetic()) {
+        return true;
+    }
+    // 长垃圾片段用子串匹配；短通用词用全等/前缀，避免误伤 The Tempest / 三体 这类正常标题。
+    let junk_fragments = [
+        "microsoft word -",
+        "microsoft word",
+        "版权信息",
+        "版权所有",
+        "copyright",
+        "all rights reserved",
+        "未知作者",
+        "document1",
+    ];
+    if junk_fragments.iter().any(|w| t.contains(w)) {
+        return true;
+    }
+    let junk_exact = [
+        "untitled",
+        "无标题",
+        "未命名",
+        "书名",
+        "title",
+        "author",
+        "cover",
+        "封面",
+        "temp",
+        "draft",
+        "新建",
+        "new document",
+    ];
+    junk_exact.iter().any(|w| t == *w)
+}
+
+/// 2.4：清洗标题——先过滤垃圾值，再去尾部营销段（复用 cleanup::clean_title）。
+fn clean_pdf_title(raw: Option<&str>) -> Option<String> {
+    let s = raw?;
+    if is_junk_meta(s) {
+        return None;
+    }
+    // 只用轻量修整：cleanup::clean_title 面向中文网文营销段，会误伤英文短标题
+    // （如 "The Tempest" → "t"），PDF 标题不适用，这里仅去首尾空白。
+    let cleaned = s.trim();
+    if cleaned.is_empty() || is_junk_meta(cleaned) {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+/// 2.4：清洗作者——过滤垃圾值，去掉"著/编"等尾注仅做轻量修整。
+fn clean_pdf_author(raw: Option<&str>) -> Option<String> {
+    let s = raw?;
+    if is_junk_meta(s) {
+        return None;
+    }
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+/// 2.4：从一段文本里找 ISBN（10/13 位），并做校验位验证。
+fn extract_isbn(raw: &str) -> Option<String> {
+    let digits: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'X' || *c == 'x')
+        .collect();
+    // 取连续的 10 或 13 位候选
+    for win in [13usize, 10] {
+        let bytes = digits.as_bytes();
+        if bytes.len() < win {
+            continue;
+        }
+        for start in 0..=(bytes.len() - win) {
+            let cand: String = digits[start..start + win].to_ascii_uppercase();
+            if valid_isbn(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// ISBN-10 / ISBN-13 校验位。
+fn valid_isbn(s: &str) -> bool {
+    let b = s.as_bytes();
+    if s.len() == 10 {
+        let mut sum = 0u32;
+        for (i, &c) in b.iter().enumerate() {
+            let d = if c == b'X' {
+                10
+            } else if c.is_ascii_digit() {
+                (c - b'0') as u32
+            } else {
+                return false;
+            };
+            sum += d * (10 - i as u32);
+        }
+        return sum % 11 == 0;
+    }
+    if s.len() == 13 {
+        if !s.bytes().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        let mut sum = 0u32;
+        for (i, &c) in b[..12].iter().enumerate() {
+            let d = (c - b'0') as u32;
+            sum += if i % 2 == 0 { d } else { d * 3 };
+        }
+        let check = (10 - (sum % 10)) % 10;
+        return check == (b[12] - b'0') as u32;
+    }
+    false
+}
+
+fn normalize_isbn(s: &str) -> Option<String> {
+    let up = s.trim().to_ascii_uppercase();
+    if valid_isbn(&up) {
+        Some(up)
+    } else {
+        None
     }
 }
 
@@ -327,5 +478,29 @@ trailer
         let (raw, end) = literal_string(b"(A\\(B\\))", 0).unwrap();
         assert_eq!(decode_pdf_string(&raw), "A(B)");
         assert_eq!(end, 8);
+    }
+
+    #[test]
+    fn filters_junk_title_author() {
+        // 2.4：版权信息 / Word 临时名 / untitled / 纯数字 都不该当书名作者
+        assert_eq!(clean_pdf_title(Some("版权信息")), None);
+        assert_eq!(clean_pdf_title(Some("Microsoft Word - 文档1")), None);
+        assert_eq!(clean_pdf_title(Some("untitled")), None);
+        assert_eq!(clean_pdf_title(Some("12345")), None);
+        assert_eq!(clean_pdf_author(Some("未知作者")), None);
+        assert_eq!(clean_pdf_title(Some("  三体  ")).as_deref(), Some("三体"));
+    }
+
+    #[test]
+    fn isbn_checksum() {
+        // 2.4：真实校验位通过，错误校验位拒绝
+        assert!(valid_isbn("9787536692930")); // 三体 ISBN-13
+        assert!(valid_isbn("0306406152")); // ISBN-10 经典样例
+        assert!(!valid_isbn("9787536692931"));
+        assert!(!valid_isbn("1234567890"));
+        assert_eq!(
+            extract_isbn("ISBN 978-7-5366-9293-0 版权所有"),
+            Some("9787536692930".into())
+        );
     }
 }

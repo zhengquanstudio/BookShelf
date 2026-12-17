@@ -5,6 +5,8 @@
 // 不引用 app.js 里的任何全局状态（activeFilter / FORMAT_SPECS / baseBooks …）。
 // 所以 volText、formatSpecFor 这类依赖全局状态的函数仍留在原处。
 import { invoke, listen, $ } from "./js/ipc.js";
+import { armLazyCover, coverUrlOf } from "./js/cover-lazy.js";
+import { openImportStage } from "./js/import-stage.js";
 import {
   allPrefs, hydrateSettings, installSettingsSync, pushAllSettings, flushSettings,
 } from "./js/settings.js";
@@ -279,43 +281,111 @@ function refresh() {
   coverFillTimer = setTimeout(fillMissingCovers, 400);
 }
 
-// R7 B7-02 懒抽封面：一次 6 本，抽到就把卡片上的占位块换成图，不整页重排
+// 0.2.6：封面补完交给后端后台队列（cover_queue_start），前端只订阅 covers-batch 换图。
+// 旧版这里是 200 轮 ×6 本的紧凑轮询，启动瞬间把阻塞线程池吃满、首屏卡住；
+// 现在首屏只显示占位，封面进视口才请求 /thumb，后台队列慢慢补齐并事件通知。
 let coverFillTimer = 0;
 let coverFilling = false;
+
+// 1.5.3：收集当前已渲染、仍在视口附近（含 320px 预取带）且缺封面的书 key。
+// 只扫 DOM 里真实存在的卡片，天然与虚拟滚动对齐；返回按视口从上到下排序。
+function collectVisibleCoverlessKeys() {
+  const out = [];
+  const h = window.innerHeight || 0;
+  const seen = new Set();
+  document.querySelectorAll(
+    '.card[data-key], .cover-cell[data-key], .frame[data-key], .row[data-key]'
+  ).forEach((el) => {
+    const key = el.dataset.key;
+    if (!key || seen.has(key)) return;
+    const b = baseBooks.find((x) => x.key === key);
+    if (!b || b.cover_meta) return;
+    const r = el.getBoundingClientRect();
+    if (r.bottom < -320 || r.top > h + 320) return;
+    seen.add(key);
+    out.push({ key, top: r.top });
+  });
+  out.sort((a, b) => a.top - b.top);
+  return out.slice(0, 12).map((x) => x.key);
+}
+
 async function fillMissingCovers() {
   if (coverFilling) return;
-  // 注意：卡片的 b.cover 扫描时一律写 true，真没图是 <img> onerror 退成 .ph，
-  // 所以这里不能看 b.cover，要看库里的 cover_path（由 fill_covers 返回）。
   if (!baseBooks.length) return;
   coverFilling = true;
   try {
-    let filledAny = 0;
-    for (let round = 0; round < 200; round++) {
-      let r;
-      try {
-        r = await invoke("fill_covers", { limit: 6 });
-      } catch (e) {
-        console.warn("补封面失败", e);
-        break;
-      }
-      const filled = (r && r.filled) || [];
-      if (!filled.length) break;
-      filledAny += filled.length;
-      for (const k of filled) {
-        const b = baseBooks.find((x) => x.key === k);
-        if (b) { b.cover = true; b.cover_meta = true; }
-        swapCoverImg(k);
-      }
-      if (!r || r.remaining <= 0) break;
-    }
+    // 1.5.3：视口内缺封面的书优先补，其余交给后台队列按 added_at DESC 补全
+    await invoke("cover_queue_start", { priority: collectVisibleCoverlessKeys() });
     // Rust 抽不出来的 PDF（首页得 pdf.js 画），这里补
     if (baseBooks.some((b) => (b.fmt || "").toLowerCase() === "pdf" && !b.cover_meta)) {
       await fillPdfCovers();
     }
-    if (filledAny) console.log(`补封面 ${filledAny} 本`);
+  } catch (e) {
+    console.warn("启动封面后台队列失败", e);
   } finally {
     coverFilling = false;
   }
+}
+
+// 1.5.3：滚动时对新进入视口、缺封面的书立即优先补（与后台队列并行，不占其闸门）。
+let coverEnsureBusy = false;
+let coverEnsureRaf = 0;
+function scheduleVisibleCoverEnsure() {
+  if (coverEnsureRaf) return;
+  coverEnsureRaf = requestAnimationFrame(() => {
+    coverEnsureRaf = 0;
+    if (coverEnsureBusy) return;
+    const keys = collectVisibleCoverlessKeys().filter(
+      (k) => (bookByKey(k)?.fmt || "").toLowerCase() !== "pdf"
+    );
+    if (!keys.length) return;
+    coverEnsureBusy = true;
+    invoke("cover_ensure", { keys })
+      .catch((e) => console.warn("视口优先补封面失败", e))
+      .finally(() => { coverEnsureBusy = false; });
+  });
+}
+function bookByKey(key) {
+  return baseBooks.find((x) => x.key === key);
+}
+
+// 收到后台队列 / 视口优先补好的封面：标记元数据并换图。
+// 1.5.3：一批（可能多次 emit）合并到一次 rAF 刷新，coverV 只 +1、DOM 只查一遍，
+// 避免频繁重绘闪烁；coverUrlOf 判断已带当前版本的图不再重复 arm。
+let pendingCoverKeys = new Set();
+let coverFlushRaf = 0;
+function onCoversBatch(e) {
+  const keys = (e && e.payload && e.payload.keys) || [];
+  if (!Array.isArray(keys) || !keys.length) return;
+  for (const k of keys) pendingCoverKeys.add(k);
+  if (coverFlushRaf) return;
+  coverFlushRaf = requestAnimationFrame(() => {
+    coverFlushRaf = 0;
+    const batch = Array.from(pendingCoverKeys);
+    pendingCoverKeys.clear();
+    if (!batch.length) return;
+    const keySet = new Set(batch);
+    for (const b of baseBooks) {
+      if (keySet.has(b.key)) { b.cover = true; b.cover_meta = true; }
+    }
+    coverV++;
+    const v = coverV;
+    const sel = batch.map(
+      (k) => `.frame[data-key="${k}"] img, .cover-cell[data-key="${k}"] img, .card[data-key="${k}"] img`
+    ).join(", ");
+    document.querySelectorAll(sel).forEach((img) => {
+      if (!img.dataset.thumb) return;
+      const k = img.dataset.key || img.closest("[data-key]")?.dataset.key;
+      if (!k || !keySet.has(k)) return;
+      img.dataset.thumb = `${BASE}/thumb/${k}?v=${v}`;
+      img.dataset.fit = `${BASE}/fit/${k}?v=${v}`;
+      // 已是当前版本的图不重复 arm（cover-lazy 内部对相同 URL 也不会二次解码）
+      if (coverUrlOf(img) === img.dataset.thumb) return;
+      armLazyCover(img, getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb);
+    });
+    // 占位块（无 img）现在有封面了，换成图
+    for (const k of batch) swapCoverImg(k);
+  });
 }
 
 // 把某张卡片上的占位块换成封面图（不整页重排）
@@ -1164,7 +1234,11 @@ function scheduleVirtualRender(force = false) {
 }
 
 const mainScroller = document.querySelector("main");
-if (mainScroller) mainScroller.addEventListener("scroll", () => scheduleVirtualRender(false), { passive: true });
+if (mainScroller) mainScroller.addEventListener("scroll", () => {
+  scheduleVirtualRender(false);
+  // 1.5.3：滚动到新区域时，视口内缺封面的书优先补（内部 rAF + busy 去重）
+  if (typeof scheduleVisibleCoverEnsure === "function") scheduleVisibleCoverEnsure();
+}, { passive: true });
 
 // 无封面占位 / 格式徽章：复用 main-home.js 的唯一实现，避免书库 / 首页两套视觉
 function coverPlaceholder(b) { return makeCoverPlaceholder(b); }
@@ -1189,7 +1263,9 @@ function gridCard(b, i) {
     const img = document.createElement("img");
     img.loading = "lazy";
     img.draggable = false;
-    img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+    img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
+    // 0.2.6：书库卡片进视口才请求缩略图
+    armLazyCover(img, getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb);
     img.onerror = () => {
       img.remove();
       frame.appendChild(coverPlaceholder(b));
@@ -1351,7 +1427,8 @@ function renderFlow(list) {
       img.draggable = false;
       img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`;
       img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
-      img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+      // 0.2.6：封面墙进视口才请求缩略图
+      armLazyCover(img, getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb);
       img.onerror = () => {
         img.remove();
         frame.prepend(flowPh());
@@ -1800,7 +1877,9 @@ function listRow(b, i, cols, rowH) {
       if (b.cover) {
         const img = document.createElement("img");
         img.loading = "lazy";
-        img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; img.src = getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb;
+        img.dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; img.dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`;
+        // 0.2.6：列表缩略图进视口才请求
+        armLazyCover(img, getCvOpt().fit === "contain" ? img.dataset.fit : img.dataset.thumb);
         img.onerror = () => img.remove();
         thumb.appendChild(img);
       }
@@ -3883,9 +3962,9 @@ async function pxPaint(box, n, token) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.floor(vp.width * dpr));
   canvas.height = Math.max(1, Math.floor(vp.height * dpr));
-  const ctx = canvas.getContext("2d", { alpha: false });
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // 2.1：透明底，让 .px-page 的主题纸色（--r-paper）透出；不再写死 #ffffff。
+  // 扫描件会自带整页图像覆盖纸色；纯文字页只画墨迹，背景跟随主题。
+  const ctx = canvas.getContext("2d", { alpha: true });
   await page.render({
     canvasContext: ctx,
     viewport: vp,
@@ -3895,9 +3974,9 @@ async function pxPaint(box, n, token) {
   box.innerHTML = "";
   box.appendChild(canvas);
   box.dataset.painted = "1";
-  // 彩页检测：反色时彩色页保留原色，别把插画翻成负片
+  // 彩页检测：反色 / 深色主题时彩色页保留原色，别把插画翻成负片
   box.dataset.color = pxHasColor(canvas) ? "1" : "0";
-  box.classList.toggle("keepcolor", pxInvertOn() && box.dataset.color === "1");
+  box.classList.toggle("keepcolor", (pxInvertOn() || paperIsDark()) && box.dataset.color === "1");
   await pxTextLayer(box, page, vp, n);
   // 0.2.4：本页高亮按归一化坐标叠加，缩放 / 重排后自动重投影
   pxApplyAnnots(box, n - 1);
@@ -4224,8 +4303,11 @@ function pxToggleInvert() {
   pdfx.invert = !pdfx.invert;
   localStorage.setItem("bookshelf.pxInvert", pdfx.invert ? "1" : "0");
   $("pxStage").classList.toggle("dark", pdfx.invert);
+  // 2.1：反色后纸面与墨迹一起翻转（syncPdfPaper 统一算 --r-paper / data-ink），
+  // 已 painted 的页无需重绘 canvas，CSS filter 自动跟随 data-ink。
+  syncPdfPaper();
   for (const box of $("pxList").children) {
-    box.classList.toggle("keepcolor", pdfx.invert && box.dataset.color === "1");
+    box.classList.toggle("keepcolor", (pdfx.invert || paperIsDark()) && box.dataset.color === "1");
   }
   pxSyncButtons();
 }
@@ -4533,6 +4615,8 @@ if (pxProg) {
   pxProg.addEventListener("pointerdown", (ev) => {
     pxProg.classList.add("drag");
     try { pxProg.setPointerCapture(ev.pointerId); } catch (e) {}
+    // 2.3：拖 PDF 进度条期间顶栏保持（chromeLocked 认 pxProg.drag）
+    showReaderBars();
     pxGoto(pxProgPage(ev.clientX));
   });
   pxProg.addEventListener("pointermove", (ev) => {
@@ -4576,10 +4660,15 @@ if ($("pxStage") && !$("pxStage").dataset.flipBound) {
   $("pxStage").addEventListener("click", (ev) => {
     if (!pdfx || $("pdfx").hidden) return;
     const t = ev.target;
-    if (t && t.closest && t.closest("button,a,input,textarea,select,#selBar,.px-annot,.px-side,.px-results")) return;
+    // 2.2：header / 按钮 / 链接 / 输入 / 划词条 / 高亮 / 目录面板 / 搜索结果内点击不翻页。
+    // 用更精确的排除集：只挡真正的交互元素，不挡书页 canvas / 文本层。
+    if (t && t.closest && t.closest("header,button,a,input,textarea,select,#selBar,.px-annot,.px-side,.px-results,.px-loading")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && String(sel).trim()) return; // 划词中，交给划词菜单
-    const r = $("pxStage").getBoundingClientRect();
+    // 2.2：以「点击所在的书页」自身宽度判定 30/70，而不是整个 stage——
+    // 书页居中时 stage 两侧留白会让"点书页左侧"落进中间死区（旧 bug）。
+    const page = t && t.closest ? t.closest(".px-page") : null;
+    const r = (page || $("pxStage")).getBoundingClientRect();
     if (!r.width) return;
     const f = (ev.clientX - r.left) / r.width;
     if (f < 0.3) pxStep(-1);
@@ -7114,12 +7203,24 @@ function syncTex() {
 function syncPdfPaper() {
   const host = $("pdfx");
   if (!host) return;
-  const paper = activePaper();
+  // 2.1：纸面与反色统一由这里决定（EPUB 主题源仍是 activePaper，不建第二套状态）。
+  // 用户点「反色」或当前主题本身就是深色 → 墨迹反白、纸面转深色，保证白字落在深底。
+  const invert = !!(pdfx && pdfx.invert);
+  const base = activePaper();
+  const dark = invert || paperIsDark();
+  const paper = invert && !paperIsDark()
+    ? (PAPERS.find((p) => p.id === "night") || BLACK_PAPER)
+    : base;
   host.style.background = paper.bg;
   host.style.color = paper.fg;
   host.dataset.theme = paper.id;
   host.style.setProperty("--r-paper", paper.bg);
   host.style.setProperty("--r-fg", paper.fg);
+  const stage = $("pxStage");
+  if (stage) {
+    if (dark) stage.dataset.ink = "light";
+    else delete stage.dataset.ink;
+  }
   for (const sel of [".px-stage", ".px-list", ".px-side", ".px-side .ph", ".px-foot"]) {
     host.querySelectorAll(sel).forEach((el) => {
       el.style.background = paper.bg;
@@ -8836,7 +8937,11 @@ function initNavSegs() {
 initNavSegs();
 
 function markActive() {
-  $("navAll").classList.toggle("on", !activeFilter && !homeOpen);
+  // 3.2：最近添加 = 无筛选 + 按加入时间倒序；与「全部」互斥高亮
+  const recentOn = !activeFilter && !homeOpen && filterState.sort === "added";
+  $("navAll").classList.toggle("on", !activeFilter && !homeOpen && !recentOn);
+  const navRecent = $("navRecentAdded");
+  if (navRecent) navRecent.classList.toggle("on", recentOn);
   $("navHome").classList.toggle("on", homeOpen);
   for (const b of $("nav").querySelectorAll("button.row[data-kind], button.row.view")) {
     let hit = false;
@@ -10018,21 +10123,47 @@ $("rootOnboardOk").onclick = async () => {
     $("rootOnboardOk").disabled = false;
   }
 };
-$("miFolder").onclick = () => browseFolders();
+// 1.5.2：「导入文件夹」= 选目录、递归列出其中的电子书进暂存区预览后再入库，
+// 与「书库▾ → 添加书库根目录」(browseFolders，直接扫描登记) 语义分开。
+$("miFolder").onclick = async () => {
+  if (!defaultRoot()) {
+    openRootOnboarding();
+    return;
+  }
+  let picked;
+  try {
+    picked = await invoke("pick_folders");
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+    return;
+  }
+  if (!Array.isArray(picked) || !picked.length) return;
+  await openImportStage(picked, async (okCount) => {
+    if (okCount) {
+      toast(`已从文件夹入库 ${okCount} 本到默认主库`);
+      await reloadCurrent();
+    } else {
+      toast("暂存区没有入库任何书");
+    }
+  });
+};
 $("miFile").onclick = async () => {
   if (!defaultRoot()) {
     openRootOnboarding();
     return;
   }
   try {
-    const rows = await invoke("pick_files", { options: currentImportOptions() });
-    if (!Array.isArray(rows)) return;
-    const ok = rows.filter((r) => r && r.key);
-    if (ok.length) {
-      toast(`已导入 ${ok.length} 本到默认主库`);
-      await reloadCurrent();
-    }
-    for (const r of rows.filter((x) => x && !x.key)) toast(r.message || "导入失败");
+    // 0.2.6：先选路径进暂存区确认，不再直接入库
+    const paths = await invoke("pick_files_paths");
+    if (!Array.isArray(paths) || !paths.length) return;
+    await openImportStage(paths, async (okCount) => {
+      if (okCount) {
+        toast(`已入库 ${okCount} 本到默认主库`);
+        await reloadCurrent();
+      } else {
+        toast("暂存区没有入库任何书");
+      }
+    });
   } catch (e) {
     if (!String(e).includes("没有选择")) toast("选文件失败：" + e);
   }
@@ -10054,10 +10185,15 @@ $("pasteOk").onclick = async () => {
   let title = $("pasteTitle").value.trim();
   if (!title) title = text.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 60) || "粘贴文本";
   try {
-    const b = await invoke("import_pasted_text", { title, text });
+    // 0.2.6：剪贴板先落盘进暂存区，确认后再入库
+    const path = await invoke("import_stage_paste", { title, text });
     $("pasteModal").classList.remove("on");
-    toast("已导入《" + (b.title || title) + "》");
-    await reloadCurrent();
+    await openImportStage([path], async (okCount) => {
+      if (okCount) {
+        toast(`已入库 ${okCount} 本`);
+        await reloadCurrent();
+      }
+    });
   } catch (e) {
     toast("导入失败：" + e);
   }
@@ -11069,6 +11205,30 @@ $("pages").addEventListener("click", (ev) => {
   } catch (e) {
     console.warn("阅读进度订阅失败", e);
   }
+  // 0.2.6：封面后台队列每补完一批就通知换图，前端不再 200 轮紧凑轮询
+  try {
+    await listen("covers-batch", onCoversBatch);
+  } catch (e) {
+    console.warn("封面队列订阅失败", e);
+  }
+  // 1.5.2：拖文件/文件夹进窗口 → 展开后进暂存区预览，不直接入库。
+  // Tauri v2 的原生拖放走 tauri://drag-drop（capabilities 已放行 core:event:allow-listen）。
+  try {
+    await listen("tauri://drag-drop", (e) => {
+      const p = e && e.payload;
+      const paths = (p && Array.isArray(p.paths) && p.paths) ||
+        (p && p.payload && Array.isArray(p.payload.paths) && p.payload.paths) || [];
+      if (!paths.length) return;
+      openImportStage(paths, async (okCount) => {
+        if (okCount) {
+          toast(`已入库 ${okCount} 本到默认主库`);
+          await reloadCurrent();
+        }
+      });
+    });
+  } catch (e) {
+    console.warn("拖放入口订阅失败", e);
+  }
   // R7 B4-02：启动参数 --open=<.opf> 带进来的书，入库后直接打开并提示
   try {
     const po = await invoke("pending_open");
@@ -11182,21 +11342,52 @@ document.addEventListener("click", (ev) => {
 // ---------- 重复书（B2-06） ----------
 let dupGroups = [];
 let dupConfirm = false;
+let dupScanning = false;
+let dupCancelled = false;
+
+// 3.4：后台查重进度条——收到 Rust 的 dup-scan-progress 事件就更新，不阻塞 UI
+function onDupProgress(e) {
+  const p = e && e.payload || {};
+  const bar = $("dupProgress"), fill = $("dupProgressBar");
+  if (!bar || !fill) return;
+  if (p.stage === "cancelled") { dupCancelled = true; return; }
+  bar.hidden = false;
+  fill.style.width = `${Math.max(3, Math.min(100, Number(p.pct) || 0))}%`;
+  if (p.stage === "done") setTimeout(() => { bar.hidden = true; }, 400);
+}
 
 async function scanDup() {
-  $("dupSub").textContent = "正在扫描…";
-    $("dupBody").innerHTML = '<div class="dempty">正在按文件指纹和书名比对…</div>';
+  if (dupScanning) return;
+  dupScanning = true;
+  const cancelBtn = $("dupCancel"), prog = $("dupProgress");
+  $("dupSub").textContent = "后台扫描中…（可继续操作界面）";
+  $("dupBody").innerHTML = '<div class="dempty">正在后台按文件指纹和书名比对…</div>';
   dupConfirm = false;
+  dupCancelled = false;
+  if (cancelBtn) cancelBtn.hidden = false;
+  if (prog) { prog.hidden = false; const f = $("dupProgressBar"); if (f) f.style.width = "5%"; }
   try {
     dupGroups = await invoke("dup_scan");
   } catch (e) {
     dupGroups = [];
-    // N-13：错误文案走 textContent，避免把 Rust 报错串当 HTML 解析
     const err = document.createElement("div");
     err.className = "dempty";
     err.textContent = `扫描失败：${e}`;
     $("dupBody").replaceChildren(err);
     $("dupSub").textContent = "扫描失败";
+    return;
+  } finally {
+    dupScanning = false;
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (prog) prog.hidden = true;
+  }
+  // 3.4：取消后不要显示成「没有重复书」，给明确的中止提示
+  if (dupCancelled) {
+    const msg = document.createElement("div");
+    msg.className = "dempty";
+    msg.textContent = "已取消本次查重，书库未作任何改动。可点「重新扫描」再来。";
+    $("dupBody").replaceChildren(msg);
+    $("dupSub").textContent = "已取消";
     return;
   }
   renderDup();
@@ -11384,6 +11575,35 @@ $("dupBtn").onclick = async () => {
 $("dupClose").onclick = () => $("dupModal").classList.remove("on");
 $("dupDone").onclick = () => $("dupModal").classList.remove("on");
 $("dupRescan").onclick = () => scanDup();
+$("dupCancel").onclick = async () => {
+  try { await invoke("dup_scan_cancel"); } catch (e) { console.warn("取消查重失败", e); }
+  $("dupSub").textContent = "正在中止…";
+};
+// 3.4：导出重复清单为 CSV（不联网、纯本地 Blob 下载）
+$("dupExport").onclick = () => {
+  if (!dupGroups.length) { toast("当前没有可导出的重复清单"); return; }
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const head = ["分组", "判定", "书名", "作者", "格式", "大小(KB)", "路径", "建议保留"];
+  const kindLabel = { exact: "精确", high: "高置信", similar: "疑似", version: "版本", unknown: "不可判定" };
+  const lines = [head.map(esc).join(",")];
+  for (const g of dupGroups) {
+    const keepId = g.books.find((b) => b.suggested)?.id ?? g.books[0]?.id;
+    for (const b of g.books) {
+      lines.push([g.label, kindLabel[g.kind] || g.kind, b.title, b.author, b.format,
+        b.size ? Math.round(b.size / 1024) : "", b.path, b.id === keepId ? "是" : "否"].map(esc).join(","));
+    }
+  }
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `书格-重复清单-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`已导出 ${dupGroups.length} 组清单`);
+};
+// 3.4：订阅后台查重进度（只绑一次）
+try { listen("dup-scan-progress", onDupProgress); } catch (e) { console.warn("查重进度订阅失败", e); }
 $("dupModal").addEventListener("click", (ev) => {
   if (ev.target === $("dupModal")) $("dupModal").classList.remove("on");
 });

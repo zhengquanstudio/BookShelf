@@ -1001,15 +1001,59 @@ fn batch_trash(keys: Vec<String>) -> Result<batch::BatchOutcome, String> {
     Ok(out)
 }
 
-/// R7 B2-06：重复书扫描（只读），返回「文件相同 / 同名同作者」两类分组。
+/// 3.4：查重取消标志。scan 开始前清 false，取消命令置 true；
+/// dups::scan_with_cancel 在最耗时的循环里检查它。
+static DUP_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 3.4：请求取消正在进行的查重。下次检查点会中止扫描，不产生半成品结果。
 #[tauri::command]
-fn dup_scan() -> Result<Vec<bookshelf_core::dups::DupGroup>, String> {
-    let db_path = library_db();
-    if !db_path.exists() {
-        return Ok(Vec::new());
+fn dup_scan_cancel() {
+    DUP_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// R7 B2-06：重复书扫描（只读），返回「文件相同 / 同名同作者」两类分组。
+/// 3.4：整段扫描放进 spawn_blocking，UI 线程不再阻塞；进度经 dup-scan-progress 事件推送；
+/// 判同算法仍由 dups::scan_with_cancel 执行，未改任何判定逻辑。
+#[tauri::command]
+async fn dup_scan(app: tauri::AppHandle) -> Result<Vec<bookshelf_core::dups::DupGroup>, String> {
+    use tauri::Emitter;
+    DUP_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.emit(
+        "dup-scan-progress",
+        serde_json::json!({ "stage": "start", "pct": 5 }),
+    );
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let db_path = library_db();
+        if !db_path.exists() {
+            return Ok(Vec::new());
+        }
+        let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+        bookshelf_core::dups::scan_with_cancel(&conn, &DUP_CANCEL)
+            .map_err(|e| format!("扫描重复书失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("查重线程失败: {e:#}"))?;
+    match out {
+        Ok(groups) => {
+            let _ = app.emit(
+                "dup-scan-progress",
+                serde_json::json!({ "stage": "done", "pct": 100 }),
+            );
+            Ok(groups)
+        }
+        Err(e) => {
+            let cancelled = DUP_CANCEL.load(std::sync::atomic::Ordering::SeqCst);
+            let _ = app.emit(
+                "dup-scan-progress",
+                serde_json::json!({ "stage": if cancelled { "cancelled" } else { "error" }, "pct": 0 }),
+            );
+            if cancelled {
+                Ok(Vec::new()) // 取消不是错误：前端据 cancelled 事件给提示，结果当空处理
+            } else {
+                Err(e)
+            }
+        }
     }
-    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
-    bookshelf_core::dups::scan(&conn).map_err(|e| format!("扫描重复书失败: {e:#}"))
 }
 
 /// R7 B2-06：按行 id 把重复书移入回收站，并写一条撤销记录。
@@ -2038,6 +2082,32 @@ struct ImportedBook {
     message: String,
 }
 
+// ---------- 0.2.6 导入暂存区：薄 command 复用现有解析器，不重写解析 ----------
+/// 暂存区一行：预览时把识别结果交给前端确认/行内编辑，commit 时按 id 回传源路径。
+#[derive(Clone, Serialize)]
+struct StageItem {
+    id: String,   // 前端回传标识（本批内唯一）
+    path: String, // 源文件绝对路径，commit 用它走原导入管线
+    title: String,
+    author: String,
+    format: String,
+    size: u64,
+    source: String,  // embedded / filename / copyright-page /未识别
+    confidence: f64, // 0–100
+    low_confidence: bool,
+    message: String, // 不可导入时的原因（空串表示 OK）
+}
+
+/// commit 的一行处置：action = copy / move / skip；title/author 是行内编辑后的值。
+#[derive(Clone, Deserialize)]
+struct StageCommitItem {
+    id: String,
+    path: String,
+    action: String,
+    title: String,
+    author: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 struct ImportOptions {
@@ -2113,6 +2183,52 @@ async fn pick_files(
     .map_err(|e| format!("导入线程失败: {e:#}"))?
 }
 
+/// 0.2.6：只弹文件选择器返回路径，不入库——供暂存区先预览再决定。
+#[tauri::command]
+async fn pick_files_paths(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_files())
+            .await
+            .map_err(|e| format!("打开文件选择器失败: {e:#}"))?;
+    Ok(picked
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect())
+}
+
+/// 0.2.6：把粘贴文本落盘为 UTF-8 .txt，只返回路径——供暂存区预览。
+#[tauri::command]
+fn import_stage_paste(title: String, text: String) -> Result<String, String> {
+    let name = {
+        let n: String = title
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                _ => c,
+            })
+            .collect();
+        let n = n.trim().trim_matches('.').to_string();
+        if n.is_empty() {
+            "粘贴文本".to_string()
+        } else {
+            n
+        }
+    };
+    let dir = platform::data_dir().join("imports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建导入目录失败: {e:#}"))?;
+    let mut path = dir.join(format!("{name}.txt"));
+    let mut i = 2;
+    while path.exists() {
+        path = dir.join(format!("{name} ({i}).txt"));
+        i += 1;
+    }
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写文本文件失败: {e:#}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// 0.1.76：「添加书籍▾ → 从粘贴文本导入」。把文本落盘成 UTF-8 .txt 再走 `import_text_inner`，
 /// 复用同一条入库路径（指纹 / 章节 / 预扫），不在 JS 里另写一套。
 #[tauri::command]
@@ -2142,6 +2258,254 @@ fn import_pasted_text(title: String, text: String) -> Result<ImportedBook, Strin
     }
     std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写文本文件失败: {e:#}"))?;
     import_text_inner(&path)
+}
+
+/// 1.5.2：把「文件 / 文件夹」统一展开成待预览的文件路径列表，是所有导入入口的
+/// 共同前置：单文件/多文件原样保留（是否支持交给 preview 判定），文件夹递归遍历
+/// （跳过 `.` 开头的内部目录，只收受支持扩展名）。不做任何入库或复制，只列路径。
+#[tauri::command]
+fn import_stage_expand_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    fn collect(path: &Path, out: &mut Vec<String>, depth: usize) {
+        if depth > 12 {
+            return;
+        }
+        if path.is_file() {
+            out.push(path.to_string_lossy().to_string());
+            return;
+        }
+        if !path.is_dir() {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for p in entries {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                collect(&p, out, depth + 1);
+            } else if p.is_file() {
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if bookshelf_core::SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
+                    out.push(p.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for raw in &paths {
+        collect(Path::new(raw), &mut out, 0);
+    }
+    Ok(out)
+}
+
+/// 0.2.6：预览暂存。只读源文件的元数据，不入库、不复制；解析完全复用现有
+/// `parser::default_registry()` / `naming::infer_from_filename()`，前端据此渲染暂存列表。
+#[tauri::command]
+async fn import_stage_preview(paths: Vec<String>) -> Result<Vec<StageItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(paths.len());
+        for (i, raw) in paths.iter().enumerate() {
+            let path = Path::new(raw);
+            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let format = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let base = || StageItem {
+                id: format!("s{i}"),
+                path: raw.clone(),
+                title: path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("未命名")
+                    .to_string(),
+                author: String::new(),
+                format: format.clone(),
+                size,
+                source: "未识别".into(),
+                confidence: 0.0,
+                low_confidence: true,
+                message: String::new(),
+            };
+            if !path.is_file() {
+                let mut it = base();
+                it.message = "文件不存在或不可读".into();
+                out.push(it);
+                continue;
+            }
+            let meta = parser::default_registry()
+                .parse(path)
+                .ok()
+                .map(|m| m.metadata)
+                .or_else(|| {
+                    let inferred = bookshelf_core::naming::infer_from_filename(
+                        &path.file_name().unwrap_or_default().to_string_lossy(),
+                    );
+                    Some(bookshelf_core::Metadata {
+                        title: inferred.title,
+                        author_raw: inferred.author,
+                        volume: inferred.volume,
+                        meta_source: Some("filename".into()),
+                        confidence: 30.0,
+                        ..Default::default()
+                    })
+                });
+            let mut it = base();
+            if let Some(m) = meta {
+                it.title = m.title.clone().unwrap_or(it.title);
+                it.author = m.author_raw.clone().unwrap_or_default();
+                it.source = m.meta_source.clone().unwrap_or_else(|| "未识别".into());
+                it.confidence = m.confidence;
+                it.low_confidence = m.confidence < 60.0
+                    || it.title.trim().is_empty()
+                    || it.author.trim().is_empty();
+            }
+            out.push(it);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("预览线程失败: {e:#}"))?
+}
+
+/// 行内编辑写回：入库成功后用既有 update_book_metadata 把书名/作者覆盖到库与回执。
+fn apply_stage_edit(book: &mut ImportedBook, title: &str, author: &str) {
+    let edited = !title.trim().is_empty() || !author.trim().is_empty();
+    if book.key.is_empty() || !edited {
+        return;
+    }
+    let patch = db::BookPatch {
+        title: if title.trim().is_empty() {
+            None
+        } else {
+            Some(title.trim().to_string())
+        },
+        author: if author.trim().is_empty() {
+            None
+        } else {
+            Some(author.trim().to_string())
+        },
+        ..Default::default()
+    };
+    if let Ok(conn) = db::open_readwrite(&library_db()) {
+        if let Err(e) = db::update_book_metadata(&conn, &book.key, &patch) {
+            eprintln!("暂存行元数据写回失败 {}: {e}", book.key);
+        } else {
+            book.title = title.trim().to_string();
+            book.author = author.trim().to_string();
+        }
+    }
+}
+
+/// 0.2.6 / 1.5.1：按暂存区每行的 action 处置入库。
+/// - skip：不动源文件、不写书库；
+/// - copy：走完整入库管线，把源文件复制归档到默认主库（原文件保留）；
+/// - move：走同一条管线，落盘后做全文 MD5 复核再删源（同卷 rename / 跨卷 copy+remove，
+///   失败回滚、源文件保留），成功记一条操作日志。
+///
+/// 关键：copy/move 都复用现有 `import_paths`（→ `import_one_staged`），不在暂存区
+/// 另写第二套导入/搬移管线。`mode` 仅作前端批量默认值兼容，实际以每行 action 为准。
+#[tauri::command]
+async fn import_stage_commit(
+    items: Vec<StageCommitItem>,
+    mode: String,
+) -> Result<Vec<ImportedBook>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[derive(Default)]
+        struct Group {
+            copy: Vec<(PathBuf, String, String)>, // (源, 行内标题, 行内作者)
+            move_: Vec<(PathBuf, String, String)>,
+            paste: Vec<(PathBuf, String, String)>, // data_dir 内粘贴文本，守卫不允许走归档管线
+        }
+        let mut group = Group::default();
+        let _ = &mode; // 每行 action 为准
+        for it in &items {
+            let _ = &it.id; // 前端行标识，回执/日志按它对齐；消费掉避免 dead_code
+            let path = PathBuf::from(&it.path);
+            let row = (path.clone(), it.title.clone(), it.author.clone());
+            match it.action.as_str() {
+                "skip" => continue, // 1.5.1：跳过=原文件不动、不进书库
+                "move" | "move_trash" => {
+                    if bookshelf_core::is_within(&platform::data_dir(), &path) {
+                        group.paste.push(row); // 粘贴文本无「用户源文件」，按 copy 就地登记
+                    } else {
+                        group.move_.push(row);
+                    }
+                }
+                _ => {
+                    if bookshelf_core::is_within(&platform::data_dir(), &path) {
+                        group.paste.push(row);
+                    } else {
+                        group.copy.push(row);
+                    }
+                }
+            }
+        }
+
+        let mut out: Vec<ImportedBook> = Vec::with_capacity(items.len());
+
+        // 粘贴文本：落盘位置在应用数据目录，复用 import_text_inner 直接登记（copy 语义，
+        // 源文件保留）；这是唯一不能归档到书库的来源，move 对它按 copy 处理。
+        for (path, title, author) in &group.paste {
+            let mut book = match import_text_inner(path) {
+                Ok(b) => b,
+                Err(e) => {
+                    out.push(import_failure(path, e));
+                    continue;
+                }
+            };
+            if book.message.len() < 200 {
+                book.message.push_str("；粘贴文本按复制入库");
+            }
+            apply_stage_edit(&mut book, title, author);
+            out.push(book);
+        }
+
+        // copy / move：复用完整归档管线。import_paths 返回顺序与输入 paths 一致，
+        // 据此把行内编辑精确写回对应书。
+        let run = |rows: &[(PathBuf, String, String)],
+                   action: &str,
+                   out: &mut Vec<ImportedBook>| {
+            if rows.is_empty() {
+                return;
+            }
+            let paths: Vec<PathBuf> = rows.iter().map(|r| r.0.clone()).collect();
+            let opts = ImportOptions {
+                mode: action.to_string(),
+                ..Default::default()
+            };
+            let results = import_paths(paths, opts);
+            for ((src, title, author), mut book) in rows.iter().zip(results) {
+                apply_stage_edit(&mut book, title, author);
+                if action == "move" && !book.key.is_empty() && !book.message.contains("保留源文件")
+                {
+                    append_scan_log(serde_json::json!({
+                        "at": chrono::Local::now().to_rfc3339(),
+                        "kind": "import-stage-move",
+                        "from": src.to_string_lossy(),
+                        "key": book.key,
+                        "message": book.message,
+                    }));
+                }
+                out.push(book);
+            }
+        };
+        run(&group.copy, "copy", &mut out);
+        run(&group.move_, "move", &mut out);
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("入库线程失败: {e:#}"))?
 }
 
 /// `canonicalize()` 在 Windows 会给 `\\?\` 前缀，而扫描目录拿到的路径没有。
@@ -2883,12 +3247,27 @@ fn import_pdf_inner(path: &Path) -> Result<ImportedBook, String> {
     })
 }
 
-/// R7 B7-02：扫描入库只登记文件，封面是空的。这里按格式现抽一张，
-/// 落 covers/<key>.jpg 并写回 cover_path，前端补完就换图。
-/// 同一本书本次运行只试一次，抽不出来（比如 PDF 要 pdf.js）就记下来别反复解析。
-fn cover_tried() -> &'static Mutex<HashSet<String>> {
-    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashSet::new()))
+/// 0.2.6：封面抽取失败计数（key -> 连续失败次数）。
+/// 旧版用 HashSet「本次只试一次」，导致一次失败（文件被占用、磁盘忙）就再也不补；
+/// 现在限次重试：小于 COVER_MAX_RETRY 的下一批还会再试，达到上限才停，不阻塞队列。
+const COVER_MAX_RETRY: u8 = 3;
+fn cover_tried() -> &'static Mutex<HashMap<String, u8>> {
+    static C: OnceLock<Mutex<HashMap<String, u8>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn cover_mark_fail(key: &str) {
+    let mut m = cover_tried().lock().unwrap_or_else(|e| e.into_inner());
+    let n = m.entry(key.to_string()).or_insert(0);
+    *n = n.saturating_add(1);
+}
+fn cover_should_skip(key: &str) -> bool {
+    cover_tried()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .copied()
+        .unwrap_or(0)
+        >= COVER_MAX_RETRY
 }
 
 /// 封面生成闸门：同一时刻只解析一本。首屏几十个 /thumb /fit 请求会排队，
@@ -2954,12 +3333,153 @@ fn cover_bytes_of(path: &Path, format: &str) -> Option<Vec<u8>> {
 /// 现在丢到 blocking 线程池，前端可以并发发、不会再卡住界面。
 #[tauri::command]
 async fn fill_covers(limit: usize) -> Result<CoverFill, String> {
-    tauri::async_runtime::spawn_blocking(move || fill_covers_blocking(limit))
+    tauri::async_runtime::spawn_blocking(move || fill_covers_blocking(limit, None))
         .await
         .map_err(|e| format!("补封面线程失败: {e:#}"))?
 }
 
-fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
+/// 0.2.6：封面后台队列。一次性把缺封面的书分批补完，每批小量（4 本）后台处理，
+/// 每批完成 emit `covers-batch` 通知前端换图；同一时刻只允许一个队列在跑。
+/// 与前端的 fillMissingCovers 200 轮紧凑轮询相比：不阻塞首屏、批间主动让出、失败限次重试。
+static COVER_QUEUE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+async fn cover_queue_start(
+    app: tauri::AppHandle,
+    priority: Option<Vec<String>>,
+) -> Result<usize, String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+    if COVER_QUEUE_RUNNING.swap(true, Ordering::SeqCst) {
+        return Ok(0); // 已在跑，不重复起队列
+    }
+    // 1.5.3：视口内 / 用户刚请求的书优先补。priority 只在队首生效一次，
+    // 之后仍按 added_at DESC 补全其余；失败限次规则不变。
+    tauri::async_runtime::spawn(async move {
+        let mut total = 0usize;
+        let mut first = true;
+        loop {
+            let is_priority = first && priority.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+            first = false;
+            let keys = if is_priority { priority.clone() } else { None };
+            let batch =
+                tauri::async_runtime::spawn_blocking(move || fill_covers_blocking(4, keys)).await;
+            let r = match batch {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    eprintln!("封面队列批次失败: {e}");
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("封面队列线程失败: {e}");
+                    break;
+                }
+            };
+            if r.filled.is_empty() {
+                // 优先级批次没补到（都已生成 / 达重试上限），继续走常规队列，
+                // 不能在这里 break，否则视口优先请求会挡住其余书的补全。
+                if is_priority {
+                    continue;
+                }
+                break;
+            }
+            total += r.filled.len();
+            let _ = app.emit("covers-batch", serde_json::json!({ "keys": r.filled }));
+            // 每批都是一次 spawn_blocking().await，await 处已把控制权交回 executor，
+            // 事件循环有机会处理 UI 与取消；不需要 tokio::yield_now（本壳未直接依赖 tokio）。
+        }
+        COVER_QUEUE_RUNNING.store(false, Ordering::SeqCst);
+        let _ = app.emit("covers-batch-done", serde_json::json!({ "total": total }));
+    });
+    Ok(0)
+}
+
+/// 1.5.3：用户刚滚到 / 刚请求的书，立刻优先补封面（与后台队列并行，互不占用闸门）。
+/// 复用 fill_one_cover 同一套生成逻辑与失败限次；返回这次真正补到的 key 列表。
+#[tauri::command]
+async fn cover_ensure(app: tauri::AppHandle, keys: Vec<String>) -> Result<Vec<String>, String> {
+    use tauri::Emitter;
+    let filled = tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+        let covers = platform::data_dir().join("covers");
+        std::fs::create_dir_all(&covers).map_err(|e| format!("建封面目录失败: {e:#}"))?;
+        let mut filled = Vec::new();
+        for key in &keys {
+            let row: Option<(String, String)> = conn
+                .query_row(
+                    "SELECT file_path, format FROM books WHERE quick_hash = ?1
+                     AND (cover_path IS NULL OR cover_path = '')",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            if let Some((file, fmt)) = row {
+                if fill_one_cover(&conn, &covers, key, &file, &fmt) {
+                    filled.push(key.clone());
+                }
+            }
+        }
+        Ok::<Vec<String>, String>(filled)
+    })
+    .await
+    .map_err(|e| format!("优先补封面失败: {e:#}"))??;
+    if !filled.is_empty() {
+        let _ = app.emit(
+            "covers-batch",
+            serde_json::json!({ "keys": filled.clone() }),
+        );
+    }
+    Ok(filled)
+}
+
+/// 给一本书现抽并落盘封面大图。返回 true 表示这次真补到了（供队列统计/filled）。
+/// 所有失败路径都 cover_mark_fail(key)，配合 COVER_MAX_RETRY=3 限次，不阻塞队列。
+fn fill_one_cover(
+    conn: &rusqlite::Connection,
+    covers: &Path,
+    key: &str,
+    file: &str,
+    fmt: &str,
+) -> bool {
+    if cover_should_skip(key) {
+        return false;
+    }
+    let path = Path::new(file);
+    if !path.is_file() {
+        cover_mark_fail(key);
+        return false;
+    }
+    let Some(raw) = cover_bytes_of(path, fmt) else {
+        cover_mark_fail(key);
+        return false;
+    };
+    let Ok(jpeg) = make_thumb(&raw, 512, 768) else {
+        cover_mark_fail(key);
+        return false;
+    };
+    // R8 A3：key 参与拼路径，先净化再落盘
+    let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(key)));
+    if std::fs::write(&out, &jpeg).is_err() {
+        cover_mark_fail(key);
+        return false;
+    }
+    // R8 B1：库写不进去时别留一个「有封面文件、库里没记录」的孤儿
+    if let Err(e) = db::set_cover_path(conn, key, &out.display().to_string()) {
+        let _ = std::fs::remove_file(&out);
+        cover_mark_fail(key);
+        eprintln!("补封面写库失败 {key}: {e}");
+        return false;
+    }
+    // 0.1.74：cover_path 刚写进库，按旧封面生成的缩略图已过期。
+    // 关键：这里**不要**再把 512×768 的 jpeg 塞进 thumbs() 内存 ——
+    // /thumb 用的是 256×384，塞进去会让 thumb_for 永远内存命中、磁盘缓存永不生成。
+    // 让 swapCoverImg 的 /thumb 请求自己走一遍，顺便按正确尺寸落盘。
+    invalidate_thumb(key);
+    true
+}
+
+fn fill_covers_blocking(limit: usize, priority: Option<Vec<String>>) -> Result<CoverFill, String> {
     let limit = limit.clamp(1, 32);
     let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
     let mut stmt = conn
@@ -2988,74 +3508,42 @@ fn fill_covers_blocking(limit: usize) -> Result<CoverFill, String> {
     // R8 B1：建目录失败就别往下走了，后面每本都会写失败
     std::fs::create_dir_all(&covers).map_err(|e| format!("建封面目录失败: {e:#}"))?;
 
+    // 1.5.3：视口优先——把 priority 里的 key 按给定顺序排到队首（同一本书只补一次），
+    // 其余仍按 added_at DESC。priority 只影响本批顺序，不改变失败限次。
+    let ordered = if let Some(prio) = priority {
+        if !prio.is_empty() {
+            let mut front: Vec<(String, String, String)> = Vec::new();
+            for key in &prio {
+                if let Some(row) = rows.iter().find(|(k, _, _)| k == key) {
+                    front.push(row.clone());
+                }
+            }
+            let front_keys: std::collections::HashSet<String> =
+                front.iter().map(|r| r.0.clone()).collect();
+            front.extend(rows.into_iter().filter(|(k, _, _)| !front_keys.contains(k)));
+            front
+        } else {
+            rows
+        }
+    } else {
+        rows
+    };
+
     let mut filled = Vec::new();
     let mut skipped = 0i64;
-    for (key, file, fmt) in &rows {
+    for (key, file, fmt) in &ordered {
         if filled.len() >= limit {
             break;
         }
-        if cover_tried()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(key)
-        {
+        if cover_should_skip(key) {
             skipped += 1;
             continue;
         }
-        let path = Path::new(file);
-        if !path.is_file() {
-            cover_tried()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.clone());
+        if fill_one_cover(&conn, &covers, key, file, fmt) {
+            filled.push(key.clone());
+        } else {
             skipped += 1;
-            continue;
         }
-        let Some(raw) = cover_bytes_of(path, fmt) else {
-            cover_tried()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.clone());
-            skipped += 1;
-            continue;
-        };
-        let Ok(jpeg) = make_thumb(&raw, 512, 768) else {
-            cover_tried()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.clone());
-            skipped += 1;
-            continue;
-        };
-        // R8 A3：key 参与拼路径，先净化再落盘
-        let out = covers.join(format!("{}.jpg", bookshelf_core::sanitize_key(key)));
-        if std::fs::write(&out, &jpeg).is_err() {
-            cover_tried()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.clone());
-            skipped += 1;
-            continue;
-        }
-        // R8 B1：库写不进去时别留一个「有封面文件、库里没记录」的孤儿，
-        // 否则下一轮还会再解一次同一张图，永远补不完
-        if let Err(e) = db::set_cover_path(&conn, key, &out.display().to_string()) {
-            let _ = std::fs::remove_file(&out);
-            cover_tried()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key.clone());
-            skipped += 1;
-            eprintln!("补封面写库失败 {key}: {e}");
-            continue;
-        }
-        // 0.1.74：cover_path 刚写进库，按旧封面生成的缩略图已过期。
-        // 关键：这里**不要**再把 512×768 的 jpeg 塞进 thumbs() 内存 ——
-        // /thumb 用的是 256×384，塞进去会让 thumb_for 永远内存命中、
-        // 磁盘缓存永远不生成（首轮 CDP 验收实测 0 个缓存文件）。
-        // 让 swapCoverImg 的 /thumb 请求自己走一遍，顺便按正确尺寸落盘。
-        invalidate_thumb(key);
-        filled.push(key.clone());
     }
 
     let mut left_stmt = conn
@@ -7038,6 +7526,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_library,
             fill_covers,
+            cover_queue_start,
+            cover_ensure,
             read_book_bytes,
             save_pdf_pages,
             set_pdf_cover,
@@ -7071,6 +7561,7 @@ fn main() {
             delete_category,
             reveal_in_folder,
             dup_scan,
+            dup_scan_cancel,
             dup_trash,
             trash_list,
             trash_count,
@@ -7123,6 +7614,11 @@ fn main() {
             import_file,
             pick_files,
             import_pasted_text,
+            import_stage_preview,
+            import_stage_commit,
+            import_stage_expand_paths,
+            pick_files_paths,
+            import_stage_paste,
             recent_opens,
             recent_clear,
             pending_open,

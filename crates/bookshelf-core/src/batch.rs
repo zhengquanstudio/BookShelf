@@ -556,12 +556,15 @@ pub fn untrash_with_remaining(
                 } else {
                     it.status.as_str()
                 };
-                let id = if it.id > 0 {
-                    it.id
+                // 3.5：老撤销记录没有 id 时，按 key 覆盖全部同内容副本，不只首行
+                let ids = if it.id > 0 {
+                    vec![it.id]
                 } else {
-                    locate_id(&tx, &it.key)?
+                    locate_ids(&tx, &it.key)?
                 };
-                stmt.execute(rusqlite::params![status, now, id])?;
+                for id in ids {
+                    stmt.execute(rusqlite::params![status, now, id])?;
+                }
             }
         }
         tx.commit()?;
@@ -598,6 +601,17 @@ fn locate_id(conn: &Connection, key: &str) -> Result<i64> {
     )?)
 }
 
+/// 3.5：老撤销记录（id<=0）按 key 兜底时，必须覆盖**全部**同内容副本，
+/// 不能只取首行——否则「两行分别导入的同内容书」撤销时只恢复一行。
+/// 新记录的 snapshot 每条都带真实 id，走不到这里；判同 / 批量主路径仍由 rows_of 覆盖全部。
+fn locate_ids(conn: &Connection, key: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM books WHERE quick_hash = ?1 ORDER BY id")?;
+    let ids = stmt
+        .query_map(rusqlite::params![key], |r| r.get::<_, i64>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
+
 /// 按快照写回阅读状态 / 收藏 / 标签（用于撤销）。
 pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOutcome> {
     if snaps.is_empty() {
@@ -612,6 +626,13 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
                     status = CASE WHEN ?6 = '' THEN status ELSE ?6 END
               WHERE id = ?5",
         )?;
+        // 3.5：老快照展开到多副本时只恢复状态类字段，保留每行各自的 file_path
+        // （老记录只有一个 file_path，写全部行会触发 UNIQUE 约束）
+        let mut upd_legacy = tx.prepare(
+            "UPDATE books SET read_state = ?1, favorite = ?2, updated_at = ?3,
+                    status = CASE WHEN ?5 = '' THEN status ELSE ?5 END
+              WHERE id = ?4",
+        )?;
         let mut clear = tx.prepare("DELETE FROM book_tags WHERE book_id = ?1")?;
         let mut find_tag = tx.prepare("SELECT id FROM tags WHERE name = ?1 LIMIT 1")?;
         let mut insert_tag = tx.prepare("INSERT INTO tags (name) VALUES (?1)")?;
@@ -620,34 +641,58 @@ pub fn restore(conn: &mut Connection, snaps: &[BookSnapshot]) -> Result<BatchOut
 
         let now = chrono::Local::now().to_rfc3339();
         for s in snaps {
-            let id = if s.id > 0 {
-                s.id
-            } else {
-                locate_id(&tx, &s.key)?
-            };
-            affected += upd.execute(rusqlite::params![
-                s.read_state,
-                if s.favorite { 1 } else { 0 },
-                now,
-                s.file_path,
-                id,
-                s.status
-            ])?;
-
-            clear.execute(rusqlite::params![id])?;
-            for tag in &s.tags {
-                let tag_id: i64 = match find_tag
-                    .query_row(rusqlite::params![tag], |r| r.get(0))
-                    .optional()?
-                {
-                    Some(tid) => tid,
-                    None => {
-                        insert_tag.execute(rusqlite::params![tag])?;
-                        find_tag.query_row(rusqlite::params![tag], |r| r.get(0))?
-                    }
-                };
-                link.execute(rusqlite::params![id, tag_id])?;
+            // 3.5：老撤销快照没有 id 时，按 key 覆盖全部同内容副本，不只首行
+            if s.id > 0 {
+                affected += upd.execute(rusqlite::params![
+                    s.read_state,
+                    if s.favorite { 1 } else { 0 },
+                    now,
+                    s.file_path,
+                    s.id,
+                    s.status
+                ])?;
+                clear.execute(rusqlite::params![s.id])?;
+                let id = s.id;
+                for tag in &s.tags {
+                    let tag_id: i64 = match find_tag
+                        .query_row(rusqlite::params![tag], |r| r.get(0))
+                        .optional()?
+                    {
+                        Some(tid) => tid,
+                        None => {
+                            insert_tag.execute(rusqlite::params![tag])?;
+                            find_tag.query_row(rusqlite::params![tag], |r| r.get(0))?
+                        }
+                    };
+                    link.execute(rusqlite::params![id, tag_id])?;
+                }
+                continue;
             }
+            let ids = locate_ids(&tx, &s.key)?;
+            for id in ids {
+                affected += upd_legacy.execute(rusqlite::params![
+                    s.read_state,
+                    if s.favorite { 1 } else { 0 },
+                    now,
+                    id,
+                    s.status
+                ])?;
+
+                clear.execute(rusqlite::params![id])?;
+                for tag in &s.tags {
+                    let tag_id: i64 = match find_tag
+                        .query_row(rusqlite::params![tag], |r| r.get(0))
+                        .optional()?
+                    {
+                        Some(tid) => tid,
+                        None => {
+                            insert_tag.execute(rusqlite::params![tag])?;
+                            find_tag.query_row(rusqlite::params![tag], |r| r.get(0))?
+                        }
+                    };
+                    link.execute(rusqlite::params![id, tag_id])?;
+                }
+            } // 3.5：闭合 for id in ids
         }
     }
     tx.commit()?;
@@ -901,5 +946,35 @@ mod tests {
             .unwrap();
         assert_eq!(logs, 0, "日志失败不能留下数据库操作记录");
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn locate_ids_and_legacy_restore_cover_all_copies() {
+        let mut conn = mem_db();
+        seed(&mut conn);
+        // 老撤销快照：id=0，同 key 两行都应被 locate_ids 命中
+        let ids = locate_ids(&conn, "k1").unwrap();
+        assert_eq!(ids.len(), 2, "同内容两副本 id 都要定位到");
+        // 先把两行都改成 finished
+        super::set_read_state(&mut conn, &["k1".to_string()], "finished").unwrap();
+        let legacy = BookSnapshot {
+            id: 0, // 老记录没 id
+            key: "k1".into(),
+            read_state: "unread".into(),
+            favorite: false,
+            tags: vec![],
+            file_path: "C:/k1.epub".into(),
+            status: "active".into(),
+        };
+        let out = restore(&mut conn, &[legacy]).unwrap();
+        assert!(out.affected >= 2, "老快照撤销要覆盖全部副本，不只首行");
+        let unread: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE quick_hash='k1' AND read_state='unread'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unread, 2, "两行副本都要恢复成 unread");
     }
 }
