@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.6-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.6)
+[![版本](https://img.shields.io/badge/version-0.2.7-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.7)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -24,19 +24,24 @@
 - 按命名模板归档到作者 / 系列目录；SQLite `library_roots`（v9）登记多书库，支持命名、计数、增删与切库。
 - 书内 OPF / CIP 版权页优先，在线四源补全，打分合并、写回留备份、清洗可查看原值。
 - 磁盘缩略图缓存 `thumbs/`(256×384) 与 `thumbs-fit/`(512×768)，二次启动免解析、拔盘仍显示。
+- 无封面统一占位：右上角格式徽章 + 按格式渐变底 + 中间书名；设计令牌补齐（间距 / 字号 / 封面 / 格式渐变），首页 / 书库网格 / 列表 / 详情四处封面统一。
+- 首页三行自适应铺满、在读书架 2–3 行自适应；左侧「新增」入口与「全部 / 新增」互斥高亮；列表表格列宽修复（1400 窗口实测不再被裁切）。
 
 ### 阅读器
 
 - 按章正文与目录（NAV + NCX 双后端；Markdown / DOCX 为 H1 切章、H2-H3 层级）。
-- CFI 三段式定位、进度记忆、划线以 `char_offset` 跨重开恢复、脚注气泡。
-- 单页 / 双页 / 连续三模式、中缝凹槽、横排右起 / 竖排右起、字号 / 行距 / 主题 / 页眉页脚。
-- PDF 由内置 pdf.js 渲染，支持翻页、缩放与文字选区（0.2.4 修复加载路径与字节直读）。
+- 定位与恢复：EPUB 用 CFI、MD/DOCX 用 `char_offset`、PDF 用页码 + 归一化矩形；进度记忆、脚注气泡。
+- 单页 / 双页 / 连续三模式、中缝凹槽、横排右起 / 竖排右起、字号 / 行距 / 主题 / 页眉页脚；默认单页，顶栏默认隐藏、鼠标到顶部滑出，左上角统一封面 / 书名 / 作者 / ⓘ，底栏统一进度条 / 页码 / 搜索。
+- 翻页：slide / cover / none 动画；PDF 支持点击书页左右 30% 翻页、滚轮翻页、关闭按钮，边距与双页书脊 gap 与 EPUB 一致；纸白 / 羊皮 / 护眼 / 夜间主题在 EPUB / PDF / MD / DOCX / HTML / FB2 全格式一致。
+- PDF 由内置 pdf.js 渲染，支持翻页、缩放、文字选区、划词高亮 / 笔记 / 书签；顶栏书签 / 笔记 / 搜索入口与侧栏三页签（目录 / 书签 / 笔记）可用。
+- 划词菜单为单行横条（4 色高亮 + 笔记 + 复制引用 + 翻译占位 + 书签），颜色跟随阅读主题，靠近视口边缘自动翻转 / 夹紧，点击已有高亮可查看 / 编辑 / 删除笔记，重开自动恢复。
 
 ### 内容管理
 
-- 笔记与书签新增 / 编辑 / 删除 / 导出，阅读统计与笔记页计数同口径。
-- 主界面左栏 6 项扁平导航（书架 / 收藏 / 在读 / 笔记 / 书签 / 统计），离线帮助弹窗。
+- 笔记与书签新增 / 编辑 / 删除 / 定位 / 导出，阅读统计与笔记页计数同口径；主窗口笔记 / 书签页列出 EPUB / PDF 条目并支持定位跳转；PDF 摘录导出只显示用户笔记，不泄漏定位元数据 JSON。
+- 主界面左栏分为「书库 / 内容管理 / 分类」三组（主页、全部、新增、在读、待读、收藏、归档；笔记、书签、统计），离线帮助弹窗。
 - 列表 / 网格 / 封面流三视图共用一套模式状态（localStorage 持久化），筛选 / 排序 / 分页跨页继承。
+- 书库搜索与书内搜索闭环：书库搜索覆盖书名 / 作者 / 标签 / ISBN（180ms 防抖、回车、清空、保留筛选排序）；EPUB 与 PDF 书内搜索支持匹配数、上一个 / 下一个、上下文与跳页，无文本层 PDF 明确提示。
 - 分面筛选、多列排序、右键菜单、批量操作与撤销、回收站。
 - 主题 / 强调色 / 封面尺寸自适应、语言、文件关联三档、备份与恢复（含 `settings.json`）。
 
@@ -46,9 +51,9 @@
 
 | 格式 | 阅读 | 目录 | 进度记忆 | 划词笔记 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| EPUB / KEPUB | ✅ | ✅ | ✅ | ✅ | 一等支持，CFI 定位、写回留备份 |
-| PDF | ✅ | ✅ | ✅ | ✅ | 内置 pdf.js 渲染、翻页 / 缩放 / 主题 / 划词；**扫描版无文本层时不可搜索 / 不可划词**；元数据仅取 PDF Info dict（含 Publisher / ISBN），缺失则回退文件名——不做前 N 页文本启发式、不联网匹配 |
-| MOBI / AZW3 | ✅ | ✅ | ✅ | ⛔ | 仅限无 DRM 文件 |
+| EPUB / KEPUB | ✅ | ✅ | ✅ | ✅ | 一等支持，CFI 定位、写回留备份；书签 / 笔记 / 书内搜索 / 主题全支持 |
+| PDF | ✅ | ✅ | ✅ | ✅ | 内置 pdf.js 渲染，翻页 / 缩放 / 主题 / 划词高亮 / 书签 / 侧栏三页签 / 书内搜索；**扫描版无文本层时不可搜索 / 不可划词**，搜索会明确提示；元数据仅取 PDF Info dict（含 Publisher / ISBN），缺失则回退文件名——不做前 N 页文本启发式、不联网匹配 |
+| MOBI / AZW3 | ✅ | ✅ | ✅ | ⛔ | 仅限无 DRM 文件可阅读；划词笔记暂不支持 |
 | TXT | ✅ | ⚠️ | ✅ | ⚠️ | 纯文本降级目录 |
 | Markdown (MD) | ✅ | ✅ | ✅ | ✅ | GFM，`char_offset` 划线定位 |
 | DOCX | ✅ | ✅ | ✅ | ✅ | 一等支持，表格兜底 |
@@ -68,9 +73,9 @@
 
 ### 下载运行
 
-到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载最新版安装包 `BookShelf-Setup-Windows-x64-0.2.6.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.6.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.6/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载最新版安装包 `BookShelf-Setup-Windows-x64-0.2.7.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.7.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.7/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> v0.2.6 正在本地验收中（尚未发布），当前正式版仍为 v0.2.5；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+> v0.2.7 正在本地验收中（尚未发布），当前正式版仍为 v0.2.6；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ### 从源码构建
 
@@ -80,7 +85,7 @@ npm i -g @tauri-apps/cli@2
 cd apps/desktop
 node ui/build.mjs          # 生成 ui/dist（frontendDist 指向它）
 tauri build --bundles nsis
-# 产物：target/release/bundle/nsis/BookShelf_0.2.6_x64-setup.exe
+# 产物：target/release/bundle/nsis/BookShelf_0.2.7_x64-setup.exe
 ```
 
 > 改了 `apps/desktop/ui/` 下任何一行，都必须先 `node ui/build.mjs` 再 `tauri build`——前端在编译期嵌入，`ui/dist` 不会自动刷新。CI 已加「测试前先构建 ui/dist」这一步。
@@ -147,11 +152,13 @@ cargo test --workspace
 ## 已知限制
 
 - 带 DRM 的电子书不支持，也不会尝试绕过（含加密 PDF）。
-- 扫描版 PDF 未做 OCR：页面可正常渲染、翻页、缩放，但没有文本层，不可搜索 / 划词。
+- 扫描版 PDF 未做 OCR：页面可正常渲染、翻页、缩放，但没有文本层，不可搜索 / 划词，书内搜索会提示「该书无文本层，暂不支持搜索」。
 - PDF 元数据只从文件内嵌的 Info dict 提取（Title / Author / Publisher / ISBN 等），缺字段时回退文件名；**不解析正文前几页做书名 / 作者启发式，也不联网匹配**，因此无 Info dict 的 PDF 书名可能就是文件名。
 - MOBI / AZW3 可打开阅读，但划词笔记暂不支持。
 - FB2（含 .fb2.zip）与 HTML 已可完整阅读；CBZ 走漫画视图（无划词）；CBR / CHM / RTF / OCR 仍暂缓。
-- 目前只发布 Windows x64 安装包；其他平台在路线图后续阶段。
+- 网盘 / 云同步、跨平台（macOS / Linux / Web）尚未实现；目前只发布 Windows x64 安装包。
+- 同内容多副本在批量操作中仍按 key 覆盖全部副本，尚未支持按 id 独立选中。
+- v0.2.7 当前为本地验收产物，尚未发布；正式版仍为 v0.2.6。
 
 ## 许可证与致谢
 

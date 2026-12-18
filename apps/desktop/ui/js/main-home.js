@@ -23,20 +23,16 @@ export function makeFormatBadge(book) {
   b.textContent = fmtLabel(book);
   return b;
 }
+// 0.2.7：无封面统一占位——格式渐变底（CSS --fmt-grad-*）+ 居中书名（最多 3 行），
+// 格式徽章由各封面容器统一在右上角挂 makeFormatBadge，占位内部不再放大格式块/首字。
 export function makeCoverPlaceholder(book) {
   const ph = document.createElement("div");
   ph.className = "ph";
   ph.dataset.fmt = fmtKey(book);
-  const big = document.createElement("span");
-  big.className = "ph-fmt-big";
-  big.textContent = fmtLabel(book);
-  const initial = document.createElement("span");
-  initial.className = "ph-initial";
-  initial.textContent = ((book && book.title) || "未").trim().charAt(0) || "未";
   const title = document.createElement("span");
   title.className = "ph-t";
   title.textContent = (book && book.title) || "未命名";
-  ph.append(big, initial, title);
+  ph.appendChild(title);
   return ph;
 }
 
@@ -114,7 +110,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     $(id).textContent = value;
   }
 
-  // 无封面占位：浅底 + 大格式块 + 衬线首字 + 两行书名，全站复用 makeCoverPlaceholder
+  // 无封面占位：格式渐变底 + 居中书名，全站复用 makeCoverPlaceholder
   function makePlaceholder(book) {
     return makeCoverPlaceholder(book);
   }
@@ -141,11 +137,11 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
         cover.appendChild(makeCoverPlaceholder(book));
       };
       cover.appendChild(img);
-      // 0.2.5：有封面也常驻小格式徽章，不只在无封面时显示
-      cover.appendChild(makeFormatBadge(book));
     } else {
       cover.appendChild(makeCoverPlaceholder(book));
     }
+    // 0.2.7：有封面 / 无封面统一在右上角挂同一枚小格式徽章
+    cover.appendChild(makeFormatBadge(book));
     return cover;
   }
 
@@ -157,7 +153,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
 
   function selectBook(book, element) {
     clearCurrent();
-    element.classList.add("cur");
+    if (element) element.classList.add("cur");
     onShowDetail(book);
   }
 
@@ -209,10 +205,10 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
         cell.prepend(makeCoverPh(book));
       };
       cell.appendChild(img);
-      cell.appendChild(makeFormatBadge(book));
     } else {
       cell.appendChild(makeCoverPh(book));
     }
+    cell.appendChild(makeFormatBadge(book));
     cell.onclick = () => selectBook(book, cell);
     cell.ondblclick = () => onOpenBook(book);
     return cell;
@@ -272,6 +268,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       } else {
         thumb.appendChild(makeCoverPh(book));
       }
+      thumb.appendChild(makeFormatBadge(book));
       row.appendChild(thumb);
       row.appendChild(listCell(book.title || "(无标题)", "row-title"));
       row.appendChild(listCell(authorText(book), "row-text"));
@@ -319,20 +316,37 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       grid.replaceChildren();
       list.replaceChildren();
       setEmpty(reading);
+      // 0.2.7：在读书架为空时右侧仍默认选中 Hero / 全库第一本，避免右侧空白
+      if (opened) {
+        const available = books.filter((b) => (b.status || "") !== "archived" && (b.status || "") !== "trash");
+        const target = (heroPick && available.find((b) => b.key === heroPick.key)) || available[0];
+        if (target) selectBook(target, null);
+      }
       return;
     }
     setEmpty(reading);
-    if (view === "cover") renderCovers(reading);
-    else if (view === "card") renderCards(reading);
-    else renderList(reading);
+    // 0.2.7：卡片/封面模式最多 3 行自适应（列数按容器宽度计算）；列表模式限制 8 条避免首页过长
+    const colsOf = (host, minW, gap, fallback) => {
+      const w = host.clientWidth || 0;
+      return w > 0 ? Math.max(1, Math.floor((w + gap) / (minW + gap))) : fallback;
+    };
+    let visible = reading;
+    if (view === "cover") visible = reading.slice(0, colsOf(coverWall, 150, 20, 5) * 3);
+    else if (view === "card") visible = reading.slice(0, colsOf(grid, 130, 18, 6) * 3);
+    else visible = reading.slice(0, 8);
+    if (view === "cover") renderCovers(visible);
+    else if (view === "card") renderCards(visible);
+    else renderList(visible);
     // 0.2.1：进入主页自动选中并高亮第一本，右侧加载它的详情；刷新时保留原选中
     if (opened) {
-      const keep = prevKey && reading.find((book) => book.key === prevKey);
+      const keep = prevKey && visible.find((book) => book.key === prevKey);
       // 0.2.2：没保留原选中时，优先跟 Hero 那本对齐
-      const hero = heroPick && reading.find((book) => book.key === heroPick.key);
-      const target = keep || hero || reading[0];
-      const el = page.querySelector(`[data-key="${String(target.key).replace(/["\\]/g, "\\$&")}"]`);
-      if (el) selectBook(target, el);
+      const hero = heroPick && visible.find((book) => book.key === heroPick.key);
+      const target = keep || hero || visible[0];
+      if (target) {
+        const el = page.querySelector(`[data-key="${String(target.key).replace(/["\\]/g, "\\$&")}"]`);
+        selectBook(target, el || null);
+      }
     }
   }
 
@@ -394,12 +408,19 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
         .filter((b) => b.toread && (b.status || "") !== "archived")
         .sort((a, b) => recentStamp(b) - recentStamp(a))],
     ];
+    // 0.2.7：每个板块默认最多 1 行（列数按容器宽度计算），超出部分由「查看全部」进入对应筛选页
+    const colsOf = (host, minW, gap, fallback) => {
+      const w = host.clientWidth || 0;
+      return w > 0 ? Math.max(1, Math.floor((w + gap) / (minW + gap))) : fallback;
+    };
     for (const [rowId, listId, items] of rows) {
       const row = $(rowId), host = $(listId);
       if (!row || !host) continue;
       row.hidden = !items.length;
+      if (!items.length) { host.replaceChildren(); continue; }
+      const visible = items.slice(0, colsOf(host, 130, 18, 8));
       host.replaceChildren();
-      for (const book of items) {
+      for (const book of visible) {
         const card = makeCard(book);
         card.classList.add("shelf-card");
         host.appendChild(card);
@@ -523,6 +544,18 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     }
     if (opened) renderShelf();
   }
+
+  // 0.2.7：窗口尺寸变化时重算首页三行/在读书架可容纳列数（三行保持 1 行，在读书架最多 3 行）
+  let homeResizeTimer = 0;
+  window.addEventListener("resize", () => {
+    if (!opened) return;
+    clearTimeout(homeResizeTimer);
+    homeResizeTimer = setTimeout(() => {
+      if (!opened) return;
+      renderShelf();
+      renderShelfRows();
+    }, 150);
+  });
 
   return {
     open,

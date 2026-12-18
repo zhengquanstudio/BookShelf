@@ -33,6 +33,7 @@
 | 0.2.4 | [PDF 修复与视图尺寸统一](v0.2.4.md) | PDF 改字节直读 + pdf.js 绝对 URL（修 `Unexpected token '<'`）；卡片 130–150 / 封面 grid 150 / 列表 12 列；默认分页 24 + 自适应 clamp 12–120；柔和选中态；README 按 GitHub 标准重写 | `06a929c` | [v0.2.4](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.4) |
 | 0.2.5 | [PDF 并入外壳与首页卡片交互](v0.2.5.md) | PDF 去黑底并入阅读主题 / 顶栏 / 左右 30% 翻页 / 自动翻页 / 信息区；阅读尺收窄到正文列；首页 4 统计组件 + 横向书架 + 卡片 ⋯；FB2/HTML 一等支持，README 矩阵如实标注；第二轮修首页布局 / 右键统一 / 格式徽章 / PDF/EPUB 顶栏与边距 / 分页条固定底栏 / 搜索防抖 | `08c2c32` | [v0.2.5](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.5) |
 | 0.2.6 | [封面后台队列 + 导入暂存区](v0.2.6.md) | 封面视口惰性加载 + 后端小批队列 + 失败限次重试 + 事件通知换图；导入暂存区（识别来源/置信度/行内编辑/逐行或批量处置，跳过保留原文件）；PDF 主题/翻页/顶栏、首页三行与分页、查重后台化与取消 | `94bacb5` | [v0.2.6](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.6) |
+| 0.2.7 | [封面令牌、阅读器统一与划词闭环](v0.2.7.md) | 无封面统一占位与设计令牌；管理界面路由/三行/分页/列宽修复；EPUB/PDF 默认单页、顶栏触顶滑出、左上信息、底栏统一、PDF 点击/滚轮翻页、边距双页与翻页动画、主题全格式；划词单行主题、EPUB/PDF 书签、PDF 侧栏三页签、库/书内搜索闭环、笔记导出与高亮恢复、schema v12 | 待提交 | 待发布 |
 
 ## 写法
 

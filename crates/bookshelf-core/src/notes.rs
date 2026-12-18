@@ -68,6 +68,28 @@ pub struct Filter {
     pub root: Option<String>,
 }
 
+/// 展示用备注文本：PDF 摘录把定位元数据（JSON）存在 note 里，
+/// 真正的用户笔记在 `userNote` 字段；其余格式 note 就是纯文本。
+/// 返回 None 表示这条没有用户可见的备注。
+pub(crate) fn display_note(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(s) {
+            if v.get("locatorType").and_then(|x| x.as_str()) == Some("pdf") {
+                return v
+                    .get("userNote")
+                    .and_then(|x| x.as_str())
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty());
+            }
+        }
+    }
+    Some(s.to_string())
+}
+
 impl Filter {
     fn matches(&self, it: &NoteItem, title: &str, author: &str) -> bool {
         if let Some(k) = self.kind.as_deref() {
@@ -75,7 +97,8 @@ impl Filter {
                 return false;
             }
         }
-        if self.only_note && it.note.as_deref().unwrap_or("").trim().is_empty() {
+        let note = display_note(it.note.as_deref());
+        if self.only_note && note.is_none() {
             return false;
         }
         let q = self.query.trim().to_lowercase();
@@ -84,7 +107,7 @@ impl Filter {
         }
         let hay = [
             it.text.as_deref().unwrap_or(""),
-            it.note.as_deref().unwrap_or(""),
+            note.as_deref().unwrap_or(""),
             it.chapter.as_str(),
             title,
             author,
@@ -205,7 +228,7 @@ pub fn overview(conn: &Connection, filter: &Filter) -> rusqlite::Result<NotesOve
         } else {
             entry.bookmark += 1;
         }
-        if !it.note.as_deref().unwrap_or("").trim().is_empty() {
+        if display_note(it.note.as_deref()).is_some() {
             entry.with_note += 1;
         }
         entry.items.push(it);
@@ -303,12 +326,7 @@ pub fn export_markdown(conn: &Connection, filter: &Filter) -> rusqlite::Result<S
                     (it.ratio * 100.0).round() as i64
                 )),
             }
-            if let Some(n) = it
-                .note
-                .as_deref()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(n) = display_note(it.note.as_deref()) {
                 out.push_str(&format!("  - 备注：{}\n", n.replace('\n', " ")));
             }
             out.push_str(&format!(
@@ -386,7 +404,7 @@ pub fn export_txt(conn: &Connection, filter: &Filter) -> rusqlite::Result<String
                     (it.ratio * 100.0).round() as i64
                 )),
             }
-            if let Some(n) = it.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(n) = display_note(it.note.as_deref()) {
                 out.push_str(&format!("  备注：{}\n", n.replace('\n', " ")));
             }
             out.push_str(&format!(
@@ -438,7 +456,9 @@ pub fn export_csv(conn: &Connection, filter: &Filter) -> rusqlite::Result<Vec<u8
     for b in &o.books {
         for it in &b.items {
             let text = it.text.as_deref().unwrap_or("").replace('\n', " ");
-            let note = it.note.as_deref().unwrap_or("").replace('\n', " ");
+            let note = display_note(it.note.as_deref())
+                .unwrap_or_default()
+                .replace('\n', " ");
             let row = [
                 b.title.as_str(),
                 b.author.as_str(),
@@ -550,7 +570,7 @@ pub fn export_docx(conn: &Connection, filter: &Filter) -> anyhow::Result<Vec<u8>
                 false,
                 22,
             ));
-            if let Some(note) = it.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(note) = display_note(it.note.as_deref()) {
                 body.push_str(&docx_paragraph(&format!("备注：{note}"), false, 21));
             }
             body.push_str(&docx_paragraph(
@@ -708,6 +728,55 @@ mod tests {
         assert_eq!(item.href, "md:0");
         assert_eq!(item.location_type, "char_offset");
         assert_eq!(item.char_offset, Some(42));
+    }
+
+    #[test]
+    fn pdf_meta_note_displays_only_user_note() {
+        let conn = db();
+        ins(
+            &conn,
+            "aaa",
+            "pdf:page=0",
+            0.0,
+            "PDF 摘录",
+            r#"{"locatorType":"pdf","pageIndex":0,"rects":[],"userNote":"想法"}"#,
+            "excerpt",
+            "2026-12-01T10:00:00+08:00",
+        );
+        ins(
+            &conn,
+            "aaa",
+            "pdf:page=1",
+            0.5,
+            "没有备注的摘录",
+            r#"{"locatorType":"pdf","pageIndex":1,"rects":[]}"#,
+            "excerpt",
+            "2026-12-02T10:00:00+08:00",
+        );
+        let o = overview(&conn, &Filter::default()).unwrap();
+        assert_eq!(o.excerpt, 2);
+        assert_eq!(o.with_note, 1, "只有带 userNote 的 PDF 摘录才算有备注");
+        let md = export_markdown(&conn, &Filter::default()).unwrap();
+        assert!(md.contains("备注：想法"));
+        assert!(!md.contains("locatorType"), "导出不应泄漏定位元数据 JSON");
+        let only = overview(
+            &conn,
+            &Filter {
+                only_note: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(only.total, 1);
+        let q = overview(
+            &conn,
+            &Filter {
+                query: "想法".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(q.total, 1);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = "Stop"
-$version = "0.2.6"
+$version = "0.2.7"
 $distDir = "dist/v$version"
 
 Write-Host "1. 开始构建前端..."

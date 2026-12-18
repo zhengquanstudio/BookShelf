@@ -12,11 +12,12 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v11 = 书库视图模块：books 增 `category`（分类）与 `toread`（待读标记）；
+/// 数据库结构版本。v12 = 老库 `bookmarks` 补 `color` / `kind`（0.2.7 书签闭环）；
+/// v11 = 书库视图模块：books 增 `category`（分类）与 `toread`（待读标记）；
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -102,7 +103,17 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (9, m_v9_library_roots),
     (10, m_v10_original_meta),
     (11, m_v11_book_category_toread),
+    (12, m_v12_bookmark_kind_color),
 ];
+
+/// v12：v5 基准的 `bookmarks` 表没有 `color` / `kind` 两列，
+/// 而书签列表查询用 `COALESCE(color, ...)` / `COALESCE(kind, ...)`，缺列会直接报
+/// `no such column: kind`。按幂等补列模式补齐，老库打开即可读写。
+fn m_v12_bookmark_kind_color(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "bookmarks", "color", "TEXT DEFAULT '#ffe08a'")?;
+    ensure_column(conn, "bookmarks", "kind", "TEXT DEFAULT 'bookmark'")?;
+    Ok(())
+}
 
 /// v11：书库视图模块（0.2.1）—— 分类与待读清单都落到 books 自己的列上，
 /// 不再用「标签第一项」「未读且无进度」这类推导口径。
@@ -2573,6 +2584,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     // v11 的两列：新库由 DDL 建好，这里兜住「DDL 之后又被老代码建过」的库
     ensure_column(conn, "books", "category", "TEXT NOT NULL DEFAULT '未分类'")?;
     ensure_column(conn, "books", "toread", "INTEGER NOT NULL DEFAULT 0")?;
+    // v12：书签颜色 / 类型列，老库 bookmarks 表可能没有
+    ensure_column(conn, "bookmarks", "color", "TEXT DEFAULT '#ffe08a'")?;
+    ensure_column(conn, "bookmarks", "kind", "TEXT DEFAULT 'bookmark'")?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
@@ -3807,6 +3821,40 @@ mod tests {
         // 幂等：再跑一次不动数据
         migrate(&conn).unwrap();
         assert_eq!(book_count(&conn).unwrap(), 1);
+    }
+
+    /// 0.2.7 回归：v5 基准的 bookmarks 表没有 color / kind，v12 迁移要补齐，
+    /// 否则书签列表查询会报 `no such column: kind`。
+    #[test]
+    fn v12_adds_bookmark_kind_and_color_on_old_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE books (id INTEGER PRIMARY KEY, file_path TEXT, quick_hash TEXT,
+                                 format TEXT, status TEXT, author_id INTEGER, series_id INTEGER,
+                                 volume INTEGER, isbn TEXT, favorite INTEGER,
+                                 added_at TEXT, updated_at TEXT);
+             CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL,
+                                     locator_json TEXT NOT NULL, chapter TEXT, text TEXT,
+                                     note TEXT, created_at TEXT);
+             INSERT INTO books(id, file_path, quick_hash, format)
+               VALUES (1, 'C:/a.epub', 'aaa', 'epub');
+             INSERT INTO bookmarks(book_id, locator_json, text)
+               VALUES (1, '{\"href\":\"c1.xhtml\",\"ratio\":0.2}', '旧书签');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let mut st = conn.prepare("PRAGMA table_info(bookmarks)").unwrap();
+        let cols: Vec<String> = st
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(cols.iter().any(|c| c == "kind"));
+        assert!(cols.iter().any(|c| c == "color"));
+        let got = crate::bookmarks::list(&conn, "aaa").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, "bookmark");
+        assert_eq!(got[0].color, "#ffe08a");
     }
 
     /// B-04：改作者要把 `author_id` 一起换，否则左栏还是旧名字。

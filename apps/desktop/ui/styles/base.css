@@ -73,8 +73,34 @@
     --radius: 8px;
     --radius-lg: 12px;
     --font-serif: "Songti SC", "Source Han Serif SC", "LXGW WenKai", Georgia, serif;
-    --book-cover-shadow: 2px 2px 6px rgba(0,0,0,.2), inset 3px 0 5px -2px rgba(255,255,255,.4), inset -2px 0 4px rgba(0,0,0,.2);
-    --book-cover-radius: 4px 8px 8px 4px;
+    --book-cover-shadow: 0 2px 6px rgba(0,0,0,.12);
+    --book-cover-radius: 4px;
+
+    /* ---- 0.2.7：设计令牌（间距 / 字号 / 封面格式渐变；后续批次逐步替换硬编码） ---- */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+    --fs-11: 11px;
+    --fs-12: 12px;
+    --fs-13: 13px;
+    --fs-14: 14px;
+    --fs-16: 16px;
+    --fs-22: 22px;
+    /* 格式渐变基准色与 shell.css .fmt-badge 现有 --fmt-c 保持一致，向同色系深色收束 */
+    --fmt-grad-epub: linear-gradient(155deg, #2f8f5b 0%, #174a2f 100%);
+    --fmt-grad-pdf: linear-gradient(155deg, #c9453e 0%, #6b1f1c 100%);
+    --fmt-grad-azw3: linear-gradient(155deg, #2f6fbf 0%, #16375f 100%);
+    --fmt-grad-mobi: linear-gradient(155deg, #6b57b8 0%, #34275c 100%);
+    --fmt-grad-docx: linear-gradient(155deg, #2b5797 0%, #142c4e 100%);
+    --fmt-grad-md: linear-gradient(155deg, #4a6b7c 0%, #24353f 100%);
+    --fmt-grad-txt: linear-gradient(155deg, #6b7280 0%, #353940 100%);
+    --fmt-grad-fb2: linear-gradient(155deg, #c47a2b 0%, #643d14 100%);
+    --fmt-grad-html: linear-gradient(155deg, #d2691e 0%, #6a340f 100%);
+    --fmt-grad-cbz: linear-gradient(155deg, #8a4fa8 0%, #452854 100%);
+    --fmt-grad-rtf: linear-gradient(155deg, #557a55 0%, #2a3d2a 100%);
+    --fmt-grad-chm: linear-gradient(155deg, #7a6a3a 0%, #3d351d 100%);
   }
 
   /* ---- 6 套外壳主题 ---- */
