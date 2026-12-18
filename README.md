@@ -75,7 +75,7 @@
 
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases) 下载最新版安装包 `BookShelf-Setup-Windows-x64-0.2.7.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.7.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.7/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> v0.2.7 正在本地验收中（尚未发布），当前正式版仍为 v0.2.6；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+> 当前版本 v0.2.7（已发布）；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.7)。
 
 ### 从源码构建
 
@@ -158,7 +158,7 @@ cargo test --workspace
 - FB2（含 .fb2.zip）与 HTML 已可完整阅读；CBZ 走漫画视图（无划词）；CBR / CHM / RTF / OCR 仍暂缓。
 - 网盘 / 云同步、跨平台（macOS / Linux / Web）尚未实现；目前只发布 Windows x64 安装包。
 - 同内容多副本在批量操作中仍按 key 覆盖全部副本，尚未支持按 id 独立选中。
-- v0.2.7 当前为本地验收产物，尚未发布；正式版仍为 v0.2.6。
+- 当前正式版为 v0.2.7；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ## 许可证与致谢
 
