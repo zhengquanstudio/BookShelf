@@ -91,7 +91,7 @@
 
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8) 下载当前版本安装包 `BookShelf-Setup-Windows-x64-0.2.8.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.8.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.8/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前版本 v0.2.8（已发布）；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)。
+> 当前版本 v0.2.8（已发布，tag `v0.2.8`，提交 `ac144e3`）；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)。
 
 ### 从源码构建
 
