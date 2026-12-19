@@ -325,15 +325,9 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       return;
     }
     setEmpty(reading);
-    // 0.2.7：卡片/封面模式最多 3 行自适应（列数按容器宽度计算）；列表模式限制 8 条避免首页过长
-    const colsOf = (host, minW, gap, fallback) => {
-      const w = host.clientWidth || 0;
-      return w > 0 ? Math.max(1, Math.floor((w + gap) / (minW + gap))) : fallback;
-    };
-    let visible = reading;
-    if (view === "cover") visible = reading.slice(0, colsOf(coverWall, 150, 20, 5) * 3);
-    else if (view === "card") visible = reading.slice(0, colsOf(grid, 130, 18, 6) * 3);
-    else visible = reading.slice(0, 8);
+    // 0.2.8：卡片/封面模式不再按固定行数截断，全部渲染交给 auto-fill minmax 网格自然铺满；
+    // 列表模式仍限制 8 条，避免首页纵向过长。
+    const visible = view === "list" ? reading.slice(0, 8) : reading;
     if (view === "cover") renderCovers(visible);
     else if (view === "card") renderCards(visible);
     else renderList(visible);

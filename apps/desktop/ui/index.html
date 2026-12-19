@@ -96,8 +96,9 @@
     <div class="nav-items">
       <button class="row on" id="navHome"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span class="nm">主页</span></button>
       <button class="row" id="navAll"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
-      <button class="row" id="navRecentAdded" title="新增：全部图书按加入时间倒序"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">新增</span></button>
+      <!-- 0.2.8：左侧菜单顺序统一为 主页/全部/在读/新增/待读/收藏/归档 -->
       <button class="row view" id="navReading" data-view="reading"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
+      <button class="row" id="navRecentAdded" title="新增：全部图书按加入时间倒序"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">新增</span></button>
       <button class="row view" id="navWish" data-view="wish"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">待读</span><span class="c" id="wishCount">—</span></button>
       <button class="row view" id="navFav" data-view="favorite"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.2 9.4l6.1-.8z"/></svg><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
       <button class="row view" id="navArchived" data-view="archived"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg><span class="nm">归档</span><span class="c" id="archCount">—</span></button>
@@ -425,12 +426,15 @@
       <b>导入暂存区 <span class="stage-count" id="stageCount">0 本</span></b>
       <button class="x" id="stageClose" title="关闭">✕</button>
     </div>
+    <div class="mb stage-list" id="stageList"></div>
+    <!-- 0.2.8：批量栏吸底并显示计数；新增「全部移动入库」 -->
     <div class="stage-bulk" id="stageBulk">
+      <span class="stage-bulk-count" id="stageBulkCount">共 0 本</span>
       <button id="stageAllCopy">全部复制入库</button>
+      <button id="stageAllMove" class="warn">全部移动入库</button>
       <button id="stageAllSkip">全部跳过</button>
       <button id="stageAllQuick" class="primary">先全部入库，稍后编辑元数据</button>
     </div>
-    <div class="mb stage-list" id="stageList"></div>
     <div class="mf">
       <span class="stage-hint" id="stageHint">低置信度行标橙，可直接改书名/作者后再入库</span>
       <button id="stageCancel">取消</button>
@@ -1086,17 +1090,13 @@
 <section class="reader" id="reader">
   <div class="rdrag" data-tauri-drag-region title="拖动这里移动窗口"></div>
   <header data-tauri-drag-region>
-    <!-- 0.2.7：左上信息区（与 PDF 顶栏同构），i 复用 openReaderInfo() -->
-    <div class="px-rsb-book rd-rsb-book" id="rdRsbBook">
-      <img class="px-rsb-cover" id="rdRsbCover" alt="封面">
-      <div class="px-rsb-meta"><b id="rdRsbTitle">—</b><span id="rdRsbAuthor"></span></div>
-      <button class="rsb-info px-rsb-info" id="rdRsbInfoBtn" title="书籍详情 · 元数据与阅读进度" aria-label="书籍详情">i</button>
-    </div>
+    <!-- 0.2.8：顶栏去重——书封/书名/作者/详情 i 只在左侧栏卡片展示；顶栏只保留目录开关、章节标题与工具 -->
+    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ 目录</button>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
+    <div class="grow"></div>
     <!-- 保留 #back 供脚本关闭内嵌阅读调用，不再作为可见的「返回书库」按钮 -->
     <button id="back" hidden>← 返回书库</button>
-    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ 目录</button>
     <button id="bmBtn" title="书签列表">★ 书签</button>
     <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
     <button id="findBtn" title="全书搜索（Ctrl+F）">🔍 搜索</button>
@@ -1116,6 +1116,12 @@
   </header>
   <div class="body">
     <aside class="rsb" id="rsb">
+      <!-- 0.2.8：侧栏顶部工具行（隐藏 / 搜索 / 阅读设置）；无固定状态，不做图钉 -->
+      <div class="rsb-tools" id="rsbTools">
+        <button id="rsbHideBtn" title="隐藏左侧栏" aria-label="隐藏左侧栏">«</button>
+        <span class="rsb-tools-sp"></span>
+        <button id="rsbSetBtn" title="阅读设置" aria-label="阅读设置">☰</button>
+      </div>
       <div class="rsb-book" id="rsbBook">
         <img class="rsb-cover" id="rsbCover" alt="封面">
         <div class="rsb-meta">
@@ -1163,6 +1169,11 @@
             <option value="chapter">按章节顺序</option>
             <option value="time">按添加时间</option>
           </select>
+          <span class="np-nav" title="按当前筛选/排序后的可见笔记切换">
+            <button id="npPrev" type="button" title="上一个笔记">↑</button>
+            <span id="npIndex"></span>
+            <button id="npNext" type="button" title="下一个笔记">↓</button>
+          </span>
         </div>
         <div class="blist" id="npList"></div>
       </section>
@@ -1204,7 +1215,6 @@
           <span id="pgTotal">/ 1</span>
           <button id="pgNext" title="下一页">›</button>
         </span>
-        <button id="ftFind" class="ft-find" title="全书搜索（Ctrl+F）">🔍 搜索</button>
         <span id="pctText" class="pct"></span>
         <span class="ft-clock" id="ftClock">--:--</span>
         <span class="ft-batt" id="ftBatt" title="电量：桌面版读不到电池，先占位，App 版启用"><i><b></b></i><em>100%</em></span>
@@ -1218,10 +1228,11 @@
 <div class="rjump" id="rJump" hidden>
   <div class="rj-h">
     <b>跳转</b>
-    <span>页码 · 百分比 · 章节名</span>
+    <span>页码 · 百分比 · 章节名/章节序号</span>
     <button id="rjClose" title="关闭">✕</button>
   </div>
-  <input id="rjInput" type="text" spellcheck="false" placeholder="如 128 · 42% · 第七章">
+  <input id="rjInput" type="text" spellcheck="false" placeholder="如 15（页码） · 20%（百分比） · 第7章">
+  <div class="rj-hint" id="rjHint"></div>
   <div class="rj-list" id="rjList"></div>
 </div>
 
@@ -1252,17 +1263,15 @@
 <!-- R7 B6：PDF 视图 —— pdf.js 渲染，单页/双页/连续 + 适应宽度/整页 + 缩放 + 反色 -->
 <div class="pdfx" id="pdfx" hidden>
   <header>
-    <!-- 0.2.5：左上信息区与 EPUB 同构（缩略封面 / 书名 / 作者 / i） -->
-    <div class="px-rsb-book" id="pxRsbBook">
-      <img class="px-rsb-cover" id="pxRsbCover" alt="封面">
-      <div class="px-rsb-meta"><b id="pxRsbTitle">—</b><span id="pxRsbAuthor"></span></div>
-      <button class="rsb-info px-rsb-info" id="pxRsbInfoBtn" title="书籍详情 · 元数据与阅读进度" aria-label="书籍详情">i</button>
-    </div>
-    <div class="grow"></div>
+    <!-- 0.2.8：顶栏去重——书封/书名/作者/详情 i 只在左侧栏卡片展示；顶栏只保留目录开关、章节标题与工具 -->
     <button id="pxTocBtn" title="目录（T）">≡ 目录</button>
+    <div class="grow"></div>
+    <span id="pxStatusText" class="ft-chap">PDF</span>
+    <div class="grow"></div>
     <button id="pxBmBtn" title="书签">★ 书签</button>
     <button id="pxNpBtn" title="笔记与摘录">✎ 笔记</button>
     <button id="pxFindBtn" title="全文搜索（Ctrl+F）">🔍 搜索</button>
+    <button id="pxJumpBtn" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
     <div class="vmodes" id="pxViewModes" title="单页 / 双页 / 连续（M）">
       <button data-mode="single" class="on">单页</button>
       <button data-mode="double">双页</button>
@@ -1281,48 +1290,63 @@
   </header>
   <div class="px-body">
     <aside class="px-side" id="pxSide">
-      <!-- 0.2.7：PDF 侧栏三页签：目录 / 书签 / 笔记（复用同一侧栏，不另开面板） -->
+      <!-- 0.2.8：顶部工具行与 EPUB 侧栏对齐（隐藏 / 搜索 / 阅读设置） -->
+      <div class="rsb-tools px-side-tools" id="pxSideTools">
+        <button id="pxSideHideBtn" title="隐藏侧栏" aria-label="隐藏侧栏">«</button>
+        <span class="rsb-tools-sp"></span>
+        <button id="pxSideSetBtn" title="阅读设置" aria-label="阅读设置">☰</button>
+      </div>
+      <!-- 0.2.8 Batch 5C.2：PDF 左侧栏顶部与 EPUB 同构的书籍卡片（封面 / 书名 / 作者 / 详情 i） -->
+      <div class="rsb-book px-side-book" id="pxRsbBook">
+        <img class="rsb-cover" id="pxRsbCover" alt="封面">
+        <div class="rsb-meta">
+          <b id="pxRsbTitle">—</b>
+          <span id="pxRsbAuthor"></span>
+        </div>
+        <button class="rsb-info" id="pxRsbInfoBtn" title="书籍详情 · 元数据与阅读进度" aria-label="书籍详情">i</button>
+      </div>
+      <!-- 0.2.8：PDF 侧栏四页签：目录 / 书签 / 笔记 / 搜索（与 EPUB 左侧栏一致） -->
       <div class="px-side-tabs" id="pxSideTabs">
         <button data-tab="toc" class="on">目录</button>
         <button data-tab="bm">书签</button>
         <button data-tab="np">笔记</button>
+        <button data-tab="find">搜索</button>
       </div>
       <div class="px-toc" id="pxToc"><div class="px-none">这份 PDF 没有内嵌目录</div></div>
       <div class="px-side-list" id="pxSideList" hidden></div>
+      <div class="px-side-find" id="pxSideFind" hidden>
+        <div class="fbar">
+          <input id="pxFindInput" type="text" spellcheck="false" placeholder="全文搜索，回车定位">
+          <button id="pxFindPrev" title="上一个">↑</button>
+          <button id="pxFindNext" title="下一个">↓</button>
+          <button id="pxFindClose" title="清空">✕</button>
+        </div>
+        <div class="rsb-sortrow">
+          <span id="pxFindMeta">输入关键词后回车</span>
+          <span id="pxFindCount"></span>
+        </div>
+        <div class="flist" id="pxFindList"></div>
+      </div>
     </aside>
     <div class="px-main">
       <div class="px-stage" id="pxStage">
         <div class="px-list" id="pxList"></div>
       </div>
       <div class="px-loading" id="pxLoading" hidden>正在载入 PDF…</div>
-      <div class="px-results" id="pxSearchOut"></div>
     </div>
   </div>
   <div class="px-foot">
-    <!-- 0.2.5：与 EPUB 等价的阅读进度条，拖动即 pxGoto() -->
+    <!-- 0.2.8：底栏只保留一组 当前页 / 总页数 + 进度条 + 上一页/下一页，不再重复页码/章节 -->
     <div class="px-prog" id="pxProg" title="拖动跳转页码"><i id="pxProgFill"></i></div>
     <div class="px-srow">
-      <span id="pxStatusText" class="ft-chap">PDF</span>
       <div class="ft-center">
-        <span id="pxCount" class="ft-metric">1 / —</span>
-      </div>
-      <div class="ft-right">
         <span class="pnav on" id="pxPnav">
           <button id="pxPrev" title="上一页">‹</button>
           <input id="pxJump" type="number" min="1" value="1" title="输入页码后回车跳转">
           <span id="pxTotal">/ —</span>
           <button id="pxNext" title="下一页">›</button>
         </span>
-        <button id="pxFtFind" class="ft-find" title="全文搜索（Ctrl+F）">🔍 搜索</button>
       </div>
-    </div>
-    <div class="px-search" id="pxSearchBar" hidden>
-      <input id="pxQ" type="search" placeholder="全文搜索（回车）" spellcheck="false">
-      <button id="pxQGo">搜索</button>
-      <button id="pxHitPrev" title="上一个匹配（Shift+回车）" disabled>↑</button>
-      <button id="pxHitNext" title="下一个匹配（回车）" disabled>↓</button>
-      <span class="px-hit" id="pxHit"></span>
-      <button id="pxQClose" title="关闭搜索">✕</button>
     </div>
   </div>
 </div>
@@ -1346,11 +1370,12 @@
       <label class="rcheck"><input type="checkbox" id="rsOled"> 纯黑纸面（OLED 纯黑，不跟随上方纸面）</label>
       <label class="rcheck"><input type="checkbox" id="rsAutoTheme"> 自动主题（跟随系统深色 / 浅色）</label>
       <div class="lbl">纸张纹理 <span>纯 CSS 生成，不占素材</span></div>
-      <div class="opts opts4" id="rsetTex">
+      <div class="opts opts5" id="rsetTex">
         <button data-val="none" class="on">无</button>
-        <button data-val="fiber">纸纹</button>
-        <button data-val="line">横格</button>
-        <button data-val="grid">方格</button>
+        <button data-val="fiber">细纹</button>
+        <button data-val="line">横线</button>
+        <button data-val="parchment">羊皮纸</button>
+        <button data-val="grid">网格</button>
       </div>
       <div class="lbl">纹理浓度 <span id="rsTexV">0.55</span></div>
       <input type="range" id="rsTex" min="0.05" max="1" step="0.05">
@@ -1496,8 +1521,10 @@
       <div class="lbl">翻页动画</div>
       <div class="opts" id="rsetTurnAnim">
         <button data-val="none">无</button>
+        <button data-val="fade">淡入淡出</button>
         <button data-val="slide" class="on">滑动</button>
         <button data-val="cover">覆盖</button>
+        <button data-val="curl">卷页</button>
       </div>
       <div class="other-box" style="margin-top:14px">
         <b>快捷键</b><br>
@@ -1561,6 +1588,7 @@
   <textarea id="annPopNote" rows="4" placeholder="写点想法，保存后可在笔记页看到…"></textarea>
   <div class="annpop-f">
     <button class="annpop-del" id="annPopDel">删除</button>
+    <button class="annpop-cancel" id="annPopCancel">取消</button>
     <button class="annpop-save" id="annPopSave">保存笔记</button>
   </div>
 </div>

@@ -9,6 +9,7 @@ import { sizeText } from "./format.js";
 
 let rows = [];
 let bulkAction = "copy";
+let lastOnDone = null;
 
 const SOURCE_LABEL = {
   embedded: "内嵌元数据",
@@ -28,9 +29,15 @@ function renderRow(item) {
   row.className = "stage-row" + (item.low_confidence ? " low" : "");
   row.dataset.id = item.id;
 
+  // 0.2.8：格式渐变色块 + 书名占位封面
   const ph = document.createElement("div");
   ph.className = "stage-ph";
-  ph.textContent = fmtOf(item) === "epub" ? "E" : fmtOf(item).slice(0, 3).toUpperCase();
+  ph.dataset.fmt = fmtOf(item);
+  const fmtTag = document.createElement("b");
+  fmtTag.textContent = fmtOf(item).toUpperCase();
+  const coverTitle = document.createElement("span");
+  coverTitle.textContent = item.title || "未命名";
+  ph.append(fmtTag, coverTitle);
   row.appendChild(ph);
 
   const titleCell = document.createElement("div");
@@ -53,13 +60,26 @@ function renderRow(item) {
 
   const fmt = document.createElement("div");
   fmt.className = "stage-meta";
-  fmt.innerHTML = `<b>${fmtOf(item).toUpperCase()}</b><span class="src">${sizeText(item.size)}</span>`;
+  const fmtName = document.createElement("b");
+  fmtName.textContent = fmtOf(item).toUpperCase();
+  const fmtSize = document.createElement("span");
+  fmtSize.className = "src";
+  fmtSize.textContent = sizeText(item.size);
+  fmt.append(fmtName, fmtSize);
   row.appendChild(fmt);
 
   const src = document.createElement("div");
   src.className = "stage-meta";
   const label = SOURCE_LABEL[item.source] || item.source || "未识别";
-  src.innerHTML = `<span>${label}</span><span class="conf">置信度 ${Math.round(item.confidence || 0)}%</span>`;
+  const srcLabel = document.createElement("span");
+  srcLabel.textContent = label;
+  const conf = document.createElement("span");
+  const low = !!item.low_confidence;
+  conf.className = "conf" + (low ? " low" : "");
+  conf.textContent = low
+    ? `低置信度 · ${Math.round(item.confidence || 0)}%`
+    : `置信度 ${Math.round(item.confidence || 0)}%`;
+  src.append(srcLabel, conf);
   row.appendChild(src);
 
   const act = document.createElement("div");
@@ -127,8 +147,15 @@ function setAll(action) {
 // 1.5.1：暂存区常驻提示随处置变化；一旦有「移动」行，明确告知会移走原文件。
 function updateHint() {
   const hint = $("stageHint");
+  const cnt = $("stageBulkCount");
+  const tally = { copy: 0, move: 0, skip: 0 };
+  for (const r of rows) {
+    const a = r.action || bulkAction;
+    if (tally[a] != null) tally[a]++;
+  }
+  if (cnt) cnt.textContent = `共 ${rows.length} 本 · 复制 ${tally.copy} · 移动 ${tally.move} · 跳过 ${tally.skip}`;
   if (!hint) return;
-  const moves = rows.filter((r) => (r.action || bulkAction) === "move").length;
+  const moves = tally.move;
   if (moves > 0) {
     hint.textContent = `其中 ${moves} 本选了「移动入库」：将从原位置移走文件（同卷改名 / 跨卷复制+校验后删除），全文校验失败会保留原文件`;
     hint.classList.add("warn");
@@ -142,7 +169,7 @@ function close() {
   $("stageModal")?.classList.remove("on");
 }
 
-async function commit(onDone) {
+async function commit(onDone, opts = {}) {
   const modal = $("stageModal");
   if (!modal || !rows.length) return;
   const payload = rows.map((r) => ({
@@ -154,7 +181,7 @@ async function commit(onDone) {
   }));
   // 1.5.1：移动入库会移走原文件，提交前二次确认（复制/跳过不打扰）。
   const moveCount = payload.filter((r) => r.action === "move").length;
-  if (moveCount > 0 &&
+  if (moveCount > 0 && !opts.skipConfirm &&
       !window.confirm(`其中 ${moveCount} 本为「移动入库」，原文件会从当前位置移走（校验失败则保留）。确认继续？`)) {
     return;
   }
@@ -179,6 +206,13 @@ function bindControls() {
   $("stageAllCopy")?.addEventListener("click", () => setAll("copy"));
   $("stageAllSkip")?.addEventListener("click", () => setAll("skip"));
   $("stageAllQuick")?.addEventListener("click", () => setAll("copy"));
+  // 0.2.8：全部移动入库 —— 二次确认后复用现有真移动语义（同卷 rename / 跨卷 copy+校验+删源 / 失败回滚）
+  $("stageAllMove")?.addEventListener("click", () => {
+    if (!rows.length) return;
+    if (!window.confirm(`将把 ${rows.length} 本全部「移动入库」：原文件会从当前位置移走（同卷改名 / 跨卷复制+校验后删除，校验失败会保留原文件）。确认继续？`)) return;
+    setAll("move");
+    commit(lastOnDone, { skipConfirm: true });
+  });
   $("stageModal")?.addEventListener("click", (ev) => {
     if (ev.target === $("stageModal")) close();
   });
@@ -192,6 +226,7 @@ bindControls();
  */
 export async function openImportStage(paths, onDone) {
   if (!Array.isArray(paths) || !paths.length) return;
+  lastOnDone = onDone;
   const modal = $("stageModal");
   if (!modal) return;
   let expanded;

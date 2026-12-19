@@ -6566,11 +6566,75 @@ fn root_from_library_db() -> Option<String> {
         .filter(|p| Path::new(p).is_dir())
 }
 
-/// R5-12 沉浸阅读：去掉标题栏并切全屏；退出时恢复窗口装饰
+/// 进入全屏前的窗口状态快照（按窗口 label 记录），用于退出全屏时原样恢复。
+#[derive(Clone, Copy)]
+struct FullscreenSnap {
+    decorations: bool,
+    maximized: bool,
+    size: Option<(u32, u32)>,
+    pos: Option<(i32, i32)>,
+}
+
+fn fullscreen_snaps() -> &'static std::sync::Mutex<std::collections::HashMap<String, FullscreenSnap>>
+{
+    static SNAPS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, FullscreenSnap>>,
+    > = std::sync::OnceLock::new();
+    SNAPS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// R5-12 沉浸阅读：去掉标题栏并切全屏；0.2.8 退出时按进入前快照恢复
+/// 装饰 / 最大化 / 窗口尺寸位置（阅读窗口保持无边框，主窗口恢复标题栏）。
 #[tauri::command]
 fn set_immersive(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
-    window.set_fullscreen(on).map_err(|e| e.to_string())?;
-    window.set_decorations(!on).map_err(|e| e.to_string())?;
+    let label = window.label().to_string();
+    if on {
+        if !window.is_fullscreen().unwrap_or(false) {
+            let snap = FullscreenSnap {
+                decorations: window.is_decorated().unwrap_or(label == "main"),
+                maximized: window.is_maximized().unwrap_or(false),
+                size: window.inner_size().ok().map(|s| (s.width, s.height)),
+                pos: window.outer_position().ok().map(|p| (p.x, p.y)),
+            };
+            if let Ok(mut map) = fullscreen_snaps().lock() {
+                map.insert(label.clone(), snap);
+            }
+        }
+        // 先去掉标题栏再全屏，避免系统标题栏在全屏切换瞬间闪出
+        window.set_decorations(false).map_err(|e| e.to_string())?;
+        window.set_fullscreen(true).map_err(|e| e.to_string())?;
+    } else {
+        let snap = fullscreen_snaps()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&label))
+            .unwrap_or(FullscreenSnap {
+                decorations: label == "main",
+                maximized: false,
+                size: None,
+                pos: None,
+            });
+        window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        // 恢复进入前的装饰状态：无边框阅读窗口不会重新冒出系统标题栏按钮
+        window
+            .set_decorations(snap.decorations)
+            .map_err(|e| e.to_string())?;
+        if snap.maximized {
+            let _ = window.maximize();
+        } else {
+            if window.is_maximized().unwrap_or(false) {
+                let _ = window.unmaximize();
+            }
+            if let Some((w, h)) = snap.size {
+                if w > 0 && h > 0 {
+                    let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+                }
+            }
+            if let Some((x, y)) = snap.pos {
+                let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -6739,20 +6803,30 @@ fn load_geom() -> WinGeom {
 }
 
 /// 关窗前由前端把当前窗口尺寸位置存下来（用 JS 的 innerWidth / screenX，
-/// 不必给 WebView 开窗口管理权限）。全屏时只把 windowed 置 false，尺寸沿用历史值。
+/// 不必给 WebView 开窗口管理权限）。全屏 / 最大化时沿用历史窗口几何，
+/// 避免下次开书把屏幕尺寸记成「窗口尺寸」。
 #[tauri::command]
-fn save_window_geom(w: f64, h: f64, x: f64, y: f64, windowed: bool) -> Result<(), String> {
+fn save_window_geom(
+    window: tauri::WebviewWindow,
+    w: f64,
+    h: f64,
+    x: f64,
+    y: f64,
+    windowed: bool,
+) -> Result<(), String> {
     let dir = platform::data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("建数据目录失败: {e:#}"))?;
     let old = load_geom();
+    let fullscreen = window.is_fullscreen().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let keep = windowed && !fullscreen && !maximized;
     let g = WinGeom {
-        // 全屏（F11）退出时不要把屏幕尺寸记成「窗口尺寸」，否则下次开书
-        // 会变成一个占满屏幕的大窗口。只保留历史窗口化的 w/h/x/y。
-        w: if windowed && w > 300.0 { w } else { old.w },
-        h: if windowed && h > 200.0 { h } else { old.h },
-        x: if windowed { x } else { old.x },
-        y: if windowed { y } else { old.y },
-        windowed,
+        // 全屏 / 最大化时只保留历史窗口化的 w/h/x/y，不写入当前屏幕尺寸。
+        w: if keep && w > 300.0 { w } else { old.w },
+        h: if keep && h > 200.0 { h } else { old.h },
+        x: if keep { x } else { old.x },
+        y: if keep { y } else { old.y },
+        windowed: windowed && !fullscreen,
     };
     std::fs::write(geom_file(), serde_json::to_string(&g).unwrap_or_default())
         .map_err(|e| format!("保存窗口位置失败: {e:#}"))
