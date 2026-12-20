@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.9-orange.svg)](docs/版本日志/README.md)
+[![版本](https://img.shields.io/badge/version-0.2.9-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.9)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -89,9 +89,9 @@
 
 ### 下载运行
 
-到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8) 下载当前版本安装包 `BookShelf-Setup-Windows-x64-0.2.8.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.8.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.8/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.9) 下载当前版本安装包 `BookShelf-Setup-Windows-x64-0.2.9.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.9.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.9/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前正式版 v0.2.8（已发布，tag `v0.2.8`，提交 `ac144e3`）；v0.2.9 本地验收中（尚未发布）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)。
+> 当前版本 v0.2.9（已发布，tag `v0.2.9`，提交 `d9e34e2`）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.9)。
 
 ### 从源码构建
 
@@ -178,7 +178,7 @@ cargo test --workspace
 - 数据目录切换或迁移后需重启软件生效（不做运行中热切换）；取消旧数据迁移会重启并继续使用旧数据目录。
 - 「修复缺失路径」尚未实现，体检目前只报告缺失文件数量，不做自动重定位。
 - 切换数据目录时按安全默认自动处理：空目录复制当前数据过去，已有数据目录直接加载，不提供手动二选一。
-- 当前正式版为 v0.2.8；v0.2.9 本地验收中（尚未发布）。历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+- 当前版本为 v0.2.9（tag `v0.2.9`，提交 `d9e34e2`）；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ## 许可证与致谢
 
