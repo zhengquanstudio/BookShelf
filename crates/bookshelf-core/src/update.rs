@@ -43,6 +43,10 @@ pub struct UpdateStatus {
     pub current: String,
     pub latest: String,
     pub has_update: bool,
+    /// 最新 Release 页面地址（扁平字段，供关于页直接使用）
+    pub url: String,
+    /// 最新 Release 更新说明摘要（已截断）
+    pub notes: String,
     pub release: ReleaseInfo,
     /// 从 assets 里挑出的 Windows 安装包（没有则为 None）
     pub asset: Option<ReleaseAsset>,
@@ -260,6 +264,8 @@ pub fn check(current: &str, repo: &str, timeout_secs: u64) -> Result<UpdateStatu
         current: current.to_string(),
         latest: release.version.clone(),
         has_update,
+        url: release.html_url.clone(),
+        notes: release.notes.clone(),
         release,
         asset,
     })

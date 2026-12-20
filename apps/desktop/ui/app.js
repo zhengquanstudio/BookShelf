@@ -40,6 +40,7 @@ let renameTarget = null;       // 待重命名的分面项 { kind, old }
 let newlibParent = "";         // 「新建书库」选中的父目录
 let navSegState = {};          // 四段折叠状态（镜像进 app_settings）
 let confirmAction = null;      // 0.1.78：通用二次确认弹窗的回调
+let confirmCancelAction = null; // 0.2.9：通用二次确认弹窗的取消回调
 let archivePreviewRows = [];   // 0.1.78：导入即归档的预览结果
 
 // 0.1.76：封面三档（auto/s/m/l）与命名模板预设。都放文件头，避免 TDZ。
@@ -2578,6 +2579,8 @@ async function loadBackups() {
     rb.textContent = "恢复";
     rb.onclick = async () => {
       if (!window.confirm(`从「${r.file}」恢复？当前书库会被替换；恢复前会自动给当前库留一份备份。`)) return;
+      rb.disabled = true;
+      rb.textContent = "恢复中…";
       try {
         const rep = await invoke("backup_restore", { file: r.file });
         let note = `已恢复 ${rep.books} 本`;
@@ -2588,6 +2591,9 @@ async function loadBackups() {
       } catch (e) {
         toast("恢复失败：" + e);
         return;
+      } finally {
+        rb.disabled = false;
+        rb.textContent = "恢复";
       }
       await loadLibrary();
       await loadBackups();
@@ -2597,12 +2603,15 @@ async function loadBackups() {
     db.className = "danger";
     db.onclick = async () => {
       if (!window.confirm(`删除备份「${r.file}」？`)) return;
+      db.disabled = true;
       try {
         await invoke("backup_delete", { file: r.file });
         toast("已删除备份");
       } catch (e) {
         toast("删除失败：" + e);
         return;
+      } finally {
+        db.disabled = false;
       }
       await loadBackups();
     };
@@ -2810,6 +2819,124 @@ async function loadCacheStats() {
     mtSet("mtCacheOut", "读取缓存失败：" + e, "bad");
   }
 }
+function readLastCheck() {
+  try { return JSON.parse(localStorage.getItem("bookshelf.last_check") || "null"); } catch (e) { return null; }
+}
+function rememberCheck(r) {
+  try {
+    localStorage.setItem("bookshelf.last_check", JSON.stringify({
+      at: Date.now(),
+      ok: !!(r.ok && r.integrity === "ok" && r.foreign_key_errors === 0),
+      integrity: r.integrity,
+      foreign_key_errors: r.foreign_key_errors,
+      indexes: r.indexes,
+      schema_version: r.schema_version,
+      books: r.books,
+      missing_files: r.missing_files,
+      elapsed_ms: r.elapsed_ms,
+    }));
+  } catch (e) {}
+}
+function fmtLastCheck() {
+  const c = readLastCheck();
+  if (!c) return "尚未体检";
+  const d = new Date(c.at || Date.now());
+  const p = (n) => String(n).padStart(2, "0");
+  const t = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${t} · ${c.ok ? "正常" : "异常"} · 索引 ${c.indexes} 个 · 缺失文件 ${c.missing_files} 本 · ${c.elapsed_ms} ms`;
+}
+async function loadPerfStats() {
+  const box = $("perfStats");
+  if (!box) return;
+  try {
+    const s = await invoke("maintenance_cache_stats");
+    const thumbs = s.thumbs || { files: 0, bytes: 0 };
+    const backups = s.backups || { files: 0, bytes: 0 };
+    const trash = s.trash || { files: 0, bytes: 0 };
+    const covers = s.covers || { files: 0, bytes: 0 };
+    const converted = s.converted || { files: 0, bytes: 0 };
+    const parsed = s.parsed || { files: 0, bytes: 0 };
+    const backupTemp = s.backup_temp || { files: 0, bytes: 0 };
+    const cacheTotal = thumbs.bytes + covers.bytes + converted.bytes + parsed.bytes + backupTemp.bytes;
+    box.className = "mtout";
+    box.textContent =
+      `缩略图缓存：${thumbs.files} 个 / ${fmtSize(thumbs.bytes)}\n` +
+      `备份目录：${backups.files} 个 / ${fmtSize(backups.bytes)}\n` +
+      `回收站：${trash.files} 个 / ${fmtSize(trash.bytes)}\n` +
+      `数据库：${fmtSize(s.db_bytes || 0)}\n` +
+      `缓存总占用：${fmtSize(cacheTotal)}（封面 ${fmtSize(covers.bytes)} / 转换 ${fmtSize(converted.bytes)} / 解析 ${fmtSize(parsed.bytes)} / 备份临时 ${fmtSize(backupTemp.bytes)}）\n` +
+      `最近体检：${fmtLastCheck()}`;
+    const canUndo = await invoke("batch_undo_available").catch(() => undoAvail);
+    if ($("perfUndoInfo")) $("perfUndoInfo").textContent = canUndo ? "当前有可撤销的批量操作" : "当前没有可撤销的批量操作";
+  } catch (e) {
+    box.className = "mtout bad";
+    box.textContent = "读取缓存统计失败：" + e;
+  }
+}
+async function perfRun(btn, busyText, fn, after) {
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = busyText;
+  try {
+    await fn();
+  } catch (e) {
+    toast("操作失败：" + e);
+    mtSet("perfMaintOut", "操作失败：" + e, "bad");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+    await loadPerfStats();
+    if (after) await after();
+  }
+}
+$("perfRefresh") && ($("perfRefresh").onclick = () => loadPerfStats());
+$("perfCleanThumbs") && ($("perfCleanThumbs").onclick = () => {
+  if (!window.confirm("清理缩略图缓存？缩略图会在下次显示时按需重新生成，不会删除书籍文件。")) return;
+  perfRun($("perfCleanThumbs"), "清理中…", async () => {
+    const r = await invoke("maintenance_clean_thumbs");
+    const extra = r.errors && r.errors.length ? `，${r.errors.length} 个文件未删除` : "";
+    toast(`已清理缩略图 ${r.removed_thumbs || 0} 个，释放 ${fmtSize(r.freed_thumb_bytes || 0)}${extra}`);
+  });
+});
+$("perfCleanTrash") && ($("perfCleanTrash").onclick = () => {
+  if (!window.confirm("清空回收站？回收站内的文件与书籍记录将被彻底删除，不能恢复。")) return;
+  perfRun($("perfCleanTrash"), "清理中…", async () => {
+    const out = await invoke("trash_empty");
+    toast(`已清空回收站 ${out.purged || 0} 项${out.failed ? "，失败 " + out.failed + " 项" : ""}`);
+  }, async () => { await loadLibrary(); });
+});
+$("perfCleanBackups") && ($("perfCleanBackups").onclick = () => {
+  if (!window.confirm("清理旧备份？仅保留最新 5 个备份，其余将被删除。")) return;
+  perfRun($("perfCleanBackups"), "清理中…", async () => {
+    const r = await invoke("backup_prune_old", { keep: 5 });
+    const extra = r.errors && r.errors.length ? `，${r.errors.length} 个删除失败` : "";
+    toast(`已删除旧备份 ${r.removed} 个，释放 ${fmtSize(r.freed_bytes)}，保留 ${r.kept} 个${extra}`);
+  });
+});
+$("perfCheck") && ($("perfCheck").onclick = () => {
+  perfRun($("perfCheck"), "体检中…", async () => {
+    const r = await invoke("maintenance_check");
+    rememberCheck(r);
+    const ok = r.ok && r.integrity === "ok" && r.foreign_key_errors === 0;
+    mtSet("perfMaintOut",
+      `完整性：${r.integrity}　外键错误：${r.foreign_key_errors}　索引 ${r.indexes} 个　` +
+      `书 ${r.books} 本（回收站 ${r.trashed}）　文件缺失：${r.missing_files} 本　耗时 ${r.elapsed_ms} ms`,
+      ok && r.missing_files === 0 ? "ok" : ok ? "" : "bad");
+    if (!ok) toast("数据库检查发现问题");
+    else toast("体检完成");
+  });
+});
+$("perfReindex") && ($("perfReindex").onclick = () => {
+  perfRun($("perfReindex"), "重建中…", async () => {
+    const r = await invoke("maintenance_reindex");
+    mtSet("perfMaintOut",
+      `索引重建完成（${r.indexes} 个索引）　quick_hash：${r.added_index ? "本次新建" : "已存在"}　` +
+      `数据库 ${fmtSize(r.db_bytes_before)} → ${fmtSize(r.db_bytes_after)}　耗时 ${r.elapsed_ms} ms`,
+      "ok");
+    toast("索引已重建");
+  });
+});
 async function openMaint() {
   $("mtModal").classList.add("on");
   mtSet("mtCheckOut", "检查数据库完整性、外键、索引与缺失文件。", "muted");
@@ -2824,6 +2951,7 @@ $("mtCheck").onclick = async () => {
   mtSet("mtCheckOut", "检查中…", "muted");
   try {
     const r = await invoke("maintenance_check");
+    rememberCheck(r);
     const ok = r.ok && r.integrity === "ok" && r.foreign_key_errors === 0;
     mtSet("mtCheckOut",
       `完整性：${r.integrity}　外键错误：${r.foreign_key_errors}\n` +
@@ -11372,7 +11500,34 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
-// ---------- 关于：版本 / 更新检查 / 版权 ----------
+// ---------- 0.2.9：关于独立页面（运行时版本 / 更新检查 / 仓库与诊断） ----------
+const GITHUB_REPO = "https://github.com/zhengquanstudio/BookShelf";
+const GITHUB_ISSUES = `${GITHUB_REPO}/issues`;
+const GITHUB_RELEASES_LATEST = `${GITHUB_REPO}/releases/latest`;
+async function refreshAppVersion() {
+  try {
+    const v = await invoke("app_version");
+    if (!v) return "";
+    const ver = String(v);
+    if ($("aboutVer")) $("aboutVer").textContent = `版本 ${ver}`;
+    if ($("setAboutVer")) $("setAboutVer").textContent = `当前 ${ver}`;
+    return ver;
+  } catch (e) {
+    return "";
+  }
+}
+refreshAppVersion();
+
+function openAbout() {
+  setMenuOpen("settingsMenu", "settingsBtn", false);
+  $("aboutMsg").textContent = "";
+  $("aboutNotes").hidden = true;
+  $("aboutNotes").textContent = "";
+  $("aboutOpen").hidden = true;
+  refreshAppVersion();
+  $("aboutModal").classList.add("on");
+}
+$("aboutBtn") && ($("aboutBtn").onclick = openAbout);
 $("aboutClose") && ($("aboutClose").onclick = () => $("aboutModal").classList.remove("on"));
 $("aboutModal") && ($("aboutModal").onclick = (ev) => {
   if (ev.target === $("aboutModal")) $("aboutModal").classList.remove("on");
@@ -11382,28 +11537,68 @@ $("aboutCheck") && ($("aboutCheck").onclick = async () => {
   const btn = $("aboutCheck");
   btn.disabled = true;
   $("aboutOpen").hidden = true;
-  $("aboutMsg").textContent = "正在请求 GitHub 最新正式 Release…";
+  $("aboutNotes").hidden = true;
+  $("aboutNotes").textContent = "";
+  $("aboutMsg").textContent = "检查中…";
   try {
     const st = await invoke("check_update");
     aboutRelease = st;
-    $("aboutVer").textContent = `版本 ${st.current}`;
+    if (st && st.current) {
+      $("aboutVer").textContent = `版本 ${st.current}`;
+      if ($("setAboutVer")) $("setAboutVer").textContent = `当前 ${st.current}`;
+    } else {
+      await refreshAppVersion();
+    }
     if (!st.has_update) {
-      $("aboutMsg").textContent = `已是最新版本 ${st.current}（GitHub 最新正式版 ${st.latest}）`;
+      $("aboutMsg").textContent = `当前已是最新版本 v${st.current}（GitHub 最新正式版 v${st.latest}）`;
       return;
     }
-    const asset = st.asset ? `安装包：${st.asset.name}` : "该 Release 没有 Windows 安装包";
-    $("aboutMsg").textContent = `发现新版本 ${st.latest} · ${asset}`;
+    $("aboutMsg").textContent = `发现新版本 v${st.latest}（当前 v${st.current}）`;
+    const raw = (st.notes || "").trim();
+    const summary = raw ? (raw.length > 800 ? raw.slice(0, 800) + "…" : raw) : "该版本未附更新摘要。";
+    $("aboutNotes").textContent = summary;
+    $("aboutNotes").hidden = false;
+    $("aboutOpen").textContent = "前往 GitHub 下载";
     $("aboutOpen").hidden = false;
   } catch (e) {
+    aboutRelease = null;
     $("aboutMsg").textContent = "检查更新失败：" + e;
+    $("aboutOpen").textContent = "前往 GitHub Releases";
+    $("aboutOpen").hidden = false;
   } finally {
     btn.disabled = false;
   }
 });
 $("aboutOpen") && ($("aboutOpen").onclick = () => {
-  const url = aboutRelease && aboutRelease.release && aboutRelease.release.html_url;
-  if (!url) return;
-  invoke("open_external_url", { url }).catch((e) => toast(String(e)));
+  invoke("open_external_url", { url: GITHUB_RELEASES_LATEST }).catch((e) => toast(String(e)));
+});
+$("aboutGithub") && ($("aboutGithub").onclick = () => {
+  invoke("open_external_url", { url: GITHUB_REPO }).catch((e) => toast(String(e)));
+});
+$("aboutIssues") && ($("aboutIssues").onclick = () => {
+  invoke("open_external_url", { url: GITHUB_ISSUES }).catch((e) => toast(String(e)));
+});
+$("aboutCopyDiag") && ($("aboutCopyDiag").onclick = async () => {
+  const btn = $("aboutCopyDiag");
+  btn.disabled = true;
+  try {
+    const info = await invoke("app_info").catch(() => null);
+    const ver = (await refreshAppVersion()) || (info && info.version) || "未知";
+    const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "未知";
+    const diag = [
+      `版本: ${ver}`,
+      `平台: ${plat}`,
+      `数据目录: ${(info && info.data_dir) || "未知"}`,
+      `书库根目录: ${(info && (info.root || info.default_library)) || "未设置"}`,
+      `上次体检: ${fmtLastCheck()}`,
+    ].join("\n");
+    const ok = await copyText(diag);
+    toast(ok ? "已复制诊断信息" : "复制失败，请手动复制");
+  } catch (e) {
+    toast("复制诊断信息失败：" + e);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // 添加书籍三项
@@ -11557,12 +11752,131 @@ async function restoreFromExternal() {
   });
 }
 
-async function showDataDir() {
+async function loadDataDir() {
+  const pathEl = $("dataDirPath");
+  const outEl = $("dataDirOut");
+  const migEl = $("dataDirMig");
+  const btnsEl = $("dataDirMigBtns");
   try {
-    const info = await invoke("app_info");
-    toast("数据目录：" + (info && (info.data_dir || info.dataDir) || "见应用数据文件夹"));
+    const st = await invoke("migration_status");
+    pathEl.textContent = st.target_dir || "未知";
+    outEl.className = "mtout muted";
+    outEl.textContent = "";
+    if (st.pending) {
+      migEl.hidden = false;
+      migEl.className = "mtout";
+      migEl.textContent = `检测到旧数据目录（${st.legacy_dir}，${st.legacy_books} 本书），可迁移到当前目录。`;
+      btnsEl.hidden = false;
+    } else {
+      migEl.hidden = true;
+      btnsEl.hidden = true;
+    }
   } catch (e) {
-    toast("读取数据目录失败：" + e);
+    pathEl.textContent = "读取失败";
+    outEl.className = "mtout bad";
+    outEl.textContent = "读取数据目录失败：" + e;
+  }
+}
+function openDataDir() {
+  $("dataDirModal").classList.add("on");
+  loadDataDir();
+}
+$("dataDirClose").onclick = () => $("dataDirModal").classList.remove("on");
+$("dataDirOpen").onclick = async () => {
+  try { const p = await invoke("data_dir_open_dir"); toast("已打开：" + p); }
+  catch (e) { toast("打开失败：" + e); }
+};
+$("dataDirMigrate").onclick = async () => {
+  const btn = $("dataDirMigrate");
+  btn.disabled = true;
+  btn.textContent = "迁移中…";
+  try {
+    const target = await invoke("migrate_data_dir");
+    toast("迁移完成，重启软件后生效：" + target);
+    await loadDataDir();
+  } catch (e) {
+    toast("迁移失败：" + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "迁移到新目录";
+  }
+};
+$("dataDirSkip").onclick = async () => {
+  try {
+    toast("已取消迁移，正在重启并使用旧数据目录…");
+    await invoke("migration_skip");
+    await loadDataDir();
+  } catch (e) {
+    toast("操作失败：" + e);
+  }
+};
+$("dataDirChange").onclick = async () => {
+  let dir;
+  try {
+    const picked = await invoke("pick_folders");
+    if (picked && picked.length) dir = picked[0];
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+    return;
+  }
+  if (!dir) return;
+  try {
+    const rec = await invoke("data_dir_recognize", { path: dir });
+    if (rec.has_db) {
+      openConfirm({
+        title: "切换数据目录",
+        text: `该目录已有 BookShelf 数据（${rec.books} 本书）。`,
+        warn: "将直接加载该目录数据（当前数据不迁移），重启软件后生效。",
+        okText: "切换并重启",
+        danger: true,
+        onOk: async () => {
+          await invoke("data_dir_switch", { path: dir, copyCurrent: false });
+          toast("已切换，重启软件后生效");
+        },
+      });
+    } else {
+      openConfirm({
+        title: "切换数据目录",
+        text: "该目录为空。",
+        warn: "将把当前数据复制到该目录并切换，重启软件后生效。",
+        okText: "复制并切换",
+        danger: true,
+        onOk: async () => {
+          await invoke("data_dir_switch", { path: dir, copyCurrent: true });
+          toast("已复制并切换，重启软件后生效");
+        },
+      });
+    }
+  } catch (e) {
+    toast("识别目录失败：" + e);
+  }
+};
+// 启动时检测旧数据迁移（只在满足条件时弹一次）
+async function checkDataDirMigration() {
+  try {
+    const st = await invoke("migration_status");
+    if (!st.pending) return;
+    openConfirm({
+      title: "检测到旧数据目录",
+      text: `检测到旧数据目录（${st.legacy_dir}，${st.legacy_books} 本书），是否迁移到新的数据目录（${st.target_dir}）？`,
+      warn: "迁移前会自动备份；暂不迁移则继续使用旧数据目录并重启，不再提示。",
+      okText: "立即迁移",
+      cancelText: "暂不迁移，继续使用旧目录",
+      onOk: async () => {
+        try {
+          const target = await invoke("migrate_data_dir");
+          toast("迁移完成，重启软件后生效：" + target);
+        } catch (e) { toast("迁移失败：" + e); }
+      },
+      onCancel: async () => {
+        try {
+          toast("已取消迁移，正在重启并使用旧数据目录…");
+          await invoke("migration_skip");
+        } catch (e) {}
+      },
+    });
+  } catch (e) {
+    console.warn("旧数据迁移检测失败", e);
   }
 }
 // 0.1.71：路径行独立出来，回车/「读取」都能按当前输入重新读书库
@@ -12690,6 +13004,8 @@ $("pages").addEventListener("click", (ev) => {
     $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || defaultRoot()?.path || DEFAULT_ROOT;
     needsRoot = !libRoots().length && !$("root").value.trim();
   }
+  // 0.2.9：首次启动检测旧数据目录并提示迁移（满足条件才弹，不依赖书库加载）
+  checkDataDirMigration();
   if (needsRoot) {
     renderRootNeeded();
     openRootOnboarding();
@@ -13410,6 +13726,7 @@ function switchUiPane(p) {
   for (const s of $("uiModal").querySelectorAll(".uipane"))
     s.classList.toggle("on", s.dataset.p === p);
   if (p === "assoc") renderAssocList();
+  if (p === "perf") loadPerfStats();
 }
 $("uiTree").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-p]");
@@ -13427,7 +13744,7 @@ function closeUiSettings() {
 $("miPref").onclick = () => { openUiSettings(); switchUiPane("lib"); };
 $("miSyncBackup").onclick = () => { openUiSettings(); switchUiPane("sync"); };
 $("miFileAssoc").onclick = () => { openUiSettings(); switchUiPane("assoc"); };
-$("miHelpAbout").onclick = () => { openUiSettings(); switchUiPane("about"); };
+$("miHelpAbout").onclick = () => openHelp();
 $("uiClose").onclick = () => closeUiSettings();
 $("uiCancel").onclick = () => closeUiSettings();
 $("uiViews").addEventListener("click", (ev) => {
@@ -13481,10 +13798,56 @@ $("uiRootBrowse").onclick = async () => {
     if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
   }
 };
+// 0.2.9 3A：书库根目录「更换并迁移」——选新目录 → 确认 → 后台迁移 + 刷新
+$("uiRootMigrate").onclick = async () => {
+  const oldRoot = $("uiRoot").value.trim() || defaultRoot()?.path || $("root").value.trim();
+  if (!oldRoot) { toast("请先填写当前书库根目录"); return; }
+  let newRoot;
+  try {
+    const picked = await invoke("pick_folders");
+    if (picked && picked.length) newRoot = picked[0];
+  } catch (e) {
+    if (!String(e).includes("没有选择")) toast("打开目录选择器失败：" + e);
+    return;
+  }
+  if (!newRoot) return;
+  if (newRoot === oldRoot) { toast("新目录与当前书库目录相同"); return; }
+  openConfirm({
+    title: "更换书库目录并迁移",
+    text: `将把当前书库中的书移动到新目录；移动前自动备份数据库，失败不丢源文件。`,
+    paths: [`旧目录：${oldRoot}`, `新目录：${newRoot}`],
+    warn: "跨盘迁移会复制后校验再删源；目标同名文件会跳过并记录。",
+    okText: "开始迁移",
+    danger: true,
+    onOk: async () => {
+      const btn = $("uiRootMigrate");
+      btn.disabled = true;
+      btn.textContent = "迁移中…";
+      try {
+        const r = await invoke("migrate_library_root", { oldRoot, newRoot });
+        const lines = [`迁移完成：共 ${r.total} 本，成功 ${r.moved}，跳过 ${r.skipped}，失败 ${r.failed}`];
+        if (r.backup) lines.push(`已自动备份：${r.backup}`);
+        if (r.errors.length) lines.push(`清单：${r.errors.slice(0, 5).join("；")}`);
+        toast(lines.join("\n"));
+        $("uiRoot").value = r.new_root;
+        $("root").value = r.new_root;
+        await hydrateRoots();
+        rootsView = currentRoots();
+        renderLibraries();
+        await loadLibrary();
+      } catch (e) {
+        toast("迁移失败：" + e);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "更换并迁移…";
+      }
+    },
+  });
+};
 // 0.1.80：设置中心里的动作统一「先关设置，再转调既有入口」
 const uiThen = (fn) => { closeUiSettings(); fn(); };
 $("setScan").onclick = () => uiThen(() => $("rescan").click());
-$("setDataDir").onclick = () => uiThen(() => showDataDir());
+$("setDataDir").onclick = () => uiThen(() => openDataDir());
 $("setArchive").onclick = () => uiThen(() => openArchiveModal());
 $("setNaming").onclick = () => uiThen(() => openNaming());
 
@@ -13616,10 +13979,7 @@ $("setUndoWrite").onclick = () => uiThen(async () => {
     toast("撤销失败：" + e);
   }
 });
-$("setAbout").onclick = () => uiThen(() => {
-  $("aboutMsg").textContent = "";
-  $("aboutModal").classList.add("on");
-});
+$("setAbout") && ($("setAbout").onclick = openAbout);
 
 // B2-05：封面显示即时生效，不必等「保存」
 $("uiCvFit").addEventListener("click", (ev) => {
@@ -14330,17 +14690,27 @@ function openConfirm(opt) {
   const ok = $("confirmOk");
   ok.textContent = opt.okText || "确认";
   ok.classList.toggle("danger", !!opt.danger);
+  if ($("confirmCancel")) $("confirmCancel").textContent = opt.cancelText || "取消";
   confirmAction = typeof opt.onOk === "function" ? opt.onOk : null;
+  confirmCancelAction = typeof opt.onCancel === "function" ? opt.onCancel : null;
   $("confirmModal").classList.add("on");
 }
 function closeConfirm() {
   $("confirmModal").classList.remove("on");
   confirmAction = null;
+  confirmCancelAction = null;
 }
-$("confirmClose").onclick = closeConfirm;
-$("confirmCancel").onclick = closeConfirm;
+function cancelConfirm() {
+  const fn = confirmCancelAction;
+  closeConfirm();
+  if (fn) {
+    try { fn(); } catch (e) {}
+  }
+}
+$("confirmClose").onclick = cancelConfirm;
+$("confirmCancel").onclick = cancelConfirm;
 $("confirmModal").addEventListener("click", (ev) => {
-  if (ev.target === $("confirmModal")) closeConfirm();
+  if (ev.target === $("confirmModal")) cancelConfirm();
 });
 $("confirmOk").onclick = async () => {
   const fn = confirmAction;

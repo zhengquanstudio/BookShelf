@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.8-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)
+[![版本](https://img.shields.io/badge/version-0.2.9-orange.svg)](docs/版本日志/README.md)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -15,14 +15,14 @@
 
 技术栈为 **Rust 核心 + Tauri 2 桌面壳 + 纯静态 Web 前端**，单个安装包约 19 MB，不依赖额外运行时。新账号 / 新会话接手先读：[技术路线规约（LOCKED）](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md) · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md) · [项目硬约束](PROJECT_CONSTRAINTS.md)。
 
-## v0.2.8 更新内容
+## v0.2.9 更新内容
 
-- **书库与封面**：无封面图书统一占位（右上角格式徽章 + 按格式渐变底 + 中间书名），首页 / 网格 / 列表 / 详情四处封面风格统一；左侧菜单顺序调整为 主页 / 全部 / 在读 / 新增 / 待读 / 收藏 / 归档；新增入口优化；Hero 简介固定高度、按钮间距优化；在读书架多行自适应铺满。
-- **导入暂存区**：新增「全部移动入库」（二次确认，真正移动原文件）；显示识别元数据、低置信度提示与封面占位，支持批量复制 / 移动 / 跳过。
-- **阅读器**：打开默认单页；顶栏默认隐藏、鼠标到顶部渐显，只覆盖右侧阅读区；左侧栏保留封面 / 书名 / 作者 / 详情入口，不随顶栏移动；底栏统一进度与页码；单页 / 双页 / 连续模式支持四向边距；默认真实翻书动效（页级弯曲），可切换滑动 / 覆盖 / 淡入 / 无动画；PDF 支持点击左右翻页、滚轮翻页、关闭按钮；PDF 目录默认展开；主题与纸面纹理（细纹 / 横线 / 羊皮纸 / 网格）全格式一致；全屏退出恢复窗口状态。
-- **搜索与跳转**：书内搜索统一到左侧栏「搜索」页签（PDF 为目录 / 书签 / 笔记 / 搜索四页签），移除旧搜索条、重复搜索按钮与重复页码；跳转弹窗支持页码、百分比、章节名；输入章节名或首字时列出匹配目录，支持鼠标、方向键和回车跳转。
-- **笔记与书签**：侧栏和主窗口笔记操作统一为「复制 / 编辑 / 删除」；编辑改为行内编辑；保存后列表实时刷新；PDF 笔记导出 / 复制不包含定位元数据；高亮与笔记重开恢复。
-- **稳定性**：旧书库自动补齐书签字段；查重 / 清理后台化可取消；全屏 / 最大化退出后恢复原窗口状态。
+- **版本与更新**：版本号改为单一来源（由桌面应用配置自动读取，避免多处漂移）；「关于」页运行时显示真实版本号；新增「检查更新」——连接 GitHub 最新正式版，有新版时显示版本号与更新摘要并可前往 GitHub 下载，无新版提示已是最新，断网 / 失败有明确提示；不自动下载或安装。
+- **稳定性**：同步 / 备份 / 恢复 / 维护 / 选择性导入等耗时操作改为后台执行，操作期间界面不再卡住、按钮防重复点击；Windows 下所有系统工具调用统一隐藏控制台窗口，不再闪现黑色命令行窗口。
+- **书库目录**：设置 → 书库与扫描新增「更换并迁移」——把当前书库中的书搬到新目录，移动前自动备份数据库，逐本移动并同步更新书目路径，全部成功才切换主目录；目标同名文件跳过并记录，失败保留源文件不丢失。
+- **数据目录**：默认数据目录改为「文档\BookShelf」；首次启动检测到旧版数据目录会提示是否迁移（迁移前自动备份，失败保留原数据；暂不迁移则继续使用旧数据目录并重启，不再提示）；支持更改数据目录位置或打开已有数据目录，重启软件后生效。
+- **性能与缓存**：新增占用统计（缩略图 / 备份 / 回收站 / 数据库 / 缓存总占用）与最近体检时间；支持清理缩略图缓存、清空回收站、清理旧备份（默认保留最新 5 个）；体检 / 重建索引 / 撤销批量操作入口集中。
+- **关于页**：独立「关于」页面（顶栏入口，不再埋在设置里）：显示版本与许可证、检查更新、GitHub 仓库与问题反馈、复制诊断信息、第三方许可折叠。
 
 ## 功能特性
 
@@ -91,7 +91,7 @@
 
 到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8) 下载当前版本安装包 `BookShelf-Setup-Windows-x64-0.2.8.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.8.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.8/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前版本 v0.2.8（已发布，tag `v0.2.8`，提交 `ac144e3`）；见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)。
+> 当前正式版 v0.2.8（已发布，tag `v0.2.8`，提交 `ac144e3`）；v0.2.9 本地验收中（尚未发布）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8)。
 
 ### 从源码构建
 
@@ -101,7 +101,7 @@ npm i -g @tauri-apps/cli@2
 cd apps/desktop
 node ui/build.mjs          # 生成 ui/dist（frontendDist 指向它）
 tauri build --bundles nsis
-# 产物：target/release/bundle/nsis/BookShelf_0.2.8_x64-setup.exe
+# 产物：target/release/bundle/nsis/BookShelf_0.2.9_x64-setup.exe
 ```
 
 > 改了 `apps/desktop/ui/` 下任何一行，都必须先 `node ui/build.mjs` 再 `tauri build`——前端在编译期嵌入，`ui/dist` 不会自动刷新。CI 已加「测试前先构建 ui/dist」这一步。
@@ -175,7 +175,10 @@ cargo test --workspace
 - 网盘 / 云同步、跨平台（macOS / Linux / Web）尚未实现；目前只发布 Windows x64 安装包。
 - 同内容多副本在批量操作中仍会一起处理，尚未支持按副本独立选中。
 - 生词本、标签管理、复制引用 / 分享增强、词典、自由绘图、TTS、并排阅读、文字校对、有声书配对等留后续版本；语音朗读与划词翻译当前仅为界面占位。
-- 当前版本为 v0.2.8；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+- 数据目录切换或迁移后需重启软件生效（不做运行中热切换）；取消旧数据迁移会重启并继续使用旧数据目录。
+- 「修复缺失路径」尚未实现，体检目前只报告缺失文件数量，不做自动重定位。
+- 切换数据目录时按安全默认自动处理：空目录复制当前数据过去，已有数据目录直接加载，不提供手动二选一。
+- 当前正式版为 v0.2.8；v0.2.9 本地验收中（尚未发布）。历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ## 许可证与致谢
 

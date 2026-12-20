@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BookShelf",
-  "version": "0.2.8",
   "identifier": "studio.zhengquan.bookshelf",
   "build": {
     "beforeBuildCommand": {

@@ -11,6 +11,20 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// 统一子进程入口：Windows 下加 CREATE_NO_WINDOW，避免 reg.exe 等控制台程序闪黑框。
+#[cfg(windows)]
+pub fn hidden_command(program: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(0x0800_0000);
+    cmd
+}
+
+#[cfg(not(windows))]
+pub fn hidden_command(program: &str) -> Command {
+    Command::new(program)
+}
+
 /// 默认关联（推荐勾选）
 pub const DEFAULT_EXTS: &[(&str, &str)] = &[
     ("epub", "EPUB 电子书"),
@@ -72,7 +86,7 @@ fn exe_path() -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn run_reg(args: &[&str]) -> Option<String> {
-    let out = Command::new("reg").args(args).output().ok()?;
+    let out = hidden_command("reg").args(args).output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
@@ -108,7 +122,7 @@ fn reg_add(key: &str, value: Option<&str>, data: &str) -> Result<(), String> {
     }
     args.insert(args.len() - 1, "/d");
     args.insert(args.len() - 1, data);
-    let out = Command::new("reg")
+    let out = hidden_command("reg")
         .args(&args)
         .output()
         .map_err(|e| format!("调用 reg.exe 失败：{e}"))?;
@@ -126,7 +140,7 @@ fn reg_add(_key: &str, _value: Option<&str>, _data: &str) -> Result<(), String> 
 
 #[cfg(windows)]
 fn reg_delete_value(key: &str) -> Result<(), String> {
-    let out = Command::new("reg")
+    let out = hidden_command("reg")
         .args(["delete", key, "/ve", "/f"])
         .output()
         .map_err(|e| format!("调用 reg.exe 失败：{e}"))?;
@@ -144,7 +158,7 @@ fn reg_delete_value(_key: &str) -> Result<(), String> {
 
 #[cfg(windows)]
 fn reg_delete_key(key: &str) {
-    let _ = Command::new("reg").args(["delete", key, "/f"]).output();
+    let _ = hidden_command("reg").args(["delete", key, "/f"]).output();
 }
 
 #[cfg(not(windows))]

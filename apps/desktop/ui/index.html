@@ -64,8 +64,14 @@
         <button id="miSyncBackup"><span class="ti">同步与备份</span><small>备份书库 / 从备份恢复</small></button>
         <button id="miFileAssoc"><span class="ti">文件关联</span><small>关联电子书格式与默认打开方式</small></button>
         <div class="tsep"></div>
-        <button id="miHelpAbout"><span class="ti">帮助与关于</span><small>使用帮助 / 版本 / 检查更新</small></button>
+        <button id="miHelpAbout"><span class="ti">使用帮助</span><small>快捷键 / 常见问题</small></button>
       </div>
+    </div>
+    <div class="tools">
+      <button class="bigbtn" id="aboutBtn" title="关于书格：版本、检查更新、许可证与诊断信息">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <span>关于</span>
+      </button>
     </div>
   </div>
   <div class="topbar-center">
@@ -609,7 +615,6 @@
         <button data-p="assoc">文件关联</button>
         <button data-p="sync">同步与备份</button>
         <button data-p="perf">性能与缓存</button>
-        <button data-p="about">关于</button>
       </nav>
       <div class="uipanes">
         <section class="uipane on" data-p="lib">
@@ -621,6 +626,7 @@
               <div class="uirootrow">
                 <input id="uiRoot" type="text" spellcheck="false">
                 <button id="uiRootBrowse" title="浏览选择目录，可多选跨盘">浏览…</button>
+                <button id="uiRootMigrate" title="把当前书库中的书搬到新目录，并切换主目录">更换并迁移…</button>
               </div>
               <div class="uihint">保存后按新目录重读书库。</div>
             </div>
@@ -794,33 +800,39 @@
 
         <section class="uipane" data-p="perf">
           <h4>性能与缓存</h4>
-          <p class="pd">体检、重建索引与封面缓存清理都在维护面板里。</p>
+          <p class="pd">查看缓存与数据占用，清理可再生缓存、回收站和旧备份；清理不会删除书籍文件、library.db 或 settings.json。</p>
           <div class="uiset">
-            <div class="k"><b>维护</b><div>体检 / 重建索引 / 清缓存</div></div>
-            <div class="uiact"><button id="setMaint">打开维护…</button></div>
+            <div class="k"><b>当前占用</b><div>缩略图 / 备份 / 回收站 / 数据库 / 缓存总占用</div></div>
+            <div class="uiact"><button id="perfRefresh">刷新统计</button></div>
           </div>
+          <div class="mtout muted" id="perfStats">读取中…</div>
+          <div class="uiset">
+            <div class="k"><b>清理</b><div>缩略图可再生成；回收站清空不可恢复；旧备份默认保留最新 5 个</div></div>
+            <div class="uiact">
+              <button id="perfCleanThumbs">清理缩略图缓存</button>
+              <button id="perfCleanTrash">清理回收站</button>
+              <button id="perfCleanBackups">清理旧备份</button>
+            </div>
+          </div>
+          <div class="uiset">
+            <div class="k"><b>维护</b><div>体检 / 重建索引 / 打开维护面板</div></div>
+            <div class="uiact">
+              <button id="perfCheck">体检</button>
+              <button id="perfReindex">重建索引</button>
+              <button id="setMaint">打开维护…</button>
+            </div>
+          </div>
+          <div class="mtout muted" id="perfMaintOut"></div>
           <div class="uiset">
             <div class="k"><b>撤销上次批量操作</b><div>写回 EPUB 时用同目录 .bak 备份恢复原文件；整理 / 回收站批次也能撤销</div></div>
             <div class="uiact"><button id="setUndoWrite">撤销上次操作</button></div>
+            <div class="uihint" id="perfUndoInfo"></div>
           </div>
           <div class="uiset">
             <div class="k"><b>列表性能</b><div>大书库虚拟滚动</div></div>
             <div class="uihint">已启用：网格与列表在 120 本以上只挂载可视区节点，1 万本也不会一次建满 DOM。</div>
           </div>
           <p class="uihint uimore">更多高级选项将在后续版本开放</p>
-        </section>
-
-        <section class="uipane" data-p="about">
-          <h4>关于</h4>
-          <p class="pd">书格 BookShelf · 本地离线书库</p>
-          <div class="uiset">
-            <div class="k"><b>版本</b><div>当前 0.2.1</div></div>
-            <div class="uiact"><button id="setAbout">版本详情 / 检查更新</button></div>
-          </div>
-          <div class="uiset">
-            <div class="k"><b>数据</b><div>所有书籍与设置都保存在本机</div></div>
-            <div class="uihint">不联网、不上传。</div>
-          </div>
         </section>
       </div>
     </div>
@@ -1636,16 +1648,54 @@
   <div class="modalbox aboutbox">
     <div class="mh"><b>关于书格</b><button class="x" id="aboutClose" title="关闭">✕</button></div>
     <div class="mb aboutbody">
-      <div class="ablogo">书</div>
-      <div class="abname">书格 BookShelf</div>
-      <div class="abver" id="aboutVer">版本 0.2.1</div>
-      <button class="primary abcheck" id="aboutCheck">检查更新</button>
-      <button class="abopen" id="aboutOpen" hidden>打开发布页</button>
+      <div class="abhead">
+        <div class="ablogo">书</div>
+        <div>
+          <div class="abname">书格 BookShelf</div>
+          <div class="abtag">本地优先的个人电子书书库与桌面阅读器</div>
+        </div>
+      </div>
+      <div class="abmeta">
+        <span id="aboutVer">版本读取中…</span>
+        <span>许可证：GPL-3.0-or-later</span>
+      </div>
+      <div class="about-actions">
+        <button class="primary abcheck" id="aboutCheck">检查更新</button>
+        <button class="abopen" id="aboutOpen" hidden>前往 GitHub 下载</button>
+      </div>
       <div class="abmsg" id="aboutMsg"></div>
+      <div class="abnotes" id="aboutNotes" hidden></div>
       <div class="absep"></div>
+      <div class="about-links">
+        <button id="aboutGithub">GitHub 仓库</button>
+        <button id="aboutIssues">问题反馈</button>
+        <button id="aboutCopyDiag">复制诊断信息</button>
+      </div>
+      <details class="ablic">
+        <summary>第三方许可与致谢</summary>
+        <div>pdf.js（Apache-2.0）· Tauri（Apache-2.0 / MIT）· Rust 生态组件（各自 MIT / Apache-2.0）· 感谢所有开源贡献者。</div>
+      </details>
       <div class="abcopy">© 2026 书格 · 本地电子书库与阅读器</div>
       <div class="abdesc">所有书籍、元数据与阅读记录都保存在本机，不上传、不联网；扫描与阅读均离线完成。</div>
-      <div class="abdesc">Rust + Tauri 构建。第三方组件与许可证见安装目录的 LICENSE 说明。</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="dataDirModal">
+  <div class="modalbox dirdbox">
+    <div class="mh"><b>数据目录</b><button class="x" id="dataDirClose" title="关闭">✕</button></div>
+    <div class="mb">
+      <div class="uiset">
+        <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div></div>
+        <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
+      </div>
+      <div class="mtout muted" id="dataDirOut"></div>
+      <div class="mtout" id="dataDirMig" hidden></div>
+      <div class="uiact" id="dataDirMigBtns" hidden>
+        <button id="dataDirMigrate">迁移到新目录</button>
+        <button id="dataDirSkip">暂不迁移，继续使用旧目录</button>
+      </div>
+      <p class="uihint uimore">数据目录存放书库索引、设置、封面缩略图、备份与回收站；切换后需重启软件生效，不自动上传或同步。</p>
     </div>
   </div>
 </div>

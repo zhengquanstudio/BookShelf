@@ -162,6 +162,15 @@ pub struct CacheStats {
     /// 0.1.74：`<数据目录>/thumbs/` + `thumbs-fit/` 的磁盘缩略图（完全可再生）
     #[serde(default)]
     pub thumbs: CacheKind,
+    /// 0.2.9：备份目录全部文件（含正式备份与临时文件）
+    #[serde(default)]
+    pub backups: CacheKind,
+    /// 0.2.9：回收站目录占用
+    #[serde(default)]
+    pub trash: CacheKind,
+    /// 0.2.9：library.db 文件大小
+    #[serde(default)]
+    pub db_bytes: i64,
     pub referenced: usize,
     pub hashes: usize,
 }
@@ -289,6 +298,9 @@ pub fn cache_stats(data_dir: &Path, db_path: &Path) -> Result<CacheStats> {
         parsed,
         parsed_orphan,
         thumbs,
+        backups: scan_dir(&backup_root(data_dir)),
+        trash: scan_dir(&data_dir.join("trash")),
+        db_bytes: fs::metadata(db_path).map(|m| m.len() as i64).unwrap_or(0),
         referenced: names.len(),
         hashes: hashes.len(),
     })
@@ -335,6 +347,31 @@ pub struct CleanReport {
     pub freed_thumb_bytes: i64,
     pub kept_covers: usize,
     pub errors: Vec<String>,
+}
+
+/// 0.2.9：只清磁盘缩略图（thumbs + thumbs-fit），不动封面、转换缓存与书籍文件。
+pub fn clean_thumbs(data_dir: &Path) -> CleanReport {
+    let mut rep = CleanReport::default();
+    for sub in ["thumbs", "thumbs-fit"] {
+        let dir = data_dir.join(sub);
+        if let Ok(items) = fs::read_dir(&dir) {
+            for it in items.flatten() {
+                let p = it.path();
+                if !p.is_file() || p.extension().and_then(|s| s.to_str()) != Some("jpg") {
+                    continue;
+                }
+                let size = file_size(&p);
+                match fs::remove_file(&p) {
+                    Ok(()) => {
+                        rep.removed_thumbs += 1;
+                        rep.freed_thumb_bytes += size;
+                    }
+                    Err(e) => rep.errors.push(format!("{}: {e}", p.display())),
+                }
+            }
+        }
+    }
+    rep
 }
 
 /// 清理缓存：删除未被库引用的封面、转换缓存、备份残留临时文件。

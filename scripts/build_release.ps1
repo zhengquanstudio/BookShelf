@@ -1,5 +1,9 @@
 ﻿$ErrorActionPreference = "Stop"
-$version = "0.2.8"
+# 版本号单一来源：apps/desktop/Cargo.toml 的 [package].version（tauri.conf.json 不再写 version）
+$desktopCargo = Get-Content "apps/desktop/Cargo.toml" -Raw
+$versionMatch = [regex]::Match($desktopCargo, '(?m)^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"')
+if (-not $versionMatch.Success) { throw "无法从 apps/desktop/Cargo.toml 读取版本号" }
+$version = $versionMatch.Groups[1].Value
 $distDir = "dist/v$version"
 
 Write-Host "1. 开始构建前端..."

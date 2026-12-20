@@ -315,6 +315,304 @@ fn library_db() -> PathBuf {
     platform::data_dir().join("library.db")
 }
 
+// ---------------------------------------------------------------- 0.2.9 数据目录解析与迁移
+
+/// 旧默认数据目录（`%APPDATA%\BookShelf`），与解析后的数据目录无关，是引导锚点。
+fn legacy_data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("APPDATA") {
+        if !d.trim().is_empty() {
+            return PathBuf::from(d).join("BookShelf");
+        }
+    }
+    if let Ok(p) = std::env::var("USERPROFILE") {
+        return PathBuf::from(p)
+            .join("AppData")
+            .join("Roaming")
+            .join("BookShelf");
+    }
+    PathBuf::from(".").join("BookShelf")
+}
+
+/// 引导配置指针文件，固定放在旧 AppData 位置（防鸡生蛋）。
+fn pointer_file() -> PathBuf {
+    legacy_data_dir().join("data_dir.txt")
+}
+
+fn skipped_marker() -> PathBuf {
+    legacy_data_dir().join("migration-skipped.txt")
+}
+
+/// 数据目录解析优先级（纯函数，便于单测）：
+/// 1) BOOKSHELF_DATA_DIR 环境变量；2) 指针文件（5B 切换写入，优先于跳过标记）；
+/// 3) 跳过标记存在且旧目录仍有 library.db → 继续使用旧目录；
+/// 4) 默认 Documents\BookShelf。
+fn resolve_data_dir_choice(
+    env_value: Option<&str>,
+    pointer_value: Option<&str>,
+    skipped: bool,
+    legacy_has_db: bool,
+    docs: Option<&Path>,
+    legacy: &Path,
+) -> Option<PathBuf> {
+    if let Some(d) = env_value {
+        if !d.trim().is_empty() {
+            return Some(PathBuf::from(d));
+        }
+    }
+    if let Some(content) = pointer_value {
+        let p = content.trim();
+        if !p.is_empty() && Path::new(p).is_absolute() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    if skipped && legacy_has_db {
+        return Some(legacy.to_path_buf());
+    }
+    docs.map(|d| d.join("BookShelf"))
+}
+
+/// 在 main() 最顶部、任何 data_dir() 调用之前解析一次数据目录并写入环境变量。
+fn resolve_data_dir() {
+    let env_value = std::env::var("BOOKSHELF_DATA_DIR").ok();
+    let pointer_value = std::fs::read_to_string(pointer_file()).ok();
+    let skipped = skipped_marker().exists();
+    let legacy = legacy_data_dir();
+    let legacy_has_db = legacy.join("library.db").is_file();
+    let docs = dirs_documents();
+    if let Some(target) = resolve_data_dir_choice(
+        env_value.as_deref(),
+        pointer_value.as_deref(),
+        skipped,
+        legacy_has_db,
+        docs.as_deref(),
+        &legacy,
+    ) {
+        std::env::set_var("BOOKSHELF_DATA_DIR", target);
+    }
+}
+
+/// 原子写指针：先写 tmp 再 rename，避免半写导致启动读不到。
+fn write_pointer(dir: &str) -> Result<(), String> {
+    let pointer = pointer_file();
+    if let Some(parent) = pointer.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("建指针目录失败: {e:#}"))?;
+    }
+    let tmp = pointer.with_extension("txt.tmp");
+    std::fs::write(&tmp, dir).map_err(|e| format!("写指针失败: {e:#}"))?;
+    std::fs::rename(&tmp, &pointer).map_err(|e| format!("落盘指针失败: {e:#}"))?;
+    Ok(())
+}
+
+/// 递归复制整个数据目录到 dest：排除 data_dir.txt；library.db 走 VACUUM INTO 快照，
+/// -wal/-shm 已合进快照故跳过；其余文件原样复制。
+fn copy_data_dir(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("创建目录失败 {}: {e:#}", dest.display()))?;
+    let entries =
+        std::fs::read_dir(src).map_err(|e| format!("读取目录失败 {}: {e:#}", src.display()))?;
+    for ent in entries {
+        let ent = ent.map_err(|e| format!("遍历目录失败: {e:#}"))?;
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name == "data_dir.txt" {
+            continue;
+        }
+        let sp = ent.path();
+        let dp = dest.join(&name);
+        if sp.is_dir() {
+            copy_data_dir(&sp, &dp)?;
+        } else if name == "library.db" {
+            bookshelf_core::backup::snapshot_db(&sp, &dp)
+                .map_err(|e| format!("快照书库失败: {e:#}"))?;
+        } else if name == "library.db-wal" || name == "library.db-shm" {
+            continue;
+        } else {
+            std::fs::copy(&sp, &dp).map_err(|e| format!("复制失败 {}: {e:#}", sp.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// 清空旧数据目录，仅保留指针文件（防止下次启动重复提示）。
+fn clean_legacy_keep_pointer() -> Result<(), String> {
+    let legacy = legacy_data_dir();
+    let pointer = pointer_file();
+    let entries = std::fs::read_dir(&legacy).map_err(|e| format!("读取旧目录失败: {e:#}"))?;
+    for ent in entries {
+        let ent = ent.map_err(|e| format!("遍历旧目录失败: {e:#}"))?;
+        let p = ent.path();
+        if p == pointer {
+            continue;
+        }
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p)
+                .map_err(|e| format!("删除旧目录失败 {}: {e:#}", p.display()))?;
+        } else {
+            std::fs::remove_file(&p)
+                .map_err(|e| format!("删除旧文件失败 {}: {e:#}", p.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct MigrationStatus {
+    legacy_dir: String,
+    legacy_has_db: bool,
+    legacy_books: i64,
+    target_dir: String,
+    target_has_db: bool,
+    skipped: bool,
+    pending: bool,
+}
+
+/// 旧数据迁移检测（只读，不迁移）。
+#[tauri::command]
+fn migration_status() -> MigrationStatus {
+    let legacy = legacy_data_dir();
+    let target = platform::data_dir();
+    let legacy_has_db = legacy.join("library.db").is_file();
+    let legacy_books = if legacy_has_db {
+        db::open_readonly(&legacy.join("library.db"))
+            .ok()
+            .and_then(|c| db::book_count(&c).ok())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let target_has_db = target.join("library.db").is_file();
+    let skipped = skipped_marker().exists();
+    let same = legacy == target;
+    let has_pointer = pointer_file().exists();
+    let pending = legacy_has_db && !target_has_db && !skipped && !same && !has_pointer;
+    MigrationStatus {
+        legacy_dir: legacy.display().to_string(),
+        legacy_has_db,
+        legacy_books,
+        target_dir: target.display().to_string(),
+        target_has_db,
+        skipped,
+        pending,
+    }
+}
+
+/// 取消迁移：写跳过标记，重启以继续使用旧数据目录（启动解析会命中跳过标记 + 旧库），
+/// 本次与后续启动都不再提示迁移。
+#[tauri::command]
+fn migration_skip(app: tauri::AppHandle) -> Result<(), String> {
+    std::fs::write(skipped_marker(), "1").map_err(|e| format!("写跳过标记失败: {e:#}"))?;
+    app.restart();
+}
+
+/// 旧数据迁移：备份 → 复制 → 清空旧目录（仅留指针）。
+#[tauri::command]
+async fn migrate_data_dir() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(migrate_data_dir_blocking)
+        .await
+        .map_err(|e| format!("迁移失败: {e:#}"))?
+}
+
+fn migrate_data_dir_blocking() -> Result<String, String> {
+    let legacy = legacy_data_dir();
+    let target = platform::data_dir();
+    if legacy == target {
+        return Err("当前已在使用该数据目录".into());
+    }
+    if !legacy.join("library.db").is_file() {
+        return Err("旧数据目录没有 library.db".into());
+    }
+    // 1) 迁移前备份旧库到旧目录 backups/（快照）
+    let backup_dir = legacy.join("backups");
+    std::fs::create_dir_all(&backup_dir).map_err(|e| format!("建备份目录失败: {e:#}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let backup_target = backup_dir.join(format!("pre-migration-{stamp}.db"));
+    bookshelf_core::backup::snapshot_db(&legacy.join("library.db"), &backup_target)
+        .map_err(|e| format!("迁移前备份失败: {e:#}"))?;
+    // 2) 复制旧目录全部内容到当前数据目录
+    copy_data_dir(&legacy, &target).map_err(|e| format!("复制数据失败，旧数据原样保留：{e:#}"))?;
+    // 3) 成功后才清空旧目录
+    clean_legacy_keep_pointer().map_err(|e| format!("清理旧目录失败（迁移已基本完成）：{e:#}"))?;
+    Ok(target.display().to_string())
+}
+
+#[derive(Serialize)]
+struct DataDirRecognition {
+    path: String,
+    has_db: bool,
+    books: i64,
+}
+
+/// 识别目标数据目录是否已含 library.db（5B）。
+#[tauri::command]
+fn data_dir_recognize(path: String) -> DataDirRecognition {
+    let p = PathBuf::from(path.trim());
+    let db = p.join("library.db");
+    let has_db = db.is_file();
+    let books = if has_db {
+        db::open_readonly(&db)
+            .ok()
+            .and_then(|c| db::book_count(&c).ok())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    DataDirRecognition {
+        path: p.display().to_string(),
+        has_db,
+        books,
+    }
+}
+
+/// 5B：切换数据目录。copy_current=true 时把当前数据复制过去再切；否则直接写指针。
+/// 均为「写指针 + 重启生效」，不做动态切换。
+#[tauri::command]
+async fn data_dir_switch(path: String, copy_current: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || data_dir_switch_blocking(path, copy_current))
+        .await
+        .map_err(|e| format!("切换失败: {e:#}"))?
+}
+
+fn data_dir_switch_blocking(path: String, copy_current: bool) -> Result<String, String> {
+    let dest_raw = PathBuf::from(path.trim());
+    if dest_raw.as_os_str().is_empty() {
+        return Err("目录为空".into());
+    }
+    std::fs::create_dir_all(&dest_raw).map_err(|e| format!("建目录失败: {e:#}"))?;
+    let dest = dest_raw
+        .canonicalize()
+        .map_err(|e| format!("目录不可用: {e:#}"))?;
+    let current = platform::data_dir();
+    if dest == current {
+        return Err("目标就是当前数据目录".into());
+    }
+    let dest_has_db = dest.join("library.db").is_file();
+    if copy_current {
+        if dest_has_db {
+            return Err("目标目录已有数据，不能选择「复制当前数据过去」".into());
+        }
+        if !current.join("library.db").is_file() {
+            return Err("当前数据目录没有 library.db".into());
+        }
+        copy_data_dir(&current, &dest).map_err(|e| format!("复制当前数据失败: {e:#}"))?;
+    }
+    let norm = bookshelf_core::platform::norm_key_path(&dest);
+    write_pointer(&norm)?;
+    Ok(norm)
+}
+
+/// 打开当前数据目录（资源管理器）。
+#[tauri::command]
+fn data_dir_open_dir() -> Result<String, String> {
+    let dir = platform::data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败: {e:#}"))?;
+    #[cfg(windows)]
+    {
+        assoc::hidden_command("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {e:#}"))?;
+    }
+    Ok(dir.display().to_string())
+}
+
 // ---------------------------------------------------------------- P1 / 0.1.73 设置可同步化
 
 /// 从库里读全部 `bookshelf.*` 偏好。写打开以顺手跑一次 v8 迁移（幂等）。
@@ -528,10 +826,8 @@ fn backup_open_dir() -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("备份目录不可用: {e:#}"))?;
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer")
+        assoc::hidden_command("explorer")
             .arg(&dir)
-            .creation_flags(0x0800_0000)
             .spawn()
             .map_err(|e| format!("打开备份目录失败: {e:#}"))?;
     }
@@ -539,12 +835,15 @@ fn backup_open_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn backup_list() -> Vec<bookshelf_core::backup::BackupMeta> {
-    bookshelf_core::backup::list(&backup_dir()).unwrap_or_default()
+async fn backup_list() -> Vec<bookshelf_core::backup::BackupMeta> {
+    tauri::async_runtime::spawn_blocking(|| {
+        bookshelf_core::backup::list(&backup_dir()).unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
-#[tauri::command]
-fn backup_create(
+fn backup_create_blocking(
     note: Option<String>,
     settings_json: Option<String>,
 ) -> Result<bookshelf_core::backup::BackupMeta, String> {
@@ -575,8 +874,72 @@ fn backup_create(
 }
 
 #[tauri::command]
-fn backup_delete(file: String) -> Result<bool, String> {
-    bookshelf_core::backup::delete(&backup_dir(), &file).map_err(|e| format!("删除备份失败: {e:#}"))
+async fn backup_create(
+    note: Option<String>,
+    settings_json: Option<String>,
+) -> Result<bookshelf_core::backup::BackupMeta, String> {
+    tauri::async_runtime::spawn_blocking(move || backup_create_blocking(note, settings_json))
+        .await
+        .map_err(|e| format!("备份失败: {e:#}"))?
+}
+
+#[tauri::command]
+async fn backup_delete(file: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        bookshelf_core::backup::delete(&backup_dir(), &file)
+            .map_err(|e| format!("删除备份失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("删除备份失败: {e:#}"))?
+}
+
+#[derive(Serialize)]
+struct PruneBackupsReport {
+    kept: usize,
+    removed: usize,
+    freed_bytes: i64,
+    errors: Vec<String>,
+}
+
+/// 0.2.9：清理旧备份，仅保留最新 `keep` 个（按 created_at_ts 倒序）。
+#[tauri::command]
+async fn backup_prune_old(keep: usize) -> Result<PruneBackupsReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let keep = keep.max(1);
+        let dir = backup_dir();
+        let mut metas = bookshelf_core::backup::list(&dir).unwrap_or_default();
+        metas.sort_by_key(|a| std::cmp::Reverse(a.created_at_ts));
+        let total = metas.len();
+        if total <= keep {
+            return Ok(PruneBackupsReport {
+                kept: total,
+                removed: 0,
+                freed_bytes: 0,
+                errors: Vec::new(),
+            });
+        }
+        let mut removed = 0usize;
+        let mut freed = 0i64;
+        let mut errors = Vec::new();
+        for m in metas.into_iter().skip(keep) {
+            match bookshelf_core::backup::delete(&dir, &m.file) {
+                Ok(true) => {
+                    removed += 1;
+                    freed += m.size;
+                }
+                Ok(false) => {}
+                Err(e) => errors.push(format!("{}: {e:#}", m.file)),
+            }
+        }
+        Ok(PruneBackupsReport {
+            kept: total - removed,
+            removed,
+            freed_bytes: freed,
+            errors,
+        })
+    })
+    .await
+    .map_err(|e| format!("清理旧备份失败: {e:#}"))?
 }
 
 #[derive(Serialize)]
@@ -586,8 +949,7 @@ struct AutoBackupResult {
     meta: Option<bookshelf_core::backup::BackupMeta>,
 }
 
-#[tauri::command]
-fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
+fn backup_auto_check_blocking(settings_json: Option<String>) -> AutoBackupResult {
     let s = load_backup_settings();
     if !s.enabled {
         return AutoBackupResult {
@@ -624,7 +986,7 @@ fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
             meta: None,
         };
     }
-    match backup_create(Some("定时自动备份".into()), settings_json) {
+    match backup_create_blocking(Some("定时自动备份".into()), settings_json) {
         Ok(meta) => AutoBackupResult {
             created: true,
             reason: "已创建定时备份".into(),
@@ -639,7 +1001,17 @@ fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
 }
 
 #[tauri::command]
-fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
+async fn backup_auto_check(settings_json: Option<String>) -> AutoBackupResult {
+    tauri::async_runtime::spawn_blocking(move || backup_auto_check_blocking(settings_json))
+        .await
+        .unwrap_or(AutoBackupResult {
+            created: false,
+            reason: "自动备份任务失败".into(),
+            meta: None,
+        })
+}
+
+fn backup_restore_blocking(file: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
     let report = bookshelf_core::backup::restore(&library_db(), &backup_dir(), &file)
         .map_err(|e| format!("恢复失败: {e:#}"))?;
     if let Ok(mut map) = books().lock() {
@@ -654,40 +1026,80 @@ fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport,
     Ok(report)
 }
 
+#[tauri::command]
+async fn backup_restore(file: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
+    tauri::async_runtime::spawn_blocking(move || backup_restore_blocking(file))
+        .await
+        .map_err(|e| format!("恢复失败: {e:#}"))?
+}
+
 // ---------------------------------------------------------------- R6-05 维护
 
 #[tauri::command]
-fn maintenance_check() -> Result<bookshelf_core::maintenance::DbCheck, String> {
-    bookshelf_core::maintenance::check(&library_db()).map_err(|e| format!("完整性检查失败: {e:#}"))
+async fn maintenance_check() -> Result<bookshelf_core::maintenance::DbCheck, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        bookshelf_core::maintenance::check(&library_db())
+            .map_err(|e| format!("完整性检查失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("完整性检查失败: {e:#}"))?
 }
 
 #[tauri::command]
-fn maintenance_reindex() -> Result<bookshelf_core::maintenance::ReindexReport, String> {
-    bookshelf_core::maintenance::reindex(&library_db()).map_err(|e| format!("重建索引失败: {e:#}"))
+async fn maintenance_reindex() -> Result<bookshelf_core::maintenance::ReindexReport, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        bookshelf_core::maintenance::reindex(&library_db())
+            .map_err(|e| format!("重建索引失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("重建索引失败: {e:#}"))?
 }
 
 #[tauri::command]
-fn maintenance_cache_stats() -> Result<bookshelf_core::maintenance::CacheStats, String> {
-    bookshelf_core::maintenance::cache_stats(&platform::data_dir(), &library_db())
-        .map_err(|e| format!("读取缓存失败: {e:#}"))
+async fn maintenance_cache_stats() -> Result<bookshelf_core::maintenance::CacheStats, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        bookshelf_core::maintenance::cache_stats(&platform::data_dir(), &library_db())
+            .map_err(|e| format!("读取缓存失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("读取缓存失败: {e:#}"))?
 }
 
 #[tauri::command]
-fn maintenance_cache_clean(
+async fn maintenance_cache_clean(
     include_converted: bool,
 ) -> Result<bookshelf_core::maintenance::CleanReport, String> {
-    let rep = bookshelf_core::maintenance::cache_clean(
-        &platform::data_dir(),
-        &library_db(),
-        include_converted,
-    )
-    .map_err(|e| format!("清理缓存失败: {e:#}"))?;
-    if let Ok(mut t) = thumbs().lock() {
-        t.clear();
-    }
-    // 0.1.74：可再生的磁盘缩略图一起清，下次访问重新生成
-    clear_thumb_disk();
-    Ok(rep)
+    tauri::async_runtime::spawn_blocking(move || {
+        let rep = bookshelf_core::maintenance::cache_clean(
+            &platform::data_dir(),
+            &library_db(),
+            include_converted,
+        )
+        .map_err(|e| format!("清理缓存失败: {e:#}"))?;
+        if let Ok(mut t) = thumbs().lock() {
+            t.clear();
+        }
+        // 0.1.74：可再生的磁盘缩略图一起清，下次访问重新生成
+        clear_thumb_disk();
+        Ok(rep)
+    })
+    .await
+    .map_err(|e| format!("清理缓存失败: {e:#}"))?
+}
+
+/// 0.2.9：只清磁盘缩略图缓存（thumbs + thumbs-fit），不动封面与书籍文件。
+#[tauri::command]
+async fn maintenance_clean_thumbs() -> Result<bookshelf_core::maintenance::CleanReport, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let rep = bookshelf_core::maintenance::clean_thumbs(&platform::data_dir());
+        if let Ok(mut t) = thumbs().lock() {
+            t.clear();
+        }
+        clear_thumb_disk();
+        Ok(rep)
+    })
+    .await
+    .map_err(|e| format!("清理缩略图失败: {e:#}"))?
 }
 
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
@@ -1127,21 +1539,25 @@ fn trash_purge(keys: Vec<String>) -> Result<bookshelf_core::trashbin::TrashOutco
 
 /// R6-03 清空回收站。
 #[tauri::command]
-fn trash_empty() -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
-    let mut conn = rw_conn()?;
-    let keys: Vec<String> = bookshelf_core::trashbin::list(&conn, &trash_root())
-        .map_err(|e| format!("读回收站失败: {e:#}"))?
-        .into_iter()
-        .map(|e| e.key)
-        .collect();
-    let out = bookshelf_core::trashbin::empty(&mut conn, &trash_root())
-        .map_err(|e| format!("清空回收站失败: {e:#}"))?;
-    if let Ok(mut map) = books().lock() {
-        for k in keys {
-            map.remove(&k);
+async fn trash_empty() -> Result<bookshelf_core::trashbin::TrashOutcome, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut conn = rw_conn()?;
+        let keys: Vec<String> = bookshelf_core::trashbin::list(&conn, &trash_root())
+            .map_err(|e| format!("读回收站失败: {e:#}"))?
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        let out = bookshelf_core::trashbin::empty(&mut conn, &trash_root())
+            .map_err(|e| format!("清空回收站失败: {e:#}"))?;
+        if let Ok(mut map) = books().lock() {
+            for k in keys {
+                map.remove(&k);
+            }
         }
-    }
-    Ok(out)
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("清空回收站失败: {e:#}"))?
 }
 
 struct UndoProgress {
@@ -4387,6 +4803,152 @@ fn create_library_root(
     bookshelf_core::roots::list(&conn).map_err(|e| format!("读书库目录失败: {e:#}"))
 }
 
+/// 3A：书库根目录「更换并迁移」结果。
+#[derive(Serialize)]
+struct MigrateRootReport {
+    backup: String,
+    total: usize,
+    moved: usize,
+    skipped: usize,
+    failed: usize,
+    errors: Vec<String>,
+    old_root: String,
+    new_root: String,
+}
+
+/// 3A：把旧根下所有已入库的书搬到新根（同卷 rename / 跨卷 copy+校验+删源）。
+/// 先自动备份数据库；逐本迁移，每本成功后立刻更新 file_path，磁盘与库保持一致；
+/// 失败不丢源文件（move_file 原子）；只有全部成功才移除旧根，否则新旧根都保留。
+#[tauri::command]
+async fn migrate_library_root(
+    old_root: String,
+    new_root: String,
+) -> Result<MigrateRootReport, String> {
+    tauri::async_runtime::spawn_blocking(move || migrate_library_root_blocking(old_root, new_root))
+        .await
+        .map_err(|e| format!("换根迁移失败: {e:#}"))?
+}
+
+fn migrate_library_root_blocking(
+    old_root: String,
+    new_root: String,
+) -> Result<MigrateRootReport, String> {
+    let old_dir = norm_path(
+        &PathBuf::from(old_root.trim())
+            .canonicalize()
+            .map_err(|e| format!("旧书库目录打不开: {e:#}"))?,
+    );
+    if !old_dir.is_dir() {
+        return Err("旧书库目录不存在".into());
+    }
+    let new_dir_raw = PathBuf::from(new_root.trim());
+    std::fs::create_dir_all(&new_dir_raw).map_err(|e| format!("新目录创建失败: {e:#}"))?;
+    let new_dir = norm_path(
+        &new_dir_raw
+            .canonicalize()
+            .map_err(|e| format!("新目录打不开: {e:#}"))?,
+    );
+    let old_key = bookshelf_core::platform::norm_key_path(&old_dir);
+    let new_key = bookshelf_core::platform::norm_key_path(&new_dir);
+    if old_key.eq_ignore_ascii_case(&new_key) {
+        return Err("新旧目录是同一个目录，无需迁移".into());
+    }
+
+    // 1) 先备份数据库；失败直接中止，一个源文件都不动。
+    let backup = match backup_create_blocking(Some("换根迁移前自动备份".into()), None) {
+        Ok(m) => m.file,
+        Err(e) => return Err(format!("迁移前备份失败，已中止：{e:#}")),
+    };
+
+    // 2) 取旧根下的所有 book 行（前缀边界匹配，与 roots::count_books 同口径）。
+    let conn = db::open_readwrite(&library_db()).map_err(|e| format!("库打不开: {e:#}"))?;
+    let rows: Vec<(i64, String)> = {
+        let mut st = conn
+            .prepare(
+                "SELECT id, file_path FROM books WHERE file_path IS NOT NULL
+                 AND (file_path = ?1 OR substr(file_path, 1, length(?1) + 1) = ?1 || ?2)",
+            )
+            .map_err(|e| format!("查询书籍失败: {e:#}"))?;
+        let mapped = st
+            .query_map(rusqlite::params![old_key, "\\"], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(|e| format!("读书籍行失败: {e:#}"))?;
+        let mut out = Vec::new();
+        for v in mapped.flatten() {
+            out.push(v);
+        }
+        out
+    };
+    let total = rows.len();
+
+    // 3) 逐本迁移；每本成功后立刻更新 file_path，保证磁盘与库一致。
+    let mut moved = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    for (_id, fp) in rows {
+        let old_path = PathBuf::from(&fp);
+        let rel = match old_path.strip_prefix(&old_dir) {
+            Ok(r) => r.to_path_buf(),
+            Err(_) => PathBuf::from(
+                fp.strip_prefix(&old_key)
+                    .unwrap_or(fp.as_str())
+                    .trim_start_matches('\\'),
+            ),
+        };
+        let new_path = new_dir.join(&rel);
+        let new_fp = bookshelf_core::platform::norm_key_path(&new_path);
+        if new_path.exists() {
+            skipped += 1;
+            errors.push(format!("{}：目标已存在，已跳过", new_fp));
+            continue;
+        }
+        match bookshelf_core::move_file(&old_path, &new_path) {
+            Ok(()) => {
+                if let Err(e) = db::update_file_path(&conn, &fp, &new_fp) {
+                    // DB 更新失败：把文件搬回去，避免库与磁盘脱节
+                    let _ = bookshelf_core::move_file(&new_path, &old_path);
+                    failed += 1;
+                    errors.push(format!("{}：更新库失败已回滚（{e:#}）", new_fp));
+                    continue;
+                }
+                moved += 1;
+            }
+            Err(e) => {
+                failed += 1;
+                errors.push(format!("{}：{e:#}", fp));
+            }
+        }
+    }
+
+    // 4) 更新书库根：全部成功才移除旧根；否则新旧根都保留，保证都能扫到。
+    if moved > 0 || skipped > 0 {
+        let _ = bookshelf_core::roots::add(&conn, &new_key, "");
+    }
+    if failed == 0 && total > 0 {
+        let _ = bookshelf_core::roots::remove(&conn, &old_key);
+        let _ = bookshelf_core::roots::set_default(&conn, &new_key);
+        register_root(&new_dir);
+        remember_root(&new_key);
+    }
+
+    if let Ok(mut map) = books().lock() {
+        map.clear();
+    }
+
+    Ok(MigrateRootReport {
+        backup,
+        total,
+        moved,
+        skipped,
+        failed,
+        errors,
+        old_root: old_key,
+        new_root: new_key,
+    })
+}
+
 /// 0.1.77 左栏分面「重命名 / 合并」：全库同步，返回受影响书数。
 #[tauri::command]
 fn facet_rename(kind: String, old: String, new: String) -> Result<usize, String> {
@@ -4455,9 +5017,8 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer")
+        assoc::hidden_command("explorer")
             .raw_arg(format!("/select,\"{path}\""))
-            .creation_flags(0x0800_0000)
             .spawn()
             .map_err(|e| format!("打开文件夹失败: {e}"))?;
         Ok(())
@@ -6124,6 +6685,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn data_dir_skipped_uses_legacy_when_db_exists() {
+        let legacy = PathBuf::from(r"C:\Users\me\AppData\Roaming\BookShelf");
+        let docs = PathBuf::from(r"C:\Users\me\Documents");
+        let got = resolve_data_dir_choice(None, None, true, true, Some(&docs), &legacy);
+        assert_eq!(got, Some(legacy));
+    }
+
+    #[test]
+    fn data_dir_skipped_without_legacy_db_falls_back_to_docs() {
+        let legacy = PathBuf::from(r"C:\Users\me\AppData\Roaming\BookShelf");
+        let docs = PathBuf::from(r"C:\Users\me\Documents");
+        let got = resolve_data_dir_choice(None, None, true, false, Some(&docs), &legacy);
+        assert_eq!(got, Some(docs.join("BookShelf")));
+    }
+
+    #[test]
+    fn data_dir_pointer_wins_over_skipped_and_env_wins_over_all() {
+        let legacy = PathBuf::from(r"C:\Users\me\AppData\Roaming\BookShelf");
+        let docs = PathBuf::from(r"C:\Users\me\Documents");
+        let ptr = r"C:\CustomData\BookShelf";
+        let got = resolve_data_dir_choice(None, Some(ptr), true, true, Some(&docs), &legacy);
+        assert_eq!(got, Some(PathBuf::from(ptr)));
+        let got2 = resolve_data_dir_choice(
+            Some(r"D:\EnvData"),
+            Some(ptr),
+            true,
+            true,
+            Some(&docs),
+            &legacy,
+        );
+        assert_eq!(got2, Some(PathBuf::from(r"D:\EnvData")));
+    }
+
+    #[test]
     fn shell_pages_are_recognised() {
         assert!(is_shell_page("封面", "OEBPS/Text/cover.xhtml"));
         assert!(is_shell_page("版权", "OEBPS/Text/x.html"));
@@ -7504,6 +8099,8 @@ fn naming_preview(
 }
 
 fn main() {
+    // 0.2.9：最早解析数据目录并写环境变量，先于任何 data_dir() 调用（default_root 就用了）。
+    resolve_data_dir();
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
@@ -7647,6 +8244,7 @@ fn main() {
             backup_list,
             backup_create,
             backup_delete,
+            backup_prune_old,
             backup_auto_check,
             backup_restore,
             settings_get_all,
@@ -7656,6 +8254,7 @@ fn main() {
             maintenance_reindex,
             maintenance_cache_stats,
             maintenance_cache_clean,
+            maintenance_clean_thumbs,
             batch_undo,
             batch_undo_available,
             scan_books,
@@ -7668,6 +8267,7 @@ fn main() {
             roots_remove,
             roots_set_default,
             create_library_root,
+            migrate_library_root,
             facet_rename,
             batch_set_field,
             remove_from_library,
@@ -7675,8 +8275,15 @@ fn main() {
             pick_backup_file,
             backup_restore_external,
             backup_open_dir,
+            app_version,
             check_update,
             open_external_url,
+            migration_status,
+            migration_skip,
+            migrate_data_dir,
+            data_dir_recognize,
+            data_dir_switch,
+            data_dir_open_dir,
             export_selective_package,
             import_selective_package,
             scan_copyright,
@@ -7951,8 +8558,9 @@ async fn pick_backup_file(app: tauri::AppHandle) -> Result<Option<String>, Strin
 
 /// 从外部 zip 恢复：先校验 manifest，复制进备份目录留一份，再走既有 restore
 /// （它会自动给当前库做「恢复前备份」，并保住本机 device_id 不被覆盖）。
-#[tauri::command]
-fn backup_restore_external(path: String) -> Result<bookshelf_core::backup::RestoreReport, String> {
+fn backup_restore_external_blocking(
+    path: String,
+) -> Result<bookshelf_core::backup::RestoreReport, String> {
     let zip = PathBuf::from(path.trim());
     if !zip.is_file() {
         return Err("备份文件不存在".into());
@@ -7988,30 +8596,50 @@ fn backup_restore_external(path: String) -> Result<bookshelf_core::backup::Resto
     Ok(report)
 }
 
+#[tauri::command]
+async fn backup_restore_external(
+    path: String,
+) -> Result<bookshelf_core::backup::RestoreReport, String> {
+    tauri::async_runtime::spawn_blocking(move || backup_restore_external_blocking(path))
+        .await
+        .map_err(|e| format!("恢复失败: {e:#}"))?
+}
+
 // ---------------------------------------------------------------- 0.1.81 S3 更新与选择性同步
 
-/// 请求 GitHub 最新正式 Release；当前版本取安装包版本（tauri.conf.json）。
+/// 运行时版本号：唯一来源为 Cargo 包版本（tauri.conf.json 不再写 version）。
 #[tauri::command]
-async fn check_update(
-    app: tauri::AppHandle,
-) -> Result<bookshelf_core::update::UpdateStatus, String> {
-    let current = app.package_info().version.to_string();
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// 请求 GitHub 最新正式 Release；当前版本取 Cargo 包版本，与 app_version 同源。
+#[tauri::command]
+async fn check_update() -> Result<bookshelf_core::update::UpdateStatus, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        bookshelf_core::update::check(&current, bookshelf_core::update::REPO, 12)
+        bookshelf_core::update::check(&current, bookshelf_core::update::REPO, 10)
     })
     .await
     .map_err(|e| format!("检查更新失败: {e:#}"))?
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 只允许打开 GitHub 发布相关链接；不自动下载、不自动安装。
+/// 只允许打开本项目 GitHub 仓库 / Issues / Releases 链接；不自动下载、不自动安装。
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let u = url.trim();
-    let allowed = u.starts_with("https://github.com/")
-        || u.starts_with("https://objects.githubusercontent.com/");
+    let repo = "https://github.com/zhengquanstudio/BookShelf";
+    let releases = format!("{repo}/releases");
+    let issues = format!("{repo}/issues");
+    let allowed = u == repo
+        || u == format!("{repo}/")
+        || u == format!("{releases}/latest")
+        || u.starts_with(&format!("{releases}/"))
+        || u == issues
+        || u.starts_with(&format!("{issues}/"));
     if !allowed {
-        return Err("只允许打开 GitHub 发布页".into());
+        return Err("只允许打开书格 GitHub 仓库 / Issues / 发布页".into());
     }
     if u.chars().any(|c| c.is_control() || c == '"' || c == ' ') {
         return Err("链接不合法".into());
@@ -8019,7 +8647,7 @@ fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         // 走 url.dll，不经过 cmd，避免链接里的字符被当成命令分隔符
-        std::process::Command::new("rundll32")
+        assoc::hidden_command("rundll32")
             .args(["url.dll,FileProtocolHandler", u])
             .spawn()
             .map_err(|e| format!("打开链接失败: {e:#}"))?;
@@ -8080,43 +8708,47 @@ async fn export_selective_package(
 
 /// 选择性导入：只应用勾选的部分；冲突双留并返回报告。
 #[tauri::command]
-fn import_selective_package(
+async fn import_selective_package(
     path: String,
     files: bool,
     progress: bool,
     notes: bool,
 ) -> Result<bookshelf_core::transfer::ImportReport, String> {
-    let zip = PathBuf::from(path.trim());
-    if !zip.is_file() {
-        return Err("备份文件不存在".into());
-    }
-    let report = bookshelf_core::transfer::import_selective(
-        &library_db(),
-        &zip,
-        bookshelf_core::transfer::Parts {
-            files,
-            progress,
-            notes,
-        },
-    )
-    .map_err(|e| format!("导入失败: {e:#}"))?;
-    if let Ok(mut map) = books().lock() {
-        map.clear();
-    }
-    if let Ok(mut t) = thumbs().lock() {
-        t.clear();
-    }
-    clear_thumb_disk();
-    *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
-    append_scan_log(serde_json::json!({
-        "kind": "selective_import",
-        "progress": report.imported_progress,
-        "notes": report.imported_notes,
-        "files": report.imported_files,
-        "conflicts": report.conflicts.len(),
-        "unmatched": report.unmatched.len()
-    }));
-    Ok(report)
+    tauri::async_runtime::spawn_blocking(move || {
+        let zip = PathBuf::from(path.trim());
+        if !zip.is_file() {
+            return Err("备份文件不存在".into());
+        }
+        let report = bookshelf_core::transfer::import_selective(
+            &library_db(),
+            &zip,
+            bookshelf_core::transfer::Parts {
+                files,
+                progress,
+                notes,
+            },
+        )
+        .map_err(|e| format!("导入失败: {e:#}"))?;
+        if let Ok(mut map) = books().lock() {
+            map.clear();
+        }
+        if let Ok(mut t) = thumbs().lock() {
+            t.clear();
+        }
+        clear_thumb_disk();
+        *positions().lock().unwrap_or_else(|e| e.into_inner()) = load_positions();
+        append_scan_log(serde_json::json!({
+            "kind": "selective_import",
+            "progress": report.imported_progress,
+            "notes": report.imported_notes,
+            "files": report.imported_files,
+            "conflicts": report.conflicts.len(),
+            "unmatched": report.unmatched.len()
+        }));
+        Ok(report)
+    })
+    .await
+    .map_err(|e| format!("导入失败: {e:#}"))?
 }
 
 /// 纯本地解析 EPUB 正文版权页 / CIP 页（不联网）。

@@ -75,7 +75,7 @@ fn ensure_dir(dir: &Path) -> Result<()> {
 }
 
 /// 用 SQLite 的 `VACUUM INTO` 拿一份一致的库快照（比直接复制安全，自动压缩碎片）。
-fn snapshot_db(db_path: &Path, target: &Path) -> Result<()> {
+pub fn snapshot_db(db_path: &Path, target: &Path) -> Result<()> {
     let conn = Connection::open(db_path).with_context(|| "打开书库失败")?;
     let _ = conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
     let sql_target = target.to_string_lossy().to_string();
