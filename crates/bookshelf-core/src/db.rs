@@ -62,6 +62,9 @@ pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
     if s.contains("disk I/O error") {
         return anyhow::anyhow!("磁盘读写失败（可能是磁盘满、掉盘或权限不足）");
     }
+    if s.contains("no such column") {
+        return anyhow::anyhow!("数据库文件可能来自旧版本，请重新扫描书库或恢复备份");
+    }
     e.into()
 }
 

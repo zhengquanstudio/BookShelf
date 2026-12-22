@@ -105,13 +105,15 @@ fn store_cached(cache: Option<&ThumbCache>, key: &str, jpeg: &[u8]) {
 }
 
 /// 封面变了（替换 / 补抽 / 写回换 key）就让这一个 key 的两种缓存一起失效。
+/// 0.2.10 批次2：先删磁盘、再删内存 —— 若内存先删、磁盘删除失败，后续 thumb_for
+/// 会从残留的旧磁盘文件回填进内存，把新封面又覆盖成旧的。
 fn invalidate_thumb(key: &str) {
+    for c in [thumb_cache(), fit_cache()].into_iter().flatten() {
+        let _ = std::fs::remove_file(c.file_for(key));
+    }
     if let Ok(mut m) = thumbs().lock() {
         m.remove(key);
         m.remove(&format!("fit:{key}"));
-    }
-    for c in [thumb_cache(), fit_cache()].into_iter().flatten() {
-        let _ = std::fs::remove_file(c.file_for(key));
     }
 }
 
@@ -5924,10 +5926,6 @@ fn save_position(
         ratio,
         updated: now,
     };
-    positions()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key.clone(), position.clone());
 
     let pct = match (index, total) {
         (Some(i), Some(t)) if t > 0 => (i as f64 + ratio) / t as f64,
@@ -5935,6 +5933,8 @@ fn save_position(
     };
     let loc = serde_json::to_string(&position).unwrap_or_default();
     let db_path = library_db();
+    // 0.2.10 批次2：先写库成功、再更新内存 map —— 库写失败时内存不倒退，
+    // 避免"库还在旧进度、内存已被污染"的强杀后进度回退。
     if db_path.exists() {
         // B-15：以前是 `if let Ok(...)`，打不开库就静默丢进度；现在把错误抛回前端，
         // 由前端提示 / 记日志，至少不再无声无息。
@@ -5943,6 +5943,11 @@ fn save_position(
         bookshelf_core::reading::save(&mut conn, &key, &loc, pct, seconds.unwrap_or(0))
             .map_err(|e| format!("写进度失败: {e:#}"))?;
     }
+    // 库写成功后才落到运行期缓存
+    positions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.clone(), position.clone());
     // 0.1.72 补全：独立阅读窗口写完进度就广播，书库那边的卡片进度条
     // 不用等刷新/重启就能跟着走（前端 listen("reader-progress")）。
     {
