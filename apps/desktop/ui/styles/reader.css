@@ -1139,13 +1139,18 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on.show-chrome header {
   transform: translateY(0); opacity: 1; pointer-events: auto;
 }
-/* 0.2.8 Batch 5A.6：顶栏始终覆盖整个阅读器，标题绝对居中，不再因左侧栏宽度改变位置 */
-#reader.on header .grow { flex: 1 1 10px; min-width: 0; }
+/* 0.2.8 Batch 5A.6：顶栏始终覆盖整个阅读器，标题居中，不再因左侧栏宽度改变位置。
+   0.2.10 批次4：标题从 position:absolute/left:50% 改回 flex 流内居中 —— 旧写法相对整个
+   header 居中，而 header 右侧被书签/笔记/搜索/阅读尺/单双页/自动/设置/跳转/全屏/关闭等
+   一串工具按钮占去约 720px，标题左 50% 会落到按钮区造成文字被按钮遮挡（窄窗更明显）。
+   现在标题作为 flex 项夹在两个 grow 之间，居中于「左工具与右按钮组之间的可用空间」，
+   左右按钮不参与标题的居中计算，任何窗口宽度都不重叠。 */
+#reader.on header .grow { flex: 1 1 0; min-width: 0; }
 #reader.on header button { padding: 6px 8px; font-size: 12px; }
-/* 0.2.8：顶栏中间章节标题（复用 #rstat，单行省略，绝对居中） */
+/* 0.2.8：顶栏中间章节标题（复用 #rstat，单行省略，flex 流内居中） */
 #reader.on header #rstat {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  max-width: min(36vw, calc(100% - 420px));
+  flex: 0 1 auto; min-width: 0;
+  max-width: min(36vw, 480px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-align: center; font-size: 12px; color: var(--muted);
   pointer-events: none; z-index: 0;
@@ -1246,8 +1251,10 @@ body.win-reader #batchbar { display: none !important; }
   #reader.on header { gap: 4px; padding: 7px 8px; }
   #reader.on header button { padding: 5px 6px; font-size: 11.5px; }
 }
-/* 0.2.10：窄窗顶栏图标化——只保留符号图标，隐藏文字标签，标题不被两侧按钮挤压遮盖 */
-@media (max-width: 900px) {
+/* 0.2.10：窄窗顶栏图标化——只保留符号图标，隐藏文字标签，标题不被两侧按钮挤压遮盖。
+   批次4：断点从 900px 提高到 1200px —— 中等宽度下右侧按钮组仍过宽（tool-label 尚在显示），
+   标题 flex 居中会与按钮抢空间；提前隐藏文字标签让按钮变窄，标题与按钮都更从容。 */
+@media (max-width: 1200px) {
   #reader.on header .tool-label { display: none; }
   #reader.on header #rstat { max-width: min(30vw, calc(100% - 240px)); }
 }

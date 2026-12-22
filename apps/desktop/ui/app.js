@@ -5574,11 +5574,16 @@ const PAGE_CSS = `
     .paged-stage {
       position:absolute; z-index:0; inset:0;
       width:100%; height:100%;
-      display:grid; grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
+      /* 0.2.10 批次4：列宽用精确的 --page-column-width(=pageW)，而非 1fr 隐式分配。
+         1fr 在 stage 宽=totalW 时虽数学上等于 pageW，但用显式 pageW 可消除子像素/舍入隐患，
+         并与 measurePaged 写入的 metrics.pageW 严格同源，纸面卡片与文字列矩形保证同框。 */
+      display:grid; grid-template-columns:repeat(var(--r-cols,1), var(--page-column-width, minmax(0,1fr)));
       column-gap:var(--page-column-gap, 28px); pointer-events:none;
       background:var(--r-gap-bg, var(--panel-2, #f1eee6));
     }
-    .page { min-width:0; height:100%; box-sizing:border-box;
+    .page { min-width:0; width:100%; height:100%; box-sizing:border-box;
+      /* 0.2.10 批次4：显式 width:100% 填满 grid 单元格，米色卡片矩形与文字列所在单元格完全重合，
+        杜绝卡片因 grid 默认拉伸行为产生的任何内缩/偏移，纸面外不再露相邻列文字。 */
       background-color:var(--r-paper,#fbf8f1);
       background-image:var(--r-tex-img, none);
       background-position:var(--r-tex-pos, 0 0);
@@ -5640,8 +5645,10 @@ const PAGE_CSS = `
     .turn-sheet.curl-back { transform-origin:66.667% 50%; }
     .turn-overlay .turn-bg {
       position:absolute; inset:0 !important; z-index:0; display:grid;
-      grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
-      column-gap:var(--r-gap,28px); background:var(--r-gap-bg,var(--panel-2,#f1eee6));
+      /* 0.2.10 批次4：与 .paged-stage 同用精确 --page-column-width 与 --page-column-gap，
+         翻页捕获层的纸面与正文严格同框，不因 1fr 与显式列宽不一致而产生翻页错位。 */
+      grid-template-columns:repeat(var(--r-cols,1), var(--page-column-width, minmax(0,1fr)));
+      column-gap:var(--page-column-gap, var(--r-gap,28px)); background:var(--r-gap-bg,var(--panel-2,#f1eee6));
     }
     .turn-overlay .turn-clip { position:absolute; overflow:hidden; z-index:1; }
     .turn-overlay .turn-clone {
@@ -6177,7 +6184,11 @@ function measurePaged() {
   // 使文字列在纸张内缩进 padX、不顶纸边，且 step(=pageW+gap) 与纸张步进一致、翻页不错位。
   flow.style.setProperty("--r-colw", Math.round(metrics.textW) + "px");
   flow.style.setProperty("--r-gap", Math.round(metrics.flowGap) + "px");
-  host.style.setProperty("--page-column-width", Math.round(metrics.textW) + "px");
+  // 0.2.10 批次4：--page-column-width 语义修正为「纸面列宽 = pageW」（此前误写为 textW 且是死变量）。
+  // 现在由 .paged-stage 的 grid-template-columns 精确消费，让 .page 米色卡片宽与 metrics.pageW 严格一致，
+  // 不再依赖 1fr 的隐式分配，从根上保证纸面卡片与文字列矩形同框（文字列 = 纸面内缩 padX）。
+  host.style.setProperty("--page-column-width", Math.round(metrics.pageW) + "px");
+  host.style.setProperty("--page-text-width", Math.round(metrics.textW) + "px");
   // 纸张 grid 的中缝用真实 gap（不含纸内边距）；文字列的列间距走 --r-gap（含 2*padX）
   host.style.setProperty("--page-column-gap", Math.round(metrics.gap) + "px");
   host.style.setProperty("--page-cols", String(metrics.cols));
