@@ -36,6 +36,7 @@
 | 0.2.7 | [封面令牌、阅读器统一与划词闭环](v0.2.7.md) | 无封面统一占位与设计令牌；管理界面路由/三行/分页/列宽修复；EPUB/PDF 默认单页、顶栏触顶滑出、左上信息、底栏统一、PDF 点击/滚轮翻页、边距双页与翻页动画、主题全格式；划词单行主题、EPUB/PDF 书签、PDF 侧栏三页签、库/书内搜索闭环、笔记导出与高亮恢复、schema v12 | `74c3b7b` | [v0.2.7](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.7) |
 | 0.2.8 | [BookShelf v0.2.8 更新说明](v0.2.8.md) | 默认真实翻书动效、顶栏与左侧栏分层、搜索与跳转统一、笔记操作区统一、边距与书库界面收尾 | `ac144e3` | [v0.2.8](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8) |
 | 0.2.9 | [BookShelf v0.2.9 更新说明](v0.2.9.md) | 版本单一来源、检查更新、耗时操作异步化、书库目录迁移、数据目录改文档目录、缓存维护、关于页独立 | `d9e34e2` | [v0.2.9](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.9) |
+| 0.2.10 | [BookShelf v0.2.10 更新说明](v0.2.10.md) | 数据目录路径固化、open_readwrite 拒建空库、禁 F5/Ctrl+R、界面收尾（新增计数/分类新建/笔记溢出/渐变提亮/侧栏底色/TTS 占位）、分页双页边距双重扣除与文字列错位修复、滚动上下留白按栏高+边距计算 | 本地未提交 | **未发布（待测试）** |
 
 ## 写法
 
