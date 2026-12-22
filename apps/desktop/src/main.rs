@@ -4216,10 +4216,23 @@ fn fill_covers_blocking(limit: usize, priority: Option<Vec<String>>) -> Result<C
             skipped += 1;
             continue;
         }
-        if fill_one_cover(&conn, &covers, key, file, fmt) {
-            filled.push(key.clone());
-        } else {
-            skipped += 1;
+        // 0.2.10 批次1：单本书解析（如 MOBI 字符边界）panic 时只跳过这一本，
+        // 不让整个封面队列线程展开崩溃。Err 归入 skipped，日志记录 key/文件路径。
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fill_one_cover(&conn, &covers, key, file, fmt)
+        }));
+        match ok {
+            Ok(true) => filled.push(key.clone()),
+            Ok(false) => skipped += 1,
+            Err(payload) => {
+                skipped += 1;
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown panic".to_string());
+                eprintln!("补封面 panic（已跳过）{key}（{}）: {msg}", file);
+            }
         }
     }
 
