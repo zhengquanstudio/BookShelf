@@ -70,6 +70,10 @@
     --ink-main: var(--ink);
     --ink-mute: var(--muted);
     --ink-light: var(--muted-2);
+    /* 0.2.10：侧栏 / 阅读区底色语义别名，与内容区分（配合 shell/reader 的阴影）
+       侧栏用浅面板色，阅读区容器用卡片表面色（纸页本身仍是 --paper） */
+    --sidebar-bg: var(--panel-2);
+    --reader-bg: var(--card);
     --radius: 8px;
     --radius-lg: 12px;
     --font-serif: "Songti SC", "Source Han Serif SC", "LXGW WenKai", Georgia, serif;
@@ -88,19 +92,19 @@
     --fs-14: 14px;
     --fs-16: 16px;
     --fs-22: 22px;
-    /* 格式渐变基准色与 shell.css .fmt-badge 现有 --fmt-c 保持一致，向同色系深色收束 */
-    --fmt-grad-epub: linear-gradient(155deg, #2f8f5b 0%, #174a2f 100%);
-    --fmt-grad-pdf: linear-gradient(155deg, #c9453e 0%, #6b1f1c 100%);
-    --fmt-grad-azw3: linear-gradient(155deg, #2f6fbf 0%, #16375f 100%);
-    --fmt-grad-mobi: linear-gradient(155deg, #6b57b8 0%, #34275c 100%);
-    --fmt-grad-docx: linear-gradient(155deg, #2b5797 0%, #142c4e 100%);
-    --fmt-grad-md: linear-gradient(155deg, #4a6b7c 0%, #24353f 100%);
-    --fmt-grad-txt: linear-gradient(155deg, #6b7280 0%, #353940 100%);
-    --fmt-grad-fb2: linear-gradient(155deg, #c47a2b 0%, #643d14 100%);
-    --fmt-grad-html: linear-gradient(155deg, #d2691e 0%, #6a340f 100%);
-    --fmt-grad-cbz: linear-gradient(155deg, #8a4fa8 0%, #452854 100%);
-    --fmt-grad-rtf: linear-gradient(155deg, #557a55 0%, #2a3d2a 100%);
-    --fmt-grad-chm: linear-gradient(155deg, #7a6a3a 0%, #3d351d 100%);
+    /* 格式渐变基准色与 shell.css .fmt-badge 现有 --fmt-c 保持一致；0.2.10 提亮，避免深色块，白字书名仍可读 */
+    --fmt-grad-epub: linear-gradient(155deg, hsl(150 50% 52%) 0%, hsl(150 45% 40%) 100%);
+    --fmt-grad-pdf: linear-gradient(155deg, hsl(4 55% 55%) 0%, hsl(4 50% 42%) 100%);
+    --fmt-grad-azw3: linear-gradient(155deg, hsl(212 60% 56%) 0%, hsl(212 55% 42%) 100%);
+    --fmt-grad-mobi: linear-gradient(155deg, hsl(255 45% 58%) 0%, hsl(255 40% 44%) 100%);
+    --fmt-grad-docx: linear-gradient(155deg, hsl(213 55% 50%) 0%, hsl(213 50% 38%) 100%);
+    --fmt-grad-md: linear-gradient(155deg, hsl(197 25% 52%) 0%, hsl(197 22% 40%) 100%);
+    --fmt-grad-txt: linear-gradient(155deg, hsl(220 12% 55%) 0%, hsl(220 12% 42%) 100%);
+    --fmt-grad-fb2: linear-gradient(155deg, hsl(30 60% 55%) 0%, hsl(30 55% 42%) 100%);
+    --fmt-grad-html: linear-gradient(155deg, hsl(24 65% 56%) 0%, hsl(24 60% 42%) 100%);
+    --fmt-grad-cbz: linear-gradient(155deg, hsl(283 38% 55%) 0%, hsl(283 35% 42%) 100%);
+    --fmt-grad-rtf: linear-gradient(155deg, hsl(120 22% 48%) 0%, hsl(120 20% 36%) 100%);
+    --fmt-grad-chm: linear-gradient(155deg, hsl(50 35% 48%) 0%, hsl(50 32% 36%) 100%);
   }
 
   /* ---- 6 套外壳主题 ---- */

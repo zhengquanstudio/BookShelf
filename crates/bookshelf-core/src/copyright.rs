@@ -46,6 +46,8 @@ pub fn parse_copyright_text(text: &str) -> CopyrightInfo {
         "copyright",
         "isbn",
         "出版社",
+        "出版集团",
+        "出版公司",
         "出版发行",
     ]
     .iter()
@@ -61,6 +63,21 @@ pub fn parse_copyright_text(text: &str) -> CopyrightInfo {
     out.isbn = find_isbn(&flat);
     out.publisher = find_publisher(&flat);
     out.publish_date = find_year(&flat);
+    // 0.2.10：无 CIP、只有普通扉页（「[美]埃米·卡迪 著 / 陈小红 译 / 中信出版集团」）
+    // 时，CIP 抽取拿不到任何字段，这里用独立行「著 / 译 / 出版社」兜底补齐。
+    // 注意：扉页抽取需要「行结构」，用原始 text（保留换行），不能用 squash 后的单行。
+    let tp = find_title_page_credits(text);
+    out.title = out.title.or(tp.0);
+    out.author = out.author.or(tp.1);
+    out.translator = out.translator.or(tp.2);
+    out.publisher = out.publisher.or(tp.3);
+    // 扉页抽到了「出版机构」或「作者+译者」任一强信号，也视为命中（区别于普通正文）。
+    if !out.matched
+        && (out.publisher.is_some() || (out.author.is_some() && out.translator.is_some()))
+    {
+        out.matched = true;
+    }
+    // 扉页没命中 ISBN/年份时，正文片段里也可能有，保持既有 find_isbn/find_year 结果。
     out
 }
 
@@ -102,10 +119,13 @@ pub fn scan_epub_copyright(path: &Path) -> Result<CopyrightInfo> {
 }
 
 /// 去标签 + 常见实体；顺手压掉 script/style 内容。
+/// 0.2.10：块级标签（p/div/br/h1-h6/li/tr 等）之间补换行，否则 `</p><p>著</p><p>译</p>`
+/// 会被压成「著译」连写，扉页的「著 / 译 / 出版社」独立行就切不出来。
 fn strip_tags(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut in_tag = false;
     let mut skip = false;
+    let mut tag_name = String::new();
     let chars: Vec<char> = raw.chars().collect();
     let mut i = 0usize;
     while i < chars.len() {
@@ -117,16 +137,16 @@ fn strip_tags(raw: &str) -> String {
             while j < chars.len() && chars[j].is_ascii_whitespace() {
                 j += 1;
             }
-            let mut name = String::new();
+            tag_name.clear();
             while j < chars.len()
                 && (chars[j].is_ascii_alphanumeric() || chars[j] == '!' || chars[j] == '/')
             {
-                name.push(chars[j].to_ascii_lowercase());
+                tag_name.push(chars[j].to_ascii_lowercase());
                 j += 1;
             }
-            if name.starts_with("script") || name.starts_with("style") {
+            if tag_name.starts_with("script") || tag_name.starts_with("style") {
                 skip = true;
-            } else if name.starts_with("/script") || name.starts_with("/style") {
+            } else if tag_name.starts_with("/script") || tag_name.starts_with("/style") {
                 skip = false;
             }
             i += 1;
@@ -134,6 +154,36 @@ fn strip_tags(raw: &str) -> String {
         }
         if c == '>' {
             in_tag = false;
+            // 块级标签结束处补换行（br / p / div / 标题 / 列表项 / 表格行 等）
+            let block = matches!(
+                tag_name.as_str(),
+                "br" | "p"
+                    | "/p"
+                    | "div"
+                    | "/div"
+                    | "h1"
+                    | "/h1"
+                    | "h2"
+                    | "/h2"
+                    | "h3"
+                    | "/h3"
+                    | "h4"
+                    | "/h4"
+                    | "h5"
+                    | "/h5"
+                    | "h6"
+                    | "/h6"
+                    | "li"
+                    | "/li"
+                    | "tr"
+                    | "/tr"
+                    | "blockquote"
+                    | "/blockquote"
+            );
+            if block {
+                out.push('\n');
+            }
+            tag_name.clear();
             i += 1;
             continue;
         }
@@ -210,10 +260,10 @@ fn find_isbn(text: &str) -> Option<String> {
 
 fn find_from(hay: &[char], needle: &str, from: usize) -> Option<usize> {
     let n: Vec<char> = needle.chars().collect();
-    if n.is_empty() || from >= hay.len() {
+    if n.is_empty() || from >= hay.len() || hay.len() < n.len() {
         return None;
     }
-    (from..=hay.len().saturating_sub(n.len())).find(|&i| hay[i..i + n.len()] == n[..])
+    (from..=hay.len() - n.len()).find(|&i| hay[i..i + n.len()] == n[..])
 }
 
 /// 中文出版方：取「出版社 / 出版公司 / 书局 / 出版发行」前缀，最多 20 字。
@@ -290,6 +340,21 @@ fn find_year(text: &str) -> Option<String> {
             }
             return Some(y);
         }
+        // 0.2.10：CIP 行「2017.9」→ 2017-09（点分年月）
+        if i + 4 < chars.len() && chars[i + 4] == '.' {
+            let mut j = i + 5;
+            let mut m = String::new();
+            while j < chars.len() && chars[j].is_ascii_digit() && m.len() < 2 {
+                m.push(chars[j]);
+                j += 1;
+            }
+            if !m.is_empty() {
+                let mm = m.parse::<u32>().unwrap_or(0);
+                if (1..=12).contains(&mm) {
+                    return Some(format!("{y}-{mm:02}"));
+                }
+            }
+        }
         // 前面 12 个字符里有 © / copyright / 出版 就算出版年
         let before: String = chars[i.saturating_sub(12)..i].iter().collect();
         let b = before.to_ascii_lowercase();
@@ -305,6 +370,19 @@ fn clean_credit(value: &str, max_len: usize) -> Option<String> {
         .trim_matches(|c: char| c.is_whitespace() || "，,。；;：:（）()[]【】.—-·".contains(c))
         .trim();
     if value.is_empty() || value.chars().count() > max_len {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// 0.2.10：清洗人名（作者/译者）。与 `clean_credit` 的区别是**保留国籍前缀的方括号**
+/// `[美]` / `【美】`，只去掉空白与句读，避免把「[美]埃米·卡迪」误 trim 成「美]埃米·卡迪」。
+fn clean_person(value: &str) -> Option<String> {
+    let value = value
+        .trim_matches(|c: char| c.is_whitespace() || "，,。；;：:—·".contains(c))
+        .trim();
+    if value.is_empty() || value.chars().count() > 80 {
         None
     } else {
         Some(value.to_string())
@@ -370,6 +448,171 @@ fn find_cip_credits(text: &str) -> (Option<String>, Option<String>, Option<Strin
     (title, author, translator)
 }
 
+/// 0.2.10：无 CIP 的普通扉页，靠独立行识别「著 / 译 / 出版机构」。
+/// 返回 (title, author, translator, publisher)。title 在扉页里通常不单独成行，
+/// 故这里只补作者/译者/出版社，书名留给 OPF 或文件名。
+///
+/// 形态示例：
+///   [美]埃米·卡迪 著
+///   陈小红 译
+///   中信出版集团
+///   ——以及英文 "by Amy Cuddy" / "Translated by ..."。
+fn find_title_page_credits(
+    text: &str,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    let mut author = None;
+    let mut translator = None;
+    let mut publisher = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // 独立行「... 著」→ 作者（可带国籍前缀 [美]）；「... 译」→ 译者。
+        // 优先「译」再「著」，避免「某某译著」被误判；行内同时有「著」「译」时只取一种。
+        if let Some(stripped) = line.strip_suffix('译') {
+            if translator.is_none() {
+                if let Some(v) = clean_person(stripped.trim_end_matches('著')) {
+                    translator = Some(v);
+                }
+            }
+            continue;
+        }
+        if let Some(stripped) = line.strip_suffix('著') {
+            if author.is_none() && !stripped.trim().is_empty() {
+                // 排除「译著」「编」「主编」等角色词混入作者
+                let s = stripped.trim();
+                if !s.is_empty()
+                    && !s.ends_with("译")
+                    && !s.ends_with("编")
+                    && !s.ends_with("主编")
+                    && s.chars().count() <= 80
+                {
+                    if let Some(v) = clean_person(s) {
+                        author = Some(v);
+                    }
+                }
+            }
+            continue;
+        }
+        // 独立行「作者：某某」/「译者：某某」
+        if author.is_none() {
+            author = find_labeled(line, &["作者：", "作者:"], 80);
+        }
+        if translator.is_none() {
+            translator = find_labeled(line, &["译者：", "译者:"], 80);
+        }
+        // 独立行出版机构（「中信出版集团」这类不带「出版社」后缀的）
+        if publisher.is_none() {
+            publisher = find_publisher(line);
+        }
+    }
+    // 英文 "by Someone" / "Translated by Someone"
+    if author.is_none() {
+        author = find_english_by(text, " by ");
+    }
+    if translator.is_none() {
+        translator = find_english_by(text, "translated by ");
+    }
+    (None, author, translator, publisher)
+}
+
+/// 英文扉页「by XXX」/「translated by XXX」的简单抽取。
+fn find_english_by(text: &str, needle: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let pos = lower.find(needle)?;
+    let rest: String = text.chars().skip(pos + needle.len()).take(80).collect();
+    let name = rest
+        .split(['.', ',', '\n', '©'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    clean_credit(&name, 80)
+}
+
+/// 0.2.10：营销文案过滤。对简介/版权页长文本，只保留「内容简介 / 作者简介 / 作品简介」等
+/// 实质段落，丢弃「读客…出品 / 重磅推荐 / 年度必读 / 畅销 / 一本书讲透 / 破解一切…」等
+/// 纯宣传话术。过滤后为空或只剩广告词就返回 None（宁可置空，不显示营销文案）。
+pub fn filter_marketing_description(desc: &str) -> Option<String> {
+    if desc.trim().is_empty() {
+        return None;
+    }
+    const MARKETING: &[&str] = &[
+        "出品",
+        "重磅推荐",
+        "年度必读",
+        "豆瓣高分",
+        "畅销",
+        "一本书讲透",
+        "读懂这本书",
+        "翻开这本书",
+        "读完",
+        "破解一切",
+        "荣获",
+        "媒体推荐",
+        "编辑推荐",
+        "腰封",
+        "名人推荐",
+        "重磅",
+        "必读",
+        "年度",
+        "亚马逊",
+        "kindle",
+        "畅销榜",
+        "推荐语",
+        "读者评论",
+        "好评",
+        "独家",
+        "限量",
+        "首发",
+        "当当",
+        "京东",
+        "读客",
+    ];
+    // 按句读/换行切成候选段落，保留「简介」开头的实质段。
+    let mut kept: Vec<String> = Vec::new();
+    for raw_seg in desc.split(['。', '\n', '\r', '！', '？', '!', '?']) {
+        let seg = raw_seg.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let is_intro_heading = [
+            "内容简介",
+            "作品简介",
+            "作者简介",
+            "简介",
+            "内容提要",
+            "编辑导读",
+            "前言",
+            "序言",
+        ]
+        .iter()
+        .any(|k| seg.starts_with(k) || seg.starts_with(&format!("【{k}")));
+        let has_marketing = MARKETING.iter().any(|k| seg.contains(k));
+        // 「简介」标题本身或实义段保留；命中营销词且非简介标题的段落丢弃。
+        if is_intro_heading || !has_marketing {
+            kept.push(seg.to_string());
+        }
+        // 命中营销词的段落：除非它足够长且像完整句（含「是/写/讲述/描写/记录」等实义动词），
+        // 否则丢弃。这里保守处理：一律丢弃命中营销词的段落。
+    }
+    let out = kept.join("。").trim().to_string();
+    // 过滤后过短（<6 字）或整体仍被营销词主导则置空
+    if out.chars().count() < 6 {
+        return None;
+    }
+    if MARKETING.iter().filter(|k| out.contains(**k)).count() > 0 && out.chars().count() < 12 {
+        return None;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +658,89 @@ mod tests {
     #[test]
     fn strip_tags_removes_markup_but_keeps_text() {
         let s = "<p>ISBN <b>978-7-5366-0000-1</b></p><script>bad()</script>";
-        assert_eq!(strip_tags(s), "ISBN 978-7-5366-0000-1");
+        // 0.2.10：块级标签起止都补换行，脚本内容仍被压掉
+        assert_eq!(strip_tags(s), "\nISBN 978-7-5366-0000-1\n");
+    }
+
+    #[test]
+    fn strip_tags_inserts_newlines_between_block_elements() {
+        // 扉页「著 / 译 / 出版社」三个 <p> 之间必须能按行切开
+        let s = "<p>[美]埃米·卡迪 著</p><p>陈小红 译</p><p>中信出版集团</p>";
+        let out = strip_tags(s);
+        assert!(out.contains("\n[美]埃米·卡迪 著"));
+        assert!(out.contains("\n陈小红 译"));
+        assert!(out.contains("\n中信出版集团"));
+        let i = parse_copyright_text(&out);
+        assert_eq!(i.author.as_deref(), Some("[美]埃米·卡迪"));
+        assert_eq!(i.translator.as_deref(), Some("陈小红"));
+        assert_eq!(i.publisher.as_deref(), Some("中信出版集团"));
+    }
+
+    // ---- 0.2.10 导入元数据分层解析新增用例 ----
+
+    #[test]
+    fn parses_cip_page_with_dotted_date() {
+        // 《颠覆者：周鸿祎自传》CIP 形态：年份用「2017.9」点分。
+        let check = crate::isbn::isbn13_check_digit("978755960930").unwrap();
+        let t = format!(
+            "图书在版编目（CIP）数据\n\
+             颠覆者: 周鸿祎自传 / 周鸿祎, 范海涛著. — 北京: 北京联合出版公司, 2017.9\n\
+             ISBN 978-7-5596-0930-{check}\n\
+             Ⅰ. 颠… Ⅱ. 周… Ⅲ. 传记 Ⅳ. K825.38"
+        );
+        let i = parse_copyright_text(&t);
+        assert!(i.matched);
+        assert!(i.title.as_deref().unwrap().contains("颠覆者"));
+        assert!(i.author.as_deref().unwrap().contains("周鸿祎"));
+        assert!(i.author.as_deref().unwrap().contains("范海涛"));
+        assert_eq!(i.publisher.as_deref(), Some("北京联合出版公司"));
+        assert_eq!(i.publish_date.as_deref(), Some("2017-09"));
+        assert_eq!(
+            i.isbn.as_deref(),
+            Some(format!("978755960930{check}").as_str())
+        );
+    }
+
+    #[test]
+    fn title_page_without_cip_extracts_author_translator_publisher() {
+        // 《高能量姿势》扉页：只有独立行，没有 CIP 数据。
+        let t = "[美]埃米·卡迪 著\n陈小红 译\n中信出版集团\n北京 2018";
+        let i = parse_copyright_text(t);
+        // 扉页含「出版社」会命中 matched
+        assert!(i.matched);
+        assert_eq!(i.author.as_deref(), Some("[美]埃米·卡迪"));
+        assert_eq!(i.translator.as_deref(), Some("陈小红"));
+        assert_eq!(i.publisher.as_deref(), Some("中信出版集团"));
+    }
+
+    #[test]
+    fn marketing_description_is_filtered() {
+        // 《绝对不在场证明》简介混入营销文案
+        let dirty = "读客熊猫君出品。破解一切不在场证明，年度必读，豆瓣高分。";
+        assert!(filter_marketing_description(dirty).is_none());
+
+        // 有实质「内容简介」段落时保留正文、去掉广告句
+        let mixed =
+            "内容简介：这是一部推理小说，讲述一个天才侦探破解不在场证明的故事。读客熊猫君出品。";
+        let kept = filter_marketing_description(mixed).unwrap();
+        assert!(kept.contains("推理小说"));
+        assert!(!kept.contains("读客熊猫君出品"));
+        assert!(!kept.contains("破解一切"));
+    }
+
+    #[test]
+    fn marketing_filter_keeps_real_intro() {
+        let real = "内容简介：主人公在深夜的图书馆里发现了一本会说话的书。";
+        let kept = filter_marketing_description(real).unwrap();
+        assert!(kept.contains("图书馆"));
+    }
+
+    #[test]
+    fn short_text_does_not_panic() {
+        // 回归：find_from 在 hay 比 needle 短时曾越界 panic（slice of length 3）
+        let i = parse_copyright_text("北京");
+        assert!(!i.matched);
+        let j = parse_copyright_text("第一章 起点");
+        assert!(!j.matched);
     }
 }

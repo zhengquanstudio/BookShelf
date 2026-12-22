@@ -17,7 +17,7 @@ use std::path::Path;
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
@@ -66,7 +66,19 @@ pub fn friendly(e: rusqlite::Error) -> anyhow::Error {
 }
 
 /// 新客户端自有库用可写打开；迁移期只在临时目录/测试里使用。
+///
+/// 0.2.10：不再静默新建空库——文件不存在即报错，由上层决定是首次安装建库还是旧目录切换，
+/// 避免在漂移后的错误路径上静默生成一个"全新的空书库"。
 pub fn open_readwrite(path: &Path) -> Result<Connection> {
+    if !path.exists() {
+        return Err(anyhow::anyhow!("库文件不存在: {}", path.display()));
+    }
+    open_readwrite_create(path)
+}
+
+/// 明确允许创建的可写打开：仅首次安装建库 / 结构迁移 / 测试使用。
+/// 正常业务命令请用 [`open_readwrite`]，不要在错误路径上静默生成空库。
+pub fn open_readwrite_create(path: &Path) -> Result<Connection> {
     let conn =
         Connection::open(path).with_context(|| format!("打开数据库失败: {}", path.display()))?;
     apply_pragmas(&conn, true)?;
@@ -104,7 +116,14 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (10, m_v10_original_meta),
     (11, m_v11_book_category_toread),
     (12, m_v12_bookmark_kind_color),
+    (13, m_v13_book_translator),
 ];
+
+/// v13（0.2.10）：books 加 `translator` 列，版权页/扉页「译」单独存，老库补空。
+fn m_v13_book_translator(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "books", "translator", "TEXT")?;
+    Ok(())
+}
 
 /// v12：v5 基准的 `bookmarks` 表没有 `color` / `kind` 两列，
 /// 而书签列表查询用 `COALESCE(color, ...)` / `COALESCE(kind, ...)`，缺列会直接报
@@ -1432,6 +1451,7 @@ pub struct BookInput {
     pub title: Option<String>,
     pub subtitle: Option<String>,
     pub author_raw: Option<String>,
+    pub translator: Option<String>,
     pub isbn: Option<String>,
     pub publisher: Option<String>,
     pub publish_date: Option<String>,
@@ -1568,6 +1588,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     page_count  = COALESCE(page_count, ?16),
                     meta_source = COALESCE(meta_source, ?17),
                     confidence  = MAX(COALESCE(confidence, 0), ?18),
+                    translator  = COALESCE(translator, ?20),
                     updated_at  = ?19
                  WHERE {PATH_EQ}"
                 ),
@@ -1591,6 +1612,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     b.meta_source,
                     b.confidence,
                     now,
+                    b.translator,
                 ],
             ),
             None => tx.execute(
@@ -1598,12 +1620,12 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     file_path, quick_hash, full_hash, file_size, file_mtime, format,
                     title, subtitle, author_raw, isbn, publisher, publish_date, language,
                     description, cover_path, page_count, meta_source, confidence,
-                    status, favorite, read_state, added_at, updated_at
+                    status, favorite, read_state, added_at, updated_at, translator
                  ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6,
                     ?7, ?8, ?9, ?10, ?11, ?12, ?13,
                     ?14, ?15, ?16, ?17, ?18,
-                    'pending', 0, 'unread', ?19, ?19
+                    'pending', 0, 'unread', ?19, ?19, ?20
                  )",
                 rusqlite::params![
                     file_path.as_str(),
@@ -1625,6 +1647,7 @@ pub fn upsert_books(conn: &mut Connection, books: &[BookInput]) -> Result<Upsert
                     b.meta_source,
                     b.confidence,
                     now,
+                    b.translator,
                 ],
             ),
         };
@@ -1812,6 +1835,7 @@ fn apply_copyright_metadata_impl(
             isbn = COALESCE(NULLIF(TRIM(isbn), ''), ?4),
             publisher = COALESCE(NULLIF(TRIM(publisher), ''), ?5),
             publish_date = COALESCE(NULLIF(TRIM(publish_date), ''), ?6),
+            translator = COALESCE(NULLIF(TRIM(translator), ''), ?8),
             meta_source = CASE
                 WHEN TRIM(COALESCE(meta_source, '')) IN ('', 'embedded', 'filename')
                 THEN 'copyright-page' ELSE meta_source END,
@@ -1826,6 +1850,7 @@ fn apply_copyright_metadata_impl(
             info.publisher,
             normalize_publish_date(info.publish_date.clone()),
             file_path,
+            info.translator,
         ],
     )?;
     Ok(n)
@@ -2587,6 +2612,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     // v12：书签颜色 / 类型列，老库 bookmarks 表可能没有
     ensure_column(conn, "bookmarks", "color", "TEXT DEFAULT '#ffe08a'")?;
     ensure_column(conn, "bookmarks", "kind", "TEXT DEFAULT 'bookmark'")?;
+    // v12+（0.2.10）：译者列，版权页/扉页「译」抽出来单独存，老库补空
+    ensure_column(conn, "books", "translator", "TEXT")?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
@@ -2656,6 +2683,7 @@ CREATE TABLE IF NOT EXISTS books (
   subtitle       TEXT,
   author_id      INTEGER REFERENCES authors(id) ON DELETE SET NULL,
   author_raw     TEXT,
+  translator     TEXT,
   isbn           TEXT,
   publisher      TEXT,
   publish_date   TEXT,
@@ -3432,6 +3460,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(res.is_err(), "只读库打开可写连接必须报错");
+    }
+
+    #[test]
+    fn open_readwrite_refuses_to_create_missing_db() {
+        let dir = std::env::temp_dir().join(format!("bs_nocreate_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("library.db");
+        // 文件不存在：open_readwrite 必须报错，不能静默新建空库
+        assert!(!p.exists());
+        let res = open_readwrite(&p);
+        assert!(res.is_err(), "缺失库文件必须报错，而不是静默创建空库");
+        assert!(!p.exists(), "报错后不得留下库文件");
+        // open_readwrite_create 才允许创建（首次安装建库路径）
+        let created = open_readwrite_create(&p);
+        assert!(created.is_ok(), "显式建库必须成功");
+        assert!(p.exists());
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -104,7 +104,7 @@
       <button class="row" id="navAll"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg><span class="nm">全部</span><span class="c" id="allCount">—</span></button>
       <!-- 0.2.8：左侧菜单顺序统一为 主页/全部/在读/新增/待读/收藏/归档 -->
       <button class="row view" id="navReading" data-view="reading"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg><span class="nm">在读</span><span class="c" id="readingCount">—</span></button>
-      <button class="row" id="navRecentAdded" title="新增：全部图书按加入时间倒序"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">新增</span></button>
+      <button class="row" id="navRecentAdded" title="新增：全部图书按加入时间倒序"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">新增</span><span class="c" id="navRecentAddedCount">—</span></button>
       <button class="row view" id="navWish" data-view="wish"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nm">待读</span><span class="c" id="wishCount">—</span></button>
       <button class="row view" id="navFav" data-view="favorite"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.2 9.4l6.1-.8z"/></svg><span class="nm">收藏</span><span class="c" id="favCount">—</span></button>
       <button class="row view" id="navArchived" data-view="archived"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg><span class="nm">归档</span><span class="c" id="archCount">—</span></button>
@@ -429,7 +429,7 @@
 <div class="modal" id="stageModal">
   <div class="modalbox stagebox">
     <div class="mh">
-      <b>导入暂存区 <span class="stage-count" id="stageCount">0 本</span></b>
+      <b>导入暂存区 <span class="stage-count" id="stageCount">0 本</span><span class="stage-progress" id="stageProgress"></span></b>
       <button class="x" id="stageClose" title="关闭">✕</button>
     </div>
     <div class="mb stage-list" id="stageList"></div>
@@ -955,7 +955,7 @@
         <input id="fLangOther" placeholder="自定义语言代码" style="display:none" />
         <label for="fSeries">系列</label><input id="fSeries" />
         <label for="fVolume">卷</label><input id="fVolume" />
-        <label for="fCategory">分类</label><input id="fCategory" list="fCategoryList" placeholder="未分类" />
+        <label for="fCategory">分类</label><span class="cat-inline"><input id="fCategory" list="fCategoryList" placeholder="未分类" /><button type="button" class="cat-add2" id="fCatAdd" title="新建分类">+</button></span>
         <datalist id="fCategoryList"></datalist>
         <label for="fDesc">简介</label><textarea id="fDesc"></textarea>
       </div>
@@ -1103,26 +1103,27 @@
   <div class="rdrag" data-tauri-drag-region title="拖动这里移动窗口"></div>
   <header data-tauri-drag-region>
     <!-- 0.2.8：顶栏去重——书封/书名/作者/详情 i 只在左侧栏卡片展示；顶栏只保留目录开关、章节标题与工具 -->
-    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ 目录</button>
+    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ <span class="tool-label">目录</span></button>
     <div class="grow"></div>
     <div class="stat" id="rstat"></div>
     <div class="grow"></div>
     <!-- 保留 #back 供脚本关闭内嵌阅读调用，不再作为可见的「返回书库」按钮 -->
     <button id="back" hidden>← 返回书库</button>
-    <button id="bmBtn" title="书签列表">★ 书签</button>
-    <button id="npBtn" title="笔记与摘录">✎ 笔记</button>
-    <button id="findBtn" title="全书搜索（Ctrl+F）">🔍 搜索</button>
-    <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ 阅读尺</button>
+    <button id="bmBtn" title="书签列表">★ <span class="tool-label">书签</span></button>
+    <button id="npBtn" title="笔记与摘录">✎ <span class="tool-label">笔记</span></button>
+    <button id="findBtn" title="全书搜索（Ctrl+F）">🔍 <span class="tool-label">搜索</span></button>
+    <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ <span class="tool-label">阅读尺</span></button>
     <div class="vmodes" id="viewModes">
       <button data-mode="single" class="on">单页</button>
       <button data-mode="double">双页</button>
       <button data-mode="scroll">连续</button>
     </div>
-    <button id="autoBtn" title="自动翻页">▷ 自动</button>
-    <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
+    <button id="autoBtn" title="自动翻页">▷ <span class="tool-label">自动</span></button>
+    <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa <span class="tool-label">设置</span></button>
+    <button id="ttsBtn" title="朗读将在后续版本支持">🎧</button>
     <div class="winactions" id="winActions">
-      <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
-      <button id="rdFull" title="全屏 / 还原（F11）">⛶ 全屏</button>
+      <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ <span class="tool-label">跳转</span></button>
+      <button id="rdFull" title="全屏 / 还原（F11）">⛶ <span class="tool-label">全屏</span></button>
       <button id="rdClose" title="关闭（Ctrl+W）">✕</button>
     </div>
   </header>

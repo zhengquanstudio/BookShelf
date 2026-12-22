@@ -7,6 +7,8 @@
 import { invoke, listen, $ } from "./js/ipc.js";
 import { armLazyCover, coverUrlOf } from "./js/cover-lazy.js";
 import { openImportStage } from "./js/import-stage.js";
+// 0.2.10：暴露给 CDP 验收用（真实按钮入口走原生文件对话框，无头无法点击）；生产无副作用。
+window.openImportStage = openImportStage;
 import {
   allPrefs, hydrateSettings, installSettingsSync, pushAllSettings, flushSettings,
 } from "./js/settings.js";
@@ -82,6 +84,15 @@ applyDensity(getDensity());
 // 0.1.73 / P1：必须在 app.js 顶层任何 localStorage.setItem 之前装好拦截，
 // 否则 0.1.72 老用户升级后这一轮的偏好改动不会进库。
 installSettingsSync();
+
+// 0.2.10：右键刷新兜底。主方案是 Rust 侧禁用 WebView2 默认刷新（browser_accelerator_keys），
+// 但右键菜单里可能仍残留「刷新」项，这里把默认右键菜单整体关掉；输入框 / 文本域 /
+// 可编辑区放行，保留系统复制粘贴菜单。捕获阶段拦截，不影响下方各元素自己的 oncontextmenu。
+window.addEventListener("contextmenu", (e) => {
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  e.preventDefault();
+}, { capture: true });
 
 // 0.1.72：同一个 index.html 有两种用法 ——
 //   ① 书库窗口（默认）
@@ -3315,8 +3326,7 @@ function renderInspector(b, d, stats) {
     // 0.2.7：无封面统一占位（格式渐变底 + 居中书名），不再用 title.slice(0, 4) 首字
     cover.appendChild(makeCoverPlaceholder({ fmt, title }));
   }
-  // 0.2.7：有/无封面统一右上角小格式徽章
-  cover.appendChild(makeFormatBadge({ fmt }));
+  // 0.2.10：详情右上角不再叠格式小徽章（格式已由 detail-fmt 标签展示），避免重复
   const tagBox = $("detail-tags");
   tagBox.replaceChildren();
   for (const name of tags) {
@@ -3380,6 +3390,18 @@ let pendingCover = null;
 // 0.1.85：清洗前原值，供「查看原始值 / 恢复原值」使用
 let metaOriginals = { title: "", intro: "", publisher: "" };
 
+// 0.2.10：重建元数据编辑里的分类 datalist（新建分类后也复用它刷新）
+function refreshCategoryDatalist() {
+  const dl = $("fCategoryList");
+  if (!dl) return;
+  dl.innerHTML = "";
+  for (const c of categoryData) {
+    const opt = document.createElement("option");
+    opt.value = c.name;
+    dl.appendChild(opt);
+  }
+}
+
 function openMetaEditor(b, d) {
   const H = (id) => $(id);
   H("fTitle").value = d.title || "";
@@ -3393,14 +3415,7 @@ function openMetaEditor(b, d) {
   H("fVolume").value = d.volume || "";
   // 0.2.1：手动编辑时也能归入分类
   if (H("fCategory")) H("fCategory").value = b.category || d.category || "未分类";
-  if (H("fCategoryList")) {
-    H("fCategoryList").innerHTML = "";
-    for (const c of categoryData) {
-      const opt = document.createElement("option");
-      opt.value = c.name;
-      H("fCategoryList").appendChild(opt);
-    }
-  }
+  refreshCategoryDatalist();
   H("fDesc").value = d.description || "";
   H("mCover").dataset.thumb = `${BASE}/thumb/${b.key}?v=${coverV}`; H("mCover").dataset.fit = `${BASE}/fit/${b.key}?v=${coverV}`; H("mCover").src = getCvOpt().fit === "contain" ? H("mCover").dataset.fit : H("mCover").dataset.thumb;
   H("mCoverHint").textContent = "当前封面";
@@ -3502,6 +3517,17 @@ function closeMetaEditor() {
 
 $("mClose").onclick = closeMetaEditor;
 $("mCancel").onclick = closeMetaEditor;
+// 0.2.10：元数据编辑里的分类「+」新建分类，成功后回填并刷新下拉
+$("fCatAdd") && ($("fCatAdd").onclick = () => {
+  openCategoryModal({
+    mode: "create",
+    onCreated: (name) => {
+      const inp = $("fCategory");
+      refreshCategoryDatalist();
+      if (inp) inp.value = name;
+    },
+  });
+});
 $("metaModal").onclick = (ev) => {
   if (ev.target === $("metaModal")) closeMetaEditor();
 };
@@ -5533,9 +5559,16 @@ const PAGE_CSS = `
     /* 0.2.8 Batch 5C.4：纸页填满书页容器，四向边距改由 #bookHost 的 padding
        在纸页内部扣除（文字不再贴着纸页顶边/侧边） */
     .paged-stage {
-      position:absolute; inset:0; z-index:0;
+      position:absolute; z-index:0;
+      /* 0.2.10 C1：纸面网格 = 实际每页宽 × 列数 + 中缝，整体在正文区（左右边距内）居中，
+         不再 repeat(1fr) 摊满 host —— 否则双页占满整屏、单页贴顶栏/底栏。
+         垂直方向扣掉上下安全区（边距 + 顶栏/底栏高），纸面不贴栏。 */
+      left:var(--page-mL,0px); right:var(--page-mR,0px); margin:0 auto;
+      top:calc(var(--page-mT,0px) + var(--topbar-h,0px));
+      bottom:calc(var(--page-mB,0px) + var(--bottombar-h,0px));
+      width:min(100%, var(--page-total-w, 100%));
       display:grid; grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
-      column-gap:var(--r-gap,28px); pointer-events:none;
+      column-gap:var(--page-column-gap, 28px); pointer-events:none;
       background:var(--r-gap-bg, var(--panel-2, #f1eee6));
     }
     .page { min-width:0; height:100%; box-sizing:border-box;
@@ -5565,10 +5598,13 @@ const PAGE_CSS = `
     .turn-shade.cover { background:linear-gradient(90deg, rgba(20,16,10,.20) 0%, rgba(20,16,10,.07) 14%, transparent 32%); }
     .turn-shade.cover.back { background:linear-gradient(270deg, rgba(20,16,10,.20) 0%, rgba(20,16,10,.07) 14%, transparent 32%); }
     .turn-shade.curl { background:linear-gradient(90deg, transparent 38%, rgba(20,16,10,.20) 50%, transparent 62%); }
-    .flow { box-sizing:border-box; width:100%; margin: 0 auto; height:100%; min-height:0;
+    .flow { box-sizing:border-box; width:min(100%, var(--page-total-w, 100%)); margin: 0 auto;
+      height:100%; min-height:0;
       position:relative; z-index:1; background:transparent;
-      /* 底部预留 40px 呼吸空间，分栏高度按内容盒计算，最后一行不会被页底压住 */
-      padding: 0 0 40px;
+      /* 0.2.10 C1：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束后，
+         正文整体居中（margin auto）。垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，
+         正文不贴顶栏/底栏；水平边距 mL/mR 已由 host padding 消费，此处不再重复扣。 */
+      padding: var(--topbar-h, 0px) 0 calc(var(--bottombar-h, 0px) + 40px);
       column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
       column-gap: var(--r-gap, 44px); column-fill: auto;
       will-change: transform;
@@ -6028,40 +6064,111 @@ function buildPagedChapter(idx, ratio, silent) {
   }
 }
 
+// 0.2.10 C1：把四向边距 / 单双页比例 / 中缝 gap / 顶栏底栏高度作为「数值」喂进分页计算，
+// 不再依赖 CSS 布局结果或写死的 padding 间接推算。总可用宽 = host宽 - 左右边距只扣一次。
+function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topBarH, bottomBarH, maxPageW }) {
+  const availW = Math.max(0, hostW - mL - mR);
+  const cols = isDouble ? 2 : 1;
+  const pageGap = isDouble ? gap : 0;
+  // 每页宽 = (可用宽 - 中缝) / 列数，再受 maxPageW 约束，避免全屏双页过宽 / 单页贴满屏
+  let pageW = (availW - pageGap * (cols - 1)) / cols;
+  pageW = Math.max(80, Math.min(pageW, maxPageW));
+  const totalW = pageW * cols + pageGap * (cols - 1);
+  // 整体居中：多余宽度左右各分一半，落在边距之后
+  const offsetX = mL + Math.max(0, (availW - totalW) / 2);
+  // 垂直：上下安全区 = 边距与（栏高 + 边距）取大，正文不贴顶栏 / 底栏
+  const safeTop = Math.max(mT, topBarH + mT);
+  const safeBottom = Math.max(mB, bottomBarH + mB);
+  const contentH = Math.max(0, hostH - safeTop - safeBottom);
+  return { availW, cols, pageGap, pageW, totalW, offsetX, safeTop, safeBottom, contentH };
+}
+
+// 顶栏实际高度：header 在 .reader 网格里是 fixed 覆盖，取它可见时的高度；隐藏时回退变量默认值
+function readTopBarH() {
+  const head = document.querySelector("#reader header");
+  let h = 0;
+  if (head && head.getBoundingClientRect().height > 0 && getComputedStyle(head).opacity !== "0") {
+    h = head.getBoundingClientRect().height;
+  }
+  if (h <= 0) h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")) || 46;
+  return Math.round(h);
+}
+
+// 底栏实际高度：.status 在网格文档流内占一行（非 immersive），取实际高度；沉浸/fixed 时回退变量
+function readBottomBarH() {
+  const st = document.querySelector("#reader .status");
+  const rd = $("reader");
+  const immers = rd && rd.classList.contains("immers");
+  let h = 0;
+  if (st && !immers && st.getBoundingClientRect().height > 0) {
+    h = st.getBoundingClientRect().height;
+  }
+  if (h <= 0) h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bottombar-h")) || 28;
+  return Math.round(h);
+}
+
+// 单页/双页每页最大宽度：双页按两张单页宽并排、每页也用页宽上限约束；
+// 与 applyRset 里 host 的 max-width 保持同一量级，避免全屏双页摊满整屏。
+function getMaxPageW(isDouble) {
+  const pw = Math.max(320, Number(rset.pagew) || 780);
+  return isDouble ? pw : pw;
+}
+
 function measurePaged() {
   const pages = $("pages");
   const root = $("bookHost").shadowRoot;
-  if (!root) return;
+  if (!root) return paged.total;
   const flow = root.querySelector(".flow");
-  if (!flow) return;
+  if (!flow) return paged.total;
+  const host = $("bookHost");
+  if (!host) return paged.total;
   // 隐藏 / 宽度为 0 时量不出列宽，保留上一次结果，等可见后再量
-  if (!flow.clientWidth) return paged.total;
+  if (!flow.clientWidth || !host.clientWidth) return paged.total;
   const cols = spreadCols();
-  const spineGap = Math.min(32, Math.max(24, Number(rset.gap) || PAGED_GAP));
-  const contentW = flow.clientWidth;
-  const mL = Math.max(0, Number(rset.mL) || 0);
-  const mR = Math.max(0, Number(rset.mR) || 0);
-  const hostW = $("bookHost").clientWidth;
-  let colW, flowGap;
-  if (cols === 2) {
-    // 0.2.8 Batch 5C.4：双页每页各自扣除左右边距，中缝 gap 只作用于纸页；
-    // 文本列间隙 = 书脊 gap + 左右内边距，保证两侧文字都不贴书脊/纸边
-    const pageW = Math.max(80, (hostW - spineGap) / 2);
-    colW = Math.max(80, pageW - mL - mR);
-    flowGap = spineGap + mL + mR;
-  } else {
-    colW = Math.max(80, contentW);
-    flowGap = spineGap;
+  const gap = Math.min(32, Math.max(24, Number(rset.gap) || PAGED_GAP));
+  // 四向边距解析成数值（与 applyRset 同一组钳制规则，避免对象引用缓存）
+  const mT = Math.min(140, Math.max(0, Number(rset.mT ?? 38) || 0));
+  const mB = Math.min(140, Math.max(0, Number(rset.mB ?? 46) || 0));
+  const mL = Math.min(140, Math.max(0, Number(rset.mL ?? 26) || 0));
+  const mR = Math.min(140, Math.max(0, Number(rset.mR ?? 26) || 0));
+  const topBarH = readTopBarH();
+  const bottomBarH = readBottomBarH();
+  const metrics = computePagedMetrics({
+    hostW: host.clientWidth,
+    hostH: host.clientHeight,
+    mL, mR, mT, mB,
+    gap,
+    isDouble: cols === 2,
+    topBarH,
+    bottomBarH,
+    maxPageW: getMaxPageW(cols === 2),
+  });
+  // 把真实列宽 / 列间隙 / 整幅宽度 / 顶栏底栏高写回 CSS，column-width / column-gap 与排版一致
+  flow.style.setProperty("--r-colw", Math.round(metrics.pageW) + "px");
+  flow.style.setProperty("--r-gap", metrics.pageGap + "px");
+  host.style.setProperty("--page-column-width", Math.round(metrics.pageW) + "px");
+  host.style.setProperty("--page-column-gap", metrics.pageGap + "px");
+  // 顶栏/底栏实际高度写到 #reader，向下继承到 .pages 的 scroll-padding 与 shadow 分栏安全区
+  const rd = $("reader");
+  if (rd) {
+    rd.style.setProperty("--topbar-h", topBarH + "px");
+    rd.style.setProperty("--bottombar-h", bottomBarH + "px");
   }
-  // 把真实列宽写回 CSS，column-width / column-gap 与实际排版保持一致
-  flow.style.setProperty("--r-colw", colW + "px");
-  flow.style.setProperty("--r-gap", flowGap + "px");
+  host.style.setProperty("--page-safe-top", Math.round(metrics.safeTop) + "px");
+  host.style.setProperty("--page-safe-bottom", Math.round(metrics.safeBottom) + "px");
+  host.style.setProperty("--page-content-h", Math.round(metrics.contentH) + "px");
+  // 纸面网格（.paged-stage）与文字列严格对齐：双页 = 两张纸宽 + 中缝，单页 = 一张纸宽
+  host.style.setProperty("--page-total-w", Math.round(metrics.totalW) + "px");
+  // 分页步进与总页数：列宽 / 列间隙由上面的数值决定，横向按整幅「纸面 + 中缝」滚动
+  const colW = metrics.pageW;
+  const flowGap = metrics.pageGap;
   const step = cols * (colW + flowGap);
   const sw = flow.scrollWidth;
   const ncols = Math.max(1, Math.round((sw + flowGap) / (colW + flowGap)));
   const total = Math.max(1, Math.ceil(ncols / cols));
   paged.step = step;
   paged.total = total;
+  paged.metrics = metrics;
   return total;
 }
 
@@ -6970,8 +7077,9 @@ $("tocBtn").onclick = () => {
 if ($("rsbHideBtn")) $("rsbHideBtn").onclick = () => setSidebar(false);
 if ($("rsbSetBtn")) $("rsbSetBtn").onclick = () => setRsetOpen(true);
 try {
-  // 0.2.8 Batch 5A.6：左侧栏默认收起，只由用户主动打开（忽略旧版启动时自动写入的 on 状态）
-  $("reader").classList.add("sb-off");
+  // 0.2.10：左侧栏默认展开，并按上次选择记忆（bookshelf.reader.sb = on / off；首次缺省展开）
+  const saved = localStorage.getItem("bookshelf.reader.sb");
+  $("reader").classList.toggle("sb-off", saved === "off");
   const t = localStorage.getItem("bookshelf.reader.sbtab");
   if (RSB_TABS.includes(t)) rsbTab = t;
 } catch (e) {}
@@ -8602,6 +8710,10 @@ function applyRset(save = true) {
     host.style.setProperty("--page-mR", `${mR}px`);
     host.style.setProperty("--page-mB", `${mB}px`);
     host.style.setProperty("--page-mL", `${mL}px`);
+    // 0.2.10 C1：顶栏 / 底栏实际高度同步到 #reader（供分页安全区与滚动 scroll-padding 消费），
+    // 若此刻量不到（尚未布局）则回退 CSS 默认值，measurePaged 会再校准一次。
+    rd.style.setProperty("--topbar-h", readTopBarH() + "px");
+    rd.style.setProperty("--bottombar-h", readBottomBarH() + "px");
     if (rset.mode === "scroll") {
       host.style.width = "";
       host.style.maxWidth = "";
@@ -8635,8 +8747,10 @@ function applyRset(save = true) {
   if ($("viewModes"))
     for (const b of $("viewModes").children) b.classList.toggle("on", b.dataset.mode === rset.mode);
   if (!changingMode && curKey && isPaged() && $("reader").classList.contains("on")) {
-    // 字号 / 行距 / 页宽变化后列宽和分页数都会变：立刻量一次，等字体替换后再量一次
+    // 0.2.10 C1：四向边距 / 页宽 / 间隙变化后，列宽与分页数立刻重算 —— 同步量一次
+    // 立即生效（无需切换其他设置或重开书），等字体替换后再补一次校准。
     const remeasure = () => remeasurePagedPreserve();
+    remeasure();
     setTimeout(remeasure, 60);
     setTimeout(remeasure, 260);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasure);
@@ -8976,6 +9090,9 @@ $("rulerBtn").onclick = () => {
   rset.ruler = !rset.ruler;
   applyRset();
 };
+
+// 0.2.10：TTS 耳机占位——功能后续接入，先给入口并提示
+$("ttsBtn") && ($("ttsBtn").onclick = () => toast("朗读将在后续版本支持"));
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "r" && ev.key !== "R") return;
@@ -10112,6 +10229,8 @@ function renderSide() {
   // 0.1.83：左栏精简后部分计数节点已不存在，统一走空值保护，避免整页渲染中断。
   const setText = (id, v) => { const el = $(id); if (el) el.textContent = v; };
   setText("allCount", facetsData.total != null ? facetsData.total : "—");
+  // 0.2.10：「新增」= 全部图书按加入时间倒序，总数与全部一致
+  setText("navRecentAddedCount", facetsData.total != null ? facetsData.total : "—");
   setText("favCount", facetsData.favorite != null ? facetsData.favorite : "—");
   setText("readingCount", facetsData.reading != null ? facetsData.reading : "—");
   setText("archCount", facetsData.archived != null ? facetsData.archived : "—");
@@ -12332,8 +12451,7 @@ async function bootReaderWindow() {
   rd.classList.add("windows-mode");
   // 默认打开不自动翻页（用户可能上次开着，阅读窗口一律从关闭态开始）
   rset.auto = false;
-  // 0.2.8 Batch 5A.6：左侧栏保持默认收起，不随阅读窗口启动或顶栏显隐自动展开
-  rd.classList.add("sb-off");
+  // 0.2.10：左侧栏沿用模块初始化阶段读到的记忆状态（默认展开），阅读窗口不再强制收起
   autoChrome = false;
   // 0.1.72 第三轮：默认窗口化，Rust 恒传 windowed=1；F11 仍可临时切真全屏
   winFull = URL_Q.get("windowed") !== "1";
@@ -13004,8 +13122,11 @@ $("pages").addEventListener("click", (ev) => {
     $("root").value = allRootsMode() ? "" : localStorage.getItem("bookshelf.root") || defaultRoot()?.path || DEFAULT_ROOT;
     needsRoot = !libRoots().length && !$("root").value.trim();
   }
-  // 0.2.9：首次启动检测旧数据目录并提示迁移（满足条件才弹，不依赖书库加载）
-  checkDataDirMigration();
+  // 0.2.10：只有 Rust 启动时固化下来的「需要迁移检查」标记为真才跑；
+  // F5 刷新后 needs_migration_check 为 false，不再重复触发迁移检测/重新解析路径。
+  if (info && info.needs_migration_check) {
+    checkDataDirMigration();
+  }
   if (needsRoot) {
     renderRootNeeded();
     openRootOnboarding();
@@ -14153,6 +14274,7 @@ let catModalMode = "pick";
 let catModalKeys = [];
 let catModalOld = "";
 let catModalSel = "未分类";
+let catModalOnCreated = null; // 0.2.10：新建分类成功后的回调（元数据编辑里用于回填输入框）
 
 function closeCategoryModal() { $("catModal").classList.remove("on"); }
 
@@ -14190,6 +14312,7 @@ async function openCategoryModal(opts) {
   catModalKeys = o.keys || [];
   catModalOld = o.old || "";
   catModalSel = o.current || "未分类";
+  catModalOnCreated = typeof o.onCreated === "function" ? o.onCreated : null;
   const isPick = catModalMode === "pick";
   $("catModal").classList.add("on");
   $("catTitle").textContent = isPick ? "纳入分类" : catModalMode === "rename" ? "重命名分类" : "新建分类";
@@ -14230,6 +14353,7 @@ $("catOk").onclick = async () => {
       if (exists) return toast(`分类「${typed}」已存在`);
       saveExtraCategories([...extraCategories(), typed]);
       await loadCategories();
+      if (typeof catModalOnCreated === "function") catModalOnCreated(typed);
       closeCategoryModal();
       toast(`分类「${typed}」已创建`);
       return;

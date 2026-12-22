@@ -391,6 +391,44 @@ fn resolve_data_dir() {
     }
 }
 
+/// 启动时只解析一次的数据目录契约：app_info 直接读这里，前端刷新后不再重新解析路径。
+#[derive(Clone, serde::Serialize)]
+struct ResolvedPaths {
+    data_dir: String,
+    library_db: String,
+    is_first_run: bool,
+    needs_migration_check: bool,
+}
+
+static RESOLVED_PATHS: std::sync::OnceLock<ResolvedPaths> = std::sync::OnceLock::new();
+
+/// 是否需要弹旧数据迁移提示（只读判断，不迁移、不计数）。逻辑与 migration_status 一致。
+fn migration_pending() -> bool {
+    let legacy = legacy_data_dir();
+    let target = platform::data_dir();
+    legacy.join("library.db").is_file()
+        && !target.join("library.db").is_file()
+        && !skipped_marker().exists()
+        && legacy != target
+        && !pointer_file().exists()
+}
+
+/// 在 resolve_data_dir() 之后调用一次，把最终 data_dir / library_db 固化下来。
+fn init_resolved_paths() -> Result<(), String> {
+    let data_dir = platform::data_dir();
+    let library_db = data_dir.join("library.db").display().to_string();
+    let is_first_run = !data_dir.join("library.db").is_file();
+    let needs_migration_check = migration_pending();
+    RESOLVED_PATHS
+        .set(ResolvedPaths {
+            data_dir: data_dir.display().to_string(),
+            library_db,
+            is_first_run,
+            needs_migration_check,
+        })
+        .map_err(|_| "resolved paths already initialized".to_string())
+}
+
 /// 原子写指针：先写 tmp 再 rename，避免半写导致启动读不到。
 fn write_pointer(dir: &str) -> Result<(), String> {
     let pointer = pointer_file();
@@ -480,9 +518,7 @@ fn migration_status() -> MigrationStatus {
     };
     let target_has_db = target.join("library.db").is_file();
     let skipped = skipped_marker().exists();
-    let same = legacy == target;
-    let has_pointer = pointer_file().exists();
-    let pending = legacy_has_db && !target_has_db && !skipped && !same && !has_pointer;
+    let pending = migration_pending();
     MigrationStatus {
         legacy_dir: legacy.display().to_string(),
         legacy_has_db,
@@ -2367,8 +2403,8 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
         std::fs::create_dir_all(parent).map_err(|e| format!("数据目录建不出来: {e:#}"))?;
     }
     // B-01：库文件不存在就建 —— 首次打开一个空目录也要能直接入库，
-    // 不再要求用户「先扫描一次把库建出来」。
-    let mut conn = db::open_readwrite(db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    // 不再要求用户「先扫描一次把库建出来」。这是显式建库，用 create 变体。
+    let mut conn = db::open_readwrite_create(db_path).map_err(|e| format!("库打不开: {e:#}"))?;
     let known_rows = db::known_books(&conn, Some(&root)).map_err(|e| e.to_string())?;
     let known: HashMap<String, scan::KnownEntry> = known_rows
         .into_iter()
@@ -2433,6 +2469,7 @@ fn rescan_library_at(root: String, db_path: &std::path::Path) -> Result<RescanRe
             title: meta.title.clone(),
             subtitle: meta.subtitle.clone(),
             author_raw: meta.author_raw.clone(),
+            translator: meta.translator.clone(),
             isbn: meta.isbn.clone(),
             publisher: meta.publisher.clone(),
             publish_date: meta.publish_date.clone(),
@@ -2498,20 +2535,46 @@ struct ImportedBook {
     message: String,
 }
 
-// ---------- 0.2.6 导入暂存区：薄 command 复用现有解析器，不重写解析 ----------
-/// 暂存区一行：预览时把识别结果交给前端确认/行内编辑，commit 时按 id 回传源路径。
+// ---------- 0.2.10 导入暂存区：轻量扫描 → 分批元数据解析 → 按行入库 ----------
+/// 轻量扫描一行：只做递归枚举 + stat 大小 + 扩展名 + 文件名推断，不读 OPF、不取封面，
+/// 保证弹窗能毫秒级弹出；内嵌元数据交给后续分批补齐。
 #[derive(Clone, Serialize)]
-struct StageItem {
-    id: String,   // 前端回传标识（本批内唯一）
-    path: String, // 源文件绝对路径，commit 用它走原导入管线
-    title: String,
-    author: String,
+struct LightFileInfo {
+    path: String,
+    file_name: String,
     format: String,
     size: u64,
-    source: String,  // embedded / filename / copyright-page /未识别
+    title: String,
+    author: String,
+    source: String,  // "文件名推断" | "待解析"
     confidence: f64, // 0–100
-    low_confidence: bool,
-    message: String, // 不可导入时的原因（空串表示 OK）
+}
+
+/// 分批元数据解析一行：内嵌元数据（书名/作者/来源/置信度）+ 版权页补全的
+/// 译者/出版社/ISBN/出版日期/简介。封面不在此返回，
+/// 前端用格式渐变占位（真实封面缩略图属后续「视觉细节」批）。
+#[derive(Clone, Serialize)]
+struct ParsedMeta {
+    path: String,
+    title: Option<String>,
+    author: Option<String>,
+    source: String,  // embedded / filename / copyright-page / 未识别
+    confidence: f64, // 0–100
+    format: Option<String>,
+    /// 0.2.10：版权页/扉页补全的扩展字段（OPF 缺失时才有值）。
+    translator: Option<String>,
+    publisher: Option<String>,
+    publish_date: Option<String>,
+    isbn: Option<String>,
+    description: Option<String>,
+}
+
+/// 按行入库结果：以源路径对齐，供前端逐行回填状态与进度。
+#[derive(Clone, Serialize)]
+struct ImportBatchResult {
+    path: String,
+    status: String, // "imported" | "skipped" | "failed"
+    error: Option<String>,
 }
 
 /// commit 的一行处置：action = copy / move / skip；title/author 是行内编辑后的值。
@@ -2676,122 +2739,254 @@ fn import_pasted_text(title: String, text: String) -> Result<ImportedBook, Strin
     import_text_inner(&path)
 }
 
-/// 1.5.2：把「文件 / 文件夹」统一展开成待预览的文件路径列表，是所有导入入口的
-/// 共同前置：单文件/多文件原样保留（是否支持交给 preview 判定），文件夹递归遍历
-/// （跳过 `.` 开头的内部目录，只收受支持扩展名）。不做任何入库或复制，只列路径。
+/// 0.2.10：轻量扫描（所有导入入口统一前置）。只枚举路径 + stat 大小 + 文件名推断，
+/// 不读 OPF、不取封面、不解析正文；弹窗据此立即渲染，元数据由后续分批补齐。
 #[tauri::command]
-fn import_stage_expand_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
-    fn collect(path: &Path, out: &mut Vec<String>, depth: usize) {
-        if depth > 12 {
-            return;
-        }
-        if path.is_file() {
-            out.push(path.to_string_lossy().to_string());
-            return;
-        }
-        if !path.is_dir() {
-            return;
-        }
-        let Ok(rd) = std::fs::read_dir(path) else {
-            return;
-        };
-        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        entries.sort();
-        for p in entries {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name.starts_with('.') {
-                continue;
-            }
-            if p.is_dir() {
-                collect(&p, out, depth + 1);
-            } else if p.is_file() {
-                let ext = p
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if bookshelf_core::SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
-                    out.push(p.to_string_lossy().to_string());
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for raw in &paths {
-        collect(Path::new(raw), &mut out, 0);
-    }
-    Ok(out)
-}
-
-/// 0.2.6：预览暂存。只读源文件的元数据，不入库、不复制；解析完全复用现有
-/// `parser::default_registry()` / `naming::infer_from_filename()`，前端据此渲染暂存列表。
-#[tauri::command]
-async fn import_stage_preview(paths: Vec<String>) -> Result<Vec<StageItem>, String> {
+async fn scan_import_paths(paths: Vec<String>) -> Result<Vec<LightFileInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut out = Vec::with_capacity(paths.len());
-        for (i, raw) in paths.iter().enumerate() {
-            let path = Path::new(raw);
+        let mut files: Vec<String> = Vec::new();
+        for raw in &paths {
+            collect_import_files(Path::new(raw), &mut files, 0);
+        }
+        if files.len() > 10_000 {
+            return Err(format!(
+                "文件数量过多（{}），请选择更小的目录分批导入",
+                files.len()
+            ));
+        }
+        let mut out = Vec::with_capacity(files.len());
+        for raw in files {
+            let path = Path::new(&raw);
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             let format = path
                 .extension()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let base = || StageItem {
-                id: format!("s{i}"),
-                path: raw.clone(),
-                title: path
-                    .file_stem()
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未命名")
+                .to_string();
+            let inferred = bookshelf_core::naming::infer_from_filename(&file_name);
+            let title = inferred.title.clone().unwrap_or_else(|| {
+                path.file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("未命名")
-                    .to_string(),
-                author: String::new(),
-                format: format.clone(),
+                    .to_string()
+            });
+            let author = inferred.author.clone().unwrap_or_default();
+            let has_hint = !author.is_empty() || inferred.title.is_some();
+            out.push(LightFileInfo {
+                path: raw,
+                file_name,
+                format,
                 size,
-                source: "未识别".into(),
-                confidence: 0.0,
-                low_confidence: true,
-                message: String::new(),
-            };
-            if !path.is_file() {
-                let mut it = base();
-                it.message = "文件不存在或不可读".into();
-                out.push(it);
-                continue;
-            }
-            let meta = parser::default_registry()
-                .parse(path)
-                .ok()
-                .map(|m| m.metadata)
-                .or_else(|| {
-                    let inferred = bookshelf_core::naming::infer_from_filename(
-                        &path.file_name().unwrap_or_default().to_string_lossy(),
-                    );
-                    Some(bookshelf_core::Metadata {
-                        title: inferred.title,
-                        author_raw: inferred.author,
-                        volume: inferred.volume,
-                        meta_source: Some("filename".into()),
-                        confidence: 30.0,
-                        ..Default::default()
-                    })
-                });
-            let mut it = base();
-            if let Some(m) = meta {
-                it.title = m.title.clone().unwrap_or(it.title);
-                it.author = m.author_raw.clone().unwrap_or_default();
-                it.source = m.meta_source.clone().unwrap_or_else(|| "未识别".into());
-                it.confidence = m.confidence;
-                it.low_confidence = m.confidence < 60.0
-                    || it.title.trim().is_empty()
-                    || it.author.trim().is_empty();
-            }
-            out.push(it);
+                title,
+                author,
+                source: if has_hint {
+                    "文件名推断".into()
+                } else {
+                    "待解析".into()
+                },
+                confidence: if has_hint { 45.0 } else { 0.0 },
+            });
         }
         Ok(out)
     })
     .await
-    .map_err(|e| format!("预览线程失败: {e:#}"))?
+    .map_err(|e| format!("扫描线程失败: {e:#}"))?
+}
+
+/// 递归枚举（跳过 `.` 开头内部目录，只收受支持扩展名），深度上限防死循环。
+fn collect_import_files(path: &Path, out: &mut Vec<String>, depth: usize) {
+    if depth > 12 {
+        return;
+    }
+    if path.is_file() {
+        if is_supported_ext(path) {
+            out.push(path.to_string_lossy().to_string());
+        }
+        return;
+    }
+    if !path.is_dir() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            collect_import_files(&p, out, depth + 1);
+        } else if p.is_file() && is_supported_ext(&p) {
+            out.push(p.to_string_lossy().to_string());
+        }
+    }
+}
+
+/// 扩展名（不含点、小写）是否在受支持列表内。
+fn is_supported_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    bookshelf_core::SUPPORTED_EXTENSIONS.contains(&ext.as_str())
+}
+
+/// 0.2.10：分批补齐内嵌元数据（书名/作者/来源/置信度）。单文件失败只回退文件名，
+/// 不阻塞整批；封面不在此返回（前端用格式渐变占位）。
+#[tauri::command]
+async fn extract_import_metadata_batch(paths: Vec<String>) -> Result<Vec<ParsedMeta>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(paths.len());
+        for raw in paths {
+            out.push(parse_one_import_meta(Path::new(&raw)));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("元数据线程失败: {e:#}"))?
+}
+
+/// 解析单个文件的元数据；失败时退回文件名推断，保证行内至少有个可编辑的书名/作者。
+fn parse_one_import_meta(path: &Path) -> ParsedMeta {
+    let raw = path.to_string_lossy().to_string();
+    let format = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut out = ParsedMeta {
+        path: raw,
+        title: None,
+        author: None,
+        source: "待解析".into(),
+        confidence: 0.0,
+        format: Some(format.clone()),
+        translator: None,
+        publisher: None,
+        publish_date: None,
+        isbn: None,
+        description: None,
+    };
+    if !path.is_file() {
+        return out;
+    }
+
+    // 第 1 层：OPF / 内嵌元数据（EPUB/AZW3/MOBI/PDF/TXT 各解析器）
+    let meta = parser::default_registry()
+        .parse(path)
+        .ok()
+        .map(|m| m.metadata);
+    let mut opf_complete = false;
+    if let Some(m) = meta {
+        out.title = m.title;
+        out.author = m.author_raw;
+        out.translator = m.translator;
+        out.publisher = m.publisher;
+        out.publish_date = m.publish_date;
+        out.isbn = m.isbn;
+        // 简介先过营销过滤再入库（第 4 层）
+        out.description = m
+            .description
+            .as_deref()
+            .and_then(bookshelf_core::copyright::filter_marketing_description);
+        out.source = m.meta_source.unwrap_or_else(|| "未识别".into());
+        out.confidence = m.confidence;
+        opf_complete = !out.title.as_deref().map_or(true, is_placeholder)
+            && !out.author.as_deref().map_or(true, is_placeholder)
+            && out.isbn.is_some()
+            && out.publisher.is_some();
+    }
+
+    // 第 2 层：EPUB 正文前若干个 XHTML 的扉页 / CIP 版权页扫描（只补 OPF 缺失的字段）
+    if format == "epub" && !opf_complete {
+        if let Ok(info) = bookshelf_core::copyright::scan_epub_copyright(path) {
+            if info.matched {
+                let upgraded = out.title.as_deref().map_or(true, is_placeholder)
+                    || out.author.as_deref().map_or(true, is_placeholder)
+                    || out.isbn.is_none()
+                    || out.publisher.is_none();
+                if upgraded {
+                    // OPF 已有字段优先，不被版权页覆盖；只有缺失/占位才用版权页补
+                    if out.title.as_deref().map_or(true, is_placeholder) {
+                        out.title = info.title;
+                    }
+                    if out.author.as_deref().map_or(true, is_placeholder) {
+                        out.author = info.author;
+                    }
+                    if out.translator.as_deref().map_or(true, is_placeholder) {
+                        out.translator = info.translator;
+                    }
+                    if out.publisher.as_deref().map_or(true, is_placeholder) {
+                        out.publisher = info.publisher;
+                    }
+                    if out.publish_date.as_deref().map_or(true, is_placeholder) {
+                        out.publish_date = info.publish_date;
+                    }
+                    if out.isbn.as_deref().map_or(true, is_placeholder) {
+                        out.isbn = info.isbn;
+                    }
+                    // 来源按优先级合并：内嵌元数据 > 版权页提取
+                    if out.source.is_empty()
+                        || matches!(
+                            out.source.as_str(),
+                            "待解析" | "未识别" | "文件名推断" | "filename"
+                        )
+                    {
+                        out.source = "copyright-page".into();
+                    }
+                    out.confidence = out.confidence.max(78.0);
+                }
+            }
+        }
+    }
+
+    // 第 3 层：仍缺 title/author 时，文件名结构化拆分兜底
+    if out.title.as_deref().map_or(true, is_placeholder)
+        || out.author.as_deref().map_or(true, is_placeholder)
+    {
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("未命名");
+        let inferred = bookshelf_core::naming::infer_from_filename(file_name);
+        if out.title.as_deref().map_or(true, is_placeholder) {
+            out.title = inferred.title.or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            });
+        }
+        if out.author.as_deref().map_or(true, is_placeholder) {
+            out.author = inferred.author;
+        }
+        if out.source.is_empty() || out.confidence <= 0.0 {
+            out.source = "文件名推断".into();
+            out.confidence = out.confidence.max(30.0);
+        }
+    }
+
+    out
+}
+
+/// 0.2.10：字段值是否为空占位（空串 / Unknown / 未知 / 佚名 / 无）。
+/// 入参是 `Option<&str>` 的展开值；`None` 由调用方用 `map_or(true, is_placeholder)` 判空。
+fn is_placeholder(s: &str) -> bool {
+    let v = s.trim();
+    v.is_empty()
+        || matches!(
+            v.to_ascii_lowercase().as_str(),
+            "unknown" | "anonymous" | "n/a" | "none"
+        )
+        || matches!(v, "未知" | "佚名" | "无")
 }
 
 /// 行内编辑写回：入库成功后用既有 update_book_metadata 把书名/作者覆盖到库与回执。
@@ -2823,19 +3018,18 @@ fn apply_stage_edit(book: &mut ImportedBook, title: &str, author: &str) {
     }
 }
 
-/// 0.2.6 / 1.5.1：按暂存区每行的 action 处置入库。
+/// 0.2.10：按行处置入库（前端分批调用）。
 /// - skip：不动源文件、不写书库；
 /// - copy：走完整入库管线，把源文件复制归档到默认主库（原文件保留）；
 /// - move：走同一条管线，落盘后做全文 MD5 复核再删源（同卷 rename / 跨卷 copy+remove，
 ///   失败回滚、源文件保留），成功记一条操作日志。
 ///
-/// 关键：copy/move 都复用现有 `import_paths`（→ `import_one_staged`），不在暂存区
-/// 另写第二套导入/搬移管线。`mode` 仅作前端批量默认值兼容，实际以每行 action 为准。
+/// copy/move 都复用现有 `import_paths`（→ `import_one_staged`），不在暂存区另写第二套
+/// 管线。结果以源路径对齐返回，供前端逐行回填状态与进度。
 #[tauri::command]
-async fn import_stage_commit(
+async fn import_staging_items(
     items: Vec<StageCommitItem>,
-    mode: String,
-) -> Result<Vec<ImportedBook>, String> {
+) -> Result<Vec<ImportBatchResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[derive(Default)]
         struct Group {
@@ -2844,13 +3038,17 @@ async fn import_stage_commit(
             paste: Vec<(PathBuf, String, String)>, // data_dir 内粘贴文本，守卫不允许走归档管线
         }
         let mut group = Group::default();
-        let _ = &mode; // 每行 action 为准
+        let mut out: Vec<ImportBatchResult> = Vec::with_capacity(items.len());
         for it in &items {
-            let _ = &it.id; // 前端行标识，回执/日志按它对齐；消费掉避免 dead_code
+            let _ = &it.id; // 前端行标识，消费掉避免 dead_code
             let path = PathBuf::from(&it.path);
             let row = (path.clone(), it.title.clone(), it.author.clone());
             match it.action.as_str() {
-                "skip" => continue, // 1.5.1：跳过=原文件不动、不进书库
+                "skip" => out.push(ImportBatchResult {
+                    path: it.path.clone(),
+                    status: "skipped".into(),
+                    error: None,
+                }),
                 "move" | "move_trash" => {
                     if bookshelf_core::is_within(&platform::data_dir(), &path) {
                         group.paste.push(row); // 粘贴文本无「用户源文件」，按 copy 就地登记
@@ -2868,15 +3066,16 @@ async fn import_stage_commit(
             }
         }
 
-        let mut out: Vec<ImportedBook> = Vec::with_capacity(items.len());
-
-        // 粘贴文本：落盘位置在应用数据目录，复用 import_text_inner 直接登记（copy 语义，
-        // 源文件保留）；这是唯一不能归档到书库的来源，move 对它按 copy 处理。
+        // 粘贴文本：落盘位置在应用数据目录，复用 import_text_inner 直接登记（copy 语义）。
         for (path, title, author) in &group.paste {
             let mut book = match import_text_inner(path) {
                 Ok(b) => b,
                 Err(e) => {
-                    out.push(import_failure(path, e));
+                    out.push(ImportBatchResult {
+                        path: path.to_string_lossy().to_string(),
+                        status: "failed".into(),
+                        error: Some(e),
+                    });
                     continue;
                 }
             };
@@ -2884,14 +3083,26 @@ async fn import_stage_commit(
                 book.message.push_str("；粘贴文本按复制入库");
             }
             apply_stage_edit(&mut book, title, author);
-            out.push(book);
+            out.push(ImportBatchResult {
+                path: path.to_string_lossy().to_string(),
+                status: if book.key.is_empty() {
+                    "failed".into()
+                } else {
+                    "imported".into()
+                },
+                error: if book.key.is_empty() {
+                    Some(book.message)
+                } else {
+                    None
+                },
+            });
         }
 
         // copy / move：复用完整归档管线。import_paths 返回顺序与输入 paths 一致，
-        // 据此把行内编辑精确写回对应书。
+        // 据此把行内编辑精确写回对应书，并按源路径对齐输出结果。
         let run = |rows: &[(PathBuf, String, String)],
                    action: &str,
-                   out: &mut Vec<ImportedBook>| {
+                   out: &mut Vec<ImportBatchResult>| {
             if rows.is_empty() {
                 return;
             }
@@ -2913,7 +3124,16 @@ async fn import_stage_commit(
                         "message": book.message,
                     }));
                 }
-                out.push(book);
+                let failed = book.key.is_empty();
+                out.push(ImportBatchResult {
+                    path: src.to_string_lossy().to_string(),
+                    status: if failed {
+                        "failed".into()
+                    } else {
+                        "imported".into()
+                    },
+                    error: if failed { Some(book.message) } else { None },
+                });
             }
         };
         run(&group.copy, "copy", &mut out);
@@ -3560,7 +3780,46 @@ fn import_epub_inner(path: &Path) -> Result<ImportedBook, String> {
         .map_err(|e| format!("EPUB 元数据解析失败: {e:#}"))?;
     let chapters = manifest.chapters.len();
     let format = manifest.format.as_str().to_string();
-    let info = manifest.metadata;
+    let mut info = manifest.metadata;
+    // 0.2.10：OPF 缺作者/译者/出版社/ISBN 时，扫描正文前若干 XHTML 的版权页/CIP 补全，
+    // 让导入入库就带上这些字段（不必等用户手动点「扫描版权页」）。
+    let opf_incomplete = info.title.as_deref().map_or(true, is_placeholder)
+        || info.author_raw.as_deref().map_or(true, is_placeholder)
+        || info.isbn.is_none()
+        || info.publisher.is_none();
+    if format == "epub" && opf_incomplete {
+        if let Ok(cp) = bookshelf_core::copyright::scan_epub_copyright(path) {
+            if cp.matched {
+                if info.title.as_deref().map_or(true, is_placeholder) {
+                    info.title = cp.title;
+                }
+                if info.author_raw.as_deref().map_or(true, is_placeholder) {
+                    info.author_raw = cp.author;
+                }
+                if info.translator.as_deref().map_or(true, is_placeholder) {
+                    info.translator = cp.translator;
+                }
+                if info.publisher.as_deref().map_or(true, is_placeholder) {
+                    info.publisher = cp.publisher;
+                }
+                if info.publish_date.as_deref().map_or(true, is_placeholder) {
+                    info.publish_date = cp.publish_date;
+                }
+                if info.isbn.as_deref().map_or(true, is_placeholder) {
+                    info.isbn = cp.isbn;
+                }
+                if info.meta_source.as_deref().map_or(true, is_placeholder) {
+                    info.meta_source = Some("copyright-page".into());
+                }
+                info.confidence = info.confidence.max(78.0);
+            }
+        }
+    }
+    // 简介统一过营销过滤，避免「读客…出品 / 破解一切…」混入详情
+    info.description = info
+        .description
+        .as_deref()
+        .and_then(bookshelf_core::copyright::filter_marketing_description);
     let title = info.title.clone().unwrap_or_else(|| "未命名".into());
     let author = info.author_raw.clone().unwrap_or_default();
     let input = db::BookInput {
@@ -3573,6 +3832,7 @@ fn import_epub_inner(path: &Path) -> Result<ImportedBook, String> {
         title: info.title,
         subtitle: info.subtitle,
         author_raw: info.author_raw,
+        translator: info.translator,
         isbn: info.isbn,
         publisher: info.publisher,
         publish_date: info.publish_date,
@@ -3626,6 +3886,7 @@ fn pdf_book_input(path: &Path, key: String) -> Result<db::BookInput, String> {
         title: info.title,
         subtitle: info.subtitle,
         author_raw: info.author_raw,
+        translator: None,
         isbn: info.isbn,
         publisher: info.publisher,
         publish_date: info.publish_date,
@@ -4059,6 +4320,7 @@ fn import_docx_inner(path: &Path) -> Result<ImportedBook, String> {
         } else {
             Some(doc.author.clone())
         },
+        translator: None,
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -4129,6 +4391,7 @@ fn import_fb2_inner(path: &Path) -> Result<ImportedBook, String> {
         } else {
             Some(doc.author.clone())
         },
+        translator: None,
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -4204,6 +4467,7 @@ fn import_mobi_inner(path: &Path) -> Result<ImportedBook, String> {
         } else {
             Some(doc.author.clone())
         },
+        translator: None,
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -4291,6 +4555,7 @@ fn import_cbz_inner(path: &Path) -> Result<ImportedBook, String> {
         title: Some(title.clone()),
         subtitle: None,
         author_raw: None,
+        translator: None,
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -4369,6 +4634,7 @@ fn import_text_inner(path: &Path) -> Result<ImportedBook, String> {
         title: Some(title.clone()),
         subtitle: None,
         author_raw: doc.author_hint.clone(),
+        translator: None,
         isbn: None,
         publisher: None,
         publish_date: None,
@@ -4447,6 +4713,7 @@ fn import_opf_inner(path: &Path) -> Result<ImportedBook, String> {
         title: Some(title.clone()),
         subtitle: None,
         author_raw: pkg.creator.clone(),
+        translator: None,
         isbn: None,
         publisher: pkg.publisher.clone(),
         publish_date: pkg.date.clone(),
@@ -6038,6 +6305,15 @@ fn format_specs() -> Vec<FormatSpecDto> {
 /// 调试用：确认协议栈和文件系统是通的，顺便把启动目录和协议 base 交给前端。
 #[tauri::command]
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
+    let paths = RESOLVED_PATHS.get();
+    let data_dir = paths
+        .map(|p| p.data_dir.clone())
+        .unwrap_or_else(|| platform::data_dir().display().to_string());
+    let library_db = paths
+        .map(|p| p.library_db.clone())
+        .unwrap_or_else(|| crate::library_db().display().to_string());
+    let is_first_run = paths.map(|p| p.is_first_run).unwrap_or(false);
+    let needs_migration_check = paths.map(|p| p.needs_migration_check).unwrap_or(false);
     serde_json::json!({
         "name": "书格",
         "stage": "0.2.1 全部图书页重构与分页",
@@ -6061,7 +6337,10 @@ fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
         "thumbs": thumbs().lock().unwrap_or_else(|e| e.into_inner()).len(),
         // 0.1.83：安装目录遗留 Library 只提示，不自动搬移 / 删除
         "legacy_library": legacy_install_library(),
-        "data_dir": platform::data_dir().display().to_string(),
+        "data_dir": data_dir,
+        "library_db": library_db,
+        "is_first_run": is_first_run,
+        "needs_migration_check": needs_migration_check,
         "default_library": default_library_path().map(|p| p.display().to_string()),
     })
 }
@@ -6146,6 +6425,16 @@ fn fence_target(target: &Path) -> Result<PathBuf, String> {
 /// 老库（有 books 表）什么都不做，只靠 `open_readwrite` 里的增量 migrate。
 fn ensure_library_schema() {
     let db_path = library_db();
+    // 0.2.10：目标库不存在但旧目录还有库 → 判定为路径漂移，不在这里新建空库，
+    // 交给前端的迁移/切换提示处理，避免用户看到一个"全新的空书库"。
+    if !db_path.exists() && legacy_data_dir().join("library.db").is_file() {
+        eprintln!(
+            "[init] {} 不存在，但旧目录 {} 还有 library.db，跳过新建空库",
+            db_path.display(),
+            legacy_data_dir().display()
+        );
+        return;
+    }
     let has_books = db::open_readonly(&db_path)
         .ok()
         .and_then(|c| {
@@ -6163,7 +6452,8 @@ fn ensure_library_schema() {
     if let Some(dir) = db_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(conn) = db::open_readwrite(&db_path) else {
+    // 首次安装：明确允许建库（open_readwrite 现在不会再静默新建空库）。
+    let Ok(conn) = db::open_readwrite_create(&db_path) else {
         return;
     };
     let _ = db::init_schema(&conn);
@@ -7043,7 +7333,8 @@ fn default_root() -> String {
             return saved.to_string();
         }
     }
-    if let Ok(conn) = db::open_readwrite(&library_db()) {
+    // 0.2.10：只读读默认根，避免首次安装时在这里静默新建空库。
+    if let Ok(conn) = db::open_readonly(&library_db()) {
         if let Ok(Some(path)) = bookshelf_core::roots::default_path(&conn) {
             return path;
         }
@@ -7275,6 +7566,25 @@ fn reader_label(key: &str) -> String {
     }
 }
 
+/// 调试钩子：从环境变量读取额外的 WebView2 浏览器参数（如 CDP 远程调试端口）。
+///
+/// wry 0.58 起不再读取 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 环境变量，这里自己接上，
+/// 保持「本地 CDP 验收」能力。未设置时返回 `None`，不影响生产行为。
+/// 注意：`additional_browser_args` 会覆盖 wry 默认的 `--disable-features`，
+/// 所以这里必须把默认的 mini menu / smart screen 禁用项一起带上。
+fn debug_webview_args() -> Option<String> {
+    let raw = std::env::var("BOOKSHELF_WEBVIEW2_ARGS")
+        .or_else(|_| std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))
+        .ok()?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {raw}"
+    ))
+}
+
 /// 打开（或聚焦）某本书的独立阅读窗口。
 /// 已经开着就只做 `set_focus`，不会把正在读的那本顶掉 —— 多本可并行开。
 #[tauri::command]
@@ -7333,6 +7643,16 @@ async fn open_reader_window(
         .decorations(false)
         .fullscreen(false)
         .resizable(true);
+    // 0.2.10：阅读窗口同样禁用 WebView2 加速键（F5 / Ctrl+R 不重载），
+    // 与主窗口行为一致，避免 F5 后阅读页单独重跑初始化。
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.browser_accelerator_keys(false);
+        // 调试钩子：环境变量设置的额外 WebView2 参数（CDP 远程调试等）
+        if let Some(args) = debug_webview_args() {
+            builder = builder.additional_browser_args(&args);
+        }
+    }
     if restore_pos {
         builder = builder.position(geom.x, geom.y);
     }
@@ -8101,6 +8421,8 @@ fn naming_preview(
 fn main() {
     // 0.2.9：最早解析数据目录并写环境变量，先于任何 data_dir() 调用（default_root 就用了）。
     resolve_data_dir();
+    // 0.2.10：解析结果固化进 OnceLock，app_info 直接读；刷新后前端不再重新解析。
+    let _ = init_resolved_paths();
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
@@ -8138,27 +8460,47 @@ fn main() {
         // 0.1.71：选目录用（原生目录选择框，支持多选 / 跨盘）
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // 0.2.10：主窗口改为代码显式创建（conf 里 windows 置空），
+            // 以便调试钩子（BOOKSHELF_WEBVIEW2_ARGS）能给主窗口也注入 WebView2 参数（CDP 远程调试）。
+            let mut main_builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("书格")
+                    .inner_size(1440.0, 900.0)
+                    .min_inner_size(1100.0, 750.0)
+                    .resizable(true)
+                    .maximizable(true)
+                    .minimizable(true)
+                    .closable(true)
+                    .fullscreen(false)
+                    .center();
+            #[cfg(target_os = "windows")]
+            {
+                main_builder = main_builder.browser_accelerator_keys(false);
+                if let Some(args) = debug_webview_args() {
+                    main_builder = main_builder.additional_browser_args(&args);
+                }
+            }
+            let main = main_builder.build()?;
+
             // 0.1.72：书库窗口的 ✕ 不再连带关掉正在读的书。
             // 只要还有阅读窗口，就把书库 hide() 掉；阅读窗口的「← 书库」
             // 会 focus_main 把它 show 回来。
-            if let Some(main) = app.get_webview_window("main") {
-                let handle = app.handle().clone();
-                let label = main.label().to_string();
-                main.on_window_event(move |ev| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
-                        let has_reader = handle
-                            .webview_windows()
-                            .keys()
-                            .any(|k| k == "reader" || k.starts_with("reader-"));
-                        if has_reader {
-                            api.prevent_close();
-                            if let Some(w) = handle.get_webview_window(&label) {
-                                let _ = w.hide();
-                            }
+            let handle = app.handle().clone();
+            let label = main.label().to_string();
+            main.on_window_event(move |ev| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                    let has_reader = handle
+                        .webview_windows()
+                        .keys()
+                        .any(|k| k == "reader" || k.starts_with("reader-"));
+                    if has_reader {
+                        api.prevent_close();
+                        if let Some(w) = handle.get_webview_window(&label) {
+                            let _ = w.hide();
                         }
                     }
-                });
-            }
+                }
+            });
             Ok(())
         })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -8295,9 +8637,9 @@ fn main() {
             import_file,
             pick_files,
             import_pasted_text,
-            import_stage_preview,
-            import_stage_commit,
-            import_stage_expand_paths,
+            scan_import_paths,
+            extract_import_metadata_batch,
+            import_staging_items,
             pick_files_paths,
             import_stage_paste,
             recent_opens,
@@ -8385,7 +8727,7 @@ mod scan_tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
 
-        let conn = db::open_readwrite(&base.join("test.db")).unwrap();
+        let conn = db::open_readwrite_create(&base.join("test.db")).unwrap();
         // 两本已经"改好名"的文件：旧名1 → 新名1、旧名2 → 新名2
         // （注意 Windows 文件名不区分大小写，A.epub 与 a.epub 是同一个文件，不能用）
         let ok_a = base.join("新名1.epub");

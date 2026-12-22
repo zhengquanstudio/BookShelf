@@ -19,6 +19,10 @@
     --soft: #faf7f0;
     --hover: #e7e1d3;
     --selected: #ded5c2;
+    /* 0.2.11 C1：顶栏 / 底栏实际高度变量，供滚动容器 scroll-padding 与分页上下留白
+       计算（留白 = 栏高 + 四向边距 --r-mt/--r-mb，避免首末行被悬浮栏遮挡） */
+    --topbar-h: 46px;
+    --bottombar-h: 28px;
     position: fixed; inset: 0;
     background: var(--paper); color: var(--ink); display: none; flex-direction: column; z-index: 50;
   }
@@ -45,7 +49,8 @@
   /* ---------- B1-04 统一侧栏：目录 / 书签 / 笔记 / 搜索 ---------- */
   .rsb {
     width: 268px; flex: none; display: flex; flex-direction: column; min-height: 0;
-    border-right: 1px solid var(--line); background: var(--panel-2);
+    border-right: 1px solid var(--line); background: var(--sidebar-bg);
+    box-shadow: 2px 0 8px rgba(0, 0, 0, .06);
   }
   .reader.sb-off .rsb { display: none; }
   /* 0.2.8：侧栏顶部工具行（隐藏 / 搜索 / 阅读设置），EPUB 与 PDF 共用同一套样式 */
@@ -165,7 +170,7 @@
   .trow.sub.lv3 > a { padding-left: 14px; }
   .trow.sub.lv4 > a, .trow.sub.lv5 > a, .trow.sub.lv6 > a { padding-left: 24px; }
   .sublist { margin-top: 1px; margin-bottom: 2px; }
-  .pages { flex: 1; overflow: auto; background: var(--card); scroll-behavior: auto; }
+  .pages { flex: 1; overflow: auto; background: var(--reader-bg); scroll-behavior: auto; }
   #bookHost { min-height: 100%; box-sizing: border-box; }
   /* 0.1.86：页边距统一由 #bookHost 的 padding（Aa 设置里的上下左右）负责，
      这里再叠一层会把正文挤到纸面外，双页时尤其明显。 */
@@ -220,13 +225,13 @@
   .bm .rh button { border: 0; background: transparent; font-size: 15px; color: var(--muted); cursor: pointer; }
   .bm .bact { padding: 10px 16px; border-bottom: 1px solid var(--line); }
   .bm .bact button { width: 100%; padding: 7px 0; font-size: 12px; background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: 7px; cursor: pointer; }
-  .bm .blist { flex: 1; overflow: auto; padding: 8px 12px 20px; }
+  .bm .blist { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 8px 12px 20px; }
   .bm .bgroup { margin: 10px 0 4px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
   .bm .brow { position: relative; padding: 8px 26px 9px 10px; margin-bottom: 4px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
   .bm .brow:hover { background: var(--hover-bg-3); border-color: var(--line); }
   .bm .brow.cur { border-color: var(--accent); background: var(--selected); }
   .bm .brow .bx { font-size: 12px; color: var(--ink-2); line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .bm .brow .bn { font-size: 11px; color: var(--accent-ink); margin-top: 4px; }
+  .bm .brow .bn { font-size: 11px; color: var(--accent-ink); margin-top: 4px; overflow-wrap: anywhere; word-break: break-all; }
   .bm .brow .bt { font-size: 10px; color: var(--muted-2); margin-top: 3px; }
   .bm .brow .del { position: absolute; right: 4px; top: 6px; border: 0; background: transparent; color: var(--muted-2); font-size: 12px; cursor: pointer; padding: 2px 4px; }
   .bm .brow .del:hover { color: var(--danger); }
@@ -264,7 +269,7 @@
   .np .row-actions button.danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
   /* 0.2.8 Batch 5A.9：笔记列表完整多行显示，不再单行/两行截断 */
   .np .brow .bx { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; word-break: break-word; }
-  .np .brow .bn { display: block; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+  .np .brow .bn { display: block; white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere; max-width: 100%; line-height: 1.55; }
   .np .brow .bn.empty { color: var(--muted-2); font-size: 11px; }
   .np .nact { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
   .np .nact button { font: inherit; font-size: 10.5px; padding: 2px 9px; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); }
@@ -1165,7 +1170,11 @@ body.win-reader #batchbar { display: none !important; }
    分页纸页保持整页高度，边距由纸页内部 padding 控制 */
 #reader.on.windows-mode .pages:not(.paged) { padding-top: 62px; padding-bottom: 28px; }
 #reader.on.immers .pages:not(.paged) { padding-top: 62px; padding-bottom: 32px; }
-#reader .pages:not(.paged) { scroll-padding-top: 72px; scroll-padding-bottom: 36px; }
+/* 0.2.11 C1：连续模式滚动容器上下安全区 = 栏高 + 四向边距，首末行不被悬浮顶栏/底栏遮挡 */
+#reader .pages:not(.paged) {
+  scroll-padding-top: calc(var(--topbar-h, 46px) + var(--r-mt, 38px));
+  scroll-padding-bottom: calc(var(--bottombar-h, 28px) + var(--r-mb, 46px));
+}
 #reader.on.windows-mode .status { margin-bottom: 0; }
 #reader.on.windows-mode .rsb { position: static; }
 /* 0.2.7：#back 已隐藏，仅保留给脚本调用；顶栏信息区与 PDF 同构 */
@@ -1232,4 +1241,9 @@ body.win-reader #batchbar { display: none !important; }
   .reader.on:not(.sb-off) { --rd-sbw: 240px; }
   #reader.on header { gap: 4px; padding: 7px 8px; }
   #reader.on header button { padding: 5px 6px; font-size: 11.5px; }
+}
+/* 0.2.10：窄窗顶栏图标化——只保留符号图标，隐藏文字标签，标题不被两侧按钮挤压遮盖 */
+@media (max-width: 900px) {
+  #reader.on header .tool-label { display: none; }
+  #reader.on header #rstat { max-width: min(30vw, calc(100% - 240px)); }
 }
