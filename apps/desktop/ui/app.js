@@ -5556,17 +5556,23 @@ const PAGE_CSS = `
     :host { display:block; height:100%; position:relative; }
     /* 0.1.86：两张独立纸面 + 中间凹槽。凹槽用阅读器背景色，不再用渐变「挖空」，
        右页即使没内容也保留一张空白纸，不会塌陷。 */
-    /* 0.2.8 Batch 5C.4：纸页填满书页容器，四向边距改由 #bookHost 的 padding
-       在纸页内部扣除（文字不再贴着纸页顶边/侧边） */
+    /* 0.2.10 C1 二修：.paged-viewport 是唯一几何容器 —— 由 measurePaged 写入的数值变量
+       （--page-offset-x / --page-safe-top / --page-total-w / --page-content-h）精确定位并裁剪。
+       纸面（stage）与文字（flow）都在 viewport 内，邻列文字不可能漏进 host padding 区。 */
+    .paged-viewport {
+      position:absolute;
+      left: var(--page-offset-x, 0px);
+      top: var(--page-safe-top, 0px);
+      width: var(--page-total-w, 100%);
+      height: var(--page-content-h, 100%);
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+    /* 0.2.8 Batch 5C.4：纸页填满 viewport，四向边距由 viewport 的 offsetX/safeTop 已在
+       外层扣除，纸页与文字严格同框（宽 = totalW，高 = contentH）。 */
     .paged-stage {
-      position:absolute; z-index:0;
-      /* 0.2.10 C1：纸面网格 = 实际每页宽 × 列数 + 中缝，整体在正文区（左右边距内）居中，
-         不再 repeat(1fr) 摊满 host —— 否则双页占满整屏、单页贴顶栏/底栏。
-         垂直方向扣掉上下安全区（边距 + 顶栏/底栏高），纸面不贴栏。 */
-      left:var(--page-mL,0px); right:var(--page-mR,0px); margin:0 auto;
-      top:calc(var(--page-mT,0px) + var(--topbar-h,0px));
-      bottom:calc(var(--page-mB,0px) + var(--bottombar-h,0px));
-      width:min(100%, var(--page-total-w, 100%));
+      position:absolute; z-index:0; inset:0;
+      width:100%; height:100%;
       display:grid; grid-template-columns:repeat(var(--r-cols,1),minmax(0,1fr));
       column-gap:var(--page-column-gap, 28px); pointer-events:none;
       background:var(--r-gap-bg, var(--panel-2, #f1eee6));
@@ -5598,15 +5604,17 @@ const PAGE_CSS = `
     .turn-shade.cover { background:linear-gradient(90deg, rgba(20,16,10,.20) 0%, rgba(20,16,10,.07) 14%, transparent 32%); }
     .turn-shade.cover.back { background:linear-gradient(270deg, rgba(20,16,10,.20) 0%, rgba(20,16,10,.07) 14%, transparent 32%); }
     .turn-shade.curl { background:linear-gradient(90deg, transparent 38%, rgba(20,16,10,.20) 50%, transparent 62%); }
-    .flow { box-sizing:border-box; width:min(100%, var(--page-total-w, 100%)); margin: 0 auto;
+    .flow { box-sizing:border-box; width:100%; margin:0;
       height:100%; min-height:0;
       position:relative; z-index:1; background:transparent;
-      /* 0.2.10 C1：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束后，
-         正文整体居中（margin auto）。垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，
-         正文不贴顶栏/底栏；水平边距 mL/mR 已由 host padding 消费，此处不再重复扣。 */
+      /* 0.2.10 C1 二修：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束；
+         viewport 已在 offsetX/safeTop 定位，正文整体不再靠 margin auto 居中。
+         垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，正文不贴顶栏/底栏；
+         水平边距 mL/mR 由 viewport 的 offsetX 消费，此处不再重复扣。 */
       padding: var(--topbar-h, 0px) 0 calc(var(--bottombar-h, 0px) + 40px);
       column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
       column-gap: var(--r-gap, 44px); column-fill: auto;
+      overflow: visible;
       will-change: transform;
       color: var(--r-ink, #26221c);
       font-family: var(--r-ff, "LXGW WenKai","霞鹜文楷","Noto Serif SC","Source Han Serif SC",serif);
@@ -6011,6 +6019,10 @@ function buildPagedChapter(idx, ratio, silent) {
   flow.className = "flow";
   flow.appendChild(makeSection(chapters[idx], idx, ctx));
   // 双页的两张纸面各自独立；正文仍在同一分栏流中，选区与高亮不被复制。
+  // 0.2.10 C1 二修：纸面与正文统一收进 .paged-viewport 内层容器，viewport 由
+  // 数值变量（offsetX / safeTop / totalW / contentH）精确定位并裁剪，host 不再用 padding 扣边距。
+  const viewport = document.createElement("div");
+  viewport.className = "paged-viewport";
   const stage = document.createElement("div");
   stage.className = "paged-stage";
   const leftPage = document.createElement("div");
@@ -6018,8 +6030,9 @@ function buildPagedChapter(idx, ratio, silent) {
   const rightPage = document.createElement("div");
   rightPage.className = "page page-right";
   stage.append(leftPage, rightPage);
-  ctx.root.appendChild(stage);
-  ctx.root.appendChild(flow);
+  viewport.appendChild(stage);
+  viewport.appendChild(flow);
+  ctx.root.appendChild(viewport);
   $("pages").classList.add("paged");
   $("bookHost").style.height = "100%";
   curSection = ctx.root.querySelector(".chap");
@@ -6066,8 +6079,13 @@ function buildPagedChapter(idx, ratio, silent) {
 
 // 0.2.10 C1：把四向边距 / 单双页比例 / 中缝 gap / 顶栏底栏高度作为「数值」喂进分页计算，
 // 不再依赖 CSS 布局结果或写死的 padding 间接推算。总可用宽 = host宽 - 左右边距只扣一次。
+// 0.2.10 C1 二修：safeTop/Bottom 直接 = 顶栏/底栏 + 边距（不再 max 取大）；contentH = availH；
+// 单双页 maxPageW 分离（双页 320–460、单页 520–780），由调用方 getMaxPageW(isDouble) 给出。
 function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topBarH, bottomBarH, maxPageW }) {
+  const safeTop = (topBarH || 0) + mT;
+  const safeBottom = (bottomBarH || 0) + mB;
   const availW = Math.max(0, hostW - mL - mR);
+  const availH = Math.max(0, hostH - safeTop - safeBottom);
   const cols = isDouble ? 2 : 1;
   const pageGap = isDouble ? gap : 0;
   // 每页宽 = (可用宽 - 中缝) / 列数，再受 maxPageW 约束，避免全屏双页过宽 / 单页贴满屏
@@ -6076,11 +6094,12 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   const totalW = pageW * cols + pageGap * (cols - 1);
   // 整体居中：多余宽度左右各分一半，落在边距之后
   const offsetX = mL + Math.max(0, (availW - totalW) / 2);
-  // 垂直：上下安全区 = 边距与（栏高 + 边距）取大，正文不贴顶栏 / 底栏
-  const safeTop = Math.max(mT, topBarH + mT);
-  const safeBottom = Math.max(mB, bottomBarH + mB);
-  const contentH = Math.max(0, hostH - safeTop - safeBottom);
-  return { availW, cols, pageGap, pageW, totalW, offsetX, safeTop, safeBottom, contentH };
+  return {
+    availW, availH, cols, gap: pageGap, pageW, totalW,
+    offsetX, safeTop, safeBottom,
+    contentH: availH,
+    columnStep: cols * (pageW + pageGap),
+  };
 }
 
 // 顶栏实际高度：header 在 .reader 网格里是 fixed 覆盖，取它可见时的高度；隐藏时回退变量默认值
@@ -6107,11 +6126,12 @@ function readBottomBarH() {
   return Math.round(h);
 }
 
-// 单页/双页每页最大宽度：双页按两张单页宽并排、每页也用页宽上限约束；
-// 与 applyRset 里 host 的 max-width 保持同一量级，避免全屏双页摊满整屏。
+// 单页/双页每页最大宽度：双页每页 320–460px、单页 520–780px。
+// 双页两页并排整体居中；单页按页宽设置收窄居中，都不摊满整屏。
 function getMaxPageW(isDouble) {
   const pw = Math.max(320, Number(rset.pagew) || 780);
-  return isDouble ? pw : pw;
+  if (isDouble) return Math.min(460, Math.max(320, pw || 420));
+  return Math.min(780, Math.max(520, pw || 780));
 }
 
 function measurePaged() {
@@ -6145,15 +6165,18 @@ function measurePaged() {
   });
   // 把真实列宽 / 列间隙 / 整幅宽度 / 顶栏底栏高写回 CSS，column-width / column-gap 与排版一致
   flow.style.setProperty("--r-colw", Math.round(metrics.pageW) + "px");
-  flow.style.setProperty("--r-gap", metrics.pageGap + "px");
+  flow.style.setProperty("--r-gap", metrics.gap + "px");
   host.style.setProperty("--page-column-width", Math.round(metrics.pageW) + "px");
-  host.style.setProperty("--page-column-gap", metrics.pageGap + "px");
+  host.style.setProperty("--page-column-gap", metrics.gap + "px");
+  host.style.setProperty("--page-cols", String(metrics.cols));
   // 顶栏/底栏实际高度写到 #reader，向下继承到 .pages 的 scroll-padding 与 shadow 分栏安全区
   const rd = $("reader");
   if (rd) {
     rd.style.setProperty("--topbar-h", topBarH + "px");
     rd.style.setProperty("--bottombar-h", bottomBarH + "px");
   }
+  // 0.2.10 C1 二修：viewport 几何变量全部落盘，供 .paged-viewport 精确定位/裁剪
+  host.style.setProperty("--page-offset-x", Math.round(metrics.offsetX) + "px");
   host.style.setProperty("--page-safe-top", Math.round(metrics.safeTop) + "px");
   host.style.setProperty("--page-safe-bottom", Math.round(metrics.safeBottom) + "px");
   host.style.setProperty("--page-content-h", Math.round(metrics.contentH) + "px");
@@ -6161,8 +6184,8 @@ function measurePaged() {
   host.style.setProperty("--page-total-w", Math.round(metrics.totalW) + "px");
   // 分页步进与总页数：列宽 / 列间隙由上面的数值决定，横向按整幅「纸面 + 中缝」滚动
   const colW = metrics.pageW;
-  const flowGap = metrics.pageGap;
-  const step = cols * (colW + flowGap);
+  const flowGap = metrics.gap;
+  const step = metrics.columnStep;
   const sw = flow.scrollWidth;
   const ncols = Math.max(1, Math.round((sw + flowGap) / (colW + flowGap)));
   const total = Math.max(1, Math.ceil(ncols / cols));
@@ -6263,15 +6286,21 @@ function buildCurlOverlay(root, flow, prev, dir) {
   clone.classList.add("turn-clone");
   clone.removeAttribute("id");
   for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
-  const hostCS = getComputedStyle(host);
-  const padL = parseFloat(hostCS.paddingLeft) || 0;
-  const padT = parseFloat(hostCS.paddingTop) || 0;
+  // 0.2.10 C1 二修：裁剪与平移基准改用 .paged-viewport 的几何（offsetX/safeTop/totalW/contentH），
+  // 不再读 host.paddingLeft（已置 0），避免 curl 捕获层错位到边距区。
+  const vp = root.querySelector(".paged-viewport");
+  const vpRect = vp && vp.getBoundingClientRect();
+  const m = paged.metrics || {};
+  const padL = vpRect ? vpRect.left - host.getBoundingClientRect().left : (m.offsetX || 0);
+  const padT = vpRect ? vpRect.top - host.getBoundingClientRect().top : (m.safeTop || 0);
+  const clipW = vpRect ? vpRect.width : (m.totalW || flow.clientWidth);
+  const clipH = vpRect ? vpRect.height : (m.contentH || flow.clientHeight);
   const clip = document.createElement("div");
   clip.className = "turn-clip";
   clip.style.left = padL + "px";
   clip.style.top = padT + "px";
-  clip.style.width = flow.clientWidth + "px";
-  clip.style.height = flow.clientHeight + "px";
+  clip.style.width = clipW + "px";
+  clip.style.height = clipH + "px";
   clone.style.width = flow.clientWidth + "px";
   clone.style.height = flow.clientHeight + "px";
   clone.style.transform = `translateX(${-prev * paged.step}px)`;
@@ -8705,7 +8734,9 @@ function applyRset(save = true) {
     host.dataset.v = dir === "vertical" ? "1" : "";
     host.dataset.cols = String(spreadCols());
     const mT = mT0, mB = mB0, mL = mL0, mR = mR0;
-    host.style.padding = `${mT}px ${mR}px ${mB}px ${mL}px`;
+    // 0.2.10 C1 二修：host padding 置 0 —— 边距不再由 padding 双扣，改由
+    // .paged-viewport 的 offsetX/safeTop 统一消费（hostW=clientWidth 已在测量时只扣一次 mL/mR）。
+    host.style.padding = "0px";
     host.style.setProperty("--page-mT", `${mT}px`);
     host.style.setProperty("--page-mR", `${mR}px`);
     host.style.setProperty("--page-mB", `${mB}px`);
