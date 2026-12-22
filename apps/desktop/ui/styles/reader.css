@@ -170,7 +170,9 @@
   .trow.sub.lv3 > a { padding-left: 14px; }
   .trow.sub.lv4 > a, .trow.sub.lv5 > a, .trow.sub.lv6 > a { padding-left: 24px; }
   .sublist { margin-top: 1px; margin-bottom: 2px; }
-  .pages { flex: 1; overflow: auto; background: var(--reader-bg); scroll-behavior: auto; }
+  .pages { flex: 1; overflow: auto; background: var(--reader-bg); scroll-behavior: auto;
+    /* 0.2.10 批次3：滚动条稳定占位，避免纵向滚动条挤占右侧宽度导致正文整体偏左（左右不对称） */
+    scrollbar-gutter: stable both-edges; }
   #bookHost { min-height: 100%; box-sizing: border-box; }
   /* 0.1.86：页边距统一由 #bookHost 的 padding（Aa 设置里的上下左右）负责，
      这里再叠一层会把正文挤到纸面外，双页时尤其明显。 */

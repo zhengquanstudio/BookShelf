@@ -5493,9 +5493,10 @@ addEventListener("keydown", (e) => {
 const FLOW_CSS = `
     :host { display:block; min-height:100%; }
     .flow { max-width: var(--r-maxw, 780px); margin: 0 auto;
-      /* 0.1.86：页边距统一由 #bookHost 的 padding 控制（Aa 设置），
-         这里只留底部滚动余量，避免四种边距被叠成两倍。 */
-      padding: 0 0 var(--r-flowpb, 140px);
+      /* 0.2.10 批次3：滚动模式左右边距消费 --r-ml/--r-mr（此前只有 .chap 固定 6px，
+         四向边距里的左右在滚动模式是死变量）。box-sizing:border-box 保证 max-width
+         为外框宽，左右 padding 在框内扣，正文不横向溢出。 */
+      padding: 0 var(--r-mr, 26px) var(--r-flowpb, 140px) var(--r-ml, 26px);
       box-sizing: border-box; height: var(--r-flowh, auto);
       writing-mode: var(--r-wm, horizontal-tb);
       color: var(--r-ink, #26221c);
@@ -5609,9 +5610,10 @@ const PAGE_CSS = `
       position:relative; z-index:1; background:transparent;
       /* 0.2.10 C1 二修：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束；
          viewport 已在 offsetX/safeTop 定位，正文整体不再靠 margin auto 居中。
-         垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，正文不贴顶栏/底栏；
-         水平边距 mL/mR 由 viewport 的 offsetX 消费，此处不再重复扣。 */
-      padding: var(--topbar-h, 0px) 0 calc(var(--bottombar-h, 0px) + 40px);
+         垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，正文不贴顶栏/底栏。
+         0.2.10 批次3：左右 padding = --page-pad-x（纸内边距），让文字列在纸张内缩进、
+         不顶纸边；配合 column-gap = 中缝 + 2*padX，翻页步进仍 = pageW+gap 不变。 */
+      padding: var(--topbar-h, 0px) var(--page-pad-x, 0px) calc(var(--bottombar-h, 0px) + 40px);
       column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
       column-gap: var(--r-gap, 44px); column-fill: auto;
       overflow: visible;
@@ -6094,10 +6096,17 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   const totalW = pageW * cols + pageGap * (cols - 1);
   // 整体居中：多余宽度左右各分一半，落在边距之后
   const offsetX = mL + Math.max(0, (availW - totalW) / 2);
+  // 0.2.10 批次3：文字与纸张边缘的「纸内边距」。文字列宽 = 纸张宽 - 2*padX，
+  // 列间距 = 中缝 + 2*padX，两者相加恰等于 (pageW + pageGap)，即翻页步进不变，
+  // 文字列在各自纸张内缩进 padX、不顶纸边，也不会翻页错位。
+  const padX = Math.min(28, Math.floor(pageW / 6));
+  const textW = pageW - 2 * padX;
+  const flowGap = pageGap + 2 * padX;
   return {
     availW, availH, cols, gap: pageGap, pageW, totalW,
     offsetX, safeTop, safeBottom,
     contentH: availH,
+    padX, textW, flowGap,
     columnStep: cols * (pageW + pageGap),
   };
 }
@@ -6164,10 +6173,13 @@ function measurePaged() {
     maxPageW: getMaxPageW(cols === 2),
   });
   // 把真实列宽 / 列间隙 / 整幅宽度 / 顶栏底栏高写回 CSS，column-width / column-gap 与排版一致
-  flow.style.setProperty("--r-colw", Math.round(metrics.pageW) + "px");
-  flow.style.setProperty("--r-gap", metrics.gap + "px");
-  host.style.setProperty("--page-column-width", Math.round(metrics.pageW) + "px");
-  host.style.setProperty("--page-column-gap", metrics.gap + "px");
+  // 0.2.10 批次3：column-width 用「纸张宽 - 2*纸内边距」= textW，column-gap 用「中缝 + 2*纸内边距」，
+  // 使文字列在纸张内缩进 padX、不顶纸边，且 step(=pageW+gap) 与纸张步进一致、翻页不错位。
+  flow.style.setProperty("--r-colw", Math.round(metrics.textW) + "px");
+  flow.style.setProperty("--r-gap", Math.round(metrics.flowGap) + "px");
+  host.style.setProperty("--page-column-width", Math.round(metrics.textW) + "px");
+  // 纸张 grid 的中缝用真实 gap（不含纸内边距）；文字列的列间距走 --r-gap（含 2*padX）
+  host.style.setProperty("--page-column-gap", Math.round(metrics.gap) + "px");
   host.style.setProperty("--page-cols", String(metrics.cols));
   // 顶栏/底栏实际高度写到 #reader，向下继承到 .pages 的 scroll-padding 与 shadow 分栏安全区
   const rd = $("reader");
@@ -6180,9 +6192,12 @@ function measurePaged() {
   host.style.setProperty("--page-safe-top", Math.round(metrics.safeTop) + "px");
   host.style.setProperty("--page-safe-bottom", Math.round(metrics.safeBottom) + "px");
   host.style.setProperty("--page-content-h", Math.round(metrics.contentH) + "px");
+  // 0.2.10 批次3：纸内边距落到变量，供 .flow 左右 padding 消费（文字列在纸张内缩进）
+  host.style.setProperty("--page-pad-x", Math.round(metrics.padX) + "px");
   // 纸面网格（.paged-stage）与文字列严格对齐：双页 = 两张纸宽 + 中缝，单页 = 一张纸宽
   host.style.setProperty("--page-total-w", Math.round(metrics.totalW) + "px");
-  // 分页步进与总页数：列宽 / 列间隙由上面的数值决定，横向按整幅「纸面 + 中缝」滚动
+  // 分页步进与总页数：列宽 / 列间隙由上面的数值决定，横向按整幅「纸面 + 中缝」滚动。
+  // 步进 = textW + flowGap = (pageW-2padX) + (gap+2padX) = pageW+gap，与纸张步进一致。
   const colW = metrics.pageW;
   const flowGap = metrics.gap;
   const step = metrics.columnStep;
