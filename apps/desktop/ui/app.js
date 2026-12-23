@@ -2310,6 +2310,19 @@ function toast(msg) {
   logLine(msg, /失败|错误|失败：/.test(msg) ? "err" : "info");
 }
 
+// 0.2.10 启动兜底：首屏 8 秒还没出来时给出提示和重试入口，不再一直白屏。
+// stage 是代码里写死的步骤名（bootStage），不是用户输入。
+function showBootStall(stage) {
+  if ($("bootStall")) return;
+  const el = document.createElement("div");
+  el.className = "boot-stall";
+  el.id = "bootStall";
+  el.innerHTML = '<b>启动时间比平时长</b><small>卡在步骤：' + stage + '</small><button type="button">重试</button>';
+  el.querySelector("button").onclick = () => location.reload();
+  document.body.appendChild(el);
+  logLine("首屏加载超时（" + stage + "）", "err");
+}
+
 async function runBatch(kind, args, confirmText) {
   if (!selection.size) {
     toast("先选几本再操作");
@@ -13107,6 +13120,15 @@ $("pages").addEventListener("click", (ev) => {
 });
 
 (async () => {
+  // 0.2.10：启动阶段标记 + 8 秒看门狗（showBootStall），并把各阶段耗时打到控制台。
+  const bootT0 = performance.now();
+  let bootStage = "设置读取";
+  const markBoot = (name) => {
+    bootStage = name;
+    console.info("[boot]", name, Math.round(performance.now() - bootT0) + "ms");
+  };
+  const bootWatch = setTimeout(() => showBootStall(bootStage), 8000);
+  markBoot("设置读取");
   // 0.1.73 / P1：先从库动态 hydrate（补本地缺失的键，覆盖「恢复备份后
   // reload / 新窗口 / Web 版无注入脚本」），再把本地全量灌库完成老用户迁移。
   // 阅读窗口也要跑（它是独立 WebView，有自己的 localStorage 实例）。
@@ -13117,6 +13139,7 @@ $("pages").addEventListener("click", (ev) => {
   rootsView = currentRoots();
   renderLibraries();
   if (READER_MODE) {
+    clearTimeout(bootWatch);
     await bootReaderWindow();
     return;
   }
@@ -13145,12 +13168,14 @@ $("pages").addEventListener("click", (ev) => {
     if (ev.key === "Escape" && !$("abcPop").hidden) closeAbcPop();
   });
   window.addEventListener("resize", () => closeColPop());
+  markBoot("格式规格");
   await loadFormatSpecs();
   let wantDetail = false;
   let wantSel = 0;
   let needsRoot = false;
   let info = null;
   try {
+    markBoot("应用信息");
     info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
     needsRoot = !libRoots().length && !(info && info.root);
@@ -13188,9 +13213,19 @@ $("pages").addEventListener("click", (ev) => {
     renderRootNeeded();
     openRootOnboarding();
   } else {
-    await loadLibrary();
+    markBoot("书库加载");
+    // 0.2.10：首屏取数失败不再让整个启动流程中断（那会停在空白页），提示后继续进首页
+    try {
+      await loadLibrary();
+    } catch (e) {
+      console.error("首屏书库加载失败", e);
+      toast(`书库加载失败：${e && e.message ? e.message : e}`);
+    }
   }
+  markBoot("首页");
   openHome();
+  clearTimeout(bootWatch);
+  console.info("[boot] 首屏完成", Math.round(performance.now() - bootT0) + "ms");
   // 0.1.83：安装目录里若还残留旧 Library，只提示建议迁移，不自动搬移、不自动删除
   if (info && info.legacy_library) {
     toast(`检测到安装目录下的旧书库：${info.legacy_library}。不会自动搬移，可在「设置 → 书库与扫描」中把它添加为书库目录。`);

@@ -505,7 +505,7 @@ struct MigrationStatus {
 }
 
 /// 旧数据迁移检测（只读，不迁移）。
-#[tauri::command]
+#[tauri::command(async)]
 fn migration_status() -> MigrationStatus {
     let legacy = legacy_data_dir();
     let target = platform::data_dir();
@@ -1141,7 +1141,7 @@ async fn maintenance_clean_thumbs() -> Result<bookshelf_core::maintenance::Clean
 }
 
 /// 先从库里读书架。库里没有这个目录的书时返回空列表，前端再决定要不要扫。
-#[tauri::command]
+#[tauri::command(async)]
 fn open_library(root: String) -> Result<LibraryView, String> {
     // R8 A3：这里只是"看某个目录里有什么"，不写盘，所以不强制存在——
     // 但目录一旦合法就登记成授权根，后续整理/归档才有依据。
@@ -1279,6 +1279,34 @@ fn cards_from_rows(
 
 fn appdata_base() -> PathBuf {
     platform::data_dir()
+}
+
+/// 0.2.10 启动耗时日志：追加到 `%APPDATA%\BookShelf\startup.log`，每行“时间戳 累计毫秒 步骤”。
+///
+/// 用途：偶发白屏卡死发生在建窗口之前，没有控制台可看。卡住时日志会停在某一步之前，
+/// 据此能知道卡在哪个步骤。写日志失败不影响启动。
+fn startup_log(step: &str) {
+    use std::io::Write as _;
+    let path = appdata_base().join("startup.log");
+    // 超过 256KB 就清掉重来，避免无限增长
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 256 * 1024)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let _ = writeln!(f, "{ts}\t{step}");
 }
 
 fn undo_file() -> PathBuf {
@@ -1535,7 +1563,7 @@ fn trash_list() -> Result<Vec<bookshelf_core::trashbin::TrashEntry>, String> {
     bookshelf_core::trashbin::list(&conn, &trash_root()).map_err(|e| format!("读回收站失败: {e:#}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_count() -> i64 {
     let db_path = library_db();
     if !db_path.exists() {
@@ -1973,7 +2001,7 @@ fn update_opf_undo(backup: &str, new_key: &str) -> Result<(), String> {
     save_undo(&action)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn batch_undo_available() -> bool {
     if undo_file().exists() {
         return true;
@@ -1990,7 +2018,7 @@ fn batch_undo_available() -> bool {
 }
 
 /// 详情面板：按 key 取一本书的完整元数据。
-#[tauri::command]
+#[tauri::command(async)]
 fn book_detail(key: String) -> Result<Option<db::BookDetail>, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -2247,7 +2275,7 @@ fn rekey_position(old: &str, new: &str) {
 }
 
 /// 左栏分类导航：作者 / 系列 / 标签 / 文件夹，各自带书数。
-#[tauri::command]
+#[tauri::command(async)]
 fn library_facets(root: String) -> Result<db::Facets, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -4909,7 +4937,7 @@ fn pending_open_slot() -> &'static Mutex<Option<ImportedBook>> {
 }
 
 /// 前端启动时取一次：有就等着直接打开，取完清空。
-#[tauri::command]
+#[tauri::command(async)]
 fn pending_open() -> Option<ImportedBook> {
     pending_open_slot()
         .lock()
@@ -5248,7 +5276,7 @@ struct CategoryCount {
 
 /// 左栏「分类」段：每个分类及其书数（含「未分类」）。
 /// `root` 限定当前书库，与书库列表同一过滤口径，避免虚高计数。
-#[tauri::command]
+#[tauri::command(async)]
 fn category_list(root: Option<String>) -> Result<Vec<CategoryCount>, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -6305,7 +6333,7 @@ struct FormatSpecDto {
 }
 
 /// B0-02：14 种格式注册表。前端不再写死格式列表。
-#[tauri::command]
+#[tauri::command(async)]
 fn format_specs() -> Vec<FormatSpecDto> {
     book_format::all()
         .iter()
@@ -6321,7 +6349,7 @@ fn format_specs() -> Vec<FormatSpecDto> {
 }
 
 /// 调试用：确认协议栈和文件系统是通的，顺便把启动目录和协议 base 交给前端。
-#[tauri::command]
+#[tauri::command(async)]
 fn app_info(root: tauri::State<'_, String>) -> serde_json::Value {
     let paths = RESOLVED_PATHS.get();
     let data_dir = paths
@@ -8437,21 +8465,34 @@ fn naming_preview(
 }
 
 fn main() {
+    // 0.2.10：启动耗时计时；每一步做完记一行（累计毫秒），卡住时日志停在卡住的那一步之前。
+    let boot_t0 = std::time::Instant::now();
+    macro_rules! boot_step {
+        ($name:expr) => {
+            startup_log(&format!("{} {}ms", $name, boot_t0.elapsed().as_millis()));
+        };
+    }
     // 0.2.9：最早解析数据目录并写环境变量，先于任何 data_dir() 调用（default_root 就用了）。
     resolve_data_dir();
+    boot_step!("resolve_data_dir");
     // 0.2.10：解析结果固化进 OnceLock，app_info 直接读；刷新后前端不再重新解析。
     let _ = init_resolved_paths();
+    boot_step!("init_resolved_paths");
     let root = default_root();
     // 全新安装（数据目录里还没有库）时先把表建好，否则第一次扫描会撞 no such table: books
     ensure_library_schema();
+    boot_step!("ensure_library_schema");
     // 0.1.74：v9 迁移已把 app_settings 里的旧目录灌进 library_roots，
     // 这里再补 last-root.txt / --root= 的兜底（表非空时不覆盖用户命名）。
     bootstrap_roots(&root);
+    boot_step!("bootstrap_roots");
     // 0.1.83：书库配置镜像到 %APPDATA%\BookShelf\config.json（不随安装包走）
     write_app_config(&root);
+    boot_step!("write_app_config");
     // 0.1.73：v8 迁移在这里就跑掉（补 app_settings.updated_at + 播种 device_id），
     // 保证注入脚本与随后所有命令都看到同一版结构。
     let init_script = settings_init_script();
+    boot_step!("settings_init_script");
     // R7 B4-03：`--open=<文件>` 或文件关联直接传来的路径，先入库并暂存，前端取走后直接打开
     if let Some(p) = open_from_args() {
         match import_file_inner(Path::new(&p)) {
@@ -8465,6 +8506,8 @@ fn main() {
     }
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
     positions();
+    boot_step!("positions");
+    startup_log("BOOT");
     tauri::Builder::default()
         // 0.1.73：设置 hydrate 必须在 boot.js 之前跑完，否则 app.js 顶层那些
         // 同步 localStorage.getItem 拿到的还是旧值。plugin 的 js_init_script
@@ -8498,7 +8541,18 @@ fn main() {
                     main_builder = main_builder.additional_browser_args(&args);
                 }
             }
+            // 0.2.10：主窗口 WebView2 创建与首页加载完成的时间点（见 startup_log）
+            main_builder = main_builder.on_page_load(|_url, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    startup_log("page_loaded");
+                }
+            });
+            let window_t0 = std::time::Instant::now();
             let main = main_builder.build()?;
+            startup_log(&format!(
+                "window_built {}ms",
+                window_t0.elapsed().as_millis()
+            ));
 
             // 0.1.72：书库窗口的 ✕ 不再连带关掉正在读的书。
             // 只要还有阅读窗口，就把书库 hide() 掉；阅读窗口的「← 书库」

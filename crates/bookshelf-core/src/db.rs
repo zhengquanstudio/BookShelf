@@ -20,10 +20,13 @@ use std::path::Path;
 pub const SCHEMA_VERSION: i64 = 13;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
-/// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错，
-/// 明明等 5 秒就能读出来。
+/// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错。
+///
+/// 0.2.10：等待上限从 5000ms 调到 2000ms。等锁发生在主线程时，5 秒正好撞上 Windows 的
+/// 「未响应」判定（启动后 5 秒卡死就是这么被记录下来的）；本地 SQLite 的正常写入
+/// 远用不到 2 秒，超过就直接报“数据库被占用”，不再让界面干等。
 fn apply_pragmas(conn: &Connection, writable: bool) -> Result<()> {
-    conn.pragma_update(None, "busy_timeout", 5000_i64)?;
+    conn.pragma_update(None, "busy_timeout", 2000_i64)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     if writable {
         conn.pragma_update(None, "journal_mode", "WAL")
