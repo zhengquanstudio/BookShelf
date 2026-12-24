@@ -1284,3 +1284,12 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .stage-hint { margin-right: auto; font-size: 11.5px; color: var(--ink-light); align-self: center; }
 .stage-hint.warn { color: var(--warn, #9a5b00); }
 .stage-empty { padding: 40px 12px; text-align: center; color: var(--ink-light); font-size: 13px; }
+
+/* 0.2.10 任务C：Hero 封面降高 —— 不再随卡片拉伸，高度随窗口高度在 220–280px 之间，
+   宽高比固定 3 : 4.2，最宽 210px；封面图铺满封面框；封面右上角的格式徽章不再显示。 */
+.hero-cover {
+  height: clamp(220px, 26vh, 280px); aspect-ratio: 3 / 4.2; max-width: 210px;
+  align-self: center; flex: 0 0 auto; min-width: 0; overflow: hidden;
+}
+.hero-cover img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
+.hero-cover .fmt-badge, .hero-cover .format-badge, .hero-cover .cover-badge { display: none !important; }

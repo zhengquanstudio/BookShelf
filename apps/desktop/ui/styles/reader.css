@@ -1273,3 +1273,43 @@ body.win-reader #batchbar { display: none !important; }
   background-color: transparent; background-image: none;
   border: 0; box-shadow: none; border-radius: 0;
 }
+
+/* 0.2.10 任务B：阅读器顶栏三栏（左工具 | 居中标题 | 右工具），按钮只留图标。
+   两侧 1fr 等宽，标题落在中间一列，窗口任意宽度下都相对阅读区居中，
+   不再被左右按钮数量差挤偏。 */
+#reader.on header {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  column-gap: 10px; flex-wrap: nowrap;
+}
+#reader.on header .hgroup { display: flex; align-items: center; gap: 2px; min-width: 0; }
+#reader.on header .hgroup.hright { justify-content: flex-end; }
+#reader.on header .hleft:empty { display: none; }
+#reader.on header #rstat {
+  grid-column: 2; justify-self: center; min-width: 0;
+  max-width: min(42vw, 560px);
+}
+#reader.on header button,
+#reader.on header .vmodes button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 28px; box-sizing: border-box; padding: 0;
+}
+#reader.on header button svg { width: 17px; height: 17px; display: block; pointer-events: none; flex: none; }
+#reader.on header .winactions button { width: 30px; height: 28px; padding: 0; }
+#reader.on header #autoBtn .cnt { font-size: 11px; margin-left: 3px; font-variant-numeric: tabular-nums; }
+#reader.on header .vmodes { margin-right: 4px; }
+/* 窄窗口：隐藏次要图标，标题让出空间 */
+@media (max-width: 900px) {
+  #reader.on header .optional { display: none !important; }
+  #reader.on header #rstat { max-width: 30vw; }
+}
+
+/* 0.2.10 任务B：侧栏底色统一 —— 顶部工具行原来用的是面板色，与侧栏其余部分不同色；
+   侧栏各层一律用侧栏底色，不画阴影。默认展开与记忆上次状态由原有逻辑负责，这里不改。 */
+#reader.on .rsb,
+#reader.on .rsb-tools,
+#reader.on .rsb-book,
+#reader.on .rsb-tabs,
+#reader.on .rsb-pane,
+#reader.on .rsb-pane .rsb-filt {
+  background: var(--sidebar-bg); box-shadow: none;
+}

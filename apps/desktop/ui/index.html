@@ -1102,38 +1102,42 @@
 <section class="reader" id="reader">
   <div class="rdrag" data-tauri-drag-region title="拖动这里移动窗口"></div>
   <header data-tauri-drag-region>
-    <!-- 0.2.8：顶栏去重——书封/书名/作者/详情 i 只在左侧栏卡片展示；顶栏只保留目录开关、章节标题与工具 -->
-    <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）">≡ <span class="tool-label">目录</span></button>
-    <div class="grow"></div>
-    <div class="stat" id="rstat"></div>
-    <div class="grow"></div>
-    <!-- 保留 #back 供脚本关闭内嵌阅读调用，不再作为可见的「返回书库」按钮 -->
-    <button id="back" hidden>← 返回书库</button>
-    <button id="bmBtn" title="书签列表">★ <span class="tool-label">书签</span></button>
-    <button id="npBtn" title="笔记与摘录">✎ <span class="tool-label">笔记</span></button>
-    <button id="findBtn" title="全书搜索（Ctrl+F）">🔍 <span class="tool-label">搜索</span></button>
-    <button id="rulerBtn" title="阅读尺（快捷键 R）">▤ <span class="tool-label">阅读尺</span></button>
-    <div class="vmodes" id="viewModes">
-      <button data-mode="single" class="on">单页</button>
-      <button data-mode="double">双页</button>
-      <button data-mode="scroll">连续</button>
+    <!-- 0.2.10 任务B：顶栏三栏（左工具 | 居中标题 | 右工具），按钮只留图标 + title，
+         鼠标悬停显示说明；窄窗口下带 .optional 的次要图标隐藏。 -->
+    <div class="hgroup hleft">
+      <!-- 保留 #back 供脚本关闭内嵌阅读调用，不再作为可见的「返回书库」按钮 -->
+      <button id="back" hidden>← 返回书库</button>
+      <button id="tocBtn" title="显示 / 隐藏左侧栏（目录 · 书签 · 笔记 · 搜索）" aria-label="显示或隐藏左侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+      <button id="findBtn" title="全书搜索（Ctrl+F）" aria-label="全书搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+      <button id="bmBtn" title="书签列表" aria-label="书签列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg></button>
+      <button id="npBtn" title="笔记与摘录" aria-label="笔记与摘录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      <button id="trBtn" class="optional" title="翻译（后续版本支持）" aria-label="翻译"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
+      <button id="rulerBtn" class="optional" title="阅读尺（快捷键 R）" aria-label="阅读尺"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg></button>
     </div>
-    <button id="autoBtn" title="自动翻页">▷ <span class="tool-label">自动</span></button>
-    <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置">Aa <span class="tool-label">设置</span></button>
-    <button id="ttsBtn" title="朗读将在后续版本支持">🎧</button>
-    <div class="winactions" id="winActions">
-      <button id="rdJump" title="快速跳转（Ctrl+G）">⌖ <span class="tool-label">跳转</span></button>
-      <button id="rdFull" title="全屏 / 还原（F11）">⛶ <span class="tool-label">全屏</span></button>
-      <button id="rdClose" title="关闭（Ctrl+W）">✕</button>
+    <div class="stat" id="rstat"></div>
+    <div class="hgroup hright">
+      <div class="vmodes" id="viewModes">
+        <button data-mode="single" class="on" title="单页" aria-label="单页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="18" x="5" y="3" rx="2"/></svg></button>
+        <button data-mode="double" title="双页" aria-label="双页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></button>
+        <button data-mode="scroll" title="连续滚动" aria-label="连续滚动"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg></button>
+      </div>
+      <button id="autoBtn" class="optional" title="自动翻页" aria-label="自动翻页"></button>
+      <button id="ttsBtn" class="optional" title="朗读（后续版本支持）" aria-label="朗读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg></button>
+      <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置" aria-label="阅读设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+      <div class="winactions" id="winActions">
+        <button id="rdJump" class="optional" title="快速跳转（Ctrl+G）" aria-label="快速跳转"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/></svg></button>
+        <button id="rdFull" title="全屏 / 还原（F11）" aria-label="全屏或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <button id="rdClose" title="关闭（Ctrl+W）" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
     </div>
   </header>
   <div class="body">
     <aside class="rsb" id="rsb">
       <!-- 0.2.8：侧栏顶部工具行（隐藏 / 搜索 / 阅读设置）；无固定状态，不做图钉 -->
       <div class="rsb-tools" id="rsbTools">
-        <button id="rsbHideBtn" title="隐藏左侧栏" aria-label="隐藏左侧栏">«</button>
+        <button id="rsbHideBtn" title="隐藏左侧栏" aria-label="隐藏左侧栏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg></button>
         <span class="rsb-tools-sp"></span>
-        <button id="rsbSetBtn" title="阅读设置" aria-label="阅读设置">☰</button>
+        <button id="rsbSetBtn" title="阅读设置" aria-label="阅读设置"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
       </div>
       <div class="rsb-book" id="rsbBook">
         <img class="rsb-cover" id="rsbCover" alt="封面">

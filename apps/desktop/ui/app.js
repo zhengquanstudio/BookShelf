@@ -6115,13 +6115,14 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   // 列间距(flowGap)、步进(step) 也全是整数。此前页宽可能带小数，而 column-width /
   // column-gap 各自取整、翻页步进用未取整值，三者每列差一点，长章节翻到后面会累计成偏移。
   const pageGap = isDouble ? Math.round(gap) : 0;
-  // 0.2.10 任务A（去纸页）：没有纸张卡片，文字列本身就是一页。
-  // 单页 = 页宽设置（520–780，由调用方 getMaxPageW(false) 给出），窄窗口下不超过可用宽；
-  // 双页 = 两页总宽最大 1120，窄窗口下铺满可用宽；中缝从可用宽里先扣掉。
+  // 0.2.10 任务B：没有纸张卡片，文字列本身就是一页。
+  // 单页 = 页宽设置（560–820，由调用方 getMaxPageW(false) 给出），窄窗口下不超过可用宽；
+  // 双页 = 两页总宽最大 1440，窄窗口下铺满可用宽；中缝从可用宽里先扣掉。
   let pageW = cols === 2
-    ? Math.floor((Math.min(1120, availW) - pageGap) / 2)
+    ? Math.floor((Math.min(1440, availW) - pageGap) / 2)
     : Math.min(availW, Math.floor(maxPageW));
-  pageW = Math.max(80, pageW);
+  // 每列（每页）最宽 660，避免大屏下一行字过长；整体仍由 offsetX 居中
+  pageW = Math.max(80, Math.min(660, pageW));
   const totalW = pageW * cols + pageGap * (cols - 1);
   // 整体居中：多余宽度左右各分一半，落在边距之后
   const offsetX = mL + Math.max(0, (availW - totalW) / 2);
@@ -6162,12 +6163,13 @@ function readBottomBarH() {
   return Math.round(h);
 }
 
-// 单页/双页每页最大宽度：双页每页 320–460px、单页 520–780px。
-// 双页两页并排整体居中；单页按页宽设置收窄居中，都不摊满整屏。
+// 单页/双页每页最大宽度：0.2.10 任务B 调宽 —— 单页 560–820px（双页分支已不再使用，
+// 双页宽度改由 computePagedMetrics 按「总宽最大 1440、每页最大 660」现算）。
+// 单页按页宽设置收窄居中，不摊满整屏。
 function getMaxPageW(isDouble) {
   const pw = Math.max(320, Number(rset.pagew) || 780);
   if (isDouble) return Math.min(460, Math.max(320, pw || 420));
-  return Math.min(780, Math.max(520, pw || 780));
+  return Math.min(820, Math.max(560, pw || 780));
 }
 
 function measurePaged() {
@@ -9168,6 +9170,8 @@ $("rulerBtn").onclick = () => {
 
 // 0.2.10：TTS 耳机占位——功能后续接入，先给入口并提示
 $("ttsBtn") && ($("ttsBtn").onclick = () => toast("朗读将在后续版本支持"));
+// 0.2.10 任务B：翻译入口占位（与朗读一样，功能留到后续版本）
+$("trBtn") && ($("trBtn").onclick = () => toast("翻译将在后续版本支持"));
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "r" && ev.key !== "R") return;
@@ -9459,14 +9463,19 @@ window.addEventListener("keydown", (ev) => {
 
 // ---------- R5-09 自动翻页 ----------
 
+// 0.2.10 任务B：EPUB 顶栏的自动翻页按钮已图标化，文字只保留状态与倒计时（放图标右侧）；
+// PDF 顶栏的自动按钮仍是文字按钮，维持原样。
+// 图标常量写在函数内部：本函数在页面初始化早期（applyRset）就会被调用，
+// 放在函数外、脚本靠后的位置会因“尚未初始化”报错。
 function syncAutoBtn() {
+  const AUTO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
   const running = !!rset.auto && (!!autoTimer || !!autoRaf);
-  const label = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动");
+  const label = running ? `${autoLeft}s` : "";
   const b = $("autoBtn");
-  if (b) { b.classList.toggle("on", !!rset.auto); b.textContent = label; }
+  if (b) { b.classList.toggle("on", !!rset.auto); b.title = running ? "自动翻页进行中" : (rset.auto ? "自动翻页（已暂停）" : "自动翻页"); b.innerHTML = AUTO_SVG + (label ? `<span class="cnt">${label}</span>` : ""); }
   // 0.2.5：PDF 顶栏的自动按钮共用同一个 rset.auto 状态源
   const pb = $("pxAutoBtn");
-  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.textContent = label; }
+  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.textContent = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动"); }
 }
 
 function stopAuto() {
