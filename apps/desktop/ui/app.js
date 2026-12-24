@@ -5585,12 +5585,13 @@ const PAGE_CSS = `
     /* 0.2.8 Batch 5C.4：纸页填满 viewport，四向边距由 viewport 的 offsetX/safeTop 已在
        外层扣除，纸页与文字严格同框（宽 = totalW，高 = contentH）。 */
     .paged-stage {
+      /* 0.2.10 任务A（去纸页）：不再绘制纸张卡片 —— 阅读区是单层，底色统一由
+         reader.css 的 .pages 用主题纸色给出，正文容器（.flow）在裁剪区内自适应居中。
+         网格与两张 .page 保留在 DOM 里（翻页捕获层会克隆它），但不占位、不绘制。 */
+      display:none;
       position:absolute; z-index:0; inset:0;
       width:100%; height:100%;
-      /* 0.2.10 批次4：列宽用精确的 --page-column-width(=pageW)，而非 1fr 隐式分配。
-         1fr 在 stage 宽=totalW 时虽数学上等于 pageW，但用显式 pageW 可消除子像素/舍入隐患，
-         并与 measurePaged 写入的 metrics.pageW 严格同源，纸面卡片与文字列矩形保证同框。 */
-      display:grid; grid-template-columns:repeat(var(--r-cols,1), var(--page-column-width, minmax(0,1fr)));
+      grid-template-columns:repeat(var(--r-cols,1), var(--page-column-width, minmax(0,1fr)));
       column-gap:var(--page-column-gap, 28px); pointer-events:none;
       background:var(--r-gap-bg, var(--panel-2, #f1eee6));
     }
@@ -5626,16 +5627,14 @@ const PAGE_CSS = `
     .flow { box-sizing:border-box; width:100%; margin:0;
       height:100%; min-height:0;
       position:relative; z-index:1; background:transparent;
-      /* 0.2.10 C1 二修：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束；
-         viewport 已在 offsetX/safeTop 定位，正文整体不再靠 margin auto 居中。
-         0.2.10 任务A：上下 padding 归零 —— viewport 的 top(=safeTop) 与 height(=contentH) 已经
-         扣过顶栏/底栏高度和上下边距，这里再加就是重复扣减（实测 900 高窗口每页少 4 行）。
-         文字可用高度 = --page-content-h，单一来源，不在这里二次扣减。
-         0.2.10 批次3：左右 padding = --page-pad-x（纸内边距），让文字列在纸张内缩进、
-         不顶纸边；配合 column-gap = 中缝 + 2*padX，翻页步进仍 = pageW+gap 不变。 */
-      padding: 0 var(--page-pad-x, 0px);
-      column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
-      column-gap: var(--r-gap, 44px); column-fill: auto;
+      /* 0.2.10 任务A（去纸页）：正文是单层 —— 不留纸内边距，列宽由浏览器按
+         「(容器宽 - 中缝) / 列数」自动分配（column-width:auto），容器宽 totalW、中缝、列数
+         都是整数，列宽必为整数，与翻页步进 pageW+gap 严格一致。
+         上下 padding 为 0：viewport 的 top(=safeTop) 与 height(=contentH) 已扣过顶栏/底栏，
+         文字可用高度 = --page-content-h，单一来源。 */
+      padding: 0;
+      column-width: auto; column-count: var(--r-cols, 2);
+      column-gap: var(--r-gap, 28px); column-fill: auto;
       overflow: visible;
       will-change: transform;
       color: var(--r-ink, #26221c);
@@ -5654,7 +5653,8 @@ const PAGE_CSS = `
       position:absolute; inset:0; z-index:1; overflow:hidden;
       background:var(--r-paper,#fbf8f1); border-radius:3px;
       transform-origin:33.333% 50%; transform-style:preserve-3d; backface-visibility:hidden;
-      box-shadow:0 14px 34px rgba(20,16,10,.22); will-change:transform,opacity;
+      /* 0.2.10 任务A（去纸页）：翻页动画层不再带纸色与阴影，只翻转旧页正文 */
+      background:transparent; box-shadow:none; will-change:transform,opacity;
     }
     .turn-sheet.double { transform-origin:50% 50%; }
     .turn-sheet.curl-back { transform-origin:66.667% 50%; }
@@ -5663,7 +5663,7 @@ const PAGE_CSS = `
       /* 0.2.10 批次4：与 .paged-stage 同用精确 --page-column-width 与 --page-column-gap，
          翻页捕获层的纸面与正文严格同框，不因 1fr 与显式列宽不一致而产生翻页错位。 */
       grid-template-columns:repeat(var(--r-cols,1), var(--page-column-width, minmax(0,1fr)));
-      column-gap:var(--page-column-gap, var(--r-gap,28px)); background:var(--r-gap-bg,var(--panel-2,#f1eee6));
+      column-gap:var(--page-column-gap, var(--r-gap,28px)); background:transparent;
     }
     .turn-overlay .turn-clip { position:absolute; overflow:hidden; z-index:1; }
     .turn-overlay .turn-clone {
@@ -6115,18 +6115,20 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   // 列间距(flowGap)、步进(step) 也全是整数。此前页宽可能带小数，而 column-width /
   // column-gap 各自取整、翻页步进用未取整值，三者每列差一点，长章节翻到后面会累计成偏移。
   const pageGap = isDouble ? Math.round(gap) : 0;
-  // 每页宽 = (可用宽 - 中缝) / 列数，再受 maxPageW 约束，避免全屏双页过宽 / 单页贴满屏
-  let pageW = Math.floor((availW - pageGap * (cols - 1)) / cols);
-  pageW = Math.max(80, Math.min(pageW, Math.floor(maxPageW)));
+  // 0.2.10 任务A（去纸页）：没有纸张卡片，文字列本身就是一页。
+  // 单页 = 页宽设置（520–780，由调用方 getMaxPageW(false) 给出），窄窗口下不超过可用宽；
+  // 双页 = 两页总宽最大 1120，窄窗口下铺满可用宽；中缝从可用宽里先扣掉。
+  let pageW = cols === 2
+    ? Math.floor((Math.min(1120, availW) - pageGap) / 2)
+    : Math.min(availW, Math.floor(maxPageW));
+  pageW = Math.max(80, pageW);
   const totalW = pageW * cols + pageGap * (cols - 1);
   // 整体居中：多余宽度左右各分一半，落在边距之后
   const offsetX = mL + Math.max(0, (availW - totalW) / 2);
-  // 0.2.10 批次3：文字与纸张边缘的「纸内边距」。文字列宽 = 纸张宽 - 2*padX，
-  // 列间距 = 中缝 + 2*padX，两者相加恰等于 (pageW + pageGap)，即翻页步进不变，
-  // 文字列在各自纸张内缩进 padX、不顶纸边，也不会翻页错位。
-  const padX = Math.min(28, Math.floor(pageW / 6));
-  const textW = pageW - 2 * padX;
-  const flowGap = pageGap + 2 * padX;
+  // 去纸页后不再有「纸内边距」：文字列宽 = 页宽，列间距 = 中缝，翻页步进 = 页宽 + 中缝。
+  const padX = 0;
+  const textW = pageW;
+  const flowGap = pageGap;
   return {
     availW, availH, cols, gap: pageGap, pageW, totalW,
     offsetX, safeTop, safeBottom,
@@ -6197,17 +6199,12 @@ function measurePaged() {
     bottomBarH,
     maxPageW: getMaxPageW(cols === 2),
   });
-  // 把真实列宽 / 列间隙 / 整幅宽度 / 顶栏底栏高写回 CSS，column-width / column-gap 与排版一致
-  // 0.2.10 批次3：column-width 用「纸张宽 - 2*纸内边距」= textW，column-gap 用「中缝 + 2*纸内边距」，
-  // 使文字列在纸张内缩进 padX、不顶纸边，且 step(=pageW+gap) 与纸张步进一致、翻页不错位。
-  flow.style.setProperty("--r-colw", Math.round(metrics.textW) + "px");
+  // 把列间隙 / 整幅宽度 / 顶栏底栏高写回 CSS。0.2.10 任务A（去纸页）：列宽不再显式给出
+  // （column-width:auto，由容器宽 totalW 与列数自动分配），这里只写列间距 = 中缝。
   flow.style.setProperty("--r-gap", Math.round(metrics.flowGap) + "px");
-  // 0.2.10 批次4：--page-column-width 语义修正为「纸面列宽 = pageW」（此前误写为 textW 且是死变量）。
-  // 现在由 .paged-stage 的 grid-template-columns 精确消费，让 .page 米色卡片宽与 metrics.pageW 严格一致，
-  // 不再依赖 1fr 的隐式分配，从根上保证纸面卡片与文字列矩形同框（文字列 = 纸面内缩 padX）。
+  // 以下变量供翻页捕获层（.turn-bg 网格）使用；纸张网格本身已不绘制（PAGE_CSS .paged-stage 隐藏）
   host.style.setProperty("--page-column-width", Math.round(metrics.pageW) + "px");
   host.style.setProperty("--page-text-width", Math.round(metrics.textW) + "px");
-  // 纸张 grid 的中缝用真实 gap（不含纸内边距）；文字列的列间距走 --r-gap（含 2*padX）
   host.style.setProperty("--page-column-gap", Math.round(metrics.gap) + "px");
   host.style.setProperty("--page-cols", String(metrics.cols));
   // 顶栏/底栏实际高度写到 #reader，向下继承到 .pages 的 scroll-padding 与 shadow 分栏安全区

@@ -1258,3 +1258,18 @@ body.win-reader #batchbar { display: none !important; }
   #reader.on header .tool-label { display: none; }
   #reader.on header #rstat { max-width: min(30vw, calc(100% - 240px)); }
 }
+
+/* 0.2.10 任务A（去纸页）：阅读区改为单层。
+   ① 纸外 / 纸内不再分两种底色，整个阅读区统一用主题纸色（文字颜色是按纸色配的，
+      夜间 / 纯黑主题下不会出现浅底深字）；
+   ② 连续滚动模式的正文容器不再画卡片底色、纹理、边框和阴影；
+      分页模式的纸张卡片在 app.js 的 PAGE_CSS 里隐藏（.paged-stage）。
+   写在文件末尾并带 #reader.on，是为了压过前面按 data-sheet 写的卡片样式。 */
+#reader.on .pages,
+#reader.on .pages.paged { background: var(--r-paper, var(--reader-bg)); }
+#reader.on .pages #bookHost,
+#reader.on .pages:not(.paged) #bookHost,
+#reader.on .pages.paged #bookHost {
+  background-color: transparent; background-image: none;
+  border: 0; box-shadow: none; border-radius: 0;
+}
