@@ -5628,10 +5628,12 @@ const PAGE_CSS = `
       position:relative; z-index:1; background:transparent;
       /* 0.2.10 C1 二修：列宽由 column-width(=--r-colw) 精确给出，列宽上限经 maxPageW 约束；
          viewport 已在 offsetX/safeTop 定位，正文整体不再靠 margin auto 居中。
-         垂直：上补顶栏高、下补底栏高 + 40px 呼吸空间，正文不贴顶栏/底栏。
+         0.2.10 任务A：上下 padding 归零 —— viewport 的 top(=safeTop) 与 height(=contentH) 已经
+         扣过顶栏/底栏高度和上下边距，这里再加就是重复扣减（实测 900 高窗口每页少 4 行）。
+         文字可用高度 = --page-content-h，单一来源，不在这里二次扣减。
          0.2.10 批次3：左右 padding = --page-pad-x（纸内边距），让文字列在纸张内缩进、
          不顶纸边；配合 column-gap = 中缝 + 2*padX，翻页步进仍 = pageW+gap 不变。 */
-      padding: var(--topbar-h, 0px) var(--page-pad-x, 0px) calc(var(--bottombar-h, 0px) + 40px);
+      padding: 0 var(--page-pad-x, 0px);
       column-width: var(--r-colw, 480px); column-count: var(--r-cols, 2);
       column-gap: var(--r-gap, 44px); column-fill: auto;
       overflow: visible;
@@ -6109,10 +6111,13 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   const availW = Math.max(0, hostW - mL - mR);
   const availH = Math.max(0, hostH - safeTop - safeBottom);
   const cols = isDouble ? 2 : 1;
-  const pageGap = isDouble ? gap : 0;
+  // 0.2.10 任务A：整像素契约 —— 页宽、中缝、纸内边距都是整数，由此推出的列宽(textW)、
+  // 列间距(flowGap)、步进(step) 也全是整数。此前页宽可能带小数，而 column-width /
+  // column-gap 各自取整、翻页步进用未取整值，三者每列差一点，长章节翻到后面会累计成偏移。
+  const pageGap = isDouble ? Math.round(gap) : 0;
   // 每页宽 = (可用宽 - 中缝) / 列数，再受 maxPageW 约束，避免全屏双页过宽 / 单页贴满屏
-  let pageW = (availW - pageGap * (cols - 1)) / cols;
-  pageW = Math.max(80, Math.min(pageW, maxPageW));
+  let pageW = Math.floor((availW - pageGap * (cols - 1)) / cols);
+  pageW = Math.max(80, Math.min(pageW, Math.floor(maxPageW)));
   const totalW = pageW * cols + pageGap * (cols - 1);
   // 整体居中：多余宽度左右各分一半，落在边距之后
   const offsetX = mL + Math.max(0, (availW - totalW) / 2);
@@ -6223,10 +6228,13 @@ function measurePaged() {
   // 分页步进与总页数：列宽 / 列间隙由上面的数值决定，横向按整幅「纸面 + 中缝」滚动。
   // 步进 = textW + flowGap = (pageW-2padX) + (gap+2padX) = pageW+gap，与纸张步进一致。
   const colW = metrics.pageW;
-  const flowGap = metrics.gap;
   const step = metrics.columnStep;
   const sw = flow.scrollWidth;
-  const ncols = Math.max(1, Math.round((sw + flowGap) / (colW + flowGap)));
+  // 0.2.10 任务A：列间距 = 中缝 + 2×纸内边距，所以
+  // scrollWidth = 列数 × (列宽 + 列间距) - 列间距 + 2×纸内边距 = 列数 × 步进 - 中缝。
+  // 因此应补回「中缝」再除以「页宽 + 中缝」。旧写法补的是列间距、除的是「页宽 + 列间距」，
+  // 列数多时会算少 1~2 列（实测 12/19/22 列被算成 11/17/20），末尾的页翻不到。
+  const ncols = Math.max(1, Math.round((sw + metrics.gap) / (colW + metrics.gap)));
   const total = Math.max(1, Math.ceil(ncols / cols));
   paged.step = step;
   paged.total = total;
