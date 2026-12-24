@@ -1127,6 +1127,8 @@
       <div class="winactions" id="winActions">
         <button id="rdJump" class="optional" title="快速跳转（Ctrl+G）" aria-label="快速跳转"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/></svg></button>
         <button id="rdFull" title="全屏 / 还原（F11）" aria-label="全屏或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <button id="rdMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="rdMax" title="最大化 / 还原" aria-label="最大化或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg></button>
         <button id="rdClose" title="关闭（Ctrl+W）" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
@@ -1280,30 +1282,34 @@
 <!-- R7 B6：PDF 视图 —— pdf.js 渲染，单页/双页/连续 + 适应宽度/整页 + 缩放 + 反色 -->
 <div class="pdfx" id="pdfx" hidden>
   <header>
-    <!-- 0.2.8：顶栏去重——书封/书名/作者/详情 i 只在左侧栏卡片展示；顶栏只保留目录开关、章节标题与工具 -->
-    <button id="pxTocBtn" title="目录（T）">≡ 目录</button>
-    <div class="grow"></div>
-    <span id="pxStatusText" class="ft-chap">PDF</span>
-    <div class="grow"></div>
-    <button id="pxBmBtn" title="书签">★ 书签</button>
-    <button id="pxNpBtn" title="笔记与摘录">✎ 笔记</button>
-    <button id="pxFindBtn" title="全文搜索（Ctrl+F）">🔍 搜索</button>
-    <button id="pxJumpBtn" title="快速跳转（Ctrl+G）">⌖ 跳转</button>
-    <div class="vmodes" id="pxViewModes" title="单页 / 双页 / 连续（M）">
-      <button data-mode="single" class="on">单页</button>
-      <button data-mode="double">双页</button>
-      <button data-mode="cont">连续</button>
+    <!-- 0.2.10 收口：PDF 顶栏与 EPUB 顶栏同一结构（左工具 | 居中标题 | 右工具），按钮只留图标 -->
+    <div class="hgroup hleft">
+      <button id="pxTocBtn" title="目录（T）" aria-label="目录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+      <button id="pxBmBtn" title="书签" aria-label="书签"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg></button>
+      <button id="pxNpBtn" title="笔记与摘录" aria-label="笔记与摘录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      <button id="pxFindBtn" title="全文搜索（Ctrl+F）" aria-label="全文搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+      <button id="pxJumpBtn" class="optional" title="快速跳转（Ctrl+G）" aria-label="快速跳转"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/></svg></button>
     </div>
-    <button id="pxAutoBtn" title="自动翻页">▷ 自动</button>
-    <button id="pxSetBtn" title="字号 / 行距 / 主题等阅读设置">Aa 设置</button>
-    <button id="pxMode" title="单页 / 双页 / 连续（M）" hidden>单页</button>
-    <button id="pxFit" title="适应宽度 / 整页（F）">宽度</button>
-    <button id="pxZoomOut" title="缩小（-）">−</button>
-    <span class="px-zoom" id="pxZoom">100%</span>
-    <button id="pxZoomIn" title="放大（+）">+</button>
-    <button id="pxInvert" title="深色反色（I），彩色页保留原色">反色</button>
-    <button id="pxFullBtn" title="全屏 / 还原（F11）">⛶ 全屏</button>
-    <button id="pxClose" title="关闭（Ctrl+W）">✕</button>
+    <span id="pxStatusText" class="ft-chap">PDF</span>
+    <div class="hgroup hright">
+      <div class="vmodes" id="pxViewModes" title="单页 / 双页 / 连续（M）">
+        <button data-mode="single" class="on" title="单页" aria-label="单页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="18" x="5" y="3" rx="2"/></svg></button>
+        <button data-mode="double" title="双页" aria-label="双页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></button>
+        <button data-mode="cont" title="连续滚动" aria-label="连续滚动"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg></button>
+      </div>
+      <button id="pxMode" title="单页 / 双页 / 连续（M）" hidden>单页</button>
+      <button id="pxAutoBtn" class="optional" title="自动翻页" aria-label="自动翻页"></button>
+      <button id="pxSetBtn" title="字号 / 行距 / 主题等阅读设置" aria-label="阅读设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+      <button id="pxFit" title="适应宽度（F 切换为整页）" aria-label="适应宽度或整页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+      <button id="pxZoomOut" title="缩小（-）" aria-label="缩小">−</button>
+      <span class="px-zoom" id="pxZoom">100%</span>
+      <button id="pxZoomIn" title="放大（+）" aria-label="放大">+</button>
+      <button id="pxInvert" title="深色反色（I），彩色页保留原色" aria-label="深色反色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z" fill="currentColor" stroke="none"/></svg></button>
+      <button id="pxFullBtn" class="optional" title="全屏 / 还原（F11）" aria-label="全屏或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+      <button id="pxMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button id="pxMax" title="最大化 / 还原" aria-label="最大化或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg></button>
+      <button id="pxClose" title="关闭（Ctrl+W）" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </div>
   </header>
   <div class="px-body">
     <aside class="px-side" id="pxSide">
@@ -1461,8 +1467,8 @@
         <button data-val="left">左对齐</button>
         <button data-val="center">居中</button>
       </div>
-      <div class="lbl">书页呈现 <span>把正文放进一页纸上</span></div>
-      <div class="opts" id="rsetSheet">
+      <div class="lbl">书页呈现 <span>纯文本布局下不可用（正文不再放进纸张卡片）</span></div>
+      <div class="opts" id="rsetSheet" hidden>
         <button data-val="off">满版</button>
         <button data-val="sheet" class="on">纸页</button>
         <button data-val="book">书本</button>

@@ -1279,9 +1279,9 @@ body.win-reader #batchbar { display: none !important; }
    不再被左右按钮数量差挤偏。 */
 #reader.on header {
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  column-gap: 10px; flex-wrap: nowrap;
+  column-gap: 8px; flex-wrap: nowrap;
 }
-#reader.on header .hgroup { display: flex; align-items: center; gap: 2px; min-width: 0; }
+#reader.on header .hgroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #reader.on header .hgroup.hright { justify-content: flex-end; }
 #reader.on header .hleft:empty { display: none; }
 #reader.on header #rstat {
@@ -1291,17 +1291,72 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on header button,
 #reader.on header .vmodes button {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 28px; box-sizing: border-box; padding: 0;
+  width: 32px; height: 32px; box-sizing: border-box; padding: 0; margin: 0;
 }
-#reader.on header button svg { width: 17px; height: 17px; display: block; pointer-events: none; flex: none; }
-#reader.on header .winactions button { width: 30px; height: 28px; padding: 0; }
-#reader.on header #autoBtn .cnt { font-size: 11px; margin-left: 3px; font-variant-numeric: tabular-nums; }
-#reader.on header .vmodes { margin-right: 4px; }
-/* 窄窗口：隐藏次要图标，标题让出空间 */
+#reader.on header button svg { width: 18px; height: 18px; display: block; pointer-events: none; flex: none; }
+#reader.on header .winactions button { width: 32px; height: 32px; padding: 0; }
+#reader.on header .winactions { gap: 8px; }
+#reader.on header .vmodes { margin-right: 0; }
+/* 自动翻页倒计时角标：挂在按钮下方，独立于图标；未运行时隐藏（不显示 0s） */
+#reader.on header #autoBtn,
+.pdfx > header #pxAutoBtn { position: relative; overflow: visible; }
+.auto-badge {
+  position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%);
+  min-width: 24px; padding: 1px 4px; box-sizing: border-box;
+  font-size: 10px; line-height: 1.2; text-align: center; white-space: nowrap;
+  border-radius: 6px; background: var(--card); color: var(--ink-2);
+  border: 1px solid var(--line); pointer-events: none; z-index: 2;
+  font-variant-numeric: tabular-nums;
+}
+.auto-badge[hidden] { display: none; }
+/* 窄窗口：隐藏次要图标，标题让出空间，图标间距收紧到 4px */
 @media (max-width: 900px) {
+  #reader.on header { column-gap: 4px; padding-left: 8px; padding-right: 8px; }
+  #reader.on header .hgroup { gap: 4px; }
   #reader.on header .optional { display: none !important; }
-  #reader.on header #rstat { max-width: 30vw; }
+  #reader.on header #rstat { max-width: 30vw; font-size: 13px; }
+  #reader.on header button,
+  #reader.on header .vmodes button { width: 28px; height: 28px; }
+  #reader.on header .winactions button { width: 28px; height: 28px; }
+  #reader.on header .winactions { gap: 4px; }
 }
+
+/* 0.2.10 收口：PDF 顶栏与 EPUB 顶栏同一套三栏图标布局 */
+#pdfx > header {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  column-gap: 8px; padding: 0 12px; height: var(--topbar-h, 46px); box-sizing: border-box;
+}
+#pdfx > header .hgroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#pdfx > header .hgroup.hright { justify-content: flex-end; }
+#pdfx > header #pxStatusText {
+  position: static; transform: none; grid-column: 2; justify-self: center; min-width: 0;
+  max-width: min(42vw, 560px);
+}
+#pdfx > header button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; box-sizing: border-box; padding: 0; margin: 0;
+  font-size: 15px; line-height: 1;
+}
+#pdfx > header button svg { width: 18px; height: 18px; display: block; pointer-events: none; flex: none; }
+#pdfx > header .vmodes { gap: 0; }
+#pdfx > header .px-zoom { min-width: 40px; }
+@media (max-width: 900px) {
+  #pdfx > header { column-gap: 4px; padding: 0 8px; }
+  #pdfx > header .hgroup { gap: 4px; }
+  #pdfx > header .optional { display: none !important; }
+  #pdfx > header #pxStatusText { max-width: 30vw; font-size: 13px; }
+  #pdfx > header button { width: 28px; height: 28px; }
+}
+
+/* 0.2.10 收口：去掉纸张卡片后，正文区两侧不再需要 30px 的“纸页外圈”，收为 12px；
+   左右相同，连续滚动仍保持对称。 */
+#reader.on.windows-mode .pages,
+#reader.on.windows-mode[data-sheet] .pages {
+  padding-left: 12px; padding-right: 12px;
+}
+/* 分页模式没有滚动条：取消为连续滚动对称而预留的两侧滚动条位（各 15px），把宽度让给正文。
+   连续滚动模式仍保留该预留，左右留白保持对称。 */
+#reader.on .pages.paged { scrollbar-gutter: auto; }
 
 /* 0.2.10 任务B：侧栏底色统一 —— 顶部工具行原来用的是面板色，与侧栏其余部分不同色；
    侧栏各层一律用侧栏底色，不画阴影。默认展开与记忆上次状态由原有逻辑负责，这里不改。 */

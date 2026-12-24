@@ -3071,11 +3071,15 @@ function fmtDate(v) {
 window.addEventListener("resize", () => scheduleVirtualRender(true));
 // 0.2.1：窗口变宽变窄时列表弹性列重算，始终保持铺满
 let listResizeRaf = 0;
-window.addEventListener("resize", () => {
-  if (listResizeRaf) return;
-  listResizeRaf = requestAnimationFrame(() => {
-    listResizeRaf = 0;
-    if (!homeOpen && viewMode === "list" && books.length) render(books);
+// 0.2.10 收口：本模块执行期间若窗口大小先变化，回调里用到的 homeOpen 等变量还没初始化，
+// 会报“无法在初始化前访问”。改为等 DOM 就绪后再挂 resize 监听（模块脚本先于该事件执行完）。
+window.addEventListener("DOMContentLoaded", () => {
+  window.addEventListener("resize", () => {
+    if (listResizeRaf) return;
+    listResizeRaf = requestAnimationFrame(() => {
+      listResizeRaf = 0;
+      if (!homeOpen && viewMode === "list" && books.length) render(books);
+    });
   });
 });
 
@@ -3680,6 +3684,9 @@ async function openBookInPlace(b) {
 
   curKey = b.key;
   curTitle = (b && b.title) || "";
+  // 0.2.10 收口：切书时清掉上一本的自动翻页计时器与倒计时，避免倒计时残留到下一本书；
+  // 是否重新开始自动翻页仍由阅读设置里的开关决定（loadBookPrefs → applyRset 会重新调度）
+  stopAuto();
   // 0.1.72 补全：拉一次这本书的阅读节奏，底栏把「约剩 N 页」换算成分钟
   invoke("reading_pace", { key: curKey })
     .then((p) => { paceSec = p && p.sec_per_page > 0 ? p.sec_per_page : 0; })
@@ -4690,7 +4697,9 @@ function pxSyncButtons() {
   // 与 EPUB 顶栏同款三按钮，状态来自同一个 pdfx.mode
   const vm = $("pxViewModes");
   if (vm) for (const b of vm.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === pdfx.mode);
-  $("pxFit").textContent = pdfx.fit === "page" ? "整页" : "宽度";
+  // 0.2.10 收口：适应方式按钮已图标化，状态改为标题 + .on 高亮，不再改按钮文字
+  $("pxFit").title = pdfx.fit === "page" ? "整页（F 切换为适应宽度）" : "适应宽度（F 切换为整页）";
+  $("pxFit").classList.toggle("on", pdfx.fit === "page");
   $("pxZoom").textContent = Math.round(pdfx.zoom * 100) + "%";
   $("pxInvert").classList.toggle("on", pdfx.invert);
   const sideOn = $("pxSide") && $("pxSide").classList.contains("on");
@@ -5385,7 +5394,16 @@ if ($("pxSideHideBtn")) $("pxSideHideBtn").onclick = () => {
 };
 if ($("pxSideSetBtn")) $("pxSideSetBtn").onclick = () => setRsetOpen(true);
 // 0.2.7：关闭按钮行为与 EPUB 一致（独立窗口关窗，内嵌退回书库）
-if ($("pxClose")) $("pxClose").onclick = () => closePdf();
+if ($("pxClose")) $("pxClose").onclick = () => {
+  // 0.2.10 收口：与 EPUB 顶栏的关闭一致 —— 独立阅读窗口关窗，内嵌阅读回到书库
+  if (READER_MODE) closeReaderWindow();
+  else closePdf();
+};
+// 0.2.10 收口：顶栏窗口控制（最小化 / 最大化还原），复用 Rust 侧已有命令
+for (const [id, cmd] of [["rdMin", "minimize_window"], ["pxMin", "minimize_window"], ["rdMax", "toggle_maximize_window"], ["pxMax", "toggle_maximize_window"]]) {
+  const el = $(id);
+  if (el) el.onclick = () => { invoke(cmd).catch(() => {}); };
+}
 // 0.2.7：PDF 书签按钮 = 在当前页加书签并展开侧栏书签列表（同一套书签表数据）
 if ($("pxBmBtn")) $("pxBmBtn").onclick = async () => {
   if (!pdfx) return;
@@ -6117,9 +6135,10 @@ function computePagedMetrics({ hostW, hostH, mL, mR, mT, mB, gap, isDouble, topB
   const pageGap = isDouble ? Math.round(gap) : 0;
   // 0.2.10 任务B：没有纸张卡片，文字列本身就是一页。
   // 单页 = 页宽设置（560–820，由调用方 getMaxPageW(false) 给出），窄窗口下不超过可用宽；
-  // 双页 = 两页总宽最大 1440，窄窗口下铺满可用宽；中缝从可用宽里先扣掉。
+  // 双页 = 两页总宽最大 1560，窄窗口下铺满可用宽；中缝从可用宽里先扣掉。每页最大 660。
+  // 0.2.10 收口：1600×900 窗口实测 host 1252 / 可用宽 1236（正文区两侧外边距由 30 减到 12）/ 中缝 32 / 每页 602。
   let pageW = cols === 2
-    ? Math.floor((Math.min(1440, availW) - pageGap) / 2)
+    ? Math.floor((Math.min(1560, availW) - pageGap) / 2)
     : Math.min(availW, Math.floor(maxPageW));
   // 每列（每页）最宽 660，避免大屏下一行字过长；整体仍由 offsetX 居中
   pageW = Math.max(80, Math.min(660, pageW));
@@ -9470,13 +9489,22 @@ window.addEventListener("keydown", (ev) => {
 function syncAutoBtn() {
   const AUTO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
   const running = !!rset.auto && (!!autoTimer || !!autoRaf);
-  const label = running ? `${autoLeft}s` : "";
+  // 倒计时角标：仅分页模式（autoTimer 在走）且剩余秒数 > 0 时显示；滚动模式按速度滚动，没有倒计时
+  const showCnt = !!rset.auto && !!autoTimer && autoLeft > 0;
   const b = $("autoBtn");
-  if (b) { b.classList.toggle("on", !!rset.auto); b.title = running ? "自动翻页进行中" : (rset.auto ? "自动翻页（已暂停）" : "自动翻页"); b.innerHTML = AUTO_SVG + (label ? `<span class="cnt">${label}</span>` : ""); }
-  // 0.2.5：PDF 顶栏的自动按钮共用同一个 rset.auto 状态源
+  if (b) {
+    b.classList.toggle("on", !!rset.auto);
+    b.title = running ? "自动翻页进行中" : (rset.auto ? "自动翻页（已暂停）" : "自动翻页");
+    b.innerHTML = AUTO_SVG + `<span class="auto-badge"${showCnt ? "" : " hidden"}>${showCnt ? autoLeft + "s" : ""}</span>`;
+  }
+  // 0.2.5：PDF 顶栏的自动按钮共用同一个 rset.auto 状态源（0.2.10 收口：同样图标 + 独立倒计时角标）
   const pb = $("pxAutoBtn");
-  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.textContent = running ? `❚❚ ${autoLeft}s` : (rset.auto ? "❚❚ 暂停" : "▷ 自动"); }
+  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.title = b ? b.title : "自动翻页"; pb.innerHTML = b ? b.innerHTML : AUTO_SVG; }
 }
+
+// 0.2.10 收口：自动翻页按钮 —— 倒计时不再写进按钮文字（会撑破图标，滚动模式下还会显示 0s），
+// 改为按钮下方独立角标；只在分页模式的计时器确实在走、且剩余秒数大于 0 时显示。
+// 复用现有 autoTimer / autoLeft，不另起一套计时器。
 
 function stopAuto() {
   if (autoTimer) {
