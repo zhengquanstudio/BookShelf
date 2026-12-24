@@ -84,6 +84,8 @@ pub struct Metadata {
     pub title: Option<String>,
     pub subtitle: Option<String>,
     pub author_raw: Option<String>,
+    /// 0.2.10：译者（`dc:contributor` role=trl / 版权页「译」）。books 表同名列。
+    pub translator: Option<String>,
     pub isbn: Option<String>,
     pub publisher: Option<String>,
     pub publish_date: Option<String>,

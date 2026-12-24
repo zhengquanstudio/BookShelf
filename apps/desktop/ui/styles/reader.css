@@ -19,6 +19,10 @@
     --soft: #faf7f0;
     --hover: #e7e1d3;
     --selected: #ded5c2;
+    /* 0.2.11 C1：顶栏 / 底栏实际高度变量，供滚动容器 scroll-padding 与分页上下留白
+       计算（留白 = 栏高 + 四向边距 --r-mt/--r-mb，避免首末行被悬浮栏遮挡） */
+    --topbar-h: 46px;
+    --bottombar-h: 28px;
     position: fixed; inset: 0;
     background: var(--paper); color: var(--ink); display: none; flex-direction: column; z-index: 50;
   }
@@ -45,7 +49,8 @@
   /* ---------- B1-04 统一侧栏：目录 / 书签 / 笔记 / 搜索 ---------- */
   .rsb {
     width: 268px; flex: none; display: flex; flex-direction: column; min-height: 0;
-    border-right: 1px solid var(--line); background: var(--panel-2);
+    border-right: 1px solid var(--line); background: var(--sidebar-bg);
+    box-shadow: 2px 0 8px rgba(0, 0, 0, .06);
   }
   .reader.sb-off .rsb { display: none; }
   /* 0.2.8：侧栏顶部工具行（隐藏 / 搜索 / 阅读设置），EPUB 与 PDF 共用同一套样式 */
@@ -165,7 +170,9 @@
   .trow.sub.lv3 > a { padding-left: 14px; }
   .trow.sub.lv4 > a, .trow.sub.lv5 > a, .trow.sub.lv6 > a { padding-left: 24px; }
   .sublist { margin-top: 1px; margin-bottom: 2px; }
-  .pages { flex: 1; overflow: auto; background: var(--card); scroll-behavior: auto; }
+  .pages { flex: 1; overflow: auto; background: var(--reader-bg); scroll-behavior: auto;
+    /* 0.2.10 批次3：滚动条稳定占位，避免纵向滚动条挤占右侧宽度导致正文整体偏左（左右不对称） */
+    scrollbar-gutter: stable both-edges; }
   #bookHost { min-height: 100%; box-sizing: border-box; }
   /* 0.1.86：页边距统一由 #bookHost 的 padding（Aa 设置里的上下左右）负责，
      这里再叠一层会把正文挤到纸面外，双页时尤其明显。 */
@@ -220,13 +227,13 @@
   .bm .rh button { border: 0; background: transparent; font-size: 15px; color: var(--muted); cursor: pointer; }
   .bm .bact { padding: 10px 16px; border-bottom: 1px solid var(--line); }
   .bm .bact button { width: 100%; padding: 7px 0; font-size: 12px; background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: 7px; cursor: pointer; }
-  .bm .blist { flex: 1; overflow: auto; padding: 8px 12px 20px; }
+  .bm .blist { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 8px 12px 20px; }
   .bm .bgroup { margin: 10px 0 4px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
   .bm .brow { position: relative; padding: 8px 26px 9px 10px; margin-bottom: 4px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
   .bm .brow:hover { background: var(--hover-bg-3); border-color: var(--line); }
   .bm .brow.cur { border-color: var(--accent); background: var(--selected); }
   .bm .brow .bx { font-size: 12px; color: var(--ink-2); line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .bm .brow .bn { font-size: 11px; color: var(--accent-ink); margin-top: 4px; }
+  .bm .brow .bn { font-size: 11px; color: var(--accent-ink); margin-top: 4px; overflow-wrap: anywhere; word-break: break-all; }
   .bm .brow .bt { font-size: 10px; color: var(--muted-2); margin-top: 3px; }
   .bm .brow .del { position: absolute; right: 4px; top: 6px; border: 0; background: transparent; color: var(--muted-2); font-size: 12px; cursor: pointer; padding: 2px 4px; }
   .bm .brow .del:hover { color: var(--danger); }
@@ -264,7 +271,7 @@
   .np .row-actions button.danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
   /* 0.2.8 Batch 5A.9：笔记列表完整多行显示，不再单行/两行截断 */
   .np .brow .bx { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; word-break: break-word; }
-  .np .brow .bn { display: block; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+  .np .brow .bn { display: block; white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere; max-width: 100%; line-height: 1.55; }
   .np .brow .bn.empty { color: var(--muted-2); font-size: 11px; }
   .np .nact { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
   .np .nact button { font: inherit; font-size: 10.5px; padding: 2px 9px; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); }
@@ -775,16 +782,18 @@ body.win-reader { background: var(--r-paper, #191817); overflow: hidden; }
 /* 分页模式下纸页高度跟着容器走，别把卡片撑出屏幕 */
 .reader[data-sheet="sheet"] .pages.paged #bookHost,
 .reader[data-sheet="book"] .pages.paged #bookHost { height: 100%; }
-/* 0.2.5：页容器留白 + 边框 + 阴影；双页加书脊间隙，溢出裁剪 */
+/* 0.2.5：页容器留白 + 边框 + 阴影；双页加书脊间隙，溢出裁剪。
+   0.2.10 C1 二修：host padding 置 0，四向边距改由 shadow 内 .paged-viewport 的
+   offsetX/safeTop 消费，避免与 measurePaged 的 host.clientWidth 双扣。 */
 .reader .pages.paged #bookHost {
-  padding: 24px 32px; box-sizing: border-box; overflow: hidden;
+  padding: 0; box-sizing: border-box; overflow: hidden;
 }
 .reader[data-sheet="off"] .pages.paged #bookHost {
   border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   box-shadow: 0 6px 24px rgba(0,0,0,.08); border-radius: 4px;
 }
 .reader[data-sheet="sheet"] .pages.paged #bookHost,
-.reader[data-sheet="book"] .pages.paged #bookHost { padding: 12px 18px; }
+.reader[data-sheet="book"] .pages.paged #bookHost { padding: 0; }
 .reader .pages.spread .paged-stage { column-gap: var(--r-gap, 28px); }
 .reader .pages.spread .page { overflow: hidden; }
 
@@ -852,7 +861,7 @@ body.win-reader #batchbar { display: none !important; }
   padding-left: clamp(20px, 3vw, 48px);
   padding-right: clamp(20px, 3vw, 48px);
 }
-.reader.windows-mode .pages.paged #bookHost { padding: 22px 26px; box-sizing: border-box; }
+.reader.windows-mode .pages.paged #bookHost { padding: 0; box-sizing: border-box; }
 
 /* ⑥ ⓘ 书籍详情：0.1.79 从右侧浮层改成居中弹层（遮罩 + 双栏，宽幅展示元数据与进度） */
 .rinfo-mask {
@@ -1130,13 +1139,18 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on.show-chrome header {
   transform: translateY(0); opacity: 1; pointer-events: auto;
 }
-/* 0.2.8 Batch 5A.6：顶栏始终覆盖整个阅读器，标题绝对居中，不再因左侧栏宽度改变位置 */
-#reader.on header .grow { flex: 1 1 10px; min-width: 0; }
+/* 0.2.8 Batch 5A.6：顶栏始终覆盖整个阅读器，标题居中，不再因左侧栏宽度改变位置。
+   0.2.10 批次4：标题从 position:absolute/left:50% 改回 flex 流内居中 —— 旧写法相对整个
+   header 居中，而 header 右侧被书签/笔记/搜索/阅读尺/单双页/自动/设置/跳转/全屏/关闭等
+   一串工具按钮占去约 720px，标题左 50% 会落到按钮区造成文字被按钮遮挡（窄窗更明显）。
+   现在标题作为 flex 项夹在两个 grow 之间，居中于「左工具与右按钮组之间的可用空间」，
+   左右按钮不参与标题的居中计算，任何窗口宽度都不重叠。 */
+#reader.on header .grow { flex: 1 1 0; min-width: 0; }
 #reader.on header button { padding: 6px 8px; font-size: 12px; }
-/* 0.2.8：顶栏中间章节标题（复用 #rstat，单行省略，绝对居中） */
+/* 0.2.8：顶栏中间章节标题（复用 #rstat，单行省略，flex 流内居中） */
 #reader.on header #rstat {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  max-width: min(36vw, calc(100% - 420px));
+  flex: 0 1 auto; min-width: 0;
+  max-width: min(36vw, 480px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-align: center; font-size: 12px; color: var(--muted);
   pointer-events: none; z-index: 0;
@@ -1165,7 +1179,11 @@ body.win-reader #batchbar { display: none !important; }
    分页纸页保持整页高度，边距由纸页内部 padding 控制 */
 #reader.on.windows-mode .pages:not(.paged) { padding-top: 62px; padding-bottom: 28px; }
 #reader.on.immers .pages:not(.paged) { padding-top: 62px; padding-bottom: 32px; }
-#reader .pages:not(.paged) { scroll-padding-top: 72px; scroll-padding-bottom: 36px; }
+/* 0.2.11 C1：连续模式滚动容器上下安全区 = 栏高 + 四向边距，首末行不被悬浮顶栏/底栏遮挡 */
+#reader .pages:not(.paged) {
+  scroll-padding-top: calc(var(--topbar-h, 46px) + var(--r-mt, 38px));
+  scroll-padding-bottom: calc(var(--bottombar-h, 28px) + var(--r-mb, 46px));
+}
 #reader.on.windows-mode .status { margin-bottom: 0; }
 #reader.on.windows-mode .rsb { position: static; }
 /* 0.2.7：#back 已隐藏，仅保留给脚本调用；顶栏信息区与 PDF 同构 */
@@ -1232,4 +1250,121 @@ body.win-reader #batchbar { display: none !important; }
   .reader.on:not(.sb-off) { --rd-sbw: 240px; }
   #reader.on header { gap: 4px; padding: 7px 8px; }
   #reader.on header button { padding: 5px 6px; font-size: 11.5px; }
+}
+/* 0.2.10：窄窗顶栏图标化——只保留符号图标，隐藏文字标签，标题不被两侧按钮挤压遮盖。
+   批次4：断点从 900px 提高到 1200px —— 中等宽度下右侧按钮组仍过宽（tool-label 尚在显示），
+   标题 flex 居中会与按钮抢空间；提前隐藏文字标签让按钮变窄，标题与按钮都更从容。 */
+@media (max-width: 1200px) {
+  #reader.on header .tool-label { display: none; }
+  #reader.on header #rstat { max-width: min(30vw, calc(100% - 240px)); }
+}
+
+/* 0.2.10 任务A（去纸页）：阅读区改为单层。
+   ① 纸外 / 纸内不再分两种底色，整个阅读区统一用主题纸色（文字颜色是按纸色配的，
+      夜间 / 纯黑主题下不会出现浅底深字）；
+   ② 连续滚动模式的正文容器不再画卡片底色、纹理、边框和阴影；
+      分页模式的纸张卡片在 app.js 的 PAGE_CSS 里隐藏（.paged-stage）。
+   写在文件末尾并带 #reader.on，是为了压过前面按 data-sheet 写的卡片样式。 */
+#reader.on .pages,
+#reader.on .pages.paged { background: var(--r-paper, var(--reader-bg)); }
+#reader.on .pages #bookHost,
+#reader.on .pages:not(.paged) #bookHost,
+#reader.on .pages.paged #bookHost {
+  background-color: transparent; background-image: none;
+  border: 0; box-shadow: none; border-radius: 0;
+}
+
+/* 0.2.10 任务B：阅读器顶栏三栏（左工具 | 居中标题 | 右工具），按钮只留图标。
+   两侧 1fr 等宽，标题落在中间一列，窗口任意宽度下都相对阅读区居中，
+   不再被左右按钮数量差挤偏。 */
+#reader.on header {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  column-gap: 8px; flex-wrap: nowrap;
+}
+#reader.on header .hgroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#reader.on header .hgroup.hright { justify-content: flex-end; }
+#reader.on header .hleft:empty { display: none; }
+#reader.on header #rstat {
+  grid-column: 2; justify-self: center; min-width: 0;
+  max-width: min(42vw, 560px);
+}
+#reader.on header button,
+#reader.on header .vmodes button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; box-sizing: border-box; padding: 0; margin: 0;
+}
+#reader.on header button svg { width: 18px; height: 18px; display: block; pointer-events: none; flex: none; }
+#reader.on header .winactions button { width: 32px; height: 32px; padding: 0; }
+#reader.on header .winactions { gap: 8px; }
+#reader.on header .vmodes { margin-right: 0; }
+/* 自动翻页倒计时角标：挂在按钮下方，独立于图标；未运行时隐藏（不显示 0s） */
+#reader.on header #autoBtn,
+.pdfx > header #pxAutoBtn { position: relative; overflow: visible; }
+.auto-badge {
+  position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%);
+  min-width: 24px; padding: 1px 4px; box-sizing: border-box;
+  font-size: 10px; line-height: 1.2; text-align: center; white-space: nowrap;
+  border-radius: 6px; background: var(--card); color: var(--ink-2);
+  border: 1px solid var(--line); pointer-events: none; z-index: 2;
+  font-variant-numeric: tabular-nums;
+}
+.auto-badge[hidden] { display: none; }
+/* 窄窗口：隐藏次要图标，标题让出空间，图标间距收紧到 4px */
+@media (max-width: 900px) {
+  #reader.on header { column-gap: 4px; padding-left: 8px; padding-right: 8px; }
+  #reader.on header .hgroup { gap: 4px; }
+  #reader.on header .optional { display: none !important; }
+  #reader.on header #rstat { max-width: 30vw; font-size: 13px; }
+  #reader.on header button,
+  #reader.on header .vmodes button { width: 28px; height: 28px; }
+  #reader.on header .winactions button { width: 28px; height: 28px; }
+  #reader.on header .winactions { gap: 4px; }
+}
+
+/* 0.2.10 收口：PDF 顶栏与 EPUB 顶栏同一套三栏图标布局 */
+#pdfx > header {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  column-gap: 8px; padding: 0 12px; height: var(--topbar-h, 46px); box-sizing: border-box;
+}
+#pdfx > header .hgroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#pdfx > header .hgroup.hright { justify-content: flex-end; }
+#pdfx > header #pxStatusText {
+  position: static; transform: none; grid-column: 2; justify-self: center; min-width: 0;
+  max-width: min(42vw, 560px);
+}
+#pdfx > header button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; box-sizing: border-box; padding: 0; margin: 0;
+  font-size: 15px; line-height: 1;
+}
+#pdfx > header button svg { width: 18px; height: 18px; display: block; pointer-events: none; flex: none; }
+#pdfx > header .vmodes { gap: 0; }
+#pdfx > header .px-zoom { min-width: 40px; }
+@media (max-width: 900px) {
+  #pdfx > header { column-gap: 4px; padding: 0 8px; }
+  #pdfx > header .hgroup { gap: 4px; }
+  #pdfx > header .optional { display: none !important; }
+  #pdfx > header #pxStatusText { max-width: 30vw; font-size: 13px; }
+  #pdfx > header button { width: 28px; height: 28px; }
+}
+
+/* 0.2.10 收口：去掉纸张卡片后，正文区两侧不再需要 30px 的“纸页外圈”，收为 12px；
+   左右相同，连续滚动仍保持对称。 */
+#reader.on.windows-mode .pages,
+#reader.on.windows-mode[data-sheet] .pages {
+  padding-left: 12px; padding-right: 12px;
+}
+/* 分页模式没有滚动条：取消为连续滚动对称而预留的两侧滚动条位（各 15px），把宽度让给正文。
+   连续滚动模式仍保留该预留，左右留白保持对称。 */
+#reader.on .pages.paged { scrollbar-gutter: auto; }
+
+/* 0.2.10 任务B：侧栏底色统一 —— 顶部工具行原来用的是面板色，与侧栏其余部分不同色；
+   侧栏各层一律用侧栏底色，不画阴影。默认展开与记忆上次状态由原有逻辑负责，这里不改。 */
+#reader.on .rsb,
+#reader.on .rsb-tools,
+#reader.on .rsb-book,
+#reader.on .rsb-tabs,
+#reader.on .rsb-pane,
+#reader.on .rsb-pane .rsb-filt {
+  background: var(--sidebar-bg); box-shadow: none;
 }

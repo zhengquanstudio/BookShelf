@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
+/// 跳过明细的条数上限：`skip_stats` 已做全量按原因聚合，明细只用于排查，
+/// 超过上限就只留样本，避免大量损坏/不支持文件把扫描结果撑爆。
+pub const MAX_SKIPPED_DETAILS: usize = 500;
+
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
     pub recursive: bool,
@@ -125,6 +129,9 @@ pub struct ScanSummary {
 /// 扫描一个根目录，返回候选清单。IO 错误按单个文件降级，不中断整轮。
 pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
     let mut summary = ScanSummary::default();
+    // 已写进 entries 的 skipped 明细条数（entries 混装 accepted 与 skipped，
+    // skipped 明细限流到 MAX_SKIPPED_DETAILS，accepted 不限制）
+    let mut skipped_details = 0usize;
     let exts: Vec<String> = if opts.extensions.is_empty() {
         crate::SUPPORTED_EXTENSIONS
             .iter()
@@ -160,9 +167,12 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             Err(e) => {
                 summary.skip_stats.unreadable += 1;
                 summary.skipped += 1;
-                summary
-                    .entries
-                    .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                if skipped_details < MAX_SKIPPED_DETAILS {
+                    summary
+                        .entries
+                        .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                    skipped_details += 1;
+                }
                 continue;
             }
         };
@@ -192,10 +202,13 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
         if size < opts.min_size_kb * 1024 {
             summary.skip_stats.too_small += 1;
             summary.skipped += 1;
-            summary.entries.push(skipped_entry(
-                path,
-                &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
-            ));
+            if skipped_details < MAX_SKIPPED_DETAILS {
+                summary.entries.push(skipped_entry(
+                    path,
+                    &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
+                ));
+                skipped_details += 1;
+            }
             continue;
         }
 
@@ -222,9 +235,12 @@ pub fn scan_dir(root: &Path, opts: &ScanOptions) -> Result<ScanSummary> {
             Err(e) => {
                 summary.skip_stats.hash_error += 1;
                 summary.skipped += 1;
-                summary
-                    .entries
-                    .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                if skipped_details < MAX_SKIPPED_DETAILS {
+                    summary
+                        .entries
+                        .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                    skipped_details += 1;
+                }
             }
         }
     }
@@ -300,8 +316,10 @@ pub fn scan_dir_incremental(
             Ok(m) => m,
             Err(e) => {
                 out.skip_stats.unreadable += 1;
-                out.skipped
-                    .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                if out.skipped.len() < MAX_SKIPPED_DETAILS {
+                    out.skipped
+                        .push(skipped_entry(path, &format!("读取文件信息失败: {e}")));
+                }
                 continue;
             }
         };
@@ -334,10 +352,12 @@ pub fn scan_dir_incremental(
         let size = meta.len();
         if size < opts.min_size_kb * 1024 {
             out.skip_stats.too_small += 1;
-            out.skipped.push(skipped_entry(
-                path,
-                &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
-            ));
+            if out.skipped.len() < MAX_SKIPPED_DETAILS {
+                out.skipped.push(skipped_entry(
+                    path,
+                    &format!("文件过小（{} 字节 < {} KB）", size, opts.min_size_kb),
+                ));
+            }
             continue;
         }
         let mtime = meta
@@ -378,8 +398,10 @@ pub fn scan_dir_incremental(
             }
             Err(e) => {
                 out.skip_stats.hash_error += 1;
-                out.skipped
-                    .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                if out.skipped.len() < MAX_SKIPPED_DETAILS {
+                    out.skipped
+                        .push(skipped_entry(path, &format!("计算指纹失败: {e}")));
+                }
             }
         }
     }
@@ -592,5 +614,37 @@ mod tests {
         assert_eq!(diff.added.len(), 1);
         assert_eq!(diff.removed.len(), 1);
         assert!(diff.changed.is_empty());
+    }
+
+    #[test]
+    fn caps_skipped_details_at_limit() {
+        let dir = std::env::temp_dir().join("bookshelf-skipcap-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 造 MAX_SKIPPED_DETAILS + 20 个小文件（全部 too_small），验证明细限流、计数全量
+        let total = MAX_SKIPPED_DETAILS + 20;
+        for i in 0..total {
+            std::fs::write(dir.join(format!("small_{i}.epub")), vec![1u8; 4]).unwrap();
+        }
+        let opts = ScanOptions {
+            min_size_kb: 50,
+            ..Default::default()
+        };
+        // 全量 scan_dir：skipped 总数正确，entries 里 skipped 明细不超过上限
+        let summary = scan_dir(&dir, &opts).unwrap();
+        assert_eq!(summary.skipped, total);
+        assert_eq!(summary.skip_stats.too_small, total);
+        let skipped_details = summary
+            .entries
+            .iter()
+            .filter(|e| e.skip_reason.is_some())
+            .count();
+        assert_eq!(skipped_details, MAX_SKIPPED_DETAILS);
+
+        // 增量 scan_dir_incremental：skipped 明细同样限流
+        let inc = scan_dir_incremental(&dir, &opts, &std::collections::HashMap::new()).unwrap();
+        assert_eq!(inc.skip_stats.too_small, total);
+        assert_eq!(inc.skipped.len(), MAX_SKIPPED_DETAILS);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

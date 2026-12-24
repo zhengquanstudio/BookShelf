@@ -12,6 +12,7 @@
 
 use crate::isbn;
 use crate::naming;
+use crate::textutil::truncate_utf8;
 use anyhow::Result;
 use chrono::Datelike;
 use rusqlite::Connection;
@@ -62,7 +63,7 @@ fn decode_entities(input: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         rest = &rest[pos..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        let Some(end) = truncate_utf8(rest, 12).find(';') else {
             out.push('&');
             rest = &rest[1..];
             continue;

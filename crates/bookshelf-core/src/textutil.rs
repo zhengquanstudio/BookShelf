@@ -51,6 +51,24 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// 按字节上限安全截断 UTF-8：`max_bytes` 落在多字节字符中间时回退到上一个字符边界，
+/// 绝不 panic、绝不产出非法 UTF-8。字节数未超上限时原样返回。
+pub fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// `truncate_utf8` 的拥有版本。
+pub fn truncate_utf8_owned(s: &str, max_bytes: usize) -> String {
+    truncate_utf8(s, max_bytes).to_string()
+}
+
 /// 切扩展名：`(stem, ext)`，`ext` 含点；不像扩展名（>5 位 / 非 ASCII 字母数字 / 开头就是点）就返回 `(name, "")`。
 pub fn split_ext(name: &str) -> (&str, &str) {
     match name.rfind('.') {
@@ -101,5 +119,33 @@ mod tests {
         assert_eq!(split_ext("noext"), ("noext", ""));
         assert_eq!(split_ext(".隐藏"), (".隐藏", ""));
         assert_eq!(split_ext("bad.toolongext"), ("bad.toolongext", ""));
+    }
+
+    #[test]
+    fn truncate_utf8_never_panics_on_multibyte() {
+        // 中文 3 字节/字，emoji 4 字节；逐个字节位置切都不 panic 且产出合法 UTF-8
+        let s = "八次危机与三农问题";
+        for n in 0..=s.len() {
+            let t = truncate_utf8(s, n);
+            assert!(t.len() <= n);
+            assert!(std::str::from_utf8(t.as_bytes()).is_ok());
+            assert!(s.starts_with(t));
+        }
+        // 原 400 字节 panic 场景：第 400 字节落在「次」字（398..401）中间
+        let long = "温铁军八次危机".repeat(40); // 8 字 × 40 = 320 字节，不够，再加
+        let long = format!("{long}{}", "与三农".repeat(60)); // 补齐超 400 字节
+        assert!(long.len() > 400);
+        // 第 400 字节不在字符边界时回退到 399，但绝不 panic、产出合法 UTF-8
+        let t = truncate_utf8(&long, 400);
+        assert!(t.len() <= 400);
+        assert!(long.is_char_boundary(t.len()));
+        assert!(std::str::from_utf8(t.as_bytes()).is_ok());
+        assert!(long.starts_with(t));
+    }
+
+    #[test]
+    fn truncate_utf8_owned_and_under_limit() {
+        assert_eq!(truncate_utf8("短", 100), "短");
+        assert_eq!(truncate_utf8_owned("中文emoji😀", 6), "中文");
     }
 }

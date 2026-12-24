@@ -422,6 +422,20 @@
   }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+  /* 0.2.10 启动兜底：首屏 8 秒没出来时的提示条（app.js showBootStall） */
+  .boot-stall {
+    position: fixed; left: 50%; top: 40%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    background: var(--panel); color: var(--ink-main); font-size: 14px;
+    padding: 20px 26px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.14);
+    z-index: 60; max-width: 70vw; text-align: center;
+  }
+  .boot-stall small { color: var(--ink-light); font-size: 12px; }
+  .boot-stall button {
+    border: 1px solid var(--line); background: var(--hover-bg); color: var(--ink-main);
+    border-radius: 7px; padding: 6px 16px; cursor: pointer;
+  }
+
   /* ---------- 图书详情 Inspector ---------- */
   .inspector {
     position: relative; width: auto; min-width: 0; height: auto;
@@ -502,10 +516,11 @@
   .mb { padding: 14px 18px; overflow: auto; }
   .formgrid { display: grid; grid-template-columns: 88px 1fr; gap: 8px 12px; align-items: start; }
   .formgrid label { font-size: 12.5px; color: var(--ink-3); padding-top: 7px; }
-  .formgrid input, .formgrid textarea {
+  .formgrid input, .formgrid textarea, .formgrid select {
     width: 100%; box-sizing: border-box; padding: 6px 9px; font-size: 12.5px; color: var(--ink);
     border: 1px solid var(--line-3); border-radius: 7px; background: var(--card); font-family: inherit;
   }
+  .formgrid select { height: 31px; cursor: pointer; }
   .formgrid textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
   .coveredit { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 12px; }
   .coveredit img { width: 90px; height: 128px; object-fit: cover; border-radius: 8px; background: var(--cover-a); border: 1px solid var(--line); }
@@ -854,6 +869,16 @@ aside.nav { gap: 14px; padding: 16px 12px 40px; }
   color: var(--ink-2); font-size: 13px; line-height: 1; cursor: pointer;
 }
 .nav-title .cat-add:hover { border-color: var(--accent); color: var(--accent); }
+/* 0.2.10：元数据编辑里的分类「+ 新建分类」按钮，与输入框并排 */
+.cat-inline { display: flex; gap: 6px; align-items: center; }
+.cat-inline input { flex: 1; width: auto; min-width: 0; }
+.cat-inline .cat-add2 {
+  flex: none; width: 26px; height: 26px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line-3); border-radius: 7px; background: var(--card);
+  color: var(--ink-2); font-size: 15px; line-height: 1; cursor: pointer;
+}
+.cat-inline .cat-add2:hover { border-color: var(--accent); color: var(--accent); }
 .nav-items { display: flex; flex-direction: column; gap: 2px; }
 .nav-group.collapsed .nav-items { display: none; }
 aside.nav .row { gap: var(--sp-2); }
@@ -1192,6 +1217,7 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 /* ---------- 0.2.6 导入暂存区（0.2.8：批量栏吸底 + 封面占位 + 低置信度柔和橙标） ---------- */
 .stagebox { width: min(980px, 96vw); }
 .stage-count { font-weight: 400; color: var(--ink-light); font-size: 12px; margin-left: 6px; }
+.stage-progress { font-weight: 400; color: var(--accent); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .stage-bulk {
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
   padding: 10px 18px; border-top: 1px solid var(--line);
@@ -1206,6 +1232,9 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .stage-bulk button.primary, .mf button.primary, .stage-row-act button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .stage-bulk button.warn { color: var(--warn, #9a5b00); border-color: color-mix(in srgb, var(--warn, #d69126) 45%, var(--line)); background: color-mix(in srgb, var(--warn, #d69126) 8%, var(--card)); }
 .stage-bulk button.warn:hover { background: color-mix(in srgb, var(--warn, #d69126) 16%, var(--card)); }
+/* 0.2.10：批量动作按钮选中态（三选一互斥高亮，与行内 .on 一致） */
+.stage-bulk button.on { background: var(--accent); color: var(--accent-fg, #fff); border-color: var(--accent); }
+.stage-bulk button:disabled, .stage-row-act button:disabled, .mf button:disabled { opacity: .45; cursor: not-allowed; }
 .stage-list { padding: 6px 18px 8px; max-height: 58vh; overflow: auto; }
 .stage-row {
   display: grid; grid-template-columns: 48px minmax(0, 1.6fr) minmax(0, 1fr) 74px 122px auto;
@@ -1245,8 +1274,27 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
   color: #9a5b00; border: 1px solid color-mix(in srgb, #d69126 36%, transparent);
   font-weight: 600;
 }
+/* 0.2.10：行级解析/入库状态小字 */
+.stage-meta .row-status { display: block; margin-top: 3px; font-size: 10.5px; color: var(--ink-light); font-variant-numeric: tabular-nums; }
+.stage-meta .row-status.enriching, .stage-meta .row-status.importing { color: var(--accent); }
+.stage-meta .row-status.imported { color: var(--ok, #2f9e6e); }
+.stage-meta .row-status.failed { color: #d64545; }
 .stage-row-act { display: flex; gap: 3px; flex-wrap: nowrap; }
 .stage-row-act button { padding: 3px 7px; font-size: 11.5px; border-radius: 6px; }
 .stage-hint { margin-right: auto; font-size: 11.5px; color: var(--ink-light); align-self: center; }
 .stage-hint.warn { color: var(--warn, #9a5b00); }
 .stage-empty { padding: 40px 12px; text-align: center; color: var(--ink-light); font-size: 13px; }
+
+/* 0.2.10 任务C：Hero 封面降高 —— 不再随卡片拉伸，高度随窗口高度在 220–280px 之间，
+   宽高比固定 3 : 4.2，最宽 210px；封面图铺满封面框；封面右上角的格式徽章不再显示。 */
+.hero-cover {
+  height: clamp(220px, 26vh, 280px); aspect-ratio: 3 / 4.2; max-width: 210px;
+  align-self: center; flex: 0 0 auto; min-width: 0; overflow: hidden;
+}
+.hero-cover img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
+.hero-cover .fmt-badge, .hero-cover .format-badge, .hero-cover .cover-badge { display: none !important; }
+/* 0.2.10 收口：封面与右侧信息组垂直居中 —— 信息组不再撑满卡片高度并顶对齐，
+   标题不再贴 Hero 顶部；卡片高度由内容决定。 */
+.hero-card { align-items: center; }
+.hero-info { height: auto; justify-content: center; }
+.hero-title { margin-top: 0; line-height: 1.25; }

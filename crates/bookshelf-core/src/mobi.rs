@@ -10,7 +10,7 @@
 //!
 //! 不做的：DRM、HUFF/CDIC 压缩、KF8 的 FDST 精确重组、字体与 CSS、索引表。
 
-use crate::textutil::strip_tags;
+use crate::textutil::{strip_tags, truncate_utf8};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -587,7 +587,7 @@ fn lead_text(seg: &str) -> Option<String> {
     let cut = s
         .find("</p>")
         .map(|i| &s[..i])
-        .unwrap_or_else(|| &s[..s.len().min(400)]);
+        .unwrap_or_else(|| truncate_utf8(s, 400));
     let text = strip_tags(cut);
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let t = t.trim();
@@ -618,7 +618,7 @@ fn heading_text(seg: &str) -> Option<String> {
         .map(|k| gt + k)
         .or_else(|| low[gt..].find("</h2>").map(|k| gt + k))
         .or_else(|| low[gt..].find("</h3>").map(|k| gt + k))
-        .unwrap_or_else(|| (gt + 120).min(seg.len()));
+        .unwrap_or_else(|| truncate_utf8(&seg[gt..], 120).len() + gt);
     let inner = strip_tags(&seg[gt..close]);
     let t = inner.split_whitespace().collect::<Vec<_>>().join(" ");
     let t = t.trim();
