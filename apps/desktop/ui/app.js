@@ -437,7 +437,7 @@ async function fillPdfCovers() {
     let doc = null;
     try {
       // 0.2.4：同样改为字节直读，避免打包后 url 回退成 HTML（Unexpected token '<'）。
-      const bytes = await invoke("read_book_bytes", { key: b.key });
+      const bytes = await pdfBookBytes(b.key);
       doc = await lib.getDocument({
         data: new Uint8Array(bytes),
         cMapUrl: pxUrl(PX_CMAPS),
@@ -3781,7 +3781,7 @@ async function openBookInPlace(b) {
 
   const startRatio = saved ? saved.ratio : 0;
   if (isPaged()) {
-    buildPagedChapter(paged.idx, startRatio);
+    buildPagedChapter(paged.idx, startRatio, false, saved);
     loadAnnots();
     refreshSideLists();
     return;
@@ -3792,8 +3792,11 @@ async function openBookInPlace(b) {
   loadAnnots();
   refreshSideLists();
   requestAnimationFrame(() => {
-    scrollToHref(startHref, startRatio);
-    setTimeout(() => scrollToHref(startHref, startRatio), 350);
+    // 0.2.11：先按 CFI / 原文回到同一句话，失败再按章节 + 比例
+    if (!(saved && seekToLocator(saved))) scrollToHref(startHref, startRatio);
+    setTimeout(() => {
+      if (!(saved && seekToLocator(saved))) scrollToHref(startHref, startRatio);
+    }, 350);
   });
 }
 
@@ -3985,6 +3988,26 @@ function pxSay(msg, isErr) {
   if (s.textContent !== msg) s.textContent = msg;
 }
 
+// 0.2.11：PDF 字节改走二进制 IPC —— `read_book_bytes_binary` 返回 ArrayBuffer，直接交给 pdf.js；
+// 不再把几十 MB 拆成 JSON 数字数组（旧命令一本 50MB 的书要序列化上千万个数字）。
+// 旧 `read_book_bytes` 保留作兜底：二进制命令不存在 / 返回异常时退回去。大文件打印耗时。
+async function pdfBookBytes(key) {
+  const t0 = performance.now();
+  let bytes = null;
+  try {
+    const buf = await invoke("read_book_bytes_binary", { key });
+    if (buf instanceof ArrayBuffer) bytes = new Uint8Array(buf);
+    else if (buf && typeof buf === "object" && Number.isFinite(buf.byteLength)) bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  } catch (e) {
+    console.warn("PDF 二进制读取不可用，退回 JSON 读取", e);
+  }
+  if (!bytes) bytes = new Uint8Array(await invoke("read_book_bytes", { key }));
+  if (bytes.length >= 8 * 1024 * 1024) {
+    console.debug(`[pdf] 读取 ${(bytes.length / 1048576).toFixed(1)} MB 耗时 ${Math.round(performance.now() - t0)} ms`);
+  }
+  return bytes;
+}
+
 async function openPdf(b, view) {
   $("pdfx").hidden = false;
   // 0.2.5：左上信息区与 EPUB 同构 + 主题同步（去掉黑底）
@@ -4024,7 +4047,7 @@ async function openPdf(b, view) {
     // 0.2.4：不再用 url + Range fetch（打包后协议地址可能回退成 HTML），
     // 直接让 Rust command 把整本字节读出来交给 pdf.js。text layer 由 pdf.js 自己渲染，
     // 划词/高亮仍基于页面真实文字，不用 Rust 文本覆盖。
-    const bytes = await invoke("read_book_bytes", { key: b.key });
+    const bytes = await pdfBookBytes(b.key);
     pxSay("正在解析 PDF…");
     const task = lib.getDocument({
       data: new Uint8Array(bytes),
@@ -6046,7 +6069,8 @@ function pagedRatio() {
 }
 
 // 单章渲染进分栏容器，横向滚动即翻页
-function buildPagedChapter(idx, ratio, silent) {
+// 0.2.11：locator（{cfi, quote, href}）可选，首次定位优先按 CFI 回到同一句话，失败退回 ratio
+function buildPagedChapter(idx, ratio, silent, locator) {
   if (!chapters.length) return;
   closeFootnote();
   if (obs) {
@@ -6082,16 +6106,42 @@ function buildPagedChapter(idx, ratio, silent) {
   markCurrent(chapters[idx].href);
   applyAnnotHighlights();
 
-  const place = (r, preserve) => {
+  // 0.2.11：首次定位标记。新窗口第一帧常常还没布局好（宽为 0 → measurePaged 量不出总页数），
+  // 以前直接按 total=1 落到第 1 页，之后的「保留当前页」校准又把第 1 页保留下来，
+  // 于是「从上次位置继续」失效。现在：布局未就绪就下一帧重试；首次定位完成前，
+  // 保留模式也按初始定位（ratio / locator）处理。
+  let placed = false;
+  let placedAnchor = null;
+  const place = (r, preserve, tries = 0) => {
     // 0.2.8 Batch 5A.8：延迟重排不能打断正在播放的翻页动画，也不能把用户已翻到的页重置回初始比例
     if (preserve && pagedTurnRunning()) {
       setTimeout(() => { if (isPaged() && paged.idx === idx) place(r, true); }, 280);
       return;
     }
+    if (!flow.clientWidth || !$("bookHost").clientWidth) {
+      if (tries < 40) requestAnimationFrame(() => { if (isPaged() && paged.idx === idx) place(r, preserve, tries + 1); });
+      return;
+    }
     measurePaged();
-    const target = preserve
-      ? Math.min(paged.page, paged.total - 1)
-      : Math.round((r || 0) * (paged.total - 1));
+    const initial = !placed;
+    placed = true;
+    let target;
+    if (initial) {
+      // 首次定位：有 locator（CFI / 原文）就记下锚点 Range，之后字体替换、图片加载引起的
+      // 重排都回到这句话所在页，而不是保留页码（页码在重排后对应的已是另一段文字）
+      target = Math.round((r || 0) * (paged.total - 1));
+      if (locator) {
+        const anchor = locatorRange(locator);
+        const pg = anchor ? pageOfRange(anchor) : null;
+        if (pg != null) {
+          target = pg;
+          placedAnchor = anchor;
+        }
+      }
+    } else {
+      const pg = placedAnchor ? pageOfRange(placedAnchor) : null;
+      target = pg == null ? Math.min(paged.page, paged.total - 1) : pg;
+    }
     goPage(target, true);
   };
   requestAnimationFrame(() => {
@@ -6271,15 +6321,20 @@ function pagedTurnRunning() {
 }
 
 // 0.2.8 Batch 5A.8：字号/页宽/边距重排时保留当前页，且等翻页动画播完再瞬移校准，避免动画被取消成硬切
-function remeasurePagedPreserve() {
+function remeasurePagedPreserve(anchor) {
   if (!isPaged()) return;
   if (pagedTurnRunning()) {
-    setTimeout(remeasurePagedPreserve, 280);
+    setTimeout(() => remeasurePagedPreserve(anchor), 280);
     return;
   }
+  // 0.2.11：字号 / 页宽 / 边距重排前先记下视野第一句话（由 applyRset 在改样式之前取好传入），
+  // 重排后回到这句话所在的页，而不是回到原来的页码（页码在换字号后对应的已是另一段文字）。
+  // 没传锚点（窗口 resize 等外部调用）就按当前排版取一个。
+  const a = anchor || (curSection ? firstVisibleRange(curSection, viewRect()) : null);
   const p = paged.page;
   measurePaged();
-  goPage(Math.min(p, paged.total - 1), true);
+  const pg = a ? pageOfRange(a) : null;
+  goPage(pg == null ? Math.min(p, paged.total - 1) : pg, true);
 }
 
 const TURN_ANIMS = ["none", "fade", "slide", "cover", "curl"];
@@ -6706,11 +6761,222 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // R5-05：位置 + 进度一起上报，index/total 用来算整本百分比
+// 0.2.11：同时带上当前页第一句话的 CFI 与原文（见下方 CFI 定位），Rust 校验后存进 locator_json
 function posArgs(href, ratio) {
   const idx = Math.max(0, chapters.findIndex((c) => c.href === href));
   const seconds = readSeconds;
   readSeconds = 0;
-  return { key: curKey, href, ratio, index: idx, total: chapters.length, seconds };
+  const loc = chapters.length ? locatorAtView() : null;
+  const same = loc && loc.href === href;
+  return {
+    key: curKey, href, ratio, index: idx, total: chapters.length, seconds,
+    cfi: same ? loc.cfi : null, quote: same ? loc.quote : null,
+  };
+}
+
+// ---------------------------------------------------------------- 0.2.11 CFI：章内文字点定位
+// 阅读位置以前只存「章节 href + 章内比例」，换字号 / 单双页后同一个比例对应的文字会漂移。
+// 现在额外记下当前页第一句话的 EPUB CFI（章序号 + 元素路径 + 文字偏移，格式与 Rust
+// cfi.rs 一致）和那句话原文；恢复时优先按 CFI 找回同一句话，找不到再按原文搜一次，
+// 还找不到才退回旧的「章节 + 比例」，任何一步失败都不会白屏 / 卡死。
+// 路径约定：epubcfi(/6/<2*章序号+2>!/4/2<从 body 到文字节点的步骤>/1:<字符偏移>)
+//   元素步 = 2*k+2（第 k 个元素子节点），文字步 = 2*k+1（第 k 个文字子节点）。
+
+function cfiFromPoint(sec, node, offset) {
+  try {
+    const idx = Number(sec && sec.dataset.idx);
+    if (!sec || !(idx >= 0) || !node || node.nodeType !== 3) return null;
+    const steps = [];
+    let n = node;
+    while (n && n !== sec) {
+      const parent = n.parentNode;
+      if (!parent) return null;
+      if (n.nodeType === 3) {
+        let k = 0;
+        for (const c of parent.childNodes) { if (c === n) break; if (c.nodeType === 3) k++; }
+        steps.push("/" + (2 * k + 1));
+      } else if (n.nodeType === 1) {
+        let k = 0;
+        for (const c of parent.children) { if (c === n) break; k++; }
+        if (k >= parent.children.length) return null;
+        steps.push("/" + (2 * k + 2));
+      } else {
+        return null;
+      }
+      n = parent;
+    }
+    const off = Math.max(0, Math.min(node.data.length, offset | 0));
+    return `epubcfi(/6/${2 * idx + 2}!/4/2${steps.reverse().join("")}:${off})`;
+  } catch (e) {
+    return null;
+  }
+}
+
+const CFI_RE = /^epubcfi\(\/6\/(\d+)!\/4\/2((?:\/\d+(?::\d+)?)*)\)$/;
+function resolveCfi(sec, cfi) {
+  try {
+    const m = CFI_RE.exec(String(cfi || ""));
+    if (!m || !sec) return null;
+    const want = Number(m[1]) / 2 - 1;
+    if (Number(sec.dataset.idx) !== want) return null;
+    const steps = m[2] ? m[2].slice(1).split("/").map((s) => s.split(":").map(Number)) : [];
+    let node = sec;
+    let off = 0;
+    for (const [n, o] of steps) {
+      if (n % 2 === 0) {
+        const el = node.children[(n - 2) / 2];
+        if (!el) return null;
+        node = el;
+      } else {
+        const tn = Array.from(node.childNodes).filter((c) => c.nodeType === 3)[(n - 1) / 2];
+        if (!tn) return null;
+        node = tn;
+        off = o || 0;
+      }
+    }
+    const range = document.createRange();
+    if (node.nodeType === 1) {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let t;
+      while ((t = walker.nextNode())) { if (/\S/.test(t.data)) { node = t; break; } }
+      if (node.nodeType === 1) return null;
+      off = 0;
+    }
+    off = Math.max(0, Math.min(node.data.length - 1, off));
+    range.setStart(node, off);
+    range.setEnd(node, off + 1);
+    return range;
+  } catch (e) {
+    return null;
+  }
+}
+
+// CFI 路径在 DOM 里找不到时，按当时记下的那句话原文再找一次（空白差异容忍）
+function findQuote(sec, quote) {
+  try {
+    const q = String(quote || "").trim();
+    if (!sec || q.length < 6) return null;
+    const walker = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    const starts = [];
+    let all = "";
+    let t;
+    while ((t = walker.nextNode())) { starts.push(all.length); all += t.data; nodes.push(t); }
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(q.split(/\s+/).map(esc).join("\\s+"));
+    const hit = all.search(re);
+    if (hit < 0) return null;
+    let i = nodes.length - 1;
+    while (i > 0 && starts[i] > hit) i--;
+    const range = document.createRange();
+    range.setStart(nodes[i], hit - starts[i]);
+    range.setEnd(nodes[i], hit - starts[i] + 1);
+    return range;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 视野（分页：当前纸面；滚动：阅读区）内第一处可见文字的 Range
+function firstVisibleRange(sec, r) {
+  const walker = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const inside = (b) => b.right > r.left + 1 && b.left < r.right - 1 && b.bottom > r.top + 1 && b.top < r.bottom - 1;
+  let node;
+  while ((node = walker.nextNode())) {
+    const len = node.data.length;
+    if (!len || !/\S/.test(node.data)) continue;
+    range.setStart(node, 0);
+    range.setEnd(node, len);
+    const box = range.getBoundingClientRect();
+    if (!box.width && !box.height) continue;
+    if (!inside(box)) continue;
+    for (let i = 0; i < len; i++) {
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const c = range.getBoundingClientRect();
+      if ((c.width || c.height) && inside(c)) return range;
+    }
+  }
+  return null;
+}
+
+function viewRect() {
+  const root = $("bookHost") && $("bookHost").shadowRoot;
+  const vp = isPaged() && root && root.querySelector(".paged-viewport");
+  return (vp || $("pages")).getBoundingClientRect();
+}
+
+// 当前视野第一句话的定位信息；PDF / 漫画 / 还没渲染正文时返回 null
+// rect 可选：只看阅读区的某个子区域（双页切单页时用右半页）
+function locatorAtView(rect) {
+  try {
+    if (!curKey || (pdfx && !$("pdfx").hidden) || !$("bookHost")) return null;
+    const sec = curSection;
+    if (!sec || !sec.isConnected || !chapters.length) return null;
+    const range = firstVisibleRange(sec, rect || viewRect());
+    if (!range || range.startContainer.nodeType !== 3) return null;
+    const node = range.startContainer;
+    const off = range.startOffset;
+    const cfi = cfiFromPoint(sec, node, off);
+    if (!cfi) return null;
+    const quote = node.data.slice(Math.max(0, off - 16), off + 32).replace(/\s+/g, " ").trim();
+    return { cfi, quote, href: sec.dataset.href };
+  } catch (e) {
+    return null;
+  }
+}
+
+// 把保存的 locator（cfi / quote / href）解析回当前 DOM 里的 Range；三步都失败返回 null
+function locatorRange(locator) {
+  try {
+    if (!locator || typeof locator !== "object") return null;
+    const root = $("bookHost") && $("bookHost").shadowRoot;
+    const href = locator.href || (isPaged() ? (chapters[paged.idx] || {}).href : curHref);
+    const sec = root && href && root.querySelector(`.chap[data-href="${CSS.escape(String(href))}"]`);
+    if (!sec) return null;
+    return (locator.cfi && resolveCfi(sec, locator.cfi)) || findQuote(sec, locator.quote) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 分页：某个 Range 落在第几页（按文字列几何算，与 measurePaged 同一套数值）
+function pageOfRange(range) {
+  const root = $("bookHost") && $("bookHost").shadowRoot;
+  const flow = root && root.querySelector(".flow");
+  const m = paged.metrics;
+  if (!flow || !m) return null;
+  const prev = flow.style.transform;
+  flow.style.transform = "translateX(0)";
+  const fr = flow.getBoundingClientRect();
+  const rr = range.getBoundingClientRect();
+  flow.style.transform = prev;
+  if (!fr.width) return null;
+  const col = Math.max(0, Math.floor((rr.left - fr.left + 1) / (m.pageW + m.gap)));
+  return Math.min(paged.total - 1, Math.floor(col / m.cols));
+}
+
+// 连续滚动：把 locator 指向的那句话滚到视野上方；成功返回 true，失败由调用方退回比例
+function seekToLocator(locator) {
+  const range = locatorRange(locator);
+  if (!range) return false;
+  const pages = $("pages");
+  const rr = range.getBoundingClientRect();
+  const pr = pages.getBoundingClientRect();
+  if (isVertical()) {
+    pages.scrollLeft += rr.right - (pr.right - 40);
+  } else {
+    pages.scrollTop += rr.top - pr.top - 16;
+  }
+  const sec = (function (n) { while (n && n !== document) { if (n.classList && n.classList.contains("chap")) return n; n = n.parentNode; } return null; })(range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode);
+  if (sec && sec.dataset.href) {
+    curSection = sec;
+    curHref = sec.dataset.href;
+    markCurrent(curHref);
+  }
+  pendingSeek = null;
+  return true;
 }
 
 function savePagedPosition() {
@@ -6765,6 +7031,21 @@ function setMode(mode) {
     toast("竖排只支持连续滚动，已切回横排");
   }
   const anchor = curKey ? currentAnchor() : null;
+  // 0.2.11：切换前先记下视野里第一句话的 CFI，新模式按它重新落位，不再按比例漂移
+  const loc = curKey ? locatorAtView() : null;
+  // 单 → 双 → 单：双页视野的「第一句」在左页，直接按它回单页会倒退一页；
+  // 若右页第一句正是上次离开单页时记下的那句，优先用它，保证来回切换回到原处
+  let useLoc = loc;
+  if (curKey && isPaged() && mode !== "double" && lastSingleLoc) {
+    // 上次单页位置的那句话还在这幅双页视野里 → 按它回单页
+    const rg = locatorRange(lastSingleLoc);
+    if (rg) {
+      const rr = rg.getBoundingClientRect();
+      const vr = viewRect();
+      if (rr.right > vr.left && rr.left < vr.right && rr.bottom > vr.top && rr.top < vr.bottom) useLoc = lastSingleLoc;
+    }
+  }
+  if (curKey && isPaged() && rset.mode !== "double" && loc) lastSingleLoc = loc;
   changingMode = true;
   rset.mode = mode;
   applyRset();
@@ -6774,20 +7055,22 @@ function setMode(mode) {
   $("pages").scrollLeft = 0;
   $("pages").scrollTop = 0;
   if (isPaged()) {
-    buildPagedChapter(anchor.idx, anchor.ratio);
+    buildPagedChapter(anchor.idx, anchor.ratio, false, useLoc || null);
   } else {
     $("pages").classList.remove("paged");
     $("bookHost").style.height = "";
     $("pnav").classList.remove("on");
     buildFlow(chapters, anchor.idx);
     const href = chapters[anchor.idx].href;
-    const seek = () => scrollToHref(href, anchor.ratio);
+    const seek = () => { if (!(useLoc && seekToLocator(useLoc))) scrollToHref(href, anchor.ratio); };
     requestAnimationFrame(() => {
       seek();
       setTimeout(seek, 320);
     });
   }
 }
+// 上次处于单页模式时视野第一句的 locator（供 单→双→单 回位）
+let lastSingleLoc = null;
 
 $("viewModes").onclick = (ev) => {
   const b = ev.target.closest("button[data-mode]");
@@ -7697,10 +7980,10 @@ function jumpBm(b) {
   const idx = chapters.findIndex((c) => c.href === href);
   if (idx < 0) return;
   if (isPaged()) {
-    buildPagedChapter(idx, b.ratio);
+    buildPagedChapter(idx, b.ratio, false, { href, cfi: b.cfi, quote: b.text });
     return;
   }
-  const seek = () => scrollToHref(href, b.ratio);
+  const seek = () => { if (!seekToLocator({ href, cfi: b.cfi, quote: b.text })) scrollToHref(href, b.ratio); };
   seek();
   setTimeout(seek, 320);
 }
@@ -7750,6 +8033,8 @@ async function addBmHere(spot) {
   }
   try {
     const text = (sel ? sel.text : excerptAtView() || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    // 0.2.11：书签带 CFI（划词处或当前视野第一句话），跳转时按它精确定位
+    const cfi = (sel && sel.cfi) || (sel ? null : (locatorAtView() || {}).cfi) || null;
     await invoke("add_bookmark", {
       key: curKey,
       href: target.href,
@@ -7759,6 +8044,7 @@ async function addBmHere(spot) {
       note: "",
       color: "#ffe08a",
       kind: "bookmark",
+      cfi,
     });
     if (pdfx && !$("pdfx").hidden) await pxLoadAnnots(pdfx.key);
     else await loadBms();
@@ -7852,14 +8138,18 @@ function selectionSpot() {
   }
   let locationType = "cfi";
   let charOffset = null;
+  let cfi = null;
   if (href.startsWith("md:") || href.startsWith("docx-")) {
     const prefix = document.createRange();
     prefix.selectNodeContents(sec);
     prefix.setEnd(range.startContainer, range.startOffset);
     charOffset = prefix.toString().replace(/\s+/g, " ").trimStart().length;
     locationType = "char_offset";
+  } else if (range.startContainer.nodeType === 3) {
+    // 0.2.11：EPUB 摘录同时记 CFI，书签跳转时按它回到这句话
+    cfi = cfiFromPoint(sec, range.startContainer, range.startOffset);
   }
-  return { href, idx, ratio, chapter: (chapters[idx] || {}).title || "", text: text.slice(0, 1200), locationType, charOffset };
+  return { href, idx, ratio, chapter: (chapters[idx] || {}).title || "", text: text.slice(0, 1200), locationType, charOffset, cfi };
 }
 
 function updateSelBtn() {
@@ -8245,6 +8535,7 @@ async function addAnnotation(spot, colorKey, openNotes, noteText = "") {
         : noteText || "",
       color: HLS[key].color,
       kind: "excerpt",
+      cfi: isPdf ? null : (spot.cfi || null),
     });
     hideSelBtn();
     const sel = window.getSelection();
@@ -8743,6 +9034,12 @@ function syncReaderThemeVars() {
 function applyRset(save = true) {
   const pages = $("pages");
   if (!pages) return;
+  // 0.2.11：改样式之前先记下分页视野里的第一句话（Range 不随 CSS 变化失效），
+  // 重排校准时回到这句话所在的页；滚动模式 / 未开书 / 切模式时不取。
+  const preAnchor =
+    !changingMode && curKey && isPaged() && $("reader")?.classList.contains("on") && curSection
+      ? firstVisibleRange(curSection, viewRect())
+      : null;
   const paper = activePaper();
   syncPdfPaper();
   const rd = $("reader");
@@ -8845,7 +9142,9 @@ function applyRset(save = true) {
   if (!changingMode && curKey && isPaged() && $("reader").classList.contains("on")) {
     // 0.2.10 C1：四向边距 / 页宽 / 间隙变化后，列宽与分页数立刻重算 —— 同步量一次
     // 立即生效（无需切换其他设置或重开书），等字体替换后再补一次校准。
-    const remeasure = () => remeasurePagedPreserve();
+    // 0.2.11：锚点必须在样式改完之前取 —— 此时 DOM 未变但 CSS 已更新，所以 applyRset
+    // 开头就先记下第一句话，三次校准都以它为准，位置不会一次比一次漂。
+    const remeasure = () => remeasurePagedPreserve(preAnchor);
     remeasure();
     setTimeout(remeasure, 60);
     setTimeout(remeasure, 260);

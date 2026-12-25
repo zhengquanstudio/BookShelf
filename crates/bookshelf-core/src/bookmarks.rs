@@ -36,6 +36,10 @@ pub struct Bookmark {
     /// Markdown 规范化正文中的起始字符偏移；旧记录为空
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub char_offset: Option<usize>,
+    /// 0.2.11：EPUB 加书签时所在文字点的 CFI（章节 + 元素路径 + 字符偏移），
+    /// 换字号 / 单双页后仍能回到同一处；老记录为空，仍按 `href + ratio` 跳。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cfi: Option<String>,
     pub created_at: String,
 }
 
@@ -48,6 +52,8 @@ struct Locator {
     /// 以后换定位算法可以据此做兼容迁移，不用猜。
     #[serde(default = "locator_version")]
     ver: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cfi: Option<String>,
 }
 
 fn locator_version() -> u8 {
@@ -58,11 +64,14 @@ pub(crate) fn default_location_type() -> String {
     "cfi".into()
 }
 
-fn locator(href: &str, ratio: f64) -> String {
+fn locator(href: &str, ratio: f64, cfi: Option<&str>) -> String {
+    // 存进去之前先验一遍：非法 CFI 不落库，免得读回来把前端带进死路
+    let cfi = cfi.filter(|c| crate::cfi::is_valid_locator(c));
     serde_json::to_string(&Locator {
         href: href.to_string(),
         ratio: ratio.clamp(0.0, 1.0),
         ver: locator_version(),
+        cfi: cfi.map(str::to_string),
     })
     .unwrap_or_default()
 }
@@ -73,6 +82,11 @@ fn parse_locator(json: &str) -> (String, f64) {
         // 老 Python 版的 CFI 定位解析不了，只保留原文，位置退到章首
         Err(_) => (json.to_string(), 0.0),
     }
+}
+
+fn locator_cfi(json: &str) -> Option<String> {
+    let cfi = serde_json::from_str::<Locator>(json).ok()?.cfi?;
+    crate::cfi::is_valid_locator(&cfi).then_some(cfi)
 }
 
 fn ids_of(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<i64>> {
@@ -144,6 +158,7 @@ pub fn add(
     note: Option<&str>,
     color: &str,
     kind: &str,
+    cfi: Option<&str>,
 ) -> rusqlite::Result<Option<i64>> {
     let ids = ids_of(conn, quick_hash)?;
     if ids.is_empty() {
@@ -173,7 +188,7 @@ pub fn add(
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         *id,
-                        locator(href, ratio),
+                        locator(href, ratio, cfi),
                         chapter,
                         text,
                         note,
@@ -230,6 +245,7 @@ pub fn list(conn: &Connection, quick_hash: &str) -> rusqlite::Result<Vec<Bookmar
             kind: r.get(6)?,
             location_type,
             char_offset,
+            cfi: locator_cfi(&loc),
             created_at: r.get(7)?,
         })
     })?;
@@ -432,6 +448,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap()
         .unwrap();
@@ -444,6 +461,61 @@ mod tests {
         assert_eq!(got[0].text.as_deref(), Some("一句话"));
         assert_eq!(got[0].location_type, "cfi");
         assert_eq!(got[0].char_offset, None);
+        assert_eq!(got[0].cfi, None);
+    }
+
+    /// 0.2.11：书签带 CFI 时原样存回；非法 CFI 不落库，老记录（无字段）读出 None。
+    #[test]
+    fn cfi_in_locator_roundtrip_and_rejects_invalid() {
+        let conn = db_with_book();
+        add(
+            &conn,
+            "aaa",
+            "c1.xhtml",
+            0.3,
+            "第一章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+            Some("epubcfi(/6/4!/4/2/10/2/1:7)"),
+        )
+        .unwrap()
+        .unwrap();
+        add(
+            &conn,
+            "aaa",
+            "c2.xhtml",
+            0.5,
+            "第二章",
+            None,
+            None,
+            "#ffe08a",
+            "bookmark",
+            Some("epubcfi(/6/4"),
+        )
+        .unwrap()
+        .unwrap();
+        let got = list(&conn, "aaa").unwrap();
+        assert_eq!(got.iter().filter(|b| b.cfi.is_some()).count(), 1);
+        let with = got.iter().find(|b| b.href == "c1.xhtml").unwrap();
+        assert_eq!(with.cfi.as_deref(), Some("epubcfi(/6/4!/4/2/10/2/1:7)"));
+        assert!(got
+            .iter()
+            .find(|b| b.href == "c2.xhtml")
+            .unwrap()
+            .cfi
+            .is_none());
+        // 老记录：locator_json 里没有 cfi 字段
+        conn.execute(
+            "INSERT INTO bookmarks(book_id, locator_json, text) VALUES (1, '{\"href\":\"c3.xhtml\",\"ratio\":0.1}', '老')",
+            [],
+        )
+        .unwrap();
+        assert!(list(&conn, "aaa")
+            .unwrap()
+            .iter()
+            .any(|b| b.text.as_deref() == Some("老") && b.cfi.is_none()));
     }
 
     #[test]
@@ -459,6 +531,7 @@ mod tests {
             None,
             "#ffe08a",
             "excerpt",
+            None,
         )
         .unwrap();
         let got = list(&conn, "aaa").unwrap();
@@ -486,6 +559,7 @@ mod tests {
             Some("重开仍定位"),
             "#a0e7a0",
             "excerpt",
+            None,
         )
         .unwrap();
         let got = list(&conn, "aaa").unwrap();
@@ -513,6 +587,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         let n: i64 = conn
@@ -536,6 +611,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         add(
@@ -548,6 +624,7 @@ mod tests {
             Some("备注"),
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         let got = list(&conn, "aaa").unwrap();
@@ -568,6 +645,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         add(
@@ -580,6 +658,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         assert_eq!(list(&conn, "aaa").unwrap().len(), 2);
@@ -598,6 +677,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap()
         .unwrap();
@@ -624,6 +704,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         let c = counts(&conn).unwrap();
@@ -636,7 +717,7 @@ mod tests {
     fn unknown_book_returns_none() {
         let conn = db_with_book();
         assert_eq!(
-            add(&conn, "zzz", "c1", 0.1, "章", None, None, "#ffe08a", "bookmark").unwrap(),
+            add(&conn, "zzz", "c1", 0.1, "章", None, None, "#ffe08a", "bookmark", None).unwrap(),
             None
         );
     }
@@ -654,6 +735,7 @@ mod tests {
             None,
             "#ffe08a",
             "excerpt",
+            None,
         )
         .unwrap();
         add(
@@ -666,6 +748,7 @@ mod tests {
             None,
             "#ffe08a",
             "excerpt",
+            None,
         )
         .unwrap();
         // 普通书签仍按位置去重
@@ -679,6 +762,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         add(
@@ -691,6 +775,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         let got = list(&conn, "aaa").unwrap();
@@ -711,6 +796,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap()
         .unwrap();
@@ -738,6 +824,7 @@ mod tests {
             Some("批注"),
             "#ffe08a",
             "excerpt",
+            None,
         )
         .unwrap();
         add(
@@ -750,6 +837,7 @@ mod tests {
             None,
             "#ffe08a",
             "bookmark",
+            None,
         )
         .unwrap();
         let md = export_markdown(&conn, "aaa", "测试书").unwrap();

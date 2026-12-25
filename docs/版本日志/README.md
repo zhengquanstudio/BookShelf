@@ -37,6 +37,7 @@
 | 0.2.8 | [BookShelf v0.2.8 更新说明](v0.2.8.md) | 默认真实翻书动效、顶栏与左侧栏分层、搜索与跳转统一、笔记操作区统一、边距与书库界面收尾 | `ac144e3` | [v0.2.8](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.8) |
 | 0.2.9 | [BookShelf v0.2.9 更新说明](v0.2.9.md) | 版本单一来源、检查更新、耗时操作异步化、书库目录迁移、数据目录改文档目录、缓存维护、关于页独立 | `d9e34e2` | [v0.2.9](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.9) |
 | 0.2.10 | [BookShelf v0.2.10 更新说明](v0.2.10.md) | 数据目录路径固化、open_readwrite 拒建空库、禁 F5/Ctrl+R、界面收尾（新增计数/分类新建/笔记溢出/渐变提亮/侧栏底色/TTS 占位）、分页边距重复扣除与末页翻不到修复、阅读区去纸张卡片、顶栏图标化三栏与窗口控制、自动翻页角标、双页调宽、导入暂存区即时响应 | `0199564` | [v0.2.10](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.10) |
+| 0.2.11 | [BookShelf v0.2.11 更新说明](v0.2.11.md) **未发布（待测试）** | 阅读位置 CFI 定位（换字号 / 切单双页 / 关书重开回到同一句话，非法 CFI 降级）、书签带 CFI、schema v14 幂等补列、PDF 字节二进制 IPC（52MB 不再走 JSON 数组）、主窗口最小 960×600 与初始尺寸按显示器钳制 | 待填 | 待建 |
 
 ## 写法
 

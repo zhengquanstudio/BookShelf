@@ -17,7 +17,7 @@ use std::path::Path;
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错。
@@ -123,11 +123,29 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (11, m_v11_book_category_toread),
     (12, m_v12_bookmark_kind_color),
     (13, m_v13_book_translator),
+    (14, m_v14_locator_columns),
 ];
+
+/// v14（0.2.11）：阅读位置 / 书签 / 笔记的 CFI 都存在 `locator_json` 里。
+/// v5 基准的两张表本来就有这一列，这里只是幂等兜底：极老的库（Python 1.1.x 直转）
+/// 或被手工改过结构的库缺列时补上；`ensure_column` 先查 `PRAGMA table_info`，
+/// 已存在就什么都不做，失败直接报错由 `migrate` 回滚。
+fn m_v14_locator_columns(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "reading_state", "locator_json", "TEXT")?;
+    ensure_column(
+        conn,
+        "bookmarks",
+        "locator_json",
+        "TEXT NOT NULL DEFAULT '{}'",
+    )?;
+    Ok(())
+}
 
 /// v13（0.2.10）：books 加 `translator` 列，版权页/扉页「译」单独存，老库补空。
 fn m_v13_book_translator(conn: &Connection) -> Result<()> {
     ensure_column(conn, "books", "translator", "TEXT")?;
+    // v14（0.2.11）：CFI 定位列幂等兜底（与 m_v14_locator_columns 同一组）
+    m_v14_locator_columns(conn)?;
     Ok(())
 }
 
@@ -3301,6 +3319,24 @@ mod tests {
             .collect();
         assert_eq!(books.len(), 1, "升级前要留一份 v5 备份：{books:?}");
         assert!(path.is_file());
+        // v14（0.2.11）：老库缺 locator_json 的两张表被幂等补列；再跑一次也不报错
+        let conn = open_readwrite(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE reading_state DROP COLUMN locator_json;
+             ALTER TABLE bookmarks DROP COLUMN locator_json;",
+        )
+        .unwrap();
+        m_v14_locator_columns(&conn).unwrap();
+        m_v14_locator_columns(&conn).unwrap();
+        let cols = |t: &str| {
+            let mut st = conn.prepare(&format!("PRAGMA table_info({t})")).unwrap();
+            st.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert!(cols("reading_state").iter().any(|c| c == "locator_json"));
+        assert!(cols("bookmarks").iter().any(|c| c == "locator_json"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
