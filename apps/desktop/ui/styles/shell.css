@@ -912,8 +912,9 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
   padding: 12px; text-align: center;
 }
 .hero-info {
+  /* 0.2.11：标题 / 信息组与封面垂直居中（原来贴顶，封面拉高时信息组偏上） */
   flex: 1; min-width: 0; height: 100%;
-  display: flex; flex-direction: column; justify-content: flex-start; gap: 10px;
+  display: flex; flex-direction: column; justify-content: center; gap: 10px;
 }
 .hero-title {
   font-size: 22px; font-family: var(--font-serif); margin: 0; line-height: 1.3;

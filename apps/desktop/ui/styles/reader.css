@@ -1368,3 +1368,38 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on .rsb-pane .rsb-filt {
   background: var(--sidebar-bg); box-shadow: none;
 }
+
+/* ===== 0.2.11 第二步：PDF / 电子书顶栏与侧栏统一 ===== */
+/* 任务1-2：PDF 侧栏顶部与目录区同一底色（原来用面板色，形成顶部色块），不画阴影 */
+#pdfx .px-side-tools { background: var(--r-paper, #fbf8f1); border-bottom: 1px solid var(--line, #d9d2c4); box-shadow: none; }
+/* 任务1-4：PDF「目录 / 侧栏」按钮选中态与其他图标按钮的默认底色一致（--card + 普通边框），不再用强调色高亮 */
+#pdfx > header #pxTocBtn.on { background: var(--card, #fffdf8); border-color: var(--line, #d9d2c4); color: var(--r-fg, #26221c); }
+/* 任务3：侧栏图钉按钮（EPUB / PDF 共用）；选中表示侧栏处于固定（展开）状态 */
+.rsb-tools button.pin-btn { color: var(--muted); }
+#reader.on .rsb-tools button.pin-btn:hover, #pdfx .px-side-tools button.pin-btn:hover { color: var(--ink, var(--r-fg, #26221c)); background: var(--hover); border-color: var(--line); }
+/* 任务1-1：PDF 侧栏顶部的搜索 / 书签 / 笔记 / 跳转入口靠右（目录面板与阅读区分界处） */
+#pdfx .px-side-tools button.side-entry { width: 26px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted, #8a8272); cursor: pointer; }
+#pdfx .px-side-tools button.side-entry:hover { background: var(--hover, #e7e1d3); border-color: var(--line, #d9d2c4); }
+#pdfx .px-side-tools button.side-entry.on { background: var(--selected, #dccdb1); border-color: var(--line, #d9d2c4); color: var(--ink, var(--r-fg, #26221c)); }
+
+/* 任务2：模式按钮分组（单页 / 双页 / 连续）—— EPUB 与 PDF 共用 .mode-group：
+   只有一个外框，组内按钮无边框、间距 6px，选中用弱强调底色 */
+#reader.on header .mode-group,
+#pdfx > header .mode-group {
+  display: inline-flex; gap: 6px; padding: 2px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--card, #fffdf8));
+  overflow: visible;
+}
+#reader.on header .mode-group button,
+#pdfx > header .mode-group button {
+  border: 0; background: transparent; width: 30px; height: 28px; border-radius: 6px;
+  color: var(--muted, var(--r-fg, #26221c));
+}
+#pdfx > header .mode-group button + button { border-left: 0; }
+#reader.on header .mode-group button.on,
+#pdfx > header .mode-group button.on { background: var(--accent-soft, #efe4cd); color: var(--accent, #8a6a3f); }
+@media (max-width: 900px) {
+  #reader.on header .mode-group button,
+  #pdfx > header .mode-group button { width: 28px; height: 26px; }
+}
