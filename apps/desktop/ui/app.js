@@ -13498,18 +13498,19 @@ async function bootReaderWindow() {
   try {
     await listen("reader-seek", (e) => applyReaderSeek(e && e.payload));
   } catch (e) {}
-  // 0.2.12：书库全文搜索点进来（URL 带 find，或窗口已开着时收 reader-find 事件）：
-  // 打开侧栏的书内搜索并跳到第一个命中，等于「定位到命中所在章节」
-  const find0 = b64urlText((URL_Q.get("find") || "").trim());
-  if (find0) readerOpenFind(find0);
-  try {
-    await listen("reader-find", (e) => readerOpenFind(e && e.payload && e.payload.q));
-  } catch (e) {}
   // 默认选中目录 tab，但不自动展开侧栏（只由用户主动打开）
   try {
     rsbTab = "toc";
     paintSidebar();
   } catch (e) {}
+  // 0.2.12：书库全文搜索点进来（URL 带 find，或窗口已开着时收 reader-find 事件）：
+  // 打开侧栏的书内搜索并跳到第一个命中，等于「定位到命中所在章节」。
+  // 放在默认 toc 之后并 await，避免被 toc 重置盖掉。
+  try {
+    await listen("reader-find", (e) => readerOpenFind(e && e.payload && e.payload.q));
+  } catch (e) {}
+  const find0 = b64urlText((URL_Q.get("find") || "").trim());
+  if (find0) await readerOpenFind(find0);
   // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
 }
 
