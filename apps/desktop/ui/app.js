@@ -10200,20 +10200,32 @@ window.addEventListener("keydown", (ev) => {
 // PDF 顶栏的自动按钮仍是文字按钮，维持原样。
 // 图标常量写在函数内部：本函数在页面初始化早期（applyRset）就会被调用，
 // 放在函数外、脚本靠后的位置会因“尚未初始化”报错。
+// 0.2.11 收口：图标随运行态切换 —— 未运行显示播放三角（▶），运行中显示暂停双竖线（⏸），
+// 与 PDF 顶栏按钮、倒计时角标共用同一份 innerHTML；状态源只有 rset.auto + autoTimer/autoRaf。
 function syncAutoBtn() {
-  const AUTO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+  const PLAY_SVG = '<svg class="auto-ico-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+  const PAUSE_SVG = '<svg class="auto-ico-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8.5" y1="5" x2="8.5" y2="19"/><line x1="15.5" y1="5" x2="15.5" y2="19"/></svg>';
   const running = !!rset.auto && (!!autoTimer || !!autoRaf);
-  // 倒计时角标：仅分页模式（autoTimer 在走）且剩余秒数 > 0 时显示；滚动模式按速度滚动，没有倒计时
-  const showCnt = !!rset.auto && !!autoTimer && autoLeft > 0;
+  const showCnt = running && !!autoTimer && autoLeft > 0;
+  const title = running ? "暂停自动翻页" : "开始自动翻页";
+  const html = (running ? PAUSE_SVG : PLAY_SVG) + `<span class="auto-badge"${showCnt ? "" : " hidden"}>${showCnt ? autoLeft + "s" : ""}</span>`;
   const b = $("autoBtn");
   if (b) {
-    b.classList.toggle("on", !!rset.auto);
-    b.title = running ? "自动翻页进行中" : (rset.auto ? "自动翻页（已暂停）" : "自动翻页");
-    b.innerHTML = AUTO_SVG + `<span class="auto-badge"${showCnt ? "" : " hidden"}>${showCnt ? autoLeft + "s" : ""}</span>`;
+    b.classList.toggle("on", running);
+    b.classList.toggle("running", running);
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    b.innerHTML = html;
   }
   // 0.2.5：PDF 顶栏的自动按钮共用同一个 rset.auto 状态源（0.2.10 收口：同样图标 + 独立倒计时角标）
   const pb = $("pxAutoBtn");
-  if (pb) { pb.classList.toggle("on", !!rset.auto); pb.title = b ? b.title : "自动翻页"; pb.innerHTML = b ? b.innerHTML : AUTO_SVG; }
+  if (pb) {
+    pb.classList.toggle("on", running);
+    pb.classList.toggle("running", running);
+    pb.title = title;
+    pb.setAttribute("aria-label", title);
+    pb.innerHTML = html;
+  }
 }
 
 // 0.2.10 收口：自动翻页按钮 —— 倒计时不再写进按钮文字（会撑破图标，滚动模式下还会显示 0s），
@@ -10261,13 +10273,9 @@ function autoAdvance() {
     }
     return false;
   }
-  const pg = $("pages");
-  const max = pg.scrollHeight - pg.clientHeight;
-  const step = Math.max(160, Math.round(pg.clientHeight * 0.82));
-  if (pg.scrollTop >= max - 6) return false;
-  pg.scrollTo({ top: Math.min(max, pg.scrollTop + step), behavior: "smooth" });
-  sessMarkAuto();
-  return true;
+  // 0.2.11 收口：连续模式不再有「倒计时结束跳一屏」的分支，一律由 autoFrame 连续滚动；
+  // 定时器若在连续模式下被触发，autoTick 会改走 rAF，这里只作为到底/未启动的兜底返回 false
+  return false;
 }
 
 function sessMarkAuto() {
@@ -10277,6 +10285,10 @@ function sessMarkAuto() {
 function autoTick() {
   autoTimer = null;
   if (!rset.auto || !readerActive()) return syncAutoBtn();
+  // 0.2.11 收口：倒计时只服务 PDF 与分页模式；若开着自动翻页期间切到连续模式，
+  // 不再「等倒计时 → 跳一屏」，直接改走 rAF 连续滚动（所有文字格式同一条路径）
+  const pxOn = $("pdfx") && !$("pdfx").hidden;
+  if (!pxOn && !isPaged()) { startAuto(); return; }
   if (autoLeft <= 1) {
     if (!autoAdvance()) {
       rset.auto = false;
@@ -10304,8 +10316,13 @@ function autoPxPerSec() {
 function autoFrame(ts) {
   autoRaf = 0;
   const pxOn = $("pdfx") && !$("pdfx").hidden;
-  if (!rset.auto || !$("reader").classList.contains("on") || !curKey || isPaged() || pxOn) {
+  if (!rset.auto || !$("reader").classList.contains("on") || !curKey) {
     stopAuto();
+    return;
+  }
+  // 0.2.11 收口：连续滚动途中切到分页 / PDF，不改停而是换回「每 N 秒翻一页」的定时器
+  if (isPaged() || pxOn) {
+    startAuto();
     return;
   }
   if (!autoLast) {
@@ -10376,23 +10393,29 @@ function startAuto() {
 function syncAutoState() {
   const want = !!rset.auto && readerActive() && !!curKey;
   if (want) {
-    if (!autoTimer) startAuto();
+    if (!autoTimer && !autoRaf) startAuto();
   } else {
     stopAuto();
   }
 }
 
 // 手动滚动 / 翻页 / 按键后把倒计时重置，别刚动完就被自动翻走
-function resetAutoClock() {
-  if (autoTimer) {
-    autoLeft = rset.autoSec;
-    syncAutoBtn();
+// 0.2.11 收口：用户主动滚动（滚轮 / 触摸）或按翻页键时，自动翻页一律停下并回到播放图标，
+// 不再只重置倒计时（倒计时结束又把用户刚翻到的页翻走）。
+const AUTO_NAV_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
+function userInterruptsAuto() {
+  if (!rset.auto || !curKey || (!autoTimer && !autoRaf)) return false;
+  rset.auto = false;
+  stopAuto();
+  applyRset();
+  return true;
+}
+function resetAutoClock(ev) {
+  if (ev && ev.type === "keydown") {
+    const inField = ev.target && ev.target.closest && ev.target.closest("input,textarea,select");
+    if (inField || !AUTO_NAV_KEYS.has(ev.key)) return;
   }
-  if (autoRaf) {
-    // 只清翻页累计，不动 autoLast：rAF 每帧都在更新时钟，切标签页的
-    // 跳变由 visibilitychange 单独处理，这里清零反而会白卡一帧
-    autoScrollAcc = 0;
-  }
+  userInterruptsAuto();
 }
 
 $("autoBtn").onclick = () => {
@@ -10402,7 +10425,7 @@ $("autoBtn").onclick = () => {
 
 $("pages").addEventListener("wheel", resetAutoClock, { passive: true });
 $("pages").addEventListener("touchstart", resetAutoClock, { passive: true });
-document.addEventListener("keydown", () => resetAutoClock());
+document.addEventListener("keydown", resetAutoClock);
 document.addEventListener("visibilitychange", () => { if (autoRaf) autoLast = 0; });
 document.addEventListener("keydown", (ev) => {
   if (ev.target && ev.target.closest && ev.target.closest("input,textarea,select")) return;

@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.10-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.10)
+[![版本](https://img.shields.io/badge/version-0.2.11-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -15,7 +15,7 @@
 
 技术栈为 **Rust 核心 + Tauri 2 桌面壳 + 纯静态 Web 前端**，单个安装包约 19 MB，不依赖额外运行时。新账号 / 新会话接手先读：[技术路线规约（LOCKED）](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md) · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md) · [项目硬约束](PROJECT_CONSTRAINTS.md)。
 
-## 界面预览（v0.2.10）
+## 界面预览（v0.2.10 截图，v0.2.11 沿用同一套外壳）
 
 上图首页之外，阅读界面如下（截图取自 v0.2.10 实际运行界面，窗口 1600×900）。
 
@@ -29,19 +29,18 @@
 | ![PDF 阅读](docs/09-截图与素材/screenshots/v0.2.10-04-pdf.png) |
 | PDF 与电子书共用同一套顶栏，右上角为最小化 / 最大化 / 关闭 |
 
-## v0.2.10 更新内容
+## v0.2.11 更新内容
 
-- **阅读器分页**：修复分页正文上下留白被重复扣除（每页少约 4 行）、总页数估算偏少导致末尾页翻不到、页宽带小数导致长章节翻页累计偏移。
-- **阅读区去纸张卡片**：正文不再放进米色纸张卡片，阅读区改为单层底色，正文自适应居中；双页每页约 600 像素宽。
-- **顶栏图标化**：电子书与 PDF 顶栏统一为“左工具 / 居中标题 / 右工具”三栏，按钮全部换成图标并带悬停说明，窄窗口自动隐藏次要图标；右上角补齐最小化 / 最大化 / 关闭。
-- **自动翻页**：倒计时改为按钮下方的独立角标，未启动时不再显示 `0s`。
-- **首页与侧栏**：首页封面与书籍信息垂直居中，封面不再拉伸；阅读器侧栏各层底色统一。
-- **数据健壮性**：启动时固化数据目录路径，目标库文件不存在时报错而不是静默新建空库；主窗口与阅读窗口禁用 F5 / Ctrl+R 误刷新。
-- **启动防御**：记录启动各步骤耗时日志（`%APPDATA%\BookShelf\startup.log`），首屏 8 秒未就绪时给出提示与重试入口。
-- **导入暂存区**：选中文件夹后立即弹窗、后台分批补齐元数据；批量“复制 / 移动 / 跳过”互斥选中，按行处置实时显示进度。
-- **其它**：左侧栏“新增”计数、元数据分类可新建、笔记与书签长数字不撑破方框、朗读与翻译为占位入口。
+- **阅读位置精确定位**：EPUB 阅读位置改为按“句子”记录，换字号、切单 / 双页、关书重开都回到同一句话；书签与摘录同样精确定位。
+- **翻页效果**：默认「覆盖」——翻页时旧页作为整页快照停在底层，新页像一张纸从边缘滑入盖住旧页，不再有“文字条被平移”的感觉；「卷页」为实验性效果，仍可切换滑动 / 淡入 / 无动画；系统开启“减少动态效果”时自动不播放。
+- **自动翻页**：按钮图标随状态切换（未启动为播放 ▶，运行中为暂停 ⏸）；连续（滚动）模式下所有文字格式统一为平滑连续滚动，不再出现“倒计时结束后跳一屏”；滚轮 / 触摸 / 翻页键会停下自动翻页并恢复播放图标。
+- **PDF 与电子书外壳统一**：PDF 搜索 / 书签 / 笔记 / 跳转四个入口移到目录面板右侧，顶栏只留目录；侧栏顶部去重并改用图钉；单页 / 双页 / 连续按钮改为分组样式。
+- **漫画 / CBZ**：单页按阅读区等比铺满，双页两张各占一半，不再溢出边距。
+- **PDF 大文件**：52 MB 的 PDF 字节改走二进制通道，打开不再经过 JSON 数组，启动到可读明显更快。
+- **窗口**：主窗口最小尺寸放宽到 960×600，初始尺寸按显示器可用区域自动收缩，小屏一开不再超出桌面。
+- **主页**：首页封面与书籍信息改为纯 CSS 自适应居中；窄窗口下详情抽屉自动收起。
 
-完整说明与验收记录见 [v0.2.10 更新说明](docs/版本日志/v0.2.10.md)；上一版内容见 [v0.2.9 更新说明](docs/版本日志/v0.2.9.md)。
+完整说明与验收记录见 [v0.2.11 更新说明](docs/版本日志/v0.2.11.md)；上一版内容见 [v0.2.10 更新说明](docs/版本日志/v0.2.10.md)。
 
 ## 功能特性
 
@@ -63,7 +62,7 @@
 - 单页 / 双页 / 连续三模式，横排右起 / 竖排右起，字号 / 行距 / 主题 / 页眉页脚；默认单页。
 - 顶栏默认隐藏，鼠标进入顶部区域渐显，只覆盖右侧阅读区且不横跨左侧栏；电子书与 PDF 顶栏均为“左工具 / 居中标题 / 右工具”三栏，按钮全部为图标并带悬停说明，右上角为最小化 / 最大化 / 关闭；左侧栏保留封面 / 书名 / 作者 / 详情入口，不随顶栏移动；底栏统一进度条 / 页码 / 翻页按钮，PDF 底栏只保留一组页码。
 - 单页 / 双页 / 连续模式均支持四向边距；双页以中缝分开两页；连续模式首末行不被顶栏 / 底栏遮挡；顶栏半透明覆盖不推动正文布局。
-- 翻页：默认真实翻书动效，可切换滑动 / 覆盖 / 淡入 / 无动画；关闭动画仍可点击 / 滚轮翻页；自动翻页按设定秒数翻页，倒计时显示在按钮下方。
+- 翻页：默认「覆盖」效果，整页快照 + 新页滑入，可切换滑动 / 卷页（实验性）/ 淡入 / 无动画；关闭动画仍可点击 / 滚轮翻页；自动翻页按钮在播放 ▶ / 暂停 ⏸ 之间切换，分页模式倒计时显示在按钮下方，连续模式为平滑连续滚动。
 - 主题与质感：纸白 / 羊皮 / 护眼 / 夜间主题在 EPUB / PDF / Markdown / DOCX / HTML / FB2 全格式一致；PDF 页面支持纸面纹理 5 档（无 / 细纹 / 横线 / 羊皮纸 / 网格）；全屏退出恢复进入前的窗口状态。
 - 搜索统一：EPUB / PDF 左侧栏统一为目录 / 书签 / 笔记 / 搜索页签，书内搜索入口统一为顶栏唯一搜索按钮；旧搜索条、底栏重复搜索按钮与重复页码已移除；PDF 双页等比缩放居中；PDF 存在目录时默认展开目录页签。
 - 跳转弹窗：纯数字按页码跳转（超范围提示，不当作百分比）；数字 + 百分号按百分比跳转；输入章节序号 / 章节名 / 首字时列出匹配目录，支持鼠标点击、方向键选择与回车跳转；输入框下方实时显示解析结果。
@@ -108,9 +107,9 @@
 
 ### 下载运行
 
-到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.10) 下载当前版本安装包 `BookShelf-Setup-Windows-x64-0.2.10.exe`；绿色版用 `BookShelf-Portable-Windows-x64-0.2.10.zip`。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.10/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11) 下载当前版本安装包 `BookShelf-Windows-v0.2.11-Setup.exe`；绿色版用 `BookShelf-Windows-v0.2.11-Portable.zip`（解压后运行 `BookShelf.exe`）。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.11/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前版本 v0.2.10（已发布，tag `v0.2.10`，提交 `0199564`）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.10)。
+> 当前版本 v0.2.11（已发布，tag `v0.2.11`）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11)。
 
 ### 从源码构建
 
@@ -120,7 +119,8 @@ npm i -g @tauri-apps/cli@2
 cd apps/desktop
 node ui/build.mjs          # 生成 ui/dist（frontendDist 指向它）
 tauri build --bundles nsis
-# 产物：target/release/bundle/nsis/BookShelf_0.2.10_x64-setup.exe
+# 产物：target/release/bundle/nsis/BookShelf_0.2.11_x64-setup.exe
+# 发布脚本 scripts\build_release.ps1 会重命名为 BookShelf-Windows-v0.2.11-Setup.exe 并生成便携包 / 校验和
 ```
 
 > 改了 `apps/desktop/ui/` 下任何一行，都必须先 `node ui/build.mjs` 再 `tauri build`——前端在编译期嵌入，`ui/dist` 不会自动刷新。CI 已加「测试前先构建 ui/dist」这一步。
@@ -198,7 +198,7 @@ cargo test --workspace
 - 「修复缺失路径」尚未实现，体检目前只报告缺失文件数量，不做自动重定位。
 - 切换数据目录时按安全默认自动处理：空目录复制当前数据过去，已有数据目录直接加载，不提供手动二选一。
 - 启动偶发白屏的问题在 v0.2.10 未能复现，根因未确认；已加入启动耗时日志和首屏超时提示，便于下次出现时定位。
-- 当前版本为 v0.2.10（tag `v0.2.10`，提交 `0199564`）；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+- 当前版本为 v0.2.11（tag `v0.2.11`）；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ## 许可证与致谢
 
