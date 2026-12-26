@@ -261,6 +261,9 @@
   html[data-ui-theme="night"][data-accent="rose"],
   html[data-ui-theme="black"][data-accent="rose"]   { --accent: #e58aa0; --accent-fg: #2a1118; }
   * { box-sizing: border-box; }
+  /* 0.2.11：根节点也铺不透明底色。body 已有底色，但 html 默认透明，窗口拖拽缩放、
+     内容还没重绘的那一帧会露出 WebView 默认底色（Win10 上是黑色）。 */
+  html { background: var(--bg-base, #f6f4ef); min-height: 100%; }
   html, body { height: 100%; }
   body {
     margin: 0;

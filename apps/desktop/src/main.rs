@@ -1312,10 +1312,12 @@ fn appdata_base() -> PathBuf {
 ///
 /// 用途：偶发白屏卡死发生在建窗口之前，没有控制台可看。卡住时日志会停在某一步之前，
 /// 据此能知道卡在哪个步骤。写日志失败不影响启动。
-/// 0.2.11：主窗口初始尺寸。默认 1440×900，超过主显示器可用尺寸的 92% 就按比例缩小；
+/// 0.2.11：主窗口初始尺寸。按主显示器的「逻辑尺寸」（物理像素 ÷ 缩放比例）取比例值，
+/// 再钳到 900–1360 × 560–840；优先用去掉任务栏后的工作区，取不到时退回整块屏幕。
 /// 取不到显示器（极少数无头 / 远程会话）就用默认值。只钳初始值，不改其它窗口逻辑。
+/// 注意：`monitor.size()` / `work_area()` 是物理像素，125% 缩放时不先除以缩放比例会偏大。
 fn clamped_initial_size(app: &tauri::App) -> (f64, f64) {
-    const WANT: (f64, f64) = (1440.0, 900.0);
+    const WANT: (f64, f64) = (1360.0, 840.0);
     let Some(monitor) = app.primary_monitor().ok().flatten() else {
         return WANT;
     };
@@ -1323,17 +1325,34 @@ fn clamped_initial_size(app: &tauri::App) -> (f64, f64) {
     if !(scale.is_finite() && scale > 0.0) {
         return WANT;
     }
-    let size = monitor.size();
-    let max_w = size.width as f64 / scale * 0.92;
-    let max_h = size.height as f64 / scale * 0.92;
-    if max_w <= 0.0 || max_h <= 0.0 {
+    let area = monitor.work_area();
+    let (phys_w, phys_h) = if area.size.width > 0 && area.size.height > 0 {
+        (area.size.width, area.size.height)
+    } else {
+        let size = monitor.size();
+        (size.width, size.height)
+    };
+    let monitor_w = phys_w as f64 / scale;
+    let monitor_h = phys_h as f64 / scale;
+    if !(monitor_w.is_finite() && monitor_h.is_finite() && monitor_w > 0.0 && monitor_h > 0.0) {
         return WANT;
     }
     (
-        WANT.0.min(max_w).round().max(960.0).min(WANT.0),
-        WANT.1.min(max_h).round().max(600.0).min(WANT.1),
+        (monitor_w * 0.92).clamp(900.0, 1360.0).round(),
+        (monitor_h * 0.88).clamp(560.0, 840.0).round(),
     )
 }
+
+/// 0.2.11：窗口背景色。无边框窗口在拖拽缩放时，窗口边界先变、网页内容还没重绘，
+/// 露出来的是 WebView 的默认底色（Windows 10 上表现为黑边 / 黑底）。
+/// 把原生背景设成与页面底色一致，露出的就是同色而不是黑色。
+#[cfg(target_os = "windows")]
+fn apply_opaque_background(window: &tauri::WebviewWindow, color: tauri::window::Color) {
+    let _ = window.set_background_color(Some(color));
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_opaque_background(_window: &tauri::WebviewWindow, _color: tauri::window::Color) {}
 
 fn startup_log(step: &str) {
     use std::io::Write as _;
@@ -7793,6 +7812,9 @@ async fn open_reader_window(
     let win = builder
         .build()
         .map_err(|e| format!("阅读窗口打不开: {e}"))?;
+    // 0.2.11：阅读窗口是无边框窗口，同样把原生背景设为默认纸色，拖拽缩放时不露黑底；
+    // 页面自己的主题底色（含深色主题）会盖在它上面。
+    apply_opaque_background(&win, tauri::window::Color(0xfb, 0xf8, 0xf1, 0xff));
     let _ = win.set_focus();
     Ok(label)
 }
@@ -8611,14 +8633,14 @@ fn main() {
         .setup(|app| {
             // 0.2.10：主窗口改为代码显式创建（conf 里 windows 置空），
             // 以便调试钩子（BOOKSHELF_WEBVIEW2_ARGS）能给主窗口也注入 WebView2 参数（CDP 远程调试）。
-            // 0.2.11：最小尺寸 1100×750 → 960×600，1366×768 的笔记本也能完整显示底部；
-            // 初始 1440×900 按主显示器可用尺寸钳制到约 92%，小屏不再一开就超出桌面。
+            // 0.2.11：最小尺寸 1100×750 → 960×600 → 900×560，1366×768（125% 缩放下逻辑宽约 1093）
+            // 的笔记本也能完整显示底部；初始尺寸按主显示器逻辑尺寸钳制（见 clamped_initial_size）。
             let (init_w, init_h) = clamped_initial_size(app);
             let mut main_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("书格")
                     .inner_size(init_w, init_h)
-                    .min_inner_size(960.0, 600.0)
+                    .min_inner_size(900.0, 560.0)
                     .resizable(true)
                     .maximizable(true)
                     .minimizable(true)
@@ -8644,6 +8666,8 @@ fn main() {
                 "window_built {}ms",
                 window_t0.elapsed().as_millis()
             ));
+            // 0.2.11：主窗口原生背景与页面底色一致（#f6f4ef），拖拽缩放时不露黑底
+            apply_opaque_background(&main, tauri::window::Color(0xf6, 0xf4, 0xef, 0xff));
 
             // 0.1.72：书库窗口的 ✕ 不再连带关掉正在读的书。
             // 只要还有阅读窗口，就把书库 hide() 掉；阅读窗口的「← 书库」

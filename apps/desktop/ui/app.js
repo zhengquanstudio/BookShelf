@@ -3082,6 +3082,16 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   });
 });
+// 0.2.11：窗口缩放重绘兜底。拖拽改变窗口大小后，在下一帧写一次根变量，强制合成层按新尺寸重绘，
+// 避免 WebView 内容区与窗口边界不同步。只触发重绘，不改任何布局逻辑。
+let resizeRepaintRaf = 0;
+window.addEventListener("resize", () => {
+  if (resizeRepaintRaf) cancelAnimationFrame(resizeRepaintRaf);
+  resizeRepaintRaf = requestAnimationFrame(() => {
+    resizeRepaintRaf = 0;
+    document.documentElement.style.setProperty("--vw", `${window.innerWidth}px`);
+  });
+});
 
 function showDetailPane() {
   $("shell").classList.remove("no-detail");
