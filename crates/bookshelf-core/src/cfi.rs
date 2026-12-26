@@ -490,6 +490,20 @@ fn check_offsets(steps: &[Step], where_: &str, issues: &mut Vec<String>) {
     }
 }
 
+/// 0.2.11：阅读位置 / 书签里存的 CFI 是否可用（单点、结构合法、长度合理）。
+/// 桌面端 `save_position` / `open_book` / `add_bookmark` 都先过这一关，非法当 `None`，
+/// 前端拿不到 CFI 就走「章节 + 比例」降级，不会白屏。
+pub fn is_valid_locator(raw: &str) -> bool {
+    let t = raw.trim();
+    if t.is_empty() || t.len() > 512 || !t.starts_with("epubcfi(") {
+        return false;
+    }
+    match Cfi::parse(t) {
+        Ok(c) => !c.is_range() && validate(&c).is_empty(),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,5 +640,21 @@ mod tests {
         let s = "epubcfi(/6/4!/4/2~3.14)";
         let cfi = Cfi::parse(s).unwrap();
         assert_eq!(cfi.to_string(), s);
+    }
+
+    #[test]
+    fn locator_validator_accepts_points_rejects_rest() {
+        assert!(is_valid_locator("epubcfi(/6/4!/4/2/10/2/1:7)"));
+        assert!(is_valid_locator(&point_cfi(3, &[2, 4], 12)));
+        // 区间不是定位点；残缺 / 胡写 / 超长都不要
+        assert!(!is_valid_locator("epubcfi(/6/2!/4/2,,/2)"));
+        assert!(!is_valid_locator("epubcfi(/6/4"));
+        assert!(!is_valid_locator("nonsense"));
+        assert!(!is_valid_locator(""));
+        assert!(!is_valid_locator(&format!(
+            "epubcfi(/6/4!/4/2{}[{}])",
+            "/2".repeat(260),
+            "x".repeat(10)
+        )));
     }
 }

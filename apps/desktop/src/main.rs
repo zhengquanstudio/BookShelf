@@ -153,12 +153,15 @@ fn load_positions() -> HashMap<String, Position> {
                 for (key, st) in rows {
                     if let Some(loc) = st.locator {
                         if let Ok(p) = serde_json::from_str::<Position>(&loc) {
+                            let p = sanitized_position(p);
                             map.insert(
                                 key,
                                 Position {
                                     href: p.href,
                                     ratio: p.ratio,
                                     updated: st.last_read,
+                                    cfi: p.cfi,
+                                    quote: p.quote,
                                 },
                             );
                         }
@@ -279,6 +282,30 @@ struct Position {
     /// 0.0–1.0 的滚动比例
     ratio: f64,
     updated: i64,
+    /// 0.2.11：章内文字点的 EPUB CFI（`epubcfi(/6/N!/4/2/.../1:off)`），与排版无关，
+    /// 换字号 / 单双页后仍回到同一句话；老记录没有这个字段，按 `href + ratio` 恢复。
+    #[serde(default)]
+    cfi: Option<String>,
+    /// CFI 指向的那句话前几十个字，CFI 路径在 DOM 里找不到时按原文搜一遍再降级
+    #[serde(default)]
+    quote: Option<String>,
+}
+
+/// 0.2.11：外部传来的 CFI 先过 `cfi.rs` 校验，非法 / 超长一律当 `None`。
+fn checked_cfi(raw: Option<String>) -> Option<String> {
+    let s = raw?;
+    let s = s.trim();
+    if s.is_empty() || s.len() > 512 {
+        return None;
+    }
+    bookshelf_core::cfi::is_valid_locator(s).then(|| s.to_string())
+}
+
+/// 库里读回的位置：CFI 非法就丢掉，只留 `href + ratio`，前端走降级。
+fn sanitized_position(mut p: Position) -> Position {
+    p.cfi = checked_cfi(p.cfi);
+    p.quote = p.quote.take().filter(|q| !q.trim().is_empty());
+    p
 }
 
 #[derive(Serialize)]
@@ -1285,6 +1312,48 @@ fn appdata_base() -> PathBuf {
 ///
 /// 用途：偶发白屏卡死发生在建窗口之前，没有控制台可看。卡住时日志会停在某一步之前，
 /// 据此能知道卡在哪个步骤。写日志失败不影响启动。
+/// 0.2.11：主窗口初始尺寸。按主显示器的「逻辑尺寸」（物理像素 ÷ 缩放比例）取比例值，
+/// 再钳到 900–1360 × 560–840；优先用去掉任务栏后的工作区，取不到时退回整块屏幕。
+/// 取不到显示器（极少数无头 / 远程会话）就用默认值。只钳初始值，不改其它窗口逻辑。
+/// 注意：`monitor.size()` / `work_area()` 是物理像素，125% 缩放时不先除以缩放比例会偏大。
+fn clamped_initial_size(app: &tauri::App) -> (f64, f64) {
+    const WANT: (f64, f64) = (1360.0, 840.0);
+    let Some(monitor) = app.primary_monitor().ok().flatten() else {
+        return WANT;
+    };
+    let scale = monitor.scale_factor();
+    if !(scale.is_finite() && scale > 0.0) {
+        return WANT;
+    }
+    let area = monitor.work_area();
+    let (phys_w, phys_h) = if area.size.width > 0 && area.size.height > 0 {
+        (area.size.width, area.size.height)
+    } else {
+        let size = monitor.size();
+        (size.width, size.height)
+    };
+    let monitor_w = phys_w as f64 / scale;
+    let monitor_h = phys_h as f64 / scale;
+    if !(monitor_w.is_finite() && monitor_h.is_finite() && monitor_w > 0.0 && monitor_h > 0.0) {
+        return WANT;
+    }
+    (
+        (monitor_w * 0.92).clamp(900.0, 1360.0).round(),
+        (monitor_h * 0.88).clamp(560.0, 840.0).round(),
+    )
+}
+
+/// 0.2.11：窗口背景色。无边框窗口在拖拽缩放时，窗口边界先变、网页内容还没重绘，
+/// 露出来的是 WebView 的默认底色（Windows 10 上表现为黑边 / 黑底）。
+/// 把原生背景设成与页面底色一致，露出的就是同色而不是黑色。
+#[cfg(target_os = "windows")]
+fn apply_opaque_background(window: &tauri::WebviewWindow, color: tauri::window::Color) {
+    let _ = window.set_background_color(Some(color));
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_opaque_background(_window: &tauri::WebviewWindow, _color: tauri::window::Color) {}
+
 fn startup_log(step: &str) {
     use std::io::Write as _;
     let path = appdata_base().join("startup.log");
@@ -4289,6 +4358,34 @@ fn read_book_bytes(key: String) -> Result<Vec<u8>, String> {
     std::fs::read(&entry.path).map_err(|e| format!("读取 PDF 失败: {e}"))
 }
 
+/// 0.2.11：PDF 字节改走二进制 IPC —— `tauri::ipc::Response` 原样返回 `Vec<u8>`，
+/// 前端 `invoke` 直接拿到 ArrayBuffer 喂 pdf.js，不再把几十 MB 拆成 JSON 数字数组
+/// （旧 `read_book_bytes` 一本 50MB 的书要序列化上千万个数字，首屏卡好几秒）。
+/// 读盘放到阻塞线程池，不占主线程；大文件把耗时记进启动日志便于排查。
+#[tauri::command]
+async fn read_book_bytes_binary(key: String) -> Result<tauri::ipc::Response, String> {
+    bookshelf_core::checked_key(&key)?;
+    let entry = entry_of(&key).ok_or_else(|| "找不到这本书".to_string())?;
+    if !is_pdf_book(&entry.path) {
+        return Err("只有 PDF 支持字节直读".into());
+    }
+    let path = entry.path.clone();
+    let t0 = std::time::Instant::now();
+    let data = tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
+        .await
+        .map_err(|e| format!("读取 PDF 任务失败: {e}"))?
+        .map_err(|e| format!("读取 PDF 失败: {e}"))?;
+    if data.len() >= 8 * 1024 * 1024 {
+        startup_log(&format!(
+            "pdf_bytes {} {:.1}MB {}ms",
+            key,
+            data.len() as f64 / 1048576.0,
+            t0.elapsed().as_millis()
+        ));
+    }
+    Ok(tauri::ipc::Response::new(data))
+}
+
 /// R7 B6：pdf.js 解出页数后回填，书库卡片、统计、进度条都靠它。
 #[tauri::command]
 fn save_pdf_pages(key: String, pages: i64) -> Result<(), String> {
@@ -5937,6 +6034,10 @@ fn book_body_impl(key: String) -> Result<FullBook, String> {
 /// 记录阅读位置。前端在滚动时防抖调用，浏览器关闭前还会再补一次。
 /// R5-05：位置和进度一起落到 `reading_state`，`index` 是当前章下标（0 起），
 /// `total` 是总章数，用 `(index + ratio) / total` 算整本进度；`seconds` 是本次新增阅读秒数。
+/// 0.2.11：多带 `cfi`（章内文字点）与 `quote`（那句话），存进同一个 `locator_json`；
+/// 非法 CFI 在这里就被丢掉，`href + ratio` 始终保留作降级。
+// 参数由前端 invoke 的 payload 平铺决定（拆 struct 会改 IPC 协议），与 add_bookmark 同样放行
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn save_position(
     app: tauri::AppHandle,
@@ -5946,14 +6047,18 @@ fn save_position(
     index: Option<usize>,
     total: Option<usize>,
     seconds: Option<i64>,
+    cfi: Option<String>,
+    quote: Option<String>,
 ) -> Result<(), String> {
     let ratio = ratio.clamp(0.0, 1.0);
     let now = chrono::Local::now().timestamp();
-    let position = Position {
+    let position = sanitized_position(Position {
         href: href.clone(),
         ratio,
         updated: now,
-    };
+        cfi,
+        quote: quote.map(|q| q.chars().take(64).collect()),
+    });
 
     let pct = match (index, total) {
         (Some(i), Some(t)) if t > 0 => (i as f64 + ratio) / t as f64,
@@ -6049,6 +6154,7 @@ fn add_bookmark(
     note: Option<String>,
     color: Option<String>,
     kind: Option<String>,
+    cfi: Option<String>,
 ) -> Result<Option<i64>, String> {
     let db_path = library_db();
     if !db_path.exists() {
@@ -6065,6 +6171,7 @@ fn add_bookmark(
         note.as_deref(),
         color.as_deref().unwrap_or("#ffe08a"),
         kind.as_deref().unwrap_or("bookmark"),
+        checked_cfi(cfi).as_deref(),
     )
     .map_err(|e| format!("写书签失败: {e:#}"))
 }
@@ -7705,6 +7812,9 @@ async fn open_reader_window(
     let win = builder
         .build()
         .map_err(|e| format!("阅读窗口打不开: {e}"))?;
+    // 0.2.11：阅读窗口是无边框窗口，同样把原生背景设为默认纸色，拖拽缩放时不露黑底；
+    // 页面自己的主题底色（含深色主题）会盖在它上面。
+    apply_opaque_background(&win, tauri::window::Color(0xfb, 0xf8, 0xf1, 0xff));
     let _ = win.set_focus();
     Ok(label)
 }
@@ -8523,11 +8633,14 @@ fn main() {
         .setup(|app| {
             // 0.2.10：主窗口改为代码显式创建（conf 里 windows 置空），
             // 以便调试钩子（BOOKSHELF_WEBVIEW2_ARGS）能给主窗口也注入 WebView2 参数（CDP 远程调试）。
+            // 0.2.11：最小尺寸 1100×750 → 960×600 → 900×560，1366×768（125% 缩放下逻辑宽约 1093）
+            // 的笔记本也能完整显示底部；初始尺寸按主显示器逻辑尺寸钳制（见 clamped_initial_size）。
+            let (init_w, init_h) = clamped_initial_size(app);
             let mut main_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("书格")
-                    .inner_size(1440.0, 900.0)
-                    .min_inner_size(1100.0, 750.0)
+                    .inner_size(init_w, init_h)
+                    .min_inner_size(900.0, 560.0)
                     .resizable(true)
                     .maximizable(true)
                     .minimizable(true)
@@ -8553,6 +8666,8 @@ fn main() {
                 "window_built {}ms",
                 window_t0.elapsed().as_millis()
             ));
+            // 0.2.11：主窗口原生背景与页面底色一致（#f6f4ef），拖拽缩放时不露黑底
+            apply_opaque_background(&main, tauri::window::Color(0xf6, 0xf4, 0xef, 0xff));
 
             // 0.1.72：书库窗口的 ✕ 不再连带关掉正在读的书。
             // 只要还有阅读窗口，就把书库 hide() 掉；阅读窗口的「← 书库」
@@ -8614,6 +8729,7 @@ fn main() {
             cover_queue_start,
             cover_ensure,
             read_book_bytes,
+            read_book_bytes_binary,
             save_pdf_pages,
             set_pdf_cover,
             library_facets,

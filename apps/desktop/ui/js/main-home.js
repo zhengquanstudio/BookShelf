@@ -151,10 +151,11 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     }
   }
 
-  function selectBook(book, element) {
+  // auto=true：进入主页时自动选中，不算用户主动查看详情（窄窗下不弹抽屉）
+  function selectBook(book, element, auto) {
     clearCurrent();
     if (element) element.classList.add("cur");
-    onShowDetail(book);
+    onShowDetail(book, auto ? { auto: true } : undefined);
   }
 
   function progressFill(book) {
@@ -320,7 +321,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       if (opened) {
         const available = books.filter((b) => (b.status || "") !== "archived" && (b.status || "") !== "trash");
         const target = (heroPick && available.find((b) => b.key === heroPick.key)) || available[0];
-        if (target) selectBook(target, null);
+        if (target) selectBook(target, null, true);
       }
       return;
     }
@@ -339,7 +340,7 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
       const target = keep || hero || visible[0];
       if (target) {
         const el = page.querySelector(`[data-key="${String(target.key).replace(/["\\]/g, "\\$&")}"]`);
-        selectBook(target, el || null);
+        selectBook(target, el || null, true);
       }
     }
   }

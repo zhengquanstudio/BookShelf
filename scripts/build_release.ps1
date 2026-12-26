@@ -23,8 +23,9 @@ Write-Host "3. 归档产物到 $distDir..."
 Set-Location ../..
 if (!(Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
+# 0.2.11 起 Release 产物统一带 Windows 平台标识：BookShelf-Windows-v<版本>-Setup.exe / BookShelf-Windows-v<版本>-Portable.zip
 $nsisExe = "target/release/bundle/nsis/BookShelf_${version}_x64-setup.exe"
-$setupName = "BookShelf-Setup-Windows-x64-$version.exe"
+$setupName = "BookShelf-Windows-v$version-Setup.exe"
 if (Test-Path $nsisExe) {
     Copy-Item $nsisExe (Join-Path $distDir $setupName) -Force
     Write-Host "已复制 NSIS 安装包到 $distDir/$setupName"
@@ -32,7 +33,7 @@ if (Test-Path $nsisExe) {
     Write-Host "未找到 NSIS 安装包，构建可能失败。"
 }
 
-$portableName = "BookShelf-Portable-Windows-x64-$version.zip"
+$portableName = "BookShelf-Windows-v$version-Portable.zip"
 $portableZip = "target/release/$portableName"
 # 每次都重新打包，避免复用上一次构建的旧 zip
 if (Test-Path $portableZip) { Remove-Item $portableZip -Force }

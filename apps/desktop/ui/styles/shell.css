@@ -912,8 +912,9 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
   padding: 12px; text-align: center;
 }
 .hero-info {
+  /* 0.2.11：标题 / 信息组与封面垂直居中（原来贴顶，封面拉高时信息组偏上） */
   flex: 1; min-width: 0; height: 100%;
-  display: flex; flex-direction: column; justify-content: flex-start; gap: 10px;
+  display: flex; flex-direction: column; justify-content: center; gap: 10px;
 }
 .hero-title {
   font-size: 22px; font-family: var(--font-serif); margin: 0; line-height: 1.3;
@@ -1298,3 +1299,81 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .hero-card { align-items: center; }
 .hero-info { height: auto; justify-content: center; }
 .hero-title { margin-top: 0; line-height: 1.25; }
+
+/* ===== 0.2.11 第3步：Hero 区域纯 CSS 自适应 + 窄窗回退 ===== */
+/* 尺寸全部由 CSS 决定（clamp / aspect-ratio / min-width:0），JS 不读写 Hero 的宽高；
+   dvh 一律双声明，先 vh 后 dvh，不支持 dvh 的环境自动落在 vh。 */
+.hero {
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 18vw, 320px);
+  gap: 16px;
+}
+.hero-card {
+  gap: clamp(14px, 1.6vw, 22px);
+  padding: clamp(14px, 2.2vh, 20px) clamp(16px, 1.8vw, 24px);
+  padding: clamp(14px, 2.2dvh, 20px) clamp(16px, 1.8vw, 24px);
+  min-width: 0;
+}
+/* 封面：高度随窗口高度在 150–270px 之间，宽高比固定 3 : 4.2，最宽 200px */
+.hero-cover {
+  height: clamp(150px, 26vh, 270px);
+  height: clamp(150px, 26dvh, 270px);
+  max-width: 200px;
+}
+/* 信息组：min-width:0 是关键 —— 否则 flex 收缩时标题会被压成一个字 */
+.hero-info { flex: 1 1 auto; min-width: 0; }
+.hero-title {
+  min-width: 0;
+  font-size: clamp(17px, 1.4vw, 22px);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.hero-author { min-width: 0; }
+.progress-bar, .progress-text, .hero-actions { min-width: 0; }
+.hero-actions { flex-wrap: nowrap; }
+/* 右侧「阅读概览 / 最近动态」：收紧内边距，统计改成一行四个，不再把 Hero 撑高 */
+.hero-side { min-width: 0; min-height: 0; overflow: hidden; gap: 12px; }
+.hero-side .widget { padding: 12px 16px 10px; min-width: 0; }
+.hero-side .widget h3 { margin-bottom: 8px; }
+.hero-side .mini-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.hero-side .mini-stat { padding: 6px 8px; }
+.hero-side .mini-stat .ms-val { font-size: 16px; }
+.hero-side .recent-item { margin-bottom: 5px; }
+.hero-side .hero-aux { margin-top: 8px; padding-top: 6px; }
+
+/* 1360 以下（含详情栏打开的中等窗口）：右侧卡片移到 Hero 下方一行，封面略缩 */
+@media (max-width: 1360px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero-side { flex-direction: row; }
+  .hero-side .widget { flex: 1 1 0; }
+  .hero-cover {
+    height: clamp(140px, 22vh, 200px);
+    height: clamp(140px, 22dvh, 200px);
+  }
+}
+/* 1040 以下（详情栏已自动隐藏的窄窗）或很矮的窗口（≤640 高）：右侧卡片整个隐藏，把高度留给书架 */
+@media (max-width: 1040px), (max-height: 640px) {
+  .hero-side { display: none; }
+}
+/* 720 以下（125% / 150% 缩放时的 CSS 视口）：封面隐藏，信息组占满整行，按钮不溢出 */
+@media (max-width: 720px) {
+  .hero-cover { display: none; }
+  .hero-card { padding: 14px 16px; }
+  .hero-title { font-size: 17px; }
+}
+/* 很矮的窗口（CSS 视口 ≤480 高，对应 960×560 开 125% / 150% 缩放）：简介和封面隐藏、间距收紧，Hero 不占满主区 */
+@media (max-height: 480px) {
+  .hero-cover, .hero-desc { display: none; }
+  .hero-card { padding: 12px 16px; gap: 0; }
+  .hero-info { gap: 6px; }
+  .hero-actions { margin-top: 0; }
+  .hero-actions .btn { height: 30px; padding-top: 0; padding-bottom: 0; }
+}
+/* 极矮（CSS 视口 ≤420 高，对应 960×560 开 150% 缩放）：格式 / 大小标签也隐藏，进度文字仍保留 */
+@media (max-height: 420px) {
+  .hero-tags { display: none; }
+}

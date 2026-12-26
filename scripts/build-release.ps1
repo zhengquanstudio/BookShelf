@@ -3,8 +3,8 @@
 # 约定（见 docs/03-阶段实施方案/AI指令-v0.1.83-目录统一与左侧精简.md）：
 #   - 所有产物只输出到 dist/v<版本号>/
 #   - 固定四个文件：
-#       BookShelf-Setup-Windows-<版本>.exe
-#       BookShelf-Portable-Windows-<版本>.zip
+#       BookShelf-Windows-v<版本>-Setup.exe
+#       BookShelf-Windows-v<版本>-Portable.zip
 #       SHA256SUMS
 #       BUILD-MANIFEST.json
 #   - 发布前必须把安装包解包，逐项比对实际打入的前端文件与源码哈希。
@@ -25,8 +25,11 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 if (-not $Version) {
-  $conf = Get-Content "apps/desktop/tauri.conf.json" -Raw | ConvertFrom-Json
-  $Version = $conf.version
+  # 版本号单一来源：apps/desktop/Cargo.toml 的 [package].version（tauri.conf.json 不再写 version）
+  $desktopCargo = Get-Content "apps/desktop/Cargo.toml" -Raw
+  $versionMatch = [regex]::Match($desktopCargo, '(?m)^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"')
+  if (-not $versionMatch.Success) { throw "无法从 apps/desktop/Cargo.toml 读取版本号" }
+  $Version = $versionMatch.Groups[1].Value
 }
 Write-Host "== 书格发布构建 v$Version =="
 
@@ -75,8 +78,9 @@ if (-not (Test-Path -LiteralPath $installerSrc)) {
 # ---------- 3. 产物目录 ----------
 $outDir = "dist/v$Version"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$setupName = "BookShelf-Setup-Windows-$Version.exe"
-$portableName = "BookShelf-Portable-Windows-$Version.zip"
+# 0.2.11 起产物命名带 Windows 平台标识：BookShelf-Windows-v<版本>-Setup.exe / BookShelf-Windows-v<版本>-Portable.zip
+$setupName = "BookShelf-Windows-v$Version-Setup.exe"
+$portableName = "BookShelf-Windows-v$Version-Portable.zip"
 $setupPath = Join-Path $outDir $setupName
 $portablePath = Join-Path $outDir $portableName
 Copy-Item -LiteralPath $installerSrc -Destination $setupPath -Force

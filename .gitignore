@@ -65,3 +65,11 @@ docs/09-截图与素材/icon-candidates/build/
 # ---------- Python 遗留：保留在本机，不上传 ----------
 /legacy/
 legacy/python/
+# ---------- 临时与工具目录（本机留存，不进版本库） ----------
+# _scratch/  临时文件、工具目录归置区
+# .trae-html-share-packages/  .screenshots/  .trae/  编辑器与调试工具自己的目录
+/_scratch/
+/.trae-html-share-packages/
+/.screenshots/
+/.trae/
+node_modules/
