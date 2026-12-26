@@ -733,7 +733,7 @@
   /* 0.2.8：PDF 侧栏顶部工具行与 EPUB 对齐；工具行与页签都吸顶 */
   .px-side-tools { position: sticky; top: 0; z-index: 2; }
   /* 0.2.7：PDF 侧栏页签（目录 / 书签 / 笔记）与列表，颜色跟随阅读主题 */
-  .px-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; position: sticky; top: 36px; z-index: 1;
+  .px-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; position: sticky; top: var(--topbar-h, 46px); z-index: 1;
     background: var(--r-paper, #fbf8f1); border-bottom: 1px solid var(--line, #d9d2c4); }
   .px-side-tabs button { flex: 1; padding: 5px 0 6px; border: 0; border-bottom: 2px solid transparent;
     background: transparent; color: var(--muted, #8a8272); font-size: 12px; cursor: pointer; }

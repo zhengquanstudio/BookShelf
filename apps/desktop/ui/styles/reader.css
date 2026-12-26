@@ -1368,6 +1368,9 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on .rsb-pane .rsb-filt {
   background: var(--sidebar-bg); box-shadow: none;
 }
+/* 0.2.11 第2步：--sidebar-bg 在 :root 里已按浅色算死，夜间 / 纯黑主题下侧栏仍是浅底；
+   这里按阅读主题重新取一次面板色，让侧栏（含顶部行）跟纸面一起变色 */
+.reader[data-theme] { --sidebar-bg: var(--panel-2); }
 
 /* ===== 0.2.11 第二步：PDF / 电子书顶栏与侧栏统一 ===== */
 /* 任务1-2：PDF 侧栏顶部与目录区同一底色（原来用面板色，形成顶部色块），不画阴影 */
@@ -1383,23 +1386,135 @@ body.win-reader #batchbar { display: none !important; }
 #pdfx .px-side-tools button.side-entry:hover { background: var(--hover, #e7e1d3); border-color: var(--line, #d9d2c4); }
 #pdfx .px-side-tools button.side-entry.on { background: var(--selected, #dccdb1); border-color: var(--line, #d9d2c4); color: var(--ink, var(--r-fg, #26221c)); }
 
-/* 任务2：模式按钮分组（单页 / 双页 / 连续）—— EPUB 与 PDF 共用 .mode-group：
+/* 任务2：模式按钮分组（单页 / 双页 / 连续）—— EPUB、PDF、漫画共用 .mode-group：
    只有一个外框，组内按钮无边框、间距 6px，选中用弱强调底色 */
 #reader.on header .mode-group,
-#pdfx > header .mode-group {
+#pdfx > header .mode-group,
+.comic > header .mode-group {
   display: inline-flex; gap: 6px; padding: 2px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--card, #fffdf8));
   overflow: visible;
 }
 #reader.on header .mode-group button,
-#pdfx > header .mode-group button {
+#pdfx > header .mode-group button,
+.comic > header .mode-group button {
   border: 0; background: transparent; width: 30px; height: 28px; border-radius: 6px;
   color: var(--muted, var(--r-fg, #26221c));
 }
-#pdfx > header .mode-group button + button { border-left: 0; }
+#pdfx > header .mode-group button + button,
+.comic > header .mode-group button + button { border-left: 0; }
 #reader.on header .mode-group button.on,
-#pdfx > header .mode-group button.on { background: var(--accent-soft, #efe4cd); color: var(--accent, #8a6a3f); }
+#pdfx > header .mode-group button.on,
+.comic > header .mode-group button.on { background: var(--accent-soft, #efe4cd); color: var(--accent, #8a6a3f); }
 @media (max-width: 900px) {
   #reader.on header .mode-group button,
-  #pdfx > header .mode-group button { width: 28px; height: 26px; }
+  #pdfx > header .mode-group button,
+  .comic > header .mode-group button { width: 28px; height: 26px; }
+}
+
+/* ===== 0.2.11 第2步：三种视图外壳逐格式对齐 =====
+   目标：侧栏顶部行与阅读区顶栏同高（--topbar-h）、底线同一水平线、按钮垂直居中；
+   侧栏顶部行 = 左「收起侧栏」+ 右「图钉」；阅读区顶栏 = 左阅读工具 | 居中标题 | 右模式组与窗口控制。 */
+:root { --topbar-h: 46px; }
+
+/* 顶栏：高度固定为 --topbar-h（含 1px 底线），不再由 padding 撑开 */
+#reader.on header.reader-header,
+#pdfx > header.reader-header,
+.comic > header.reader-header {
+  height: var(--topbar-h, 46px);
+  box-sizing: border-box;
+  padding: 0 12px;
+  align-items: center;
+}
+/* 侧栏顶部行：与顶栏同高、同一底线；PDF 侧栏可滚动，顶部行吸顶 */
+#reader.on .rsb-tools.sidebar-top-row,
+#pdfx .rsb-tools.sidebar-top-row,
+.comic .rsb-tools.sidebar-top-row {
+  height: var(--topbar-h, 46px);
+  box-sizing: border-box;
+  padding: 0 8px;
+}
+#pdfx .rsb-tools.sidebar-top-row {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--r-paper, #fbf8f1); border-bottom: 1px solid var(--line, #d9d2c4); box-shadow: none;
+}
+#pdfx .rsb-tools.sidebar-top-row button { color: var(--muted, #8a8272); }
+/* 0.2.11 第2步：PDF 侧栏展开时从窗口顶部开始 —— 顶部行与顶栏同一水平线（与 EPUB 一致），
+   顶栏左侧工具右移到阅读区、标题在阅读区居中；侧栏收起后顶栏恢复通栏 */
+#pdfx .px-body { position: relative; }
+#pdfx .px-side.on { position: relative; z-index: 3; margin-top: calc(-1 * var(--topbar-h, 46px)); height: calc(100% + var(--topbar-h, 46px)); }
+#pdfx:has(#pxSide.on) > header { padding-left: calc(244px + 12px); }
+#pdfx:has(#pxSide.on) > header #pxStatusText { left: calc(50% + 122px); }
+#pdfx .rsb-tools.sidebar-top-row button:hover { color: var(--ink, var(--r-fg, #26221c)); background: var(--hover, #e7e1d3); border-color: var(--line, #d9d2c4); }
+/* 图钉：固定（锁定）左侧栏后点亮；点亮时图钉填充 */
+.sidebar-top-row button.pin-btn.on { color: var(--accent, #8a6a3f); background: var(--accent-soft, #efe4cd); border-color: var(--line); }
+.sidebar-top-row button.pin-btn.on svg { fill: currentColor; }
+.sidebar-top-row button[aria-disabled="true"] { opacity: .42; cursor: not-allowed; }
+.sidebar-top-row button[aria-disabled="true"]:hover { background: transparent; border-color: transparent; color: var(--muted); }
+/* 能力不支持：宽屏禁用态（半透明 + not-allowed），窄屏带 .optional 的收起；原因写在 title */
+.reader-header button[aria-disabled="true"] { opacity: .42; cursor: not-allowed; }
+.reader-header button[aria-disabled="true"]:hover { background: transparent; border-color: transparent; }
+
+/* 漫画视图（CBZ）并入统一外壳：顶栏 / 侧栏 / 底栏与电子书、PDF 同一套结构。
+   外壳颜色跟随阅读纸面（--r-paper / --r-fg），图片区保持深色底 */
+#comic {
+  background: var(--r-paper, #17140f); color: var(--r-fg, #e9e1d2);
+  --ink: var(--r-fg, #e9e1d2); --ink-2: var(--r-fg, #e9e1d2);
+  --muted: color-mix(in srgb, var(--r-fg, #e9e1d2) 62%, transparent);
+  --muted-2: color-mix(in srgb, var(--r-fg, #e9e1d2) 46%, transparent);
+  --line: color-mix(in srgb, var(--r-fg, #e9e1d2) 18%, transparent);
+  --line-2: color-mix(in srgb, var(--r-fg, #e9e1d2) 10%, transparent);
+  --panel: var(--r-paper, #17140f); --panel-2: var(--r-paper, #17140f); --card: var(--r-paper, #17140f);
+  --sidebar-bg: var(--r-paper, #17140f);
+  --hover: color-mix(in srgb, var(--r-fg, #e9e1d2) 10%, transparent);
+  --selected: color-mix(in srgb, var(--r-fg, #e9e1d2) 20%, transparent);
+  --accent: #c9a35b; --accent-soft: color-mix(in srgb, #c9a35b 22%, transparent); --accent-ink: var(--r-fg, #e9e1d2);
+}
+.comic > header.reader-header {
+  display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 8px;
+  background: transparent; color: inherit; font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+}
+.comic > header .hgroup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.comic > header .hgroup.hright { justify-content: flex-end; }
+.comic > header.reader-header button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; box-sizing: border-box; padding: 0; margin: 0;
+  border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; cursor: pointer;
+  font: inherit; font-size: 15px; line-height: 1;
+}
+.comic > header.reader-header button:hover { background: var(--hover); }
+/* 模式组内的按钮不吃上面的通用按钮边框（同权重，需排在后面覆盖） */
+.comic > header.reader-header .mode-group button { border: 0; width: 30px; height: 28px; }
+.comic > header.reader-header .mode-group button + button { border-left: 0; }
+.comic > header.reader-header button svg { width: 18px; height: 18px; display: block; pointer-events: none; flex: none; }
+.comic > header #cmTitle {
+  grid-column: 2; justify-self: center; min-width: 0; max-width: min(42vw, 560px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center;
+  font-size: 12px; color: var(--muted); pointer-events: none;
+}
+.comic > header .winactions { display: flex; gap: 8px; }
+.comic > header .winactions button { width: 32px; height: 32px; }
+.comic > .body { flex: 1; min-height: 0; display: flex; position: relative; }
+/* 侧栏展开时从窗口顶部开始（顶部行与顶栏同一水平线），顶栏左侧工具让位到阅读区 */
+.comic:not(.sb-off) > .body > .rsb { position: relative; z-index: 3; margin-top: calc(-1 * var(--topbar-h, 46px)); height: calc(100% + var(--topbar-h, 46px)); }
+.comic:not(.sb-off) > header.reader-header { padding-left: calc(288px + 12px); }
+.comic > .body > .rsb { width: 288px; min-height: 0; box-shadow: none; }
+.comic.sb-off > .body > .rsb { display: none; }
+.comic > .body > .cm-stage { flex: 1; min-width: 0; }
+.comic .toc-empty { padding: 20px 10px; text-align: center; font-size: 12px; color: var(--muted); }
+.comic > .cm-foot { background: transparent; color: inherit; border-top: 1px solid var(--line); }
+.comic .cm-foot input { border: 1px solid var(--line); background: var(--card); color: inherit; }
+.comic .px-prog { background: var(--hover); }
+.comic .cm-srow { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.comic .cm-foot .cm-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  #reader.on header.reader-header,
+  #pdfx > header.reader-header,
+  .comic > header.reader-header { padding: 0 8px; column-gap: 4px; }
+  #reader.on header.reader-header .hgroup,
+  #pdfx > header.reader-header .hgroup,
+  .comic > header.reader-header .hgroup { gap: 4px; }
+  .comic > header.reader-header .optional { display: none !important; }
+  .comic > header.reader-header button, .comic > header .winactions button { width: 28px; height: 28px; }
 }

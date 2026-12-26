@@ -3684,6 +3684,9 @@ async function openBookInPlace(b) {
   bindReaderInfo();
   setRstatTitle(b.title || "");
   $("reader").classList.add("on");
+  // 0.2.11 第2步：当前格式写入 data-format，并按能力表给不支持的按钮加禁用态
+  $("reader").dataset.format = normFormat(b.fmt);
+  applyFormatCaps($("reader"));
   // 0.2.4：进入阅读器顶栏默认隐藏，鼠标移到顶部热区再滑出（EPUB / PDF 同一套）
   $("reader").classList.remove("show-chrome");
   $("reader").classList.remove("show-foot");
@@ -3772,8 +3775,9 @@ async function openBookInPlace(b) {
   sectionIndex = scanSections(chapters);
   // R7 B4-03：刚打开的这本顶到最近打开最前面
   renderRecent();
+  // 0.2.11 第2步：这里不再读存库的 ratio 换算百分比，进度只由进度折算层按定位反算
   $("statusText").textContent = saved
-    ? `${chapters.length} 章 · 从上次位置继续（${Math.round(saved.ratio * 100)}%）`
+    ? `${chapters.length} 章 · 从上次位置继续`
     : `${chapters.length} 章 · ${isPaged() ? "分页阅读" : "整书拼接 + 虚拟滚动"}`;
 
   chapTextCache.clear();
@@ -3844,8 +3848,22 @@ function openComic(b, view) {
   };
   $("cmTitle").textContent = comic.title;
   $("cmTotal").textContent = "/ " + pages.length;
-  $("cmMode").textContent = "单页";
+  // 0.2.11 第2步：漫画并入统一外壳 —— 侧栏书籍卡跟随本书，侧栏默认收起（漫画没有目录，宽度留给图）
+  $("comic").dataset.format = "cbz";
+  if ($("cmSideTitle")) $("cmSideTitle").textContent = comic.title;
+  if ($("cmSideAuthor")) $("cmSideAuthor").textContent = authorLabel({ author: b.author }) || "未知作者";
+  const cmThumb = b.key ? `${BASE}/thumb/${encodeURIComponent(b.key)}?v=${Date.now()}` : "";
+  const cmCover = $("cmCover");
+  if (cmCover) {
+    if (cmThumb) { cmCover.src = cmThumb; cmCover.onerror = () => cmCover.removeAttribute("src"); }
+    else cmCover.removeAttribute("src");
+  }
+  let cmSbOn = false;
+  try { cmSbOn = localStorage.getItem("bookshelf.comic.sb") === "on"; } catch (e) {}
+  $("comic").classList.toggle("sb-off", !cmSbOn);
   $("comic").hidden = false;
+  syncSidebarPin();
+  syncComicShell();
   renderComic();
   $("statusText").textContent = `漫画 · 共 ${pages.length} 页`;
   renderRecent();
@@ -3880,12 +3898,16 @@ function renderComic() {
     const i = Number(el.dataset.i);
     el.style.display = i >= first && i <= last ? "" : "none";
   }
+  // 0.2.11 第2步：页码文字与进度条都从进度折算层取（image 定位），双页时显示跨页范围
+  const prog = Progress.image(first, comic.pages.length);
   $("cmCount").textContent = span > 1 && last > first
-    ? `${first + 1}-${last + 1} / ${comic.pages.length}`
-    : `${first + 1} / ${comic.pages.length}`;
+    ? `第 ${first + 1}-${last + 1} / ${comic.pages.length} 页`
+    : prog.displayText;
+  const cmFill = $("cmProgFill");
+  if (cmFill) cmFill.style.width = `${Math.round(prog.ratio * 100)}%`;
   $("cmJump").value = String(first + 1);
-  $("cmPrev").disabled = first <= 0;
-  $("cmNext").disabled = last >= comic.pages.length - 1;
+  for (const id of ["cmPrev", "cmPrev2"]) { const el = $(id); if (el) el.disabled = first <= 0; }
+  for (const id of ["cmNext", "cmNext2"]) { const el = $(id); if (el) el.disabled = last >= comic.pages.length - 1; }
   saveComicPos();
 }
 
@@ -3905,13 +3927,33 @@ function jumpComic(n) {
   renderComic();
 }
 
+// 0.2.11 第2步：漫画模式组（单页 / 双页）与电子书、PDF 共用 .mode-group；D 键在两者间切换
+function syncComicShell() {
+  if (!comic) return;
+  const vm = $("cmViewModes");
+  if (!vm) return;
+  for (const b of vm.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === (comic.double ? "double" : "single"));
+}
+function setComicMode(mode) {
+  if (!comic) return;
+  const dbl = mode === "double";
+  if (comic.double === dbl) return;
+  comic.double = dbl;
+  // 双页模式下光标停在奇数页边界上更自然
+  if (dbl && comic.idx % 2 === 1) comic.idx = Math.max(0, comic.idx - 1);
+  syncComicShell();
+  renderComic();
+}
 function toggleComicDouble() {
   if (!comic) return;
-  comic.double = !comic.double;
-  $("cmMode").textContent = comic.double ? "双页" : "单页";
-  // 双页模式下光标停在奇数页边界上更自然
-  if (comic.double && comic.idx % 2 === 1) comic.idx = Math.max(0, comic.idx - 1);
-  renderComic();
+  setComicMode(comic.double ? "single" : "double");
+}
+function setComicSidebar(open) {
+  const host = $("comic");
+  if (!host || host.hidden) return;
+  if (!open && !canCollapseSidebar()) return;
+  host.classList.toggle("sb-off", !open);
+  try { localStorage.setItem("bookshelf.comic.sb", open ? "on" : "off"); } catch (e) {}
 }
 
 async function saveComicPos() {
@@ -3922,7 +3964,7 @@ async function saveComicPos() {
     await invoke("save_position", {
       key: comic.key,
       href: "page:" + comic.idx,
-      ratio: len > 1 ? comic.idx / (len - 1) : 0,
+      ratio: Progress.image(comic.idx, len).ratio,
       index: comic.idx,
       total: len,
       seconds: secs,
@@ -3943,8 +3985,24 @@ function closeComic() {
 
 $("cmPrev").onclick = () => goComic(-1);
 $("cmNext").onclick = () => goComic(1);
-$("cmMode").onclick = toggleComicDouble;
-$("cmBack").onclick = closeComic;
+if ($("cmPrev2")) $("cmPrev2").onclick = () => goComic(-1);
+if ($("cmNext2")) $("cmNext2").onclick = () => goComic(1);
+const cmVM = $("cmViewModes");
+if (cmVM) cmVM.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-mode]");
+  if (b) setComicMode(b.dataset.mode);
+});
+// 0.2.11 第2步：漫画顶栏 / 侧栏 / 窗口控制（与电子书、PDF 同一组行为）
+if ($("cmTocBtn")) $("cmTocBtn").onclick = () => setComicSidebar($("comic").classList.contains("sb-off"));
+if ($("cmSideHideBtn")) $("cmSideHideBtn").onclick = () => setComicSidebar(false);
+if ($("cmPinBtn")) $("cmPinBtn").onclick = toggleSidebarPin;
+if ($("cmJumpBtn")) $("cmJumpBtn").onclick = () => { const inp = $("cmJump"); if (inp) { inp.focus(); inp.select(); } };
+if ($("cmFullBtn")) $("cmFullBtn").onclick = () => { if (READER_MODE) setWinFull(!winFull); else setImmersive(!immers); };
+if ($("cmClose")) $("cmClose").onclick = closeComic;
+for (const [id, cmd] of [["cmMin", "minimize_window"], ["cmMax", "toggle_maximize_window"]]) {
+  const el = $(id);
+  if (el) el.onclick = () => { invoke(cmd).catch(() => {}); };
+}
 $("cmJump").onchange = () => jumpComic(parseInt($("cmJump").value, 10) || 1);
 $("cmJump").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); jumpComic(parseInt($("cmJump").value, 10) || 1); }
@@ -3955,6 +4013,8 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); goComic(1); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeComic(); }
   else if (e.key === "d" || e.key === "D") { e.preventDefault(); e.stopPropagation(); toggleComicDouble(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); e.stopPropagation(); const inp = $("cmJump"); if (inp) { inp.focus(); inp.select(); } }
+  else if (e.key === "F11") { e.preventDefault(); e.stopPropagation(); if (READER_MODE) setWinFull(!winFull); else setImmersive(!immers); }
 }, true);
 
 // ---------------------------------------------------------------- R7 B6 PDF 视图
@@ -4020,6 +4080,7 @@ async function pdfBookBytes(key) {
 
 async function openPdf(b, view) {
   $("pdfx").hidden = false;
+  applyFormatCaps($("pdfx"));
   // 0.2.5：左上信息区与 EPUB 同构 + 主题同步（去掉黑底）
   setReaderBookMeta(b);
   syncPdfPaper();
@@ -4724,10 +4785,8 @@ function pxToggleInvert() {
 
 function pxSyncButtons() {
   if (!pdfx) return;
-  const label = { single: "单页", double: "双页", cont: "连续" }[pdfx.mode] || "单页";
-  $("pxMode").textContent = label;
-  $("pxMode").title = "单页 / 双页 / 连续（M）";
-  // 与 EPUB 顶栏同款三按钮，状态来自同一个 pdfx.mode
+  // 0.2.11 第2步：顶栏右侧只保留图标组（与 EPUB 同款三按钮），状态来自同一个 pdfx.mode；
+  // 原来的「单页 / 双页 / 连续」文字按钮已删除
   const vm = $("pxViewModes");
   if (vm) for (const b of vm.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === pdfx.mode);
   // 0.2.10 收口：适应方式按钮已图标化，状态改为标题 + .on 高亮，不再改按钮文字
@@ -4748,8 +4807,9 @@ function pxUpdateChrome() {
   const last = Math.min(pdfx.pages, pdfx.page + span - 1);
   $("pxJump").value = String(pdfx.page);
   if ($("pxTotal")) $("pxTotal").textContent = "/ " + pdfx.pages;
+  // 0.2.11 第2步：进度条与保存 / 书签用同一个比例（(页码-1)/(总页数-1)，首页 0%、末页 100%）
   const fill = $("pxProgFill");
-  if (fill) fill.style.width = `${pdfx.pages > 1 ? (pdfx.page / pdfx.pages) * 100 : 100}%`;
+  if (fill) fill.style.width = `${Math.round(Progress.page(pdfx.page, pdfx.pages).ratio * 100)}%`;
   $("pxPrev").disabled = pdfx.page <= 1;
   $("pxNext").disabled = last >= pdfx.pages;
   // 目录里高亮当前所在条
@@ -4836,7 +4896,7 @@ function pdfSelectionSpot() {
   return {
     locatorType: "pdf", bookId: pdfx.key, pageIndex, rects,
     text: text.slice(0, 1200), prefix, suffix,
-    ratio: pdfx.pages > 1 ? pageIndex / (pdfx.pages - 1) : 0,
+    ratio: Progress.page(pageIndex + 1, pdfx.pages).ratio,
     chapter: `第 ${pageIndex + 1} 页`, href: `pdf:page=${pageIndex}`,
     locatorVersion: PX_LOCATOR_VERSION,
   };
@@ -4899,6 +4959,7 @@ function pxOpenSide(tab) {
   const side = $("pxSide");
   const same = side.classList.contains("on") && pxSideTab === tab;
   if (same) {
+    if (!canCollapseSidebar()) return;
     side.classList.remove("on");
     pxSyncButtons();
     return;
@@ -5092,7 +5153,7 @@ async function pxSavePos() {
     await invoke("save_position", {
       key: pdfx.key,
       href: "page:" + (pdfx.page - 1),
-      ratio: pdfx.pages > 1 ? (pdfx.page - 1) / (pdfx.pages - 1) : 0,
+      ratio: Progress.page(pdfx.page, pdfx.pages).ratio,
       index: pdfx.page - 1,
       total: pdfx.pages,
       seconds: secs,
@@ -5327,11 +5388,12 @@ if (pxProg) {
   });
   for (const evt of ["pointerup", "pointercancel"]) pxProg.addEventListener(evt, () => { pxProg.classList.remove("drag"); footArm($("pdfx"), 1200); });
 }
-$("pxMode").onclick = () => {
+// 0.2.11 第2步：M 键 / 图标组共用 —— 单页 → 双页 → 连续 循环
+function pxCycleMode() {
+  if (!pdfx) return;
   const order = ["single", "double", "cont"];
-  const i = order.indexOf(pdfx.mode);
-  pxSetMode(order[(i + 1) % order.length]);
-};
+  pxSetMode(order[(order.indexOf(pdfx.mode) + 1) % order.length]);
+}
 const pxVM = $("pxViewModes");
 if (pxVM) pxVM.addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-mode]");
@@ -5421,10 +5483,12 @@ const pxOpenSearch = () => {
 if ($("pxFindBtn")) $("pxFindBtn").onclick = pxOpenSearch;
 // 0.2.8：PDF 侧栏顶部工具行（隐藏 / 阅读设置），与 EPUB 侧栏对齐
 if ($("pxSideHideBtn")) $("pxSideHideBtn").onclick = () => {
+  if (!canCollapseSidebar()) return;
   const side = $("pxSide");
   if (side) side.classList.remove("on");
   pxSyncButtons();
 };
+if ($("pxPinBtn")) $("pxPinBtn").onclick = toggleSidebarPin;
 if ($("pxSideSetBtn")) $("pxSideSetBtn").onclick = () => setRsetOpen(true);
 // 0.2.7：关闭按钮行为与 EPUB 一致（独立窗口关窗，内嵌退回书库）
 if ($("pxClose")) $("pxClose").onclick = () => {
@@ -5545,7 +5609,7 @@ addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); e.stopPropagation(); pxStep(-1); }
   else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); pxStep(1); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePdf(); }
-  else if (e.key === "m" || e.key === "M") { e.preventDefault(); e.stopPropagation(); $("pxMode").click(); }
+  else if (e.key === "m" || e.key === "M") { e.preventDefault(); e.stopPropagation(); pxCycleMode(); }
   else if (e.key === "f" || e.key === "F") { e.preventDefault(); e.stopPropagation(); $("pxFit").click(); }
   else if (e.key === "i" || e.key === "I") { e.preventDefault(); e.stopPropagation(); pxToggleInvert(); }
   else if (e.key === "+" || e.key === "=") { e.preventDefault(); e.stopPropagation(); pxZoom(0.2); }
@@ -6665,19 +6729,21 @@ function updateReadingProgress() {
   }
   let pct = 0;
   let pgNow = 0, pgTot = 0;
+  // 0.2.11 第2步：全书比例统一来自进度折算层 —— 重排格式由 locator 反算，改字号 / 切单双页后
+  // 同一句话对应同一个比例；locator 暂时取不到时才退回几何比例
+  const pr = Progress.now();
   if (isPaged()) {
     const per = Math.max(1, paged.total);
-    const done = paged.idx + (paged.page + 1) / per;
-    pct = done / chapters.length;
+    pct = pr && pr.locatorType === "cfi" && pr.index === paged.idx ? pr.ratio : (paged.idx + (paged.page + 1) / per) / chapters.length;
     const left = Math.max(0, paged.total - paged.page - 1);
     const leftCh = Math.max(0, chapters.length - paged.idx - 1);
     $("chapLeft").textContent = leftCh ? `剩 ${leftCh} 章` : (left ? `最后一章 · 剩 ${left} 页` : "最后一页");
     pgNow = paged.idx * per + paged.page + 1;
     pgTot = chapters.length * per;
   } else {
-    const idx = Math.max(0, chapters.findIndex((c) => c.href === curHref));
+    const idx = pr && pr.locatorType === "cfi" ? pr.index : Math.max(0, chapters.findIndex((c) => c.href === curHref));
     const ratio = scrollRatio();
-    pct = (idx + ratio) / chapters.length;
+    pct = pr ? pr.ratio : (idx + ratio) / chapters.length;
     const leftCh = Math.max(0, chapters.length - idx - 1);
     $("chapLeft").textContent = leftCh ? `剩 ${leftCh} 章` : "最后一章";
     $("pnav").classList.remove("on");
@@ -6841,10 +6907,166 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" && sess) sessFlush(true);
 });
 
+// ---------------------------------------------------------------- 0.2.11 第2步：进度折算层
+// 顶栏 / 底栏 / 跳转 / 书签 / 保存位置都从这里取进度，不再各自算百分比。统一对象：
+//   { locatorType: 'cfi' | 'page' | 'image', locator, displayText, ratio, chapterRatio, index }
+// - cfi（EPUB / MOBI / TXT 等重排格式）：locator = 当前视野第一句话的 EPUB CFI；ratio 由它反算
+//   （章序号 + 章内字符偏移 / 章长），排版变化（字号 / 单双页 / 边距）后同一句话得到同一个比例，
+//   不读取任何存库的 ratio；存库的 ratio 只是这份派生值的快照，供书库列表显示百分比。
+// - page（PDF）/ image（CBZ）：固定版式，ratio = (序号-1) / (总数-1)，可稳定保存。
+const Progress = {
+  // 某个文字点在章节里的字符偏移（与 textMapOf 同一套空白折叠规则）
+  charOffset(sec, node, offset) {
+    const walker = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+    let n, count = 0, lastSpace = true;
+    while ((n = walker.nextNode())) {
+      const tag = n.parentElement && n.parentElement.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE") continue;
+      const s = n.nodeValue || "";
+      for (let i = 0; i < s.length; i++) {
+        if (n === node && i >= offset) return count;
+        if (/\s/.test(s[i])) {
+          if (!lastSpace && count > 0) { count++; lastSpace = true; }
+        } else { count++; lastSpace = false; }
+      }
+      if (n === node && offset >= s.length) return count;
+    }
+    return count;
+  },
+  // 重排格式：由 locator 反算进度；locator 解析不到返回 null，由调用方退回几何比例
+  reflow(loc) {
+    try {
+      if (!loc || !chapters.length) return null;
+      const rg = locatorRange(loc);
+      if (!rg) return null;
+      const node = rg.startContainer;
+      let sec = node.nodeType === 1 ? node : node.parentNode;
+      while (sec && !(sec.classList && sec.classList.contains("chap"))) sec = sec.parentNode;
+      if (!sec) return null;
+      const href = sec.dataset.href || loc.href || "";
+      const idx = chapters.findIndex((c) => c.href === href);
+      if (idx < 0) return null;
+      const total = textMapOf(sec).norm.length;
+      const offset = node.nodeType === 3 ? rg.startOffset : 0;
+      const chapterRatio = total > 0 ? Math.min(1, this.charOffset(sec, node, offset) / total) : 0;
+      let ratio = (idx + chapterRatio) / chapters.length;
+      // 最后一章的最后一页 / 滚到底：算读完
+      const last = idx === chapters.length - 1;
+      const pages = $("pages");
+      const atEnd = last && (isPaged()
+        ? paged.idx === idx && paged.page >= paged.total - 1
+        : !!pages && pages.scrollTop + pages.clientHeight >= pages.scrollHeight - 4);
+      if (atEnd) ratio = 1;
+      return {
+        locatorType: "cfi", locator: loc.cfi || "", index: idx, chapterRatio,
+        ratio: Math.min(1, Math.max(0, ratio)),
+        displayText: `第 ${idx + 1} / ${chapters.length} 章`,
+      };
+    } catch (e) {
+      return null;
+    }
+  },
+  page(page, total) {
+    const n = Math.max(1, Number(page) || 1);
+    const t = Math.max(1, Number(total) || 1);
+    return { locatorType: "page", locator: n, index: 0, chapterRatio: 0, ratio: t > 1 ? (n - 1) / (t - 1) : 0, displayText: `第 ${n} / ${t} 页` };
+  },
+  image(i, total) {
+    const n = Math.max(0, Number(i) || 0);
+    const t = Math.max(1, Number(total) || 1);
+    return { locatorType: "image", locator: n, index: 0, chapterRatio: 0, ratio: t > 1 ? n / (t - 1) : 0, displayText: `第 ${n + 1} / ${t} 页` };
+  },
+  // 当前阅读进度：按正在显示的视图分派
+  now() {
+    try {
+      if (typeof comic !== "undefined" && comic && !$("comic").hidden) return this.image(comic.idx, comic.pages.length);
+      if (typeof pdfx !== "undefined" && pdfx && !$("pdfx").hidden) return this.page(pdfx.page, pdfx.pages);
+      if (curKey && chapters.length) {
+        const p = this.reflow(locatorAtView());
+        if (p) return p;
+        const a = currentAnchor();
+        return {
+          locatorType: "cfi", locator: "", index: a.idx, chapterRatio: a.ratio,
+          ratio: Math.min(1, (a.idx + a.ratio) / chapters.length),
+          displayText: `第 ${a.idx + 1} / ${chapters.length} 章`,
+        };
+      }
+    } catch (e) {}
+    return null;
+  },
+};
+
+// ---------------------------------------------------------------- 0.2.11 第2步：格式能力表
+// true = 支持；false = 该格式不具备（按钮禁用，title 说明原因）；"later" = 功能后续版本上线。
+// 每种视图打开时把格式写进 data-format，再由 applyFormatCaps 统一处理带 data-cap 的按钮。
+const FORMAT_CAPS = {
+  epub: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: "later" },
+  mobi: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: "later" },
+  azw3: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: "later" },
+  txt: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: "later" },
+  pdf: { toc: true, search: true, bm: true, np: true, highlight: true },
+  cbz: { toc: false, search: false, bm: false, np: false, highlight: false, translate: false },
+};
+const CAP_REASON = {
+  toc: "没有目录",
+  search: "没有可搜索的文字层",
+  bm: "暂不支持书签",
+  np: "暂不支持笔记与摘录",
+  highlight: "暂不支持划线摘录",
+  translate: "后续版本支持",
+  tts: "后续版本支持",
+};
+const FORMAT_LABEL = { epub: "EPUB", mobi: "MOBI", azw3: "AZW3", txt: "TXT", pdf: "PDF", cbz: "漫画" };
+function normFormat(f) {
+  const s = String(f || "").toLowerCase();
+  if (s === "azw" || s === "prc") return "azw3";
+  return FORMAT_CAPS[s] ? s : "epub";
+}
+function activeShell() {
+  if (typeof comic !== "undefined" && comic && !$("comic").hidden) return $("comic");
+  if (typeof pdfx !== "undefined" && pdfx && !$("pdfx").hidden) return $("pdfx");
+  return $("reader");
+}
+function capOf(name) {
+  const host = activeShell();
+  const caps = (host && FORMAT_CAPS[host.dataset.format]) || FORMAT_CAPS.epub;
+  return caps[name];
+}
+let capToastAt = 0;
+function capToast(name) {
+  const now = Date.now();
+  if (now - capToastAt < 2500) return;
+  capToastAt = now;
+  const host = activeShell();
+  toast(`${(host && FORMAT_LABEL[host.dataset.format]) || "当前格式"}：${CAP_REASON[name] || "暂不支持此功能"}`);
+}
+function applyFormatCaps(host) {
+  if (!host) return;
+  const fmt = host.dataset.format || "epub";
+  const caps = FORMAT_CAPS[fmt] || FORMAT_CAPS.epub;
+  const label = FORMAT_LABEL[fmt] || String(fmt).toUpperCase();
+  for (const b of host.querySelectorAll("button[data-cap]")) {
+    const cap = caps[b.dataset.cap];
+    if (!b.dataset.title) b.dataset.title = b.title;
+    const base = b.dataset.title;
+    const reason = cap === "later" ? CAP_REASON[b.dataset.cap] : `${label} ${CAP_REASON[b.dataset.cap]}`;
+    if (cap === false || cap === "later") {
+      b.setAttribute("aria-disabled", "true");
+      b.title = base.includes(reason) ? base : `${base}（${reason}）`;
+    } else {
+      b.removeAttribute("aria-disabled");
+      b.title = base;
+    }
+  }
+}
+
 // R5-05：位置 + 进度一起上报，index/total 用来算整本百分比
 // 0.2.11：同时带上当前页第一句话的 CFI 与原文（见下方 CFI 定位），Rust 校验后存进 locator_json
 function posArgs(href, ratio) {
   const idx = Math.max(0, chapters.findIndex((c) => c.href === href));
+  // 0.2.11 第2步：章内比例由 locator 反算（进度折算层），传入的几何比例只做兜底
+  const pr = Progress.now();
+  if (pr && pr.locatorType === "cfi" && pr.index === idx && chapters[idx] && chapters[idx].href === href) ratio = pr.chapterRatio;
   const seconds = readSeconds;
   readSeconds = 0;
   const loc = chapters.length ? locatorAtView() : null;
@@ -7489,7 +7711,54 @@ let rsbTab = "toc";
 let bmSort = "chapter";
 let npSort = "chapter";
 
+// 0.2.11 第2步：侧栏图钉 = 固定左侧栏。固定后 EPUB / PDF / 漫画的「收起左侧栏」一律拦下并提示，
+// 直到再点一次图钉取消固定。三种视图共用一个开关，状态记在 localStorage。
+let sbPinned = false;
+try { sbPinned = localStorage.getItem("bookshelf.reader.sbpin") === "on"; } catch (e) {}
+function syncSidebarPin() {
+  for (const id of ["rsbPinBtn", "pxPinBtn", "cmPinBtn"]) {
+    const b = $(id);
+    if (!b) continue;
+    b.classList.toggle("on", sbPinned);
+    b.setAttribute("aria-pressed", sbPinned ? "true" : "false");
+    b.title = sbPinned ? "取消固定左侧栏" : "固定左侧栏：固定后不会被快捷键或顶栏按钮收起";
+  }
+  for (const id of ["rsbHideBtn", "tocBtn", "pxSideHideBtn", "cmSideHideBtn", "cmTocBtn"]) {
+    const b = $(id);
+    if (!b) continue;
+    if (sbPinned) {
+      if (!b.dataset.title) b.dataset.title = b.title;
+      b.setAttribute("aria-disabled", "true");
+      b.title = "左侧栏已固定：先点图钉取消固定，再收起";
+    } else if (b.hasAttribute("aria-disabled")) {
+      b.removeAttribute("aria-disabled");
+      if (b.dataset.title) b.title = b.dataset.title;
+      delete b.dataset.title;
+    }
+  }
+}
+function toggleSidebarPin() {
+  sbPinned = !sbPinned;
+  try { localStorage.setItem("bookshelf.reader.sbpin", sbPinned ? "on" : "off"); } catch (e) {}
+  syncSidebarPin();
+  toast(sbPinned ? "左侧栏已固定" : "已取消固定左侧栏");
+}
+function canCollapseSidebar() {
+  if (!sbPinned) return true;
+  toast("左侧栏已固定，先点图钉取消固定");
+  return false;
+}
+// 禁用态按钮：点击只提示原因（title），不触发原行为；宽屏保留位置，窄窗由 .optional 收起
+document.addEventListener("click", (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest("button[aria-disabled='true']") : null;
+  if (!b) return;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+  toast(b.title || "当前格式不支持此功能");
+}, true);
+syncSidebarPin();
 function setSidebar(open) {
+  if (!open && $("reader").classList.contains("on") && !$("reader").classList.contains("sb-off") && !canCollapseSidebar()) return;
   $("reader").classList.toggle("sb-off", !open);
   try {
     localStorage.setItem("bookshelf.reader.sb", open ? "on" : "off");
@@ -7533,6 +7802,7 @@ $("tocBtn").onclick = () => {
 };
 // 0.2.8：左侧栏顶部工具行（隐藏 / 阅读设置）
 if ($("rsbHideBtn")) $("rsbHideBtn").onclick = () => setSidebar(false);
+if ($("rsbPinBtn")) $("rsbPinBtn").onclick = toggleSidebarPin;
 if ($("rsbSetBtn")) $("rsbSetBtn").onclick = () => setRsetOpen(true);
 try {
   // 0.2.10：左侧栏默认展开，并按上次选择记忆（bookshelf.reader.sb = on / off；首次缺省展开）
@@ -7569,6 +7839,11 @@ $("tocFilter").addEventListener("input", () => {
 // 当前阅读位置：章 + 章内比例，用来在书签/笔记里标“当前项”
 function curSpot() {
   if (!chapters.length) return { href: "", ratio: 0 };
+  // 0.2.11 第2步：当前位置 = locator 反算出的章 + 章内比例（与进度条同一数据源）
+  const pr = Progress.now();
+  if (pr && pr.locatorType === "cfi" && chapters[pr.index]) {
+    return { href: chapters[pr.index].href || "", ratio: pr.chapterRatio };
+  }
   if (isPaged()) {
     const ch = chapters[paged.idx] || {};
     return { href: ch.href || "", ratio: paged.total ? (paged.page + 1) / paged.total : 0 };
@@ -8081,7 +8356,7 @@ async function addPdfBmHere() {
     await invoke("add_bookmark", {
       key: pdfx.key,
       href: `pdf:page=${pageIndex}`,
-      ratio: pdfx.pages > 1 ? pageIndex / (pdfx.pages - 1) : 0,
+      ratio: Progress.page(pageIndex + 1, pdfx.pages).ratio,
       chapter: `第 ${pdfx.page} 页`,
       text,
       note: "",
@@ -8236,6 +8511,11 @@ function selectionSpot() {
 function updateSelBtn() {
   const inPdf = !!(pdfx && !$("pdfx").hidden);
   if (!inPdf && !$("reader").classList.contains("on")) return hideSelBtn();
+  if (!inPdf && capOf("highlight") === false) {
+    hideSelBtn();
+    capToast("highlight");
+    return;
+  }
   const spot = inPdf ? pdfSelectionSpot() : selectionSpot();
   if (!spot) return hideSelBtn();
   selSpot = spot;
@@ -9121,6 +9401,7 @@ function syncReaderThemeVars() {
   }
 }
 
+let lastLayoutKey = "";
 function applyRset(save = true) {
   const pages = $("pages");
   if (!pages) return;
@@ -9129,6 +9410,11 @@ function applyRset(save = true) {
   const preAnchor =
     !changingMode && curKey && isPaged() && $("reader")?.classList.contains("on") && curSection
       ? firstVisibleRange(curSection, viewRect())
+      : null;
+  // 0.2.11 第2步：连续滚动模式同样在改样式前记下视野第一句话，排版真正变化后按它重新落位
+  const preLoc =
+    !changingMode && curKey && !isPaged() && $("reader")?.classList.contains("on") && curSection
+      ? locatorAtView()
       : null;
   const paper = activePaper();
   syncPdfPaper();
@@ -9240,11 +9526,22 @@ function applyRset(save = true) {
     setTimeout(remeasure, 260);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasure);
   }
+  // 0.2.11 第2步：只有影响排版的设置变了才重新落位（切主题 / 纹理不滚动）
+  const lk = layoutKeyOf();
+  const relayout = lk !== lastLayoutKey;
+  lastLayoutKey = lk;
+  if (!changingMode && relayout && preLoc && curKey && !isPaged() && $("reader").classList.contains("on")) {
+    requestAnimationFrame(() => { if (seekToLocator(preLoc)) updateReadingProgress(); });
+  }
   if (save) saveRset();
   syncRsetUi();
   applyRuler();
   syncTex();
   syncAutoState();
+}
+function layoutKeyOf() {
+  return [rset.fs, rset.lh, rset.pg, rset.font, rset.weight, rset.margin, rset.mT, rset.mB, rset.mL, rset.mR,
+    rset.pagew, rset.ls, rset.indent, rset.align, rset.dir, rset.gap, rset.sheet, spreadCols()].join("|");
 }
 
 function syncRsetUi() {
