@@ -258,11 +258,16 @@ function readerActive() {
 
 // 空格分词，全部命中才算（书名 / 作者 / 文件名任一字段即可）
 /// 重新按当前的分类 + 搜索词 + 筛选条件筛一遍，排好序再渲染
+// 0.2.12：搜索模式（meta = 书名 / 作者；fulltext = 书内全文），放在 refresh 之前避免 TDZ
+let searchMode = "meta";
+try { searchMode = localStorage.getItem("bs.searchMode") === "fulltext" ? "fulltext" : "meta"; } catch (e) {}
+
 function refresh() {
   const q = $("q").value.trim();
 
   let list = baseBooks;
-  if (q) list = list.filter((b) => matchQuery(b, q));
+  // 0.2.12：全文模式下书架不按输入过滤，结果在搜索框下方的面板里
+  if (q && searchMode !== "fulltext") list = list.filter((b) => matchQuery(b, q));
   // R7 B2-02：格式 / 状态 / 标签都改成多选，命中任一即可
   if (filterState.fmt.length) {
     const set = new Set(filterState.fmt);
@@ -12313,6 +12318,10 @@ $("np2ClearSel") && ($("np2ClearSel").onclick = () => {
 let qTimer = 0;
 $("q").addEventListener("input", () => {
   clearTimeout(qTimer);
+  if (searchMode === "fulltext") {
+    qTimer = setTimeout(() => { qTimer = 0; runFullTextSearch(); }, 250);
+    return;
+  }
   qTimer = setTimeout(() => { qTimer = 0; refresh(); }, 180);
 });
 $("q").addEventListener("keydown", (ev) => {
@@ -12320,10 +12329,12 @@ $("q").addEventListener("keydown", (ev) => {
     clearTimeout(qTimer);
     qTimer = 0;
     $("q").value = "";
+    if (searchMode === "fulltext") { $("ftPanel").hidden = true; $("searchBox").classList.remove("has"); refresh(); return; }
     refresh();
   } else if (ev.key === "Enter") {
     clearTimeout(qTimer);
     qTimer = 0;
+    if (searchMode === "fulltext") { runFullTextSearch(); return; }
     refresh(); // 回车立即搜索，不等防抖
     // 只有一本命中时直接打开，省一次点击
     if (books.length === 1) openBook(books[0]);
@@ -12333,8 +12344,144 @@ $("qclear").onclick = () => {
   clearTimeout(qTimer);
   $("q").value = "";
   $("q").focus();
+  if (searchMode === "fulltext") { $("ftPanel").hidden = true; $("searchBox").classList.remove("has"); refresh(); return; }
   refresh();
 };
+
+// ---------- 0.2.12 书内全文搜索（FTS5 trigram，2 字走 LIKE 回退） ----------
+// 模式按钮在输入框右侧；全文模式不改变书架过滤，结果列在输入框下方的面板里。
+// 片段里的 `<mark>` 是后端加的高亮标记，前端先整体转义再把这一对标签放回来。
+let ftTimer = 0, ftSeq = 0, ftIndexing = false;
+
+function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function renderMark(s) {
+  return escHtml(s).replace(/&lt;(\/?)mark&gt;/g, "<$1mark>");
+}
+
+function applySearchMode() {
+  const full = searchMode === "fulltext";
+  const m = $("qmode");
+  if (m) {
+    m.classList.toggle("on", full);
+    m.textContent = full ? "全文" : "书名";
+    m.title = full ? "当前：搜书内全文（点击切回书名 / 作者）" : "当前：搜书名 / 作者（点击切换为书内全文）";
+  }
+  $("q").placeholder = full ? "搜索书内全文（至少 2 个字）..." : "搜索书名、作者、标签或 ISBN...";
+  $("ftPanel").hidden = true;
+  if (full) runFullTextSearch();
+  else if (baseBooks.length) refresh();
+}
+
+async function fetchIndexStatus() {
+  try { return await invoke("search_index_status"); } catch (e) { return null; }
+}
+
+function renderFtStatus(st) {
+  const el = $("ftStatus");
+  if (!st) { el.innerHTML = ""; return; }
+  const parts = [];
+  if (st.indexed > 0) parts.push(`已建索引 <b>${st.indexed}</b> / ${st.eligible} 本${st.chars ? `，正文 ${st.chars > 1e6 ? (st.chars / 1e6).toFixed(1) + " M" : Math.round(st.chars / 1e3) + " k"} 字` : ""}`);
+  else parts.push(`还没有建索引（PDF / 漫画不索引）`);
+  if (st.empty) parts.push(`· ${st.empty} 本抽不出正文`);
+  let action = "";
+  if (st.pending > 0) action = st.indexed > 0 ? ` · 待建 ${st.pending} 本 <a id="ftBuild">继续建索引</a>` : ` <a id="ftBuild">立即建索引</a>`;
+  else if (st.indexed > 0 && st.eligible > 0) action = ` · <a id="ftRebuild">重建</a>`;
+  el.innerHTML = `<span>${parts.join(" ")}${action}</span>`;
+  const build = $("ftBuild");
+  if (build) build.onclick = () => buildFullTextIndex(false);
+  const rebuild = $("ftRebuild");
+  if (rebuild) rebuild.onclick = () => buildFullTextIndex(true);
+}
+
+// 建索引：一批 24 本循环到没有待建；rebuild=true 先清空。期间面板底部显示进度。
+async function buildFullTextIndex(rebuild) {
+  if (ftIndexing) return;
+  ftIndexing = true;
+  const el = $("ftStatus");
+  try {
+    if (rebuild) {
+      el.innerHTML = `<span>正在清空并重建索引…</span>`;
+      const r = await invoke("search_rebuild_index");
+      toast(`全文索引重建完成：${r.indexed} 本（${(r.ms / 1000).toFixed(1)} s）`);
+    } else {
+      for (let i = 0; i < 200; i++) {
+        const r = await invoke("search_index_batch", { limit: 24 });
+        const st = await fetchIndexStatus();
+        el.innerHTML = `<span>正在建索引… 本批 ${r.items.length} 本，剩余 ${r.remaining} 本</span>`;
+        if (!st || st.pending <= 0 || r.items.length === 0) break;
+        await new Promise((res) => setTimeout(res, 60));
+      }
+      toast("全文索引建好了");
+    }
+  } catch (e) {
+    toast(`建索引失败：${e}`);
+  }
+  ftIndexing = false;
+  await runFullTextSearch(true);
+}
+
+async function runFullTextSearch(keepQuery) {
+  if (searchMode !== "fulltext") return;
+  const panel = $("ftPanel"), list = $("ftList");
+  const q = (keepQuery ? $("q").value : $("q").value).trim();
+  $("searchBox").classList.toggle("has", !!q);
+  if (q.length < 2) {
+    panel.hidden = true;
+    return;
+  }
+  const seq = ++ftSeq;
+  panel.hidden = false;
+  list.innerHTML = `<div class="ft-empty">正在搜索书内全文…</div>`;
+  const st = await fetchIndexStatus();
+  if (st && st.indexed === 0) {
+    list.innerHTML = `<div class="ft-empty">还没有建全文索引。<br>点下方「立即建索引」，PDF / 漫画会自动跳过。</div>`;
+    renderFtStatus(st);
+    return;
+  }
+  let r;
+  try {
+    r = await invoke("search_library_fulltext", { query: q, limit: 200 });
+  } catch (e) {
+    if (seq !== ftSeq) return;
+    list.innerHTML = `<div class="ft-empty">搜索失败：${escHtml(String(e))}</div>`;
+    renderFtStatus(st);
+    return;
+  }
+  if (seq !== ftSeq) return;
+  if (!r.hits.length) {
+    list.innerHTML = `<div class="ft-empty">没有找到包含「${escHtml(q)}」的书内正文${q.length < 3 ? "（2 个字只能逐字匹配）" : ""}</div>`;
+  } else {
+    list.innerHTML = r.hits
+      .map((h) => `<div class="ft-item" data-key="${escHtml(h.book_key)}" title="点击打开《${escHtml(h.title)}》">
+        <div class="ft-head"><span class="ft-title">${renderMark(h.title) || "(无标题)"}</span><span class="ft-author">${renderMark(h.author)}</span><span class="ft-src">${escHtml(h.source)}</span></div>
+        <div class="ft-snip">${renderMark(h.snippet)}</div></div>`)
+      .join("") + (r.has_more ? `<div class="ft-empty">只显示前 ${r.hits.length} 条（共 ${r.total} 条），换个更具体的词试试</div>` : "");
+    list.querySelectorAll(".ft-item").forEach((el) => {
+      el.onclick = () => {
+        const b = baseBooks.find((x) => x.key === el.dataset.key);
+        if (b) openBook(b);
+        else toast("这本书不在当前书架里（可能已移出书库）");
+      };
+    });
+  }
+  renderFtStatus(st);
+}
+
+$("qmode").onclick = () => {
+  searchMode = searchMode === "fulltext" ? "meta" : "fulltext";
+  try { localStorage.setItem("bs.searchMode", searchMode); } catch (e) {}
+  applySearchMode();
+  $("q").focus();
+};
+// 点到面板外面就收起
+document.addEventListener("click", (ev) => {
+  if (searchMode !== "fulltext") return;
+  if ($("searchBox").contains(ev.target)) return;
+  $("ftPanel").hidden = true;
+});
+applySearchMode();
 window.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
     ev.preventDefault();

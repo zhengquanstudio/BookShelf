@@ -2482,9 +2482,14 @@ fn append_scan_log(line: serde_json::Value) {
 /// 消失的文件标记成回收站，不删行。
 #[tauri::command]
 async fn rescan_library(root: String) -> Result<RescanReport, String> {
-    tauri::async_runtime::spawn_blocking(move || rescan_library_blocking(root))
+    let r = tauri::async_runtime::spawn_blocking(move || rescan_library_blocking(root))
         .await
-        .map_err(|e| format!("扫描线程失败: {e:#}"))?
+        .map_err(|e| format!("扫描线程失败: {e:#}"))??;
+    // 0.2.12：有新书入库就在后台把全文索引补上，不等它、不阻塞首屏
+    if r.added > 0 || r.changed > 0 {
+        tauri::async_runtime::spawn_blocking(fulltext_index_all_quietly);
+    }
+    Ok(r)
 }
 
 fn rescan_library_blocking(root: String) -> Result<RescanReport, String> {
@@ -8801,6 +8806,11 @@ fn main() {
             facet_rename,
             batch_set_field,
             remove_from_library,
+            search_index_status,
+            search_index_batch,
+            search_index_book,
+            search_rebuild_index,
+            search_library_fulltext,
             purge_local_files,
             pick_backup_file,
             backup_restore_external,
@@ -9010,6 +9020,266 @@ fn remove_from_library(keys: Vec<String>) -> Result<RemoveReport, String> {
     let paths = pairs.into_iter().map(|(_, p)| p).collect();
     forget_books(&keys);
     Ok(RemoveReport { count, paths })
+}
+
+// ---------------------------------------------------------------- 0.2.12 书库级全文搜索
+//
+// `book_text` 存纯文本真源，`book_fts` 是 FTS5 trigram 派生索引（core::fulltext）。
+// 建索引一律放 `spawn_blocking`，按批（默认 24 本）跑，不占主线程；搜索只读打开。
+
+/// 一本书的建索引结果（给前端「正在索引《xx》」用）。
+#[derive(Debug, Clone, Serialize)]
+struct FullTextIndexItem {
+    key: String,
+    title: String,
+    chars: i64,
+    /// 抽不出正文时的原因（PDF / 漫画不进待建列表，这里一般是文件损坏、编码异常）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct FullTextIndexReport {
+    indexed: usize,
+    /// 入库了但正文为空
+    empty: usize,
+    failed: usize,
+    /// 本轮结束后还剩多少本没建
+    remaining: i64,
+    ms: u128,
+    items: Vec<FullTextIndexItem>,
+}
+
+/// 给一本书抽正文并写索引；返回 (字符数, 失败原因)。
+fn fulltext_index_one(
+    conn: &rusqlite::Connection,
+    bt: &mut bookshelf_core::fulltext::BookText,
+) -> (i64, String) {
+    let Some(entry) = resolve_entry(&bt.book_key) else {
+        return (0, "找不到书籍文件路径".into());
+    };
+    let cache = parse_cache_dir(&bt.book_key);
+    // 解析器对坏书可能 panic（越界 / 解码断言）：接住它，记原因跳过，别让整条后台队列死掉
+    let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bookshelf_core::fulltext::extract_text(&entry.path, &cache)
+    }));
+    match extracted {
+        Ok(Ok(text)) => {
+            let chars = text.chars().count() as i64;
+            bt.text = text;
+            if let Err(e) = bookshelf_core::fulltext::index_book(conn, bt) {
+                return (0, format!("写入索引失败: {e:#}"));
+            }
+            (chars, String::new())
+        }
+        Ok(Err(e)) => {
+            // 解析失败也落一行空正文，避免每批都重试同一本坏书；原因随报告返回
+            bt.text = String::new();
+            if let Err(e2) = bookshelf_core::fulltext::index_book(conn, bt) {
+                return (0, format!("写入索引失败: {e2:#}"));
+            }
+            (0, format!("{e:#}"))
+        }
+        Err(_) => {
+            bt.text = String::new();
+            if let Err(e2) = bookshelf_core::fulltext::index_book(conn, bt) {
+                return (0, format!("写入索引失败: {e2:#}"));
+            }
+            (0, "解析器崩溃（panic），已跳过".into())
+        }
+    }
+}
+
+fn fulltext_index_batch_at(
+    db_path: &std::path::Path,
+    limit: usize,
+) -> Result<FullTextIndexReport, String> {
+    let t0 = std::time::Instant::now();
+    let mut report = FullTextIndexReport::default();
+    if !db_path.exists() {
+        return Ok(report);
+    }
+    let conn = db::open_readwrite(db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    let mut batch = bookshelf_core::fulltext::pending(&conn, limit)
+        .map_err(|e| format!("读待建索引失败: {e:#}"))?;
+    for bt in batch.iter_mut() {
+        let (chars, note) = fulltext_index_one(&conn, bt);
+        if !note.is_empty() {
+            report.failed += 1;
+        } else if chars == 0 {
+            report.empty += 1;
+        } else {
+            report.indexed += 1;
+        }
+        report.items.push(FullTextIndexItem {
+            key: bt.book_key.clone(),
+            title: bt.title.clone(),
+            chars,
+            note,
+        });
+    }
+    report.remaining = bookshelf_core::fulltext::status(&conn)
+        .map_err(|e| format!("读索引状态失败: {e:#}"))?
+        .pending;
+    report.ms = t0.elapsed().as_millis();
+    let _ = db::log_task(
+        &conn,
+        "info",
+        "search_index_batch",
+        None,
+        &format!(
+            "全文索引：成功 {} / 空 {} / 失败 {} / 剩余 {}（{} ms）",
+            report.indexed, report.empty, report.failed, report.remaining, report.ms
+        ),
+    );
+    Ok(report)
+}
+
+/// 后台把剩下的书全部建完：扫描 / 导入新书后 fire-and-forget 调用，一批 24 本，批间让出线程。
+fn fulltext_index_all_quietly() {
+    let db_path = library_db();
+    let mut errors = 0u32;
+    for _ in 0..500 {
+        let r = match fulltext_index_batch_at(&db_path, 24) {
+            Ok(r) => r,
+            Err(_) => {
+                // 多半是「数据库被占用」：等一下再试，连续 3 次才放弃
+                errors += 1;
+                if errors >= 3 {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                continue;
+            }
+        };
+        errors = 0;
+        if r.remaining <= 0 || r.items.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+}
+
+#[tauri::command]
+fn search_index_status() -> Result<bookshelf_core::fulltext::IndexStatus, String> {
+    let db_path = library_db();
+    if !db_path.exists() {
+        return Ok(Default::default());
+    }
+    let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+    bookshelf_core::fulltext::status(&conn).map_err(|e| format!("读索引状态失败: {e:#}"))
+}
+
+#[tauri::command]
+async fn search_index_batch(limit: Option<usize>) -> Result<FullTextIndexReport, String> {
+    let db_path = library_db();
+    let limit = limit.unwrap_or(24).clamp(1, 64);
+    tauri::async_runtime::spawn_blocking(move || fulltext_index_batch_at(&db_path, limit))
+        .await
+        .map_err(|e| format!("索引线程失败: {e:#}"))?
+}
+
+/// 给指定的一本书（重新）建索引，不走待建列表。
+#[tauri::command]
+async fn search_index_book(key: String) -> Result<FullTextIndexReport, String> {
+    let db_path = library_db();
+    tauri::async_runtime::spawn_blocking(move || {
+        use rusqlite::OptionalExtension;
+        let mut report = FullTextIndexReport::default();
+        if !db_path.exists() {
+            return Ok(report);
+        }
+        let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+        let mut bt = conn
+            .query_row(
+                "SELECT quick_hash, COALESCE(title, ''), COALESCE(author_raw, '') FROM books WHERE quick_hash = ?1",
+                [&key],
+                |r| {
+                    Ok(bookshelf_core::fulltext::BookText {
+                        book_key: r.get(0)?,
+                        title: r.get(1)?,
+                        author: r.get(2)?,
+                        text: String::new(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("查书失败: {e:#}"))?
+            .ok_or_else(|| format!("未登记的书: {key}"))?;
+        let (chars, note) = fulltext_index_one(&conn, &mut bt);
+        if !note.is_empty() {
+            report.failed = 1;
+        } else if chars == 0 {
+            report.empty = 1;
+        } else {
+            report.indexed = 1;
+        }
+        report.items.push(FullTextIndexItem { key: bt.book_key.clone(), title: bt.title.clone(), chars, note });
+        report.remaining = bookshelf_core::fulltext::status(&conn).map_err(|e| format!("读索引状态失败: {e:#}"))?.pending;
+        Ok(report)
+    })
+    .await
+    .map_err(|e| format!("索引线程失败: {e:#}"))?
+}
+
+/// 重建：清空 `book_text` / `book_fts`，然后分批重建到没有待建为止。
+#[tauri::command]
+async fn search_rebuild_index() -> Result<FullTextIndexReport, String> {
+    let db_path = library_db();
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = std::time::Instant::now();
+        let mut total = FullTextIndexReport::default();
+        if !db_path.exists() {
+            return Ok(total);
+        }
+        {
+            let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+            bookshelf_core::fulltext::clear_all(&conn)
+                .map_err(|e| format!("清空索引失败: {e:#}"))?;
+        }
+        for _ in 0..2000 {
+            let r = fulltext_index_batch_at(&db_path, 24)?;
+            total.indexed += r.indexed;
+            total.empty += r.empty;
+            total.failed += r.failed;
+            let done = r.remaining <= 0 || r.items.is_empty();
+            total.items.extend(r.items);
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        total.remaining = 0;
+        total.ms = t0.elapsed().as_millis();
+        Ok(total)
+    })
+    .await
+    .map_err(|e| format!("重建线程失败: {e:#}"))?
+}
+
+/// 书库级全文搜索：≥3 字走 FTS5 trigram，2 字走 LIKE 回退；最多 200 条。
+#[tauri::command]
+async fn search_library_fulltext(
+    query: String,
+    limit: Option<i64>,
+) -> Result<bookshelf_core::fulltext::SearchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db_path = library_db();
+        if !db_path.exists() {
+            return Ok(bookshelf_core::fulltext::SearchResult {
+                hits: Vec::new(),
+                total: 0,
+                has_more: false,
+                mode: "none".into(),
+                indexed: 0,
+            });
+        }
+        let conn = db::open_readonly(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+        bookshelf_core::fulltext::search(&conn, &query, limit)
+            .map_err(|e| format!("搜索失败: {e:#}"))
+    })
+    .await
+    .map_err(|e| format!("搜索线程失败: {e:#}"))?
 }
 
 #[derive(Debug, Serialize)]

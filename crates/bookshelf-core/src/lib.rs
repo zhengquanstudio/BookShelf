@@ -27,6 +27,7 @@ pub mod dups;
 pub mod fb2;
 pub mod format;
 pub mod fsmove;
+pub mod fulltext;
 pub mod guard;
 pub mod hash;
 pub mod isbn;

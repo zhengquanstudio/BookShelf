@@ -78,7 +78,13 @@
     <div class="search" id="searchBox">
       <span class="ic">⌕</span>
       <input id="q" type="text" spellcheck="false" placeholder="搜索书名、作者、标签或 ISBN...">
+      <!-- 0.2.12：搜索模式切换：书名作者 / 书内全文（FTS5） -->
+      <button class="qmode" id="qmode" title="当前：搜书名 / 作者（点击切换为书内全文）">书名</button>
       <button class="clr" id="qclear" title="清空">✕</button>
+      <div class="ft-panel" id="ftPanel" hidden>
+        <div class="ft-list" id="ftList"></div>
+        <div class="ft-status" id="ftStatus"></div>
+      </div>
     </div>
   </div>
 </header>

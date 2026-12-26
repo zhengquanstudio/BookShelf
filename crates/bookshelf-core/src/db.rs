@@ -12,12 +12,14 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// 数据库结构版本。v12 = 老库 `bookmarks` 补 `color` / `kind`（0.2.7 书签闭环）；
+/// 数据库结构版本。v15 = 书库级全文搜索：`book_text`（纯文本真源）+ `book_fts`（FTS5 trigram）（0.2.12）；
+/// v14 = 阅读位置 / 书签 / 笔记的 `locator_json` 列幂等兜底（0.2.11）；
+/// v12 = 老库 `bookmarks` 补 `color` / `kind`（0.2.7 书签闭环）；
 /// v11 = 书库视图模块：books 增 `category`（分类）与 `toread`（待读标记）；
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错。
@@ -124,7 +126,14 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (12, m_v12_bookmark_kind_color),
     (13, m_v13_book_translator),
     (14, m_v14_locator_columns),
+    (15, m_v15_fulltext),
 ];
+
+/// v15（0.2.12）：书库级全文搜索的两张表。`book_text` 是纯文本真源，`book_fts` 是 FTS5 trigram 派生索引；
+/// 都 `IF NOT EXISTS`，重跑无副作用。DDL 本体在 `fulltext::ensure_tables`，新建库的 `init_schema` 也调它。
+fn m_v15_fulltext(conn: &Connection) -> Result<()> {
+    crate::fulltext::ensure_tables(conn)
+}
 
 /// v14（0.2.11）：阅读位置 / 书签 / 笔记的 CFI 都存在 `locator_json` 里。
 /// v5 基准的两张表本来就有这一列，这里只是幂等兜底：极老的库（Python 1.1.x 直转）
@@ -327,6 +336,18 @@ fn m_v7_norm_paths(conn: &Connection) -> Result<()> {
                     "UPDATE task_log SET book_id = ?1 WHERE book_id = ?2",
                     [keep, dup],
                 )?;
+            }
+            // 0.2.12：合并重复书时正文与全文索引一并清掉。v7 阶段老库可能还没建
+            // 这两张表（v15 才建），先查存在再清，避免迁移链在老库上报错。
+            if has_col("quick_hash") && has_table("book_text") && has_table("book_fts") {
+                let dup_key: Option<String> = conn
+                    .query_row("SELECT quick_hash FROM books WHERE id = ?1", [dup], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                if let Some(k) = dup_key {
+                    crate::fulltext::drop_book(conn, &k)?;
+                }
             }
             conn.execute("DELETE FROM books WHERE id = ?1", [dup])?;
         }
@@ -1894,6 +1915,8 @@ pub fn remove_books(conn: &mut Connection, keys: &[String]) -> Result<usize> {
             .optional()?;
         let Some(id) = id else { continue };
         tx.execute("DELETE FROM book_tags WHERE book_id = ?1", [id])?;
+        // 0.2.12：正文与全文索引一并清掉，不留孤儿行
+        crate::fulltext::drop_book(&tx, key)?;
         n += tx.execute("DELETE FROM books WHERE id = ?1", [id])?;
     }
     tx.commit()?;
@@ -2638,6 +2661,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     ensure_column(conn, "bookmarks", "kind", "TEXT DEFAULT 'bookmark'")?;
     // v12+（0.2.10）：译者列，版权页/扉页「译」抽出来单独存，老库补空
     ensure_column(conn, "books", "translator", "TEXT")?;
+    // v15（0.2.12）：全文搜索表，新建库也要有
+    crate::fulltext::ensure_tables(conn)?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),
