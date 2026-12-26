@@ -3634,10 +3634,11 @@ $("mSave").onclick = async () => {
 // 0.1.72：书库窗口点书 → 开一个独立的阅读窗口（一窗一书，可以同时开多本）；
 // 阅读窗口内部 → 直接在当前窗口里把书读出来。
 // 窗口开不出来（极少见）就退回内嵌阅读，至少别让人点不动。
-async function openBook(b) {
+async function openBook(b, findQ) {
   if (READER_MODE) return openBookInPlace(b);
   try {
-    await invoke("open_reader_window", { key: b.key, title: b.title || "" });
+    // 0.2.12：全文搜索点进来时带上查询词，阅读窗口打开后自动书内搜索并跳到第一个命中
+    await invoke("open_reader_window", { key: b.key, title: b.title || "", find: findQ || null });
     renderRecent();
     return;
   } catch (e) {
@@ -12461,7 +12462,7 @@ async function runFullTextSearch(keepQuery) {
     list.querySelectorAll(".ft-item").forEach((el) => {
       el.onclick = () => {
         const b = baseBooks.find((x) => x.key === el.dataset.key);
-        if (b) openBook(b);
+        if (b) openBook(b, q);
         else toast("这本书不在当前书架里（可能已移出书库）");
       };
     });
@@ -13497,12 +13498,32 @@ async function bootReaderWindow() {
   try {
     await listen("reader-seek", (e) => applyReaderSeek(e && e.payload));
   } catch (e) {}
+  // 0.2.12：书库全文搜索点进来（URL 带 find，或窗口已开着时收 reader-find 事件）：
+  // 打开侧栏的书内搜索并跳到第一个命中，等于「定位到命中所在章节」
+  const find0 = b64urlText((URL_Q.get("find") || "").trim());
+  if (find0) readerOpenFind(find0);
+  try {
+    await listen("reader-find", (e) => readerOpenFind(e && e.payload && e.payload.q));
+  } catch (e) {}
   // 默认选中目录 tab，但不自动展开侧栏（只由用户主动打开）
   try {
     rsbTab = "toc";
     paintSidebar();
   } catch (e) {}
   // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
+}
+
+/// 0.2.12：打开侧栏书内搜索并跳到第一个命中（全文搜索点进来时用）。
+/// 正文可能还在铺，等一拍再搜；PDF / 漫画没有书内搜索，静默跳过。
+async function readerOpenFind(q) {
+  q = String(q || "").trim();
+  if (!q || !curKey) return;
+  if (!$("findInput") || $("reader").dataset.format === "pdf" || $("reader").dataset.format === "cbz") return;
+  try {
+    await openSidebar("find");
+    $("findInput").value = q;
+    await runFind();
+  } catch (e) {}
 }
 
 /// 0.2.2：URL 里的 href 用 base64url 传（章节地址可能含空格 / 中文）

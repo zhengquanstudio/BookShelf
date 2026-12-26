@@ -7752,6 +7752,7 @@ async fn open_reader_window(
     title: Option<String>,
     href: Option<String>,
     ratio: Option<f64>,
+    find: Option<String>,
 ) -> Result<String, String> {
     let label = reader_label(&key);
     if let Some(w) = app.get_webview_window(&label) {
@@ -7764,6 +7765,11 @@ async fn open_reader_window(
                 "reader-seek",
                 serde_json::json!({ "href": h, "ratio": ratio.unwrap_or(0.0) }),
             );
+        }
+        // 0.2.12：书库全文搜索点进来时，让阅读页打开书内搜索并跳到第一个命中
+        if let Some(q) = find.filter(|q| !q.trim().is_empty()) {
+            use tauri::Emitter;
+            let _ = w.emit("reader-find", serde_json::json!({ "q": q }));
         }
         return Ok(label);
     }
@@ -7785,6 +7791,13 @@ async fn open_reader_window(
         if let Some(r) = ratio {
             url.push_str(&format!("&ratio={r}"));
         }
+    }
+    // 0.2.12：全文搜索的查询词同样走 base64url，阅读页加载后自动开书内搜索
+    if let Some(q) = find.filter(|q| !q.trim().is_empty()) {
+        use base64::Engine as _;
+        let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(q.as_bytes());
+        url.push_str("&find=");
+        url.push_str(&enc);
     }
     let url = WebviewUrl::App(url.into());
     let name = title.unwrap_or_default();
