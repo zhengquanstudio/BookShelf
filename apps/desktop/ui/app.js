@@ -1120,7 +1120,7 @@ function autoSelectFirst(list) {
     (detailBook && list.find((b) => b.key === detailBook.key));
   const target = keep || list[0];
   setCurrent(target.key);
-  if (!detailBook || detailBook.key !== target.key) showDetail(target);
+  if (!detailBook || detailBook.key !== target.key) showDetail(target, { auto: true });
 }
 
 // R7 B2：首屏骨架屏，按网格或列表给占位块，读库期间不空着
@@ -3364,10 +3364,13 @@ function renderInspector(b, d, stats) {
   }
 }
 
-async function showDetail(b) {
+async function showDetail(b, opts) {
   detailBook = b;
   setDetailActions(true);
-  showDetailPane();
+  // 0.2.11 第3步：窄窗（≤1040px，详情栏是浮层抽屉）下，「自动选中第一本」不弹抽屉盖住列表/主页；
+  // 只有用户主动点书、点「查看详情」才弹。宽窗下详情栏是常驻侧列，行为不变。
+  const auto = !!(opts && opts.auto);
+  if (!(auto && window.matchMedia("(max-width: 1040px)").matches)) showDetailPane();
   $("insp-empty").hidden = true;
   $("insp-detail").hidden = false;
   const [d, stats] = await Promise.all([
@@ -11692,9 +11695,9 @@ const homeController = createMainHome({
   getRoot: () => curRoot(),
   onViewChange: (mode) => setViewMode(mode, { render: false, fromHome: true }),
   onOpenBook: (book) => openBook(book),
-  onShowDetail: (book) => {
+  onShowDetail: (book, opts) => {
     setCurrent(book.key);
-    showDetail(book);
+    showDetail(book, opts);
   },
   // 0.2.5：三行「查看全部」跳对应筛选页；卡片操作统一右键，不再有 ⋯
   onShelfJump: (target) => {
@@ -11726,6 +11729,9 @@ async function openHome() {
   if (!homeOpen) return;
   $("libraryView").hidden = true;
   $("shell").classList.remove("no-detail");
+  // 0.2.11 第3步：窄窗（≤1040px，详情栏以抽屉形式浮在页面上）回到主页时自动收起抽屉，不遮住 Hero；
+  // 宽窗下详情栏是常驻侧列，保持原样不动
+  if (window.matchMedia("(max-width: 1040px)").matches) $("shell").classList.remove("force-detail");
   markActive();
   // 先用缓存立即出画面，再完整重取全库，避免从筛选页切回主页时空白或只显示子集
   homeController.open(baseBooks);
@@ -11741,6 +11747,13 @@ function closeHome() {
 }
 
 $("navHome").onclick = () => openHome();
+
+// 0.2.11 第3步：窗口从宽拖到窄（≤1040px）时详情栏会变成浮层抽屉；此时若正停在主页，自动收起抽屉，
+// 避免盖住 Hero。用户点「查看详情」仍可重新打开。
+window.addEventListener("resize", () => {
+  if (!homeOpen) return;
+  if (window.matchMedia("(max-width: 1040px)").matches) $("shell").classList.remove("force-detail");
+});
 
 // ---------- R7 B3-03 笔记 / 书签一级页（0.2.2 共用页面组件） ----------
 let notesOpen = false;
