@@ -94,6 +94,7 @@ pub fn clear_all(conn: &Connection) -> Result<usize> {
 }
 
 /// 待建索引的书：`books` 里有、`book_text` 里没有、且不是跳过格式。
+/// 同内容多路径的重复书共享一个 `quick_hash`，按 key 去重，一份正文只抽一次。
 pub fn pending(conn: &Connection, limit: usize) -> Result<Vec<BookText>> {
     let mut stmt = conn.prepare(
         "SELECT b.quick_hash, COALESCE(b.title, ''), COALESCE(b.author_raw, '')
@@ -102,7 +103,8 @@ pub fn pending(conn: &Connection, limit: usize) -> Result<Vec<BookText>> {
           WHERE t.book_key IS NULL
             AND LOWER(COALESCE(b.format, '')) NOT IN ('pdf', 'cbz')
             AND COALESCE(b.status, 'active') <> 'trash'
-          ORDER BY b.id
+          GROUP BY b.quick_hash
+          ORDER BY MIN(b.id)
           LIMIT ?1",
     )?;
     let rows = stmt.query_map(params![limit as i64], |r| {
@@ -136,22 +138,25 @@ pub struct IndexStatus {
 
 pub fn status(conn: &Connection) -> Result<IndexStatus> {
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
-    let skipped: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM books WHERE LOWER(COALESCE(format, '')) IN ('pdf', 'cbz')",
-        [],
-        |r| r.get(0),
-    )?;
-    let trashed: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM books WHERE COALESCE(status, 'active') = 'trash'",
+    // 应建 / 已建都按唯一 quick_hash 数：同内容多路径的重复书共享一份索引，
+    // 按行数算会把 eligible 算多，pending 永远清不完（真实库里就有 4 对重复书）。
+    let eligible: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT quick_hash) FROM books
+          WHERE LOWER(COALESCE(format, '')) NOT IN ('pdf', 'cbz')
+            AND COALESCE(status, 'active') <> 'trash'",
         [],
         |r| r.get(0),
     )?;
     let (indexed, empty, chars): (i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(text_len = 0), 0), COALESCE(SUM(text_len), 0) FROM book_text",
+        "SELECT COUNT(*), COALESCE(SUM(text_len = 0), 0), COALESCE(SUM(text_len), 0)
+           FROM book_text
+          WHERE book_key IN (
+                SELECT DISTINCT quick_hash FROM books
+                 WHERE LOWER(COALESCE(format, '')) NOT IN ('pdf', 'cbz')
+                   AND COALESCE(status, 'active') <> 'trash')",
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let eligible = (total - skipped - trashed).max(0);
     let pending = (eligible - indexed).max(0);
     Ok(IndexStatus {
         total,
@@ -610,6 +615,33 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    #[test]
+    fn duplicate_quick_hash_counts_once() {
+        // 真实库里同内容多路径的重复书共享一个 quick_hash：
+        // eligible / pending 按唯一 key 算，不能按行数算（否则 pending 永远清不完）
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO books(quick_hash, file_path, format, title, author_raw, status)
+             VALUES ('k1', 'dup.epub', 'epub', '每周复盘（另一份）', NULL, 'active')",
+            [],
+        )
+        .unwrap();
+        let st = status(&conn).unwrap();
+        assert_eq!(
+            (st.total, st.eligible, st.indexed, st.pending),
+            (7, 3, 0, 3)
+        );
+        seed(&conn);
+        let st = status(&conn).unwrap();
+        assert_eq!((st.eligible, st.indexed, st.pending), (3, 2, 1));
+        // 待建列表里重复 key 只出现一次
+        let p = pending(&conn, 10).unwrap();
+        assert_eq!(
+            p.iter().map(|b| b.book_key.as_str()).collect::<Vec<_>>(),
+            ["k5"]
+        );
     }
 
     #[test]
