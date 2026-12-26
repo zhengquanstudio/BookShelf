@@ -4640,43 +4640,31 @@ function buildPdfCurlOverlay(dir) {
 }
 
 function animatePdfCurlOverlay(cap, dir) {
-  const { overlay, sheet, shade, cols } = cap;
-  const duration = cols === 2 ? 420 : 520;
+  const { overlay, sheet, shade } = cap;
+  const duration = 480;
+  // 0.2.11 第4步：铰链固定在页面区左缘（正向）/ 右缘（反向），整张旧页绕边缘卷起，不再绕 1/3 处
   const s = dir > 0 ? -1 : 1;
-  const frames = cols === 2
-    ? [
-        { transform: "rotateY(0deg) translateX(0px) scaleX(1)", opacity: 1, offset: 0 },
-        { transform: `rotateY(${s * 12}deg) translateX(${s * -3}px) scaleX(.99)`, opacity: 1, offset: 0.32 },
-        { transform: `rotateY(${s * 34}deg) translateX(${s * -8}px) scaleX(.97)`, opacity: .94, offset: 0.64 },
-        { transform: `rotateY(${s * 58}deg) translateX(${s * -12}px) scaleX(.95)`, opacity: 0, offset: 1 },
-      ]
-    : [
-        { transform: "rotateY(0deg) skewY(0deg) translateX(0px)", opacity: 1, offset: 0 },
-        { transform: `rotateY(${s * 28}deg) skewY(${s * -1.2}deg) translateX(${s * 4}px)`, opacity: 1, offset: 0.28 },
-        { transform: `rotateY(${s * 78}deg) skewY(${s * 2}deg) translateX(${s * 12}px)`, opacity: .96, offset: 0.58 },
-        { transform: `rotateY(${s * 128}deg) skewY(${s * -1}deg) translateX(${s * 18}px)`, opacity: .65, offset: 0.82 },
-        { transform: `rotateY(${s * 162}deg) skewY(0deg) translateX(${s * 22}px)`, opacity: 0, offset: 1 },
-      ];
+  sheet.style.transformOrigin = dir > 0 ? "0% 50%" : "100% 50%";
+  const frames = [
+    { transform: "rotateY(0deg)", opacity: 1, offset: 0 },
+    { transform: `rotateY(${s * 40}deg)`, opacity: .98, offset: 0.35 },
+    { transform: `rotateY(${s * 100}deg)`, opacity: .7, offset: 0.72 },
+    { transform: `rotateY(${s * 150}deg)`, opacity: 0, offset: 1 },
+  ];
   let removed = false;
   const cleanup = () => { if (!removed) { removed = true; overlay.remove(); } };
-  const timer = setTimeout(cleanup, duration + 140);
+  const timer = turnSetTimeout(cleanup, duration + 140);
   try {
     const a = sheet.animate(frames, { duration, easing: "cubic-bezier(.3,.05,.22,1)", fill: "forwards", id: "bs-pdf-curl" });
-    a.finished.then(() => { clearTimeout(timer); cleanup(); }, () => { clearTimeout(timer); cleanup(); });
+    a.finished.then(() => { turnClearTimeout(timer); cleanup(); }, () => { turnClearTimeout(timer); cleanup(); });
     if (shade && shade.animate) {
       try {
-        const sa = shade.animate(
-          [
-            { opacity: 0, backgroundPosition: dir > 0 ? "72% 0" : "28% 0" },
-            { opacity: 1, backgroundPosition: dir > 0 ? "38% 0" : "62% 0", offset: 0.42 },
-            { opacity: 0, backgroundPosition: dir > 0 ? "4% 0" : "96% 0" },
-          ],
-          { duration: duration * 0.92, easing: "ease-in-out", id: "bs-pdf-curl-shade" }
-        );
+        const sa = shade.animate([{ opacity: 0 }, { opacity: 1, offset: 0.42 }, { opacity: 0 }], { duration: duration * 0.92, easing: "ease-in-out", id: "bs-pdf-curl-shade" });
         sa.finished.catch(() => {});
       } catch (e) {}
     }
-  } catch (e) { clearTimeout(timer); cleanup(); }
+    watchTurnPerf(duration);
+  } catch (e) { turnClearTimeout(timer); cleanup(); }
 }
 
 function pxStep(delta) {
@@ -4684,7 +4672,7 @@ function pxStep(delta) {
   const step = pdfx.mode === "double" ? 2 : 1;
   // 0.2.8：与 EPUB 共用 turnAnim 五档（none / fade / slide / cover / curl），
   // 尊重 prefers-reduced-motion；动画只作用在 .px-list，页面容器本身 overflow hidden。
-  const anim = turnAnimOf();
+  const anim = effectiveTurnAnim();
   const list = $("pxList");
   const stage = $("pxStage");
   if (stage) {
@@ -4696,15 +4684,17 @@ function pxStep(delta) {
       for (const a of list.getAnimations()) if (a.id === "bs-pdf-turn") a.cancel();
     } catch (e) {}
   }
-  if (anim === "curl" && !prefersReducedMotion()) {
+  if (anim === "curl") {
     const dir = delta > 0 ? 1 : -1;
     const cap = buildPdfCurlOverlay(dir);
     pxGoto(pdfx.page + delta * step);
     if (cap) animatePdfCurlOverlay(cap, dir);
     return;
   }
-  if (anim !== "none" && !prefersReducedMotion() && list && list.animate) {
+  if (anim !== "none" && list && list.animate) {
     const dx = delta > 0 ? 1 : -1;
+    // 0.2.11 第4步：cover / slide 从阅读视口侧缘（整个页面区宽度）开始，不再只挪十几像素
+    const vw = stage ? stage.clientWidth : (list.clientWidth || 400);
     let frames, duration, easing = "cubic-bezier(.22,.61,.36,1)";
     if (anim === "fade") {
       frames = [{ opacity: .12 }, { opacity: 1 }];
@@ -4712,28 +4702,22 @@ function pxStep(delta) {
       easing = "ease-out";
     } else if (anim === "cover") {
       frames = [
-        { opacity: .92, transform: `translateX(${dx * 22}px)` },
+        { opacity: .92, transform: `translateX(${dx * vw}px)` },
         { opacity: 1, transform: "translateX(0)" },
       ];
       duration = 280;
       easing = "cubic-bezier(.2,.7,.2,1)";
-    } else if (anim === "curl") {
-      frames = [
-        { opacity: .78, transform: `translateX(${dx * 18}px) perspective(1600px) rotateY(${dx * 5}deg)` },
-        { opacity: 1, transform: "translateX(0) perspective(1600px) rotateY(0deg)" },
-      ];
-      duration = 300;
-      easing = "cubic-bezier(.2,.7,.3,1)";
     } else {
       frames = [
-        { opacity: .72, transform: `translateX(${dx * 16}px)` },
+        { opacity: .72, transform: `translateX(${dx * vw}px)` },
         { opacity: 1, transform: "translateX(0)" },
       ];
-      duration = 260;
+      duration = 300;
     }
     try {
       const a = list.animate(frames, { duration, easing, id: "bs-pdf-turn" });
       a.finished.catch(() => {});
+      if (anim !== "fade") watchTurnPerf(duration);
     } catch (e) {}
   }
   pxGoto(pdfx.page + delta * step);
@@ -5762,20 +5746,20 @@ const PAGE_CSS = `
       line-break: strict; text-spacing-trim: trim-both; hanging-punctuation: allow-end;
       overflow-wrap: break-word; }
     /* 0.2.8 Batch 5C.1：真实翻书 curl 的页级捕获覆盖层。
-       旧页克隆在 overlay 内绕靠左 1/3（双页绕中缝）卷起，新页在下方静止，动画结束即移除。 */
+       0.2.11 第4步：覆盖层改为 position:fixed + 整个阅读视口矩形（#pages，含左右边距与顶/底安全区），
+       由 JS 写入 left/top/width/height；卷页铰链在视口左/右缘（JS 写 transform-origin），不再绕正文 1/3。 */
     .turn-overlay {
-      position:absolute; inset:0; z-index:5; pointer-events:none; overflow:hidden;
-      perspective:1800px; perspective-origin:35% 50%;
+      position:fixed; left:0; top:0; right:auto; bottom:auto; z-index:5; pointer-events:none; overflow:hidden;
+      perspective:1800px; perspective-origin:50% 50%;
     }
     .turn-sheet {
       position:absolute; inset:0; z-index:1; overflow:hidden;
       background:var(--r-paper,#fbf8f1); border-radius:3px;
-      transform-origin:33.333% 50%; transform-style:preserve-3d; backface-visibility:hidden;
-      /* 0.2.10 任务A（去纸页）：翻页动画层不再带纸色与阴影，只翻转旧页正文 */
+      transform-origin:0% 50%; transform-style:preserve-3d; backface-visibility:hidden;
+      /* 0.2.10 任务A（去纸页）：翻页动画层不再带纸色与阴影，只翻转旧页正文；
+         will-change 只挂在覆盖层上，覆盖层在动画结束/下一次翻页/关书时整体移除 */
       background:transparent; box-shadow:none; will-change:transform,opacity;
     }
-    .turn-sheet.double { transform-origin:50% 50%; }
-    .turn-sheet.curl-back { transform-origin:66.667% 50%; }
     /* 0.2.11 任务4：cover 覆盖层 —— sheet 裁在正文视口内；旧页快照静止在下层，新页带主题纸色从侧面盖入 */
     .turn-sheet.cover { transform-origin:50% 50%; background:transparent; box-shadow:none; overflow:hidden; }
     .turn-overlay .turn-clip.turn-under { z-index:1; }
@@ -6430,19 +6414,65 @@ function remeasurePagedPreserve(anchor) {
 }
 
 const TURN_ANIMS = ["none", "fade", "slide", "cover", "curl"];
+// 用户在设置里选的翻页效果（不随运行时降级改变）
 function turnAnimOf() {
   const a = rset && rset.turnAnim;
   return TURN_ANIMS.includes(a) ? a : "cover";
+}
+// 0.2.11 第4步：运行时实际使用的效果。系统「减少动态效果」→ none；本会话检测到掉帧 → cover/curl 退回 slide、slide 退回 none。
+let turnPerfFallback = false;
+function effectiveTurnAnim() {
+  const a = turnAnimOf();
+  if (prefersReducedMotion()) return "none";
+  if (!turnPerfFallback) return a;
+  return a === "slide" ? "none" : a === "none" || a === "fade" ? a : "slide";
 }
 function prefersReducedMotion() {
   try {
     return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   } catch (e) { return false; }
 }
+// 翻页动画期间用 rAF 采样帧间隔：连续 3 帧超过 50ms 视为明显掉帧，本会话后续自动降级（只提示一次）
+function watchTurnPerf(duration) {
+  if (turnPerfFallback || !window.requestAnimationFrame) return;
+  let last = 0, slow = 0, elapsed = 0, raf = 0;
+  const tick = (t) => {
+    if (!last) last = t;
+    const dt = t - last; last = t; elapsed += dt;
+    slow = dt > 50 ? slow + 1 : 0;
+    if (slow >= 3) {
+      turnPerfFallback = true;
+      console.warn("[turn] 检测到翻页动画掉帧，本会话降级为", effectiveTurnAnim());
+      toast("翻页动画出现掉帧，本次已自动降级为更轻的效果");
+      updateTurnAnimNote();
+      return;
+    }
+    if (elapsed < duration + 80) raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+  turnRafs.add(raf);
+}
+const turnTimers = new Set();
+const turnRafs = new Set();
+// 定时器统一登记，关书 / 切章节 / 下一次翻页时一并清掉
+function turnSetTimeout(fn, ms) {
+  const id = setTimeout(() => { turnTimers.delete(id); fn(); }, ms);
+  turnTimers.add(id);
+  return id;
+}
+function turnClearTimeout(id) { if (id) { clearTimeout(id); turnTimers.delete(id); } }
 function cancelTurnAnimations(root, flow) {
   try {
-    const overlay = root && root.querySelector(".turn-overlay");
-    const els = [flow, root && root.querySelector(".paged-stage"), overlay, overlay && overlay.querySelector(".turn-sheet"), overlay && overlay.querySelector(".turn-curl-shade"), overlay && overlay.querySelector(".turn-cover")];
+    if (root) {
+      // 0.2.11 第4步：所有翻页覆盖层 / 遮罩一律清掉（快速连翻不叠层），不依赖固定选择器
+      for (const el of root.querySelectorAll(".turn-overlay, .turn-shade")) {
+        if (el.getAnimations) for (const a of el.getAnimations()) { try { a.cancel(); } catch (e) {} }
+        el.remove();
+      }
+      const overlay = root.querySelector(".turn-overlay");
+      if (overlay) overlay.remove();
+    }
+    const els = [flow, root && root.querySelector(".paged-stage")];
     for (const el of els) {
       if (!el || !el.getAnimations) continue;
       for (const a of el.getAnimations()) {
@@ -6451,12 +6481,24 @@ function cancelTurnAnimations(root, flow) {
         }
       }
     }
-    if (overlay) overlay.remove();
-    if (root) {
-      const shade = root.querySelector(".turn-shade");
-      if (shade) shade.remove();
-    }
+    for (const id of turnTimers) clearTimeout(id);
+    turnTimers.clear();
+    for (const id of turnRafs) cancelAnimationFrame(id);
+    turnRafs.clear();
   } catch (e) {}
+}
+// 设置面板「翻页效果」下方的运行时提示：系统减少动态效果 / 本会话掉帧降级，只反映状态不改正选项
+function updateTurnAnimNote() {
+  const note = $("turnAnimNote");
+  if (!note) return;
+  const reduced = prefersReducedMotion();
+  const text = reduced
+    ? "系统已开启「减少动态效果」，翻页动画暂不播放。"
+    : turnPerfFallback
+      ? `检测到翻页动画掉帧，本次已临时降级为「${{ none: "无", fade: "淡入淡出", slide: "滑动", cover: "覆盖", curl: "卷页" }[effectiveTurnAnim()]}」；重启后恢复。`
+      : "";
+  note.textContent = text;
+  note.hidden = !text;
 }
 function showTurnShade(root, anim, dir, duration) {
   if (!root || anim !== "cover") return;
@@ -6465,180 +6507,158 @@ function showTurnShade(root, anim, dir, duration) {
   const shade = document.createElement("div");
   shade.className = "turn-shade " + anim + (anim === "cover" && dir < 0 ? " back" : "");
   root.appendChild(shade);
-  const frames = anim === "curl"
-    ? [{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0.15, offset: 0.75 }, { opacity: 0 }]
-    : [{ opacity: 0 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }];
-  // 定时兜底清理：某些 WebView / 无头环境动画 finished 回调不触发，也不能留下遮罩
-  setTimeout(() => { if (shade.parentNode) shade.remove(); }, duration + 60);
+  // 只动 opacity（0.2.11 第4步：翻页动画不再动 background-position 等绘制属性）
+  const frames = [{ opacity: 0 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }];
+  turnSetTimeout(() => { if (shade.parentNode) shade.remove(); }, duration + 60);
   try {
     const a = shade.animate(frames, { duration, easing: "ease-out", id: "bs-turn-shade" });
     a.finished.then(() => shade.remove(), () => shade.remove());
   } catch (e) { shade.remove(); }
 }
 
-function buildCurlOverlay(root, flow, prev, dir) {
+// 0.2.11 第4步：翻页覆盖层的坐标系 = 整个阅读视口（#pages：含左右边距与顶/底安全区），
+// 不再是 .paged-viewport 正文块。返回视口矩形与正文块在其中的偏移。
+function getReaderViewportRect(root) {
+  const pages = $("pages");
   const host = $("bookHost");
-  if (!host || !flow || !root) return null;
-  const cols = spreadCols();
+  const base = pages && pages.clientWidth > 0 ? pages.getBoundingClientRect() : host ? host.getBoundingClientRect() : null;
+  if (!base) return null;
+  const vp = root && root.querySelector(".paged-viewport");
+  const vpr = vp && vp.getBoundingClientRect();
+  const m = paged.metrics || {};
+  return {
+    rect: base,
+    // 正文块相对视口的偏移与尺寸（克隆的文字要贴回原位）
+    vx: vpr ? vpr.left - base.left : (m.offsetX || 0),
+    vy: vpr ? vpr.top - base.top : (m.safeTop || 0),
+    vw: vpr ? vpr.width : (m.totalW || 0),
+    vh: vpr ? vpr.height : (m.contentH || 0),
+  };
+}
+function makeTurnOverlay(root, dir, cls) {
+  const g = getReaderViewportRect(root);
+  if (!g) return null;
   const overlay = document.createElement("div");
-  overlay.className = "turn-overlay";
+  overlay.className = "turn-overlay" + (cls ? " " + cls : "") + (dir < 0 ? " back" : "");
   overlay.setAttribute("aria-hidden", "true");
+  // position:fixed + 视口矩形：覆盖层从阅读视口左/右缘开始，不受书页边距、居中留白影响
+  overlay.style.cssText = `left:${g.rect.left}px;top:${g.rect.top}px;width:${g.rect.width}px;height:${g.rect.height}px`;
   const sheet = document.createElement("div");
-  sheet.className = "turn-sheet" + (cols === 2 ? " double" : "") + (dir < 0 ? " curl-back" : "");
-  // 1) 旧页纸面（双页保留中缝与两张纸页）
-  const stage = root.querySelector(".paged-stage");
-  if (stage) {
-    const bg = stage.cloneNode(true);
-    bg.classList.add("turn-bg");
-    bg.removeAttribute("id");
-    sheet.appendChild(bg);
-  }
-  // 2) 旧页正文：克隆 .flow 并平移到旧页，裁剪在正文区域内
+  sheet.className = "turn-sheet" + (cls ? " " + cls : "") + (dir < 0 ? " curl-back" : "");
+  sheet.style.cssText = "left:0;top:0;width:100%;height:100%";
+  overlay.appendChild(sheet);
+  root.appendChild(overlay);
+  return { overlay, sheet, g };
+}
+// 克隆 .flow 并平移到第 page 页，裁剪在正文块（.paged-viewport 几何）内
+function makeTurnClip(flow, page, g, cls) {
+  const clip = document.createElement("div");
+  clip.className = "turn-clip " + cls;
+  clip.style.left = g.vx + "px";
+  clip.style.top = g.vy + "px";
+  clip.style.width = g.vw + "px";
+  clip.style.height = g.vh + "px";
   const clone = flow.cloneNode(true);
   clone.classList.add("turn-clone");
   clone.removeAttribute("id");
   for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
-  // 0.2.10 C1 二修：裁剪与平移基准改用 .paged-viewport 的几何（offsetX/safeTop/totalW/contentH），
-  // 不再读 host.paddingLeft（已置 0），避免 curl 捕获层错位到边距区。
-  const vp = root.querySelector(".paged-viewport");
-  const vpRect = vp && vp.getBoundingClientRect();
-  const m = paged.metrics || {};
-  const padL = vpRect ? vpRect.left - host.getBoundingClientRect().left : (m.offsetX || 0);
-  const padT = vpRect ? vpRect.top - host.getBoundingClientRect().top : (m.safeTop || 0);
-  const clipW = vpRect ? vpRect.width : (m.totalW || flow.clientWidth);
-  const clipH = vpRect ? vpRect.height : (m.contentH || flow.clientHeight);
-  const clip = document.createElement("div");
-  clip.className = "turn-clip";
-  clip.style.left = padL + "px";
-  clip.style.top = padT + "px";
-  clip.style.width = clipW + "px";
-  clip.style.height = clipH + "px";
   clone.style.width = flow.clientWidth + "px";
   clone.style.height = flow.clientHeight + "px";
-  clone.style.transform = `translateX(${-prev * paged.step}px)`;
+  clone.style.transform = `translateX(${-page * paged.step}px)`;
   clone.style.transition = "none";
   clone.style.opacity = "1";
   clip.appendChild(clone);
-  sheet.appendChild(clip);
-  // 3) 弯曲处高光/阴影（靠左 1/3，左:右 ≈ 1:2；反向镜像）
+  return clip;
+}
+
+// curl（卷页）：旧页克隆铺在正文块，整张 sheet 绕视口边缘（正向左缘 / 反向右缘）卷起。
+// 0.2.11 第4步：铰链从「靠左 1/3」改到视口边缘，不再从正文内部开始翻。
+function buildCurlOverlay(root, flow, prev, dir) {
+  if (!flow || !root) return null;
+  const cap = makeTurnOverlay(root, dir, "curl");
+  if (!cap) return null;
+  const { sheet, g } = cap;
+  sheet.appendChild(makeTurnClip(flow, prev, g, "turn-under"));
   const shade = document.createElement("div");
   shade.className = "turn-curl-shade";
   sheet.appendChild(shade);
-  overlay.appendChild(sheet);
-  root.appendChild(overlay);
-  return { overlay, sheet, shade, cols };
+  return { overlay: cap.overlay, sheet, shade, dir, g };
 }
 
-// 0.2.11 任务4：cover（覆盖）= 旧页快照静止在底层，新页作为带纸色的覆盖层从阅读侧滑入盖住旧页；
-// 旧页不动、新页盖上来，与 slide（整层平移）/ curl（卷页）区分。裁剪与平移基准同 curl：.paged-viewport 几何。
+// cover（覆盖）= 旧页快照静止在底层，新页作为带纸色的覆盖层从视口侧缘滑入盖住旧页。
+// 0.2.11 第4步：覆盖层 = 整个阅读视口，起点为视口右缘（前进）/ 左缘（后退）。
 function buildCoverOverlay(root, flow, prev, next, dir) {
-  const host = $("bookHost");
-  if (!host || !flow || !root) return null;
-  const vp = root.querySelector(".paged-viewport");
-  const vpRect = vp && vp.getBoundingClientRect();
-  const hr = host.getBoundingClientRect();
-  const m = paged.metrics || {};
-  const left = vpRect ? vpRect.left - hr.left : (m.offsetX || 0);
-  const top = vpRect ? vpRect.top - hr.top : (m.safeTop || 0);
-  const w = vpRect ? vpRect.width : (m.totalW || flow.clientWidth);
-  const h = vpRect ? vpRect.height : (m.contentH || flow.clientHeight);
-  const overlay = document.createElement("div");
-  overlay.className = "turn-overlay cover" + (dir < 0 ? " back" : "");
-  overlay.setAttribute("aria-hidden", "true");
-  const sheet = document.createElement("div");
-  sheet.className = "turn-sheet cover";
-  sheet.style.cssText = `left:${left}px;top:${top}px;width:${w}px;height:${h}px`;
-  const mkClip = (page, cls) => {
-    const clip = document.createElement("div");
-    clip.className = "turn-clip " + cls;
-    const clone = flow.cloneNode(true);
-    clone.classList.add("turn-clone");
-    clone.removeAttribute("id");
-    for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
-    clone.style.width = flow.clientWidth + "px";
-    clone.style.height = flow.clientHeight + "px";
-    clone.style.transform = `translateX(${-page * paged.step}px)`;
-    clone.style.transition = "none";
-    clip.appendChild(clone);
-    return clip;
-  };
-  sheet.appendChild(mkClip(prev, "turn-under"));
-  const cover = mkClip(next, "turn-cover");
+  if (!flow || !root) return null;
+  const cap = makeTurnOverlay(root, dir, "cover");
+  if (!cap) return null;
+  const { sheet, g } = cap;
+  sheet.appendChild(makeTurnClip(flow, prev, g, "turn-under"));
+  const cover = document.createElement("div");
+  cover.className = "turn-clip turn-cover";
+  cover.style.cssText = "left:0;top:0;width:100%;height:100%";
+  cover.appendChild(makeTurnClip(flow, next, g, "turn-page"));
   const edge = document.createElement("div");
   edge.className = "turn-cover-edge";
   cover.appendChild(edge);
   sheet.appendChild(cover);
-  overlay.appendChild(sheet);
-  root.appendChild(overlay);
-  return { overlay, sheet, cover, edge, dir };
+  return { overlay: cap.overlay, sheet, cover, edge, dir, g };
 }
 
 function animateCoverOverlay(cap) {
-  const { overlay, cover, edge, dir } = cap;
+  const { overlay, cover, edge, dir, g } = cap;
   const duration = 280;
   const easing = "cubic-bezier(.2,.7,.2,1)";
   let removed = false;
   const cleanup = () => { if (!removed) { removed = true; overlay.remove(); } };
-  const timer = setTimeout(cleanup, duration + 140);
+  const timer = turnSetTimeout(cleanup, duration + 140);
   try {
-    const off = dir > 0 ? 100 : -100;
+    // 起点 = 视口整宽（右缘 / 左缘），终点 = 原位
+    const off = dir > 0 ? g.rect.width : -g.rect.width;
     const a = cover.animate(
-      [{ transform: `translateX(${off}%)` }, { transform: "translateX(0)" }],
+      [{ transform: `translateX(${off}px)` }, { transform: "translateX(0px)" }],
       { duration, easing, fill: "forwards", id: "bs-turn-curl" }
     );
-    a.finished.then(() => { clearTimeout(timer); cleanup(); }, () => { clearTimeout(timer); cleanup(); });
+    a.finished.then(() => { turnClearTimeout(timer); cleanup(); }, () => { turnClearTimeout(timer); cleanup(); });
     if (edge.animate) {
       const ea = edge.animate([{ opacity: .6 }, { opacity: 0 }], { duration, easing, id: "bs-turn-shade" });
       ea.finished.catch(() => {});
     }
+    watchTurnPerf(duration);
   } catch (e) {
-    clearTimeout(timer);
+    turnClearTimeout(timer);
     cleanup();
   }
 }
 
-function animateCurlOverlay(anim, dir) {
-  const { overlay, sheet, shade, cols } = anim;
-  const duration = cols === 2 ? 420 : 520;
+function animateCurlOverlay(anim) {
+  const { overlay, sheet, shade, dir } = anim;
+  const duration = 480;
   const easing = "cubic-bezier(.3,.05,.22,1)";
-  // 正向从右向左翻：右 2/3 绕靠左 1/3 折线卷起；反向镜像
+  // 正向（下一页）：铰链在视口左缘，旧页从右向左绕左缘卷起；反向镜像到右缘
   const s = dir > 0 ? -1 : 1;
-  const frames = cols === 2
-    ? [
-        { transform: "rotateY(0deg) translateX(0px) scaleX(1)", opacity: 1, offset: 0 },
-        { transform: `rotateY(${s * 12}deg) translateX(${s * -3}px) scaleX(.99)`, opacity: 1, offset: 0.32 },
-        { transform: `rotateY(${s * 34}deg) translateX(${s * -8}px) scaleX(.97)`, opacity: .94, offset: 0.64 },
-        { transform: `rotateY(${s * 58}deg) translateX(${s * -12}px) scaleX(.95)`, opacity: 0, offset: 1 },
-      ]
-    : [
-        { transform: "rotateY(0deg) skewY(0deg) translateX(0px)", opacity: 1, offset: 0 },
-        { transform: `rotateY(${s * 28}deg) skewY(${s * -1.2}deg) translateX(${s * 4}px)`, opacity: 1, offset: 0.28 },
-        { transform: `rotateY(${s * 78}deg) skewY(${s * 2}deg) translateX(${s * 12}px)`, opacity: .96, offset: 0.58 },
-        { transform: `rotateY(${s * 128}deg) skewY(${s * -1}deg) translateX(${s * 18}px)`, opacity: .65, offset: 0.82 },
-        { transform: `rotateY(${s * 162}deg) skewY(0deg) translateX(${s * 22}px)`, opacity: 0, offset: 1 },
-      ];
+  sheet.style.transformOrigin = dir > 0 ? "0% 50%" : "100% 50%";
+  const frames = [
+    { transform: "rotateY(0deg)", opacity: 1, offset: 0 },
+    { transform: `rotateY(${s * 40}deg)`, opacity: .98, offset: 0.35 },
+    { transform: `rotateY(${s * 100}deg)`, opacity: .7, offset: 0.72 },
+    { transform: `rotateY(${s * 150}deg)`, opacity: 0, offset: 1 },
+  ];
   let removed = false;
   const cleanup = () => { if (!removed) { removed = true; overlay.remove(); } };
   // 兜底：动画 finished 不触发时也不能残留 overlay
-  const timer = setTimeout(cleanup, duration + 140);
+  const timer = turnSetTimeout(cleanup, duration + 140);
   try {
     const a = sheet.animate(frames, { duration, easing, fill: "forwards", id: "bs-turn-curl" });
-    a.finished.then(() => { clearTimeout(timer); cleanup(); }, () => { clearTimeout(timer); cleanup(); });
+    a.finished.then(() => { turnClearTimeout(timer); cleanup(); }, () => { turnClearTimeout(timer); cleanup(); });
     if (shade && shade.animate) {
       try {
-        const sa = shade.animate(
-          [
-            { opacity: 0, backgroundPosition: dir > 0 ? "72% 0" : "28% 0" },
-            { opacity: 1, backgroundPosition: dir > 0 ? "38% 0" : "62% 0", offset: 0.42 },
-            { opacity: 0, backgroundPosition: dir > 0 ? "4% 0" : "96% 0" },
-          ],
-          { duration: duration * 0.92, easing: "ease-in-out", id: "bs-turn-shade" }
-        );
+        const sa = shade.animate([{ opacity: 0 }, { opacity: 1, offset: 0.42 }, { opacity: 0 }], { duration: duration * 0.92, easing: "ease-in-out", id: "bs-turn-shade" });
         sa.finished.catch(() => {});
       } catch (e) {}
     }
+    watchTurnPerf(duration);
   } catch (e) {
-    clearTimeout(timer);
+    turnClearTimeout(timer);
     cleanup();
   }
 }
@@ -6651,32 +6671,32 @@ function goPage(p, instant) {
   const root = $("bookHost").shadowRoot;
   const flow = root && root.querySelector(".flow");
   if (flow) {
-    const anim = turnAnimOf();
+    const anim = effectiveTurnAnim();
     const baseX = -p * paged.step;
     const base = `translateX(${baseX}px)`;
     const dir = p >= prev ? 1 : -1;
     cancelTurnAnimations(root, flow);
     // 0.2.8：动画统一交给 WAAPI，先清掉 CSS transition 防止叠加
     flow.style.transition = "none";
-    if (instant || anim === "none" || prefersReducedMotion()) {
+    if (instant || anim === "none" || p === prev) {
       flow.style.transform = base;
       flow.style.opacity = "";
       flow.style.transformOrigin = "";
-    } else if (anim === "cover" && p !== prev) {
-      // 0.2.11 任务4：覆盖 —— 底层 flow 瞬移到新页，旧页克隆静止在底层，新页覆盖层从阅读侧滑入盖住旧页
+    } else if (anim === "cover") {
+      // 0.2.11 任务4：覆盖 —— 底层 flow 瞬移到新页，旧页克隆静止在底层，新页覆盖层从阅读视口侧缘滑入盖住旧页
       const cap = buildCoverOverlay(root, flow, prev, p, dir);
       flow.style.transform = base;
       flow.style.opacity = "";
       flow.style.transformOrigin = "";
       if (cap) animateCoverOverlay(cap);
-    } else if (anim === "curl" && p !== prev) {
+    } else if (anim === "curl") {
       // 0.2.8 Batch 5C.1：页级捕获覆盖层——先捕获旧页，再把底层 flow 瞬移到新页，
-      // 旧页在 overlay 内做 3D 拱形卷起（靠左 1/3，左右约 1:2；双页绕中缝）
+      // 旧页在 overlay 内绕视口边缘卷起（0.2.11 第4步：铰链在视口左/右缘，不在正文内部）
       const cap = buildCurlOverlay(root, flow, prev, dir);
       flow.style.transform = base;
       flow.style.opacity = "";
       flow.style.transformOrigin = "";
-      if (cap) animateCurlOverlay(cap, dir);
+      if (cap) animateCurlOverlay(cap);
     } else {
       flow.style.transform = base;
       flow.style.opacity = "";
@@ -6687,16 +6707,20 @@ function goPage(p, instant) {
         duration = 260;
         easing = "ease-out";
       } else {
+        // slide：新页从阅读视口侧缘（整视口宽）滑入，不再只从 0.28 个翻页步进处开始
+        const g = getReaderViewportRect(root);
+        const vw = g ? g.rect.width : paged.step;
         frames = [
-          { opacity: .72, transform: `translateX(${baseX + dir * paged.step * 0.28}px)` },
+          { opacity: .72, transform: `translateX(${baseX + dir * vw}px)` },
           { opacity: 1, transform: base },
         ];
-        duration = 260;
+        duration = 300;
       }
       if (flow.animate) {
         try {
           const a = flow.animate(frames, { duration, easing, id: "bs-turn" });
           a.finished.catch(() => {});
+          if (anim !== "fade") watchTurnPerf(duration);
         } catch (e) {}
       }
     }
@@ -9582,6 +9606,7 @@ function syncRsetUi() {
   $("rsHdrTime").checked = rset.hdrTime !== false;
   $("rsHdrBatt").checked = rset.hdrBatt !== false;
   for (const b of $("rsetTurnAnim").children) b.classList.toggle("on", b.dataset.val === turnAnimOf());
+  updateTurnAnimNote();
   $("rsClickTurn").checked = rset.clickTurn !== false;
   $("rsIndent").checked = !!rset.indent;
   for (const b of $("rsetMode").children) b.classList.toggle("on", b.dataset.val === rset.mode);
@@ -13378,6 +13403,13 @@ function applyReaderSeek(seek) {
 
 /// 结算位置并把自己这个窗口关掉
 async function closeReaderWindow() {
+  // 0.2.11 第4步：关书时清掉所有翻页覆盖层 / 遮罩 / 定时器 / 帧率采样
+  try {
+    const host = $("bookHost");
+    if (host && host.shadowRoot) cancelTurnAnimations(host.shadowRoot, host.shadowRoot.querySelector(".flow"));
+    const st = $("pxStage");
+    if (st) for (const el of st.querySelectorAll(".px-turn-overlay")) el.remove();
+  } catch (e) {}
   try {
     sessFlush(true);
   } catch (e) {}

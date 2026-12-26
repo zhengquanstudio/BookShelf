@@ -802,11 +802,10 @@
   .px-main { flex: 1; min-width: 0; position: relative; }
   /* 0.2.8 Batch 5C.1：PDF 默认 curl 的页级覆盖层（旧页卷起、新页静止） */
   .px-stage { position: relative; }
-  .px-turn-overlay { position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; perspective: 1800px; perspective-origin: 35% 50%; }
-  .px-turn-sheet { position: absolute; overflow: hidden; border-radius: 3px; transform-origin: 33.333% 50%;
+  /* 0.2.11 第4步：卷页铰链改到页面区左/右缘（JS 按方向写 transform-origin），透视中心居中 */
+  .px-turn-overlay { position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; perspective: 1800px; perspective-origin: 50% 50%; }
+  .px-turn-sheet { position: absolute; overflow: hidden; border-radius: 3px; transform-origin: 0% 50%;
     transform-style: preserve-3d; backface-visibility: hidden; box-shadow: 0 14px 34px rgba(20,16,10,.22); will-change: transform, opacity; }
-  .px-turn-sheet.double { transform-origin: 50% 50%; }
-  .px-turn-sheet.curl-back { transform-origin: 66.667% 50%; }
   .px-turn-shade { position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0;
     background: linear-gradient(90deg, rgba(20,16,10,0) 0%, rgba(20,16,10,.05) 24%, rgba(20,16,10,.20) 33%,
       rgba(255,255,255,.24) 36%, rgba(20,16,10,.12) 43%, rgba(20,16,10,0) 62%);
