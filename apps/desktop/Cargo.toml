@@ -31,6 +31,7 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 tungstenite = { workspace = true }
 ureq = { workspace = true }
+flate2 = { workspace = true }
 tauri-plugin-dialog = "2"
 
 [target.'cfg(windows)'.dependencies]

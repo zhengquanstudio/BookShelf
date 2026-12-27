@@ -367,6 +367,7 @@ dependencies = [
  "base64 0.22.1",
  "bookshelf-core",
  "chrono",
+ "flate2",
  "rusqlite",
  "serde",
  "serde_json",

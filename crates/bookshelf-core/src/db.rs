@@ -19,7 +19,7 @@ use std::path::Path;
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错。
@@ -127,7 +127,31 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (13, m_v13_book_translator),
     (14, m_v14_locator_columns),
     (15, m_v15_fulltext),
+    (16, m_v16_dictionaries),
 ];
+
+/// v16（0.2.12）：离线词典注册表。每本导入的词典一行，文件本体落在
+/// `data_dir/dicts/<name>/`，这里只存元数据（格式 / 路径 / 词条数 / 启用）。
+/// `IF NOT EXISTS`，重跑无副作用；新建库的 `init_schema` 也建一次。
+fn m_v16_dictionaries(conn: &Connection) -> Result<()> {
+    ensure_dictionaries_table(conn)
+}
+
+/// 幂等建词典注册表（迁移与新建库共用）。
+pub fn ensure_dictionaries_table(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dictionaries(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            format TEXT NOT NULL,
+            dir_path TEXT NOT NULL,
+            entry_count INTEGER NOT NULL DEFAULT 0,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
 
 /// v15（0.2.12）：书库级全文搜索的两张表。`book_text` 是纯文本真源，`book_fts` 是 FTS5 trigram 派生索引；
 /// 都 `IF NOT EXISTS`，重跑无副作用。DDL 本体在 `fulltext::ensure_tables`，新建库的 `init_schema` 也调它。
@@ -2663,6 +2687,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     ensure_column(conn, "books", "translator", "TEXT")?;
     // v15（0.2.12）：全文搜索表，新建库也要有
     crate::fulltext::ensure_tables(conn)?;
+    // v16（0.2.12）：离线词典注册表，新建库也要有
+    ensure_dictionaries_table(conn)?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_version(ver, applied_at) VALUES (?1, ?2)",
         (SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()),

@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 mod assoc;
+mod translate;
 mod tts;
 
 use bookshelf_core::naming::{
@@ -8826,6 +8827,13 @@ fn main() {
             search_rebuild_index,
             search_library_fulltext,
             tts::tts_synthesize,
+            translate::translate_text,
+            translate::dict_list,
+            translate::dict_import,
+            translate::dict_pick_file,
+            translate::dict_delete,
+            translate::dict_toggle,
+            translate::dict_lookup,
             purge_local_files,
             pick_backup_file,
             backup_restore_external,

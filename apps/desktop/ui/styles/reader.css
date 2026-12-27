@@ -1533,3 +1533,35 @@ body.win-reader #batchbar { display: none !important; }
   .comic > header.reader-header .optional { display: none !important; }
   .comic > header.reader-header button, .comic > header .winactions button { width: 28px; height: 28px; }
 }
+
+/* ---------- 0.2.12 功能3：统一查词 / 翻译面板 ---------- */
+.lookup {
+  position: fixed; z-index: 120; top: 64px; right: 18px; width: min(380px, calc(100vw - 36px));
+  max-height: calc(100vh - 96px); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.28); overflow: hidden;
+}
+.lookup[hidden] { display: none; }
+.lookup-h { display: flex; align-items: center; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.lookup-h b { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.lookup-sp { flex: 1; }
+.lookup-h select { font: inherit; font-size: 11.5px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+.lookup-x { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 13px; }
+.lookup-x:hover { background: var(--hover-bg-2); border-color: var(--line-2); }
+.lookup-body { padding: 10px 12px; overflow-y: auto; font-size: 12.5px; line-height: 1.6; }
+.lookup-load, .lk-empty { color: var(--muted); padding: 6px 0; }
+.lk-sec { margin-bottom: 12px; }
+.lk-sec:last-child { margin-bottom: 0; }
+.lk-h { font-size: 11px; letter-spacing: .06em; color: var(--accent); font-weight: 700; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+.lk-dict { font-size: 10.5px; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+.lk-entry { margin-bottom: 8px; }
+.lk-word { font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.lk-def { color: var(--ink-2); margin-top: 2px; word-break: break-word; }
+.lk-trans { color: var(--ink); }
+.lk-err { color: #c0392b; font-size: 12px; }
+.lk-prefix { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; color: var(--muted); font-size: 11.5px; }
+.lk-pf { padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.lk-pf:hover { border-color: var(--accent); color: var(--accent); }
+.lookup-f { display: flex; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.lookup-f button { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.lookup-f button:hover { border-color: var(--accent); color: var(--accent); }

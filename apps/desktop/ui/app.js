@@ -25,6 +25,22 @@ import {
   scanSections, noteIdFromHref, isFootnoteRef, isNoteContainer, findNoteInHtml,
 } from "./js/reader-extras.js";
 
+// 0.2.12 功能3：整条顶栏可拖动窗口。WebView2 下 data-tauri-drag-region 只对直接命中
+// 属性的元素生效，顶栏被子元素铺满时只剩边缘 1–2px 可拖；改用 mousedown 冒泡到顶栏
+// 容器统一调 start_dragging，排除交互元素，主窗口与阅读窗口通用。
+function bindWindowDrag(el) {
+  if (!el || el.__dragBound) return;
+  el.__dragBound = true;
+  el.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("button,input,select,textarea,a,[role='button'],.tmenu")) return;
+    e.preventDefault();
+    invoke("plugin:window|start_dragging").catch(() => {});
+  });
+}
+bindWindowDrag(document.querySelector("header.topbar"));
+document.querySelectorAll(".reader-header").forEach(bindWindowDrag);
+
 // 0.1.74：模块级 let 必须放文件头 —— 启动 IIFE / initNavGroups 可能在
 // 定义之前就触发渲染，放后面会踩 TDZ（0.1.72 第二轮真实踩过）。
 let rootsView = [];
@@ -3406,7 +3422,7 @@ $("btn-move-file").onclick = () => {
   syncNmActions();
   openNaming([detailBook.key]);
 };
-$("btn-translate").onclick = () => toast("划词翻译将在后续版本接入");
+$("btn-translate").onclick = () => { openUiSettings(); switchUiPane("translate"); };
 $("btn-tts").onclick = () => {
   if (!detailBook) return;
   const target = detailBook;
@@ -7046,11 +7062,11 @@ const Progress = {
 // true = 支持；false = 该格式不具备（按钮禁用，title 说明原因）；"later" = 功能后续版本上线。
 // 每种视图打开时把格式写进 data-format，再由 applyFormatCaps 统一处理带 data-cap 的按钮。
 const FORMAT_CAPS = {
-  epub: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: true },
-  mobi: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: true },
-  azw3: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: true },
-  txt: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: true },
-  pdf: { toc: true, search: true, bm: true, np: true, highlight: true, tts: false },
+  epub: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: true },
+  mobi: { toc: true, search: true, bm: true, np: true, highlight: false, translate: true, tts: true },
+  azw3: { toc: true, search: true, bm: true, np: true, highlight: false, translate: true, tts: true },
+  txt: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: true },
+  pdf: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: false },
   cbz: { toc: false, search: false, bm: false, np: false, highlight: false, translate: false, tts: false },
 };
 const CAP_REASON = {
@@ -8673,10 +8689,11 @@ $("selWriteNote").onclick = async () => {
   const y = rect ? rect.bottom : window.innerHeight / 2;
   openNotePopNew(spot, x, y);
 };
-// 翻译占位：菜单先留位置，后续接入
+// 0.2.12 功能3：划词「查词/翻译」打开统一面板（实际绑定在功能3代码块，此处保留入口语义）
 $("selTranslate") && ($("selTranslate").onclick = () => {
+  const spot = selSpot;
   hideSelBtn();
-  toast("划词翻译将在后续版本接入");
+  openLookup(spot ? spot.text : "");
 });
 // 选区浮层只保留复制、高亮、书签与笔记读后感。
 $("selBookmark").onclick = async () => {
@@ -9230,6 +9247,137 @@ ttsCfg.pitch = Math.min(2, Math.max(0.5, +ttsCfg.pitch || 1));
 function saveTtsCfg() {
   try { localStorage.setItem(TTS_KEY, JSON.stringify(ttsCfg)); } catch (e) {}
 }
+
+// ===== 0.2.12 功能3：翻译 + 离线词典（统一查词/翻译面板 + 设置中心「翻译与词典」） =====
+// 偏好存 localStorage `bookshelf.translate`，随既有 setItem 拦截同步到 app_settings。
+const TR_KEY = "bookshelf.translate";
+const TR_DEF = { engine: "free", targetLang: "auto", openai: { baseUrl: "", apiKey: "", model: "gpt-4o-mini" } };
+let translateCfg = { ...TR_DEF, openai: { ...TR_DEF.openai } };
+try {
+  const s = JSON.parse(localStorage.getItem(TR_KEY) || "{}");
+  Object.assign(translateCfg, s || {});
+  translateCfg.openai = { ...TR_DEF.openai, ...(s && s.openai ? s.openai : {}) };
+} catch (e) {}
+if (!["free", "openai"].includes(translateCfg.engine)) translateCfg.engine = "free";
+if (!["auto", "zh-CN", "en"].includes(translateCfg.targetLang)) translateCfg.targetLang = "auto";
+function saveTranslateCfg() {
+  try { localStorage.setItem(TR_KEY, JSON.stringify(translateCfg)); } catch (e) {}
+}
+function trRequest(text, dstOverride) {
+  return {
+    text, engine: translateCfg.engine, src: "auto", dst: dstOverride || translateCfg.targetLang,
+    baseUrl: translateCfg.openai.baseUrl || undefined,
+    apiKey: translateCfg.openai.apiKey || undefined,
+    model: translateCfg.openai.model || undefined,
+  };
+}
+/// 英文短词（优先词典）：无中文、≤40 字符、以字母开头、只含字母/连字符/单空格。
+function isShortEnglish(s) {
+  const t = s.trim();
+  return t.length > 0 && t.length <= 40 && /^[A-Za-z][A-Za-z\- ]*$/.test(t) && !/ {2,}/.test(t);
+}
+const lookupState = { word: "", target: "auto", dict: null, trans: "", transErr: "" };
+function openLookup(text) {
+  const w = String(text || "").trim();
+  if (!w) { toast("请先选中要查的词或句子"); return; }
+  lookupState.word = w;
+  lookupState.target = translateCfg.targetLang;
+  $("lookupWord").textContent = w.length > 60 ? w.slice(0, 60) + "…" : w;
+  $("lookupTarget").value = lookupState.target;
+  $("lookupPanel").hidden = false;
+  runLookup();
+}
+function closeLookup() { $("lookupPanel").hidden = true; }
+async function runLookup() {
+  const w = lookupState.word;
+  const body = $("lookupBody");
+  lookupState.dict = null; lookupState.trans = ""; lookupState.transErr = "";
+  body.innerHTML = '<div class="lookup-load">查询中…</div>';
+  const wantDict = w.length <= 40; // 长句只翻译，不查词典
+  const jobs = [];
+  if (wantDict) {
+    jobs.push(invoke("dict_lookup", { word: w })
+      .then((r) => { lookupState.dict = r; })
+      .catch((e) => { lookupState.dict = { error: String(e) }; }));
+  }
+  jobs.push(invoke("translate_text", { req: trRequest(w, lookupState.target) })
+    .then((t) => { lookupState.trans = t; })
+    .catch((e) => { lookupState.transErr = String(e); }));
+  await Promise.all(jobs);
+  renderLookup();
+}
+function dictSectionHtml() {
+  const d = lookupState.dict;
+  if (!d) return "";
+  if (d.error) return `<div class="lk-sec"><div class="lk-h">词典</div><div class="lk-err">${escHtml(d.error)}</div></div>`;
+  let h = '<div class="lk-sec"><div class="lk-h">词典</div>';
+  const exact = d.exact || [];
+  const prefix = d.prefix || [];
+  if (exact.length) {
+    for (const hit of exact) {
+      h += `<div class="lk-entry"><div class="lk-word">${escHtml(hit.word)}<span class="lk-dict">${escHtml(hit.dict)}</span></div><div class="lk-def">${escHtml(hit.definition).replace(/\n/g, "<br>")}</div></div>`;
+    }
+  }
+  if (d.online) {
+    h += `<div class="lk-entry"><div class="lk-word">在线词典<span class="lk-dict">dictionaryapi.dev</span></div><div class="lk-def">${escHtml(d.online).replace(/\n/g, "<br>")}</div></div>`;
+  }
+  if (!exact.length && !d.online) {
+    h += '<div class="lk-empty">本地词典无精确命中</div>';
+  }
+  if (prefix.length) {
+    h += '<div class="lk-prefix">前缀：' + prefix.map((p) => `<button class="lk-pf" data-w="${escHtml(p.word)}">${escHtml(p.word)}</button>`).join("") + "</div>";
+  }
+  h += "</div>";
+  return h;
+}
+function transSectionHtml() {
+  const engineLabel = translateCfg.engine === "openai" ? "自定义接口" : "MyMemory";
+  let h = `<div class="lk-sec"><div class="lk-h">翻译<span class="lk-dict">${engineLabel}</span></div>`;
+  if (lookupState.transErr) h += `<div class="lk-err">${escHtml(lookupState.transErr)}</div>`;
+  else if (lookupState.trans) h += `<div class="lk-def lk-trans">${escHtml(lookupState.trans).replace(/\n/g, "<br>")}</div>`;
+  else h += '<div class="lk-empty">无译文</div>';
+  h += "</div>";
+  return h;
+}
+function renderLookup() {
+  const shortEn = isShortEnglish(lookupState.word);
+  // 英文短词：词典在前；其余：翻译在前。
+  $("lookupBody").innerHTML = shortEn
+    ? dictSectionHtml() + transSectionHtml()
+    : transSectionHtml() + dictSectionHtml();
+  for (const b of $("lookupBody").querySelectorAll(".lk-pf")) {
+    b.onclick = () => { lookupState.word = b.dataset.w; $("lookupWord").textContent = b.dataset.w; runLookup(); };
+  }
+}
+function lookupPlainText() {
+  const parts = [];
+  const d = lookupState.dict;
+  if (d && !d.error) {
+    for (const hit of d.exact || []) parts.push(`【${hit.dict}】${hit.word}\n${hit.definition}`);
+    if (d.online) parts.push(`【在线词典】\n${d.online}`);
+  }
+  if (lookupState.trans) parts.push(`【翻译】\n${lookupState.trans}`);
+  return parts.join("\n\n");
+}
+// 面板按钮
+$("lookupClose").onclick = closeLookup;
+$("lookupSettings").onclick = () => { closeLookup(); openUiSettings(); switchUiPane("translate"); };
+$("lookupTarget").onchange = () => { lookupState.target = $("lookupTarget").value; runLookup(); };
+$("lookupRetranslate").onclick = () => runLookup();
+$("lookupCopy").onclick = async () => {
+  const txt = lookupPlainText();
+  if (!txt) { toast("暂无可复制的结果"); return; }
+  toast((await copyText(txt)) ? "已复制" : "复制失败");
+};
+document.addEventListener("mousedown", (ev) => {
+  if (!$("lookupPanel").hidden && !ev.target.closest("#lookupPanel") && !ev.target.closest("#selBar")) closeLookup();
+});
+// 划词浮层「查词/翻译」入口
+$("selTranslate") && ($("selTranslate").onclick = () => {
+  const spot = selSpot;
+  hideSelBtn();
+  openLookup(spot ? spot.text : "");
+});
 // 朗读运行时状态（提前声明，自动翻页互斥会在初始化期读到它）。
 // abortToken：停止/切书/切章时自增，旧回调凭它作废，防止旧 onended 推进新队列。
 const ttsState = {
@@ -9817,6 +9965,7 @@ $("rsOpenTts") && ($("rsOpenTts").onclick = () => {
   for (const p of $("rsetPanel").querySelectorAll(".pane")) p.classList.toggle("on", p.dataset.pane === "tts");
   fillTtsSettings();
 });
+$("rsOpenTranslate") && ($("rsOpenTranslate").onclick = () => { openUiSettings(); switchUiPane("translate"); });
 $("rsetFont").onchange = () => {
   rset.font = $("rsetFont").value;
   applyRset();
@@ -10050,7 +10199,11 @@ $("rulerBtn").onclick = () => {
 // 0.2.12：TTS 耳机按钮 ——  idle 开始朗读，playing 暂停，paused 继续（停止在迷你控制条）
 $("ttsBtn") && ($("ttsBtn").onclick = () => ttsToggle());
 // 0.2.10 任务B：翻译入口占位（与朗读一样，功能留到后续版本）
-$("trBtn") && ($("trBtn").onclick = () => toast("翻译将在后续版本支持"));
+$("trBtn") && ($("trBtn").onclick = () => {
+  const inPdf = !!(pdfx && !$("pdfx").hidden);
+  const sel = inPdf ? window.getSelection() : readerSelection();
+  openLookup(sel ? String(sel).trim() : "");
+});
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "r" && ev.key !== "R") return;
@@ -15353,6 +15506,7 @@ function switchUiPane(p) {
     s.classList.toggle("on", s.dataset.p === p);
   if (p === "assoc") renderAssocList();
   if (p === "perf") loadPerfStats();
+  if (p === "translate") fillTranslatePane();
 }
 $("uiTree").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-p]");
@@ -15366,6 +15520,67 @@ function openUiSettings() {
 function closeUiSettings() {
   $("uiModal").classList.remove("on");
 }
+// 0.2.12 功能3：设置中心「翻译与词典」页
+function fillTranslatePane() {
+  $("trEngine").value = translateCfg.engine;
+  $("trTarget").value = translateCfg.targetLang;
+  $("trOpenaiBox").hidden = translateCfg.engine !== "openai";
+  $("trBaseUrl").value = translateCfg.openai.baseUrl || "";
+  $("trApiKey").value = "";
+  $("trApiKey").placeholder = translateCfg.openai.apiKey ? "已保存（留空不修改）" : "sk-...";
+  $("trModel").value = translateCfg.openai.model || "gpt-4o-mini";
+  renderDictList();
+}
+async function renderDictList() {
+  const box = $("trDictList");
+  let list = [];
+  try { list = await invoke("dict_list"); }
+  catch (e) { box.innerHTML = '<div class="uihint">词典列表读取失败：' + escHtml(String(e)) + "</div>"; return; }
+  if (!list.length) { box.innerHTML = '<div class="uihint">尚未导入词典。导入后划词即可离线查词。</div>'; return; }
+  box.innerHTML = "";
+  for (const d of list) {
+    const row = document.createElement("div");
+    row.className = "dictrow";
+    row.innerHTML =
+      '<label class="dict-en" title="启用 / 停用"><input type="checkbox" ' + (d.enabled ? "checked" : "") + "></label>" +
+      '<div class="dict-meta"><b>' + escHtml(d.name) + "</b><span>" +
+      (d.format === "stardict" ? "StarDict" : "TSV") + " · " + d.entryCount + " 词条</span></div>" +
+      '<button class="dict-del" title="删除词典（含文件）">删除</button>';
+    row.querySelector("input").onchange = (ev) => {
+      invoke("dict_toggle", { id: d.id, enabled: ev.target.checked }).catch((e) => toast(String(e)));
+    };
+    row.querySelector(".dict-del").onclick = async () => {
+      if (!confirm(`删除词典「${d.name}」？词典文件将一并移除。`)) return;
+      try { await invoke("dict_delete", { id: d.id }); toast("已删除词典"); renderDictList(); }
+      catch (e) { toast(String(e)); }
+    };
+    box.appendChild(row);
+  }
+}
+$("trEngine").onchange = () => {
+  translateCfg.engine = $("trEngine").value;
+  $("trOpenaiBox").hidden = translateCfg.engine !== "openai";
+  saveTranslateCfg();
+};
+$("trTarget").onchange = () => { translateCfg.targetLang = $("trTarget").value; saveTranslateCfg(); };
+$("trBaseUrl").onchange = () => { translateCfg.openai.baseUrl = $("trBaseUrl").value.trim(); saveTranslateCfg(); };
+$("trApiKey").onchange = () => {
+  const v = $("trApiKey").value.trim();
+  if (v) { translateCfg.openai.apiKey = v; saveTranslateCfg(); $("trApiKey").value = ""; $("trApiKey").placeholder = "已保存（留空不修改）"; }
+};
+$("trModel").onchange = () => { translateCfg.openai.model = $("trModel").value.trim() || "gpt-4o-mini"; saveTranslateCfg(); };
+$("trDictRefresh").onclick = () => renderDictList();
+$("trDictImport").onclick = async () => {
+  let path = null;
+  try { path = await invoke("dict_pick_file"); } catch (e) { toast(String(e)); return; }
+  if (!path) return;
+  try {
+    const info = await invoke("dict_import", { path });
+    toast(`已导入「${info.name}」（${info.entryCount} 词条）`);
+    renderDictList();
+  } catch (e) { toast("导入失败：" + e); }
+};
+$("gotoTranslate").onclick = () => switchUiPane("translate");
 // 0.2.0：设置改为下拉，settingsBtn 的开合由 bindTopMenu 接管；具体动作挂在菜单项上
 $("miPref").onclick = () => { openUiSettings(); switchUiPane("lib"); };
 $("miSyncBackup").onclick = () => { openUiSettings(); switchUiPane("sync"); };
