@@ -771,10 +771,10 @@
 
         <section class="uipane" data-p="tts">
           <h4>朗读与翻译</h4>
-          <p class="pd">系统朗读与划词翻译将在后续版本接入，位置先预留。</p>
+          <p class="pd">朗读（TTS）已接入：打开任意电子书后，点阅读器顶栏耳机按钮即可朗读，引擎 / 语音 / 语速 / 音高 / 自定义接口在「阅读设置 → 朗读」里配置。</p>
           <div class="uiset">
-            <div class="k"><b>朗读引擎</b><div>开发中：系统 TTS（离线）</div></div>
-            <div><select disabled><option>开发中</option></select></div>
+            <div class="k"><b>朗读引擎</b><div>系统语音（离线）/ Edge TTS（免费在线）/ 自定义 OpenAI 兼容接口</div></div>
+            <div class="uihint">打开书 → 顶栏耳机按钮开始；阅读设置 → 朗读 调整选项。PDF / 漫画无文字层，暂不支持。</div>
           </div>
           <div class="uiset">
             <div class="k"><b>翻译引擎</b><div>开发中：离线词典 / 在线翻译</div></div>
@@ -1441,6 +1441,7 @@
     <button data-tab="theme" class="on">主题</button>
     <button data-tab="fontlayout">字体与版面</button>
     <button data-tab="turn">翻页与动画</button>
+    <button data-tab="tts">朗读</button>
     <button data-tab="aux">辅助</button>
   </div>
   <div class="panes">
@@ -1617,6 +1618,47 @@
       </div>
       <div class="tip">竖排只支持连续滚动，切到单页 / 双页会自动回到横排；竖排下滚轮与点击左右区域按横向翻动。触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
     </div>
+    <div class="pane" data-pane="tts">
+      <div class="lbl">朗读引擎</div>
+      <div class="opts" id="rsTtsEngine">
+        <button data-val="system" class="on">系统语音 · 离线</button>
+        <button data-val="edge">Edge TTS · 免费在线</button>
+        <button data-val="custom">自定义 · OpenAI 兼容</button>
+      </div>
+      <div class="lbl">语音</div>
+      <select class="rsel" id="rsTtsVoice"></select>
+      <div class="grid2">
+        <div>
+          <div class="lbl">语速 <span id="rsTtsRateV">1.0×</span></div>
+          <input type="range" id="rsTtsRate" min="0.5" max="2" step="0.1">
+        </div>
+        <div>
+          <div class="lbl">音高 <span id="rsTtsPitchV">1.0×</span></div>
+          <input type="range" id="rsTtsPitch" min="0.5" max="2" step="0.1">
+        </div>
+      </div>
+      <label class="rcheck"><input type="checkbox" id="rsTtsAutoTurn" checked> 朗读时自动翻页 / 滚动跟随</label>
+      <div class="other-box" id="rsTtsCustom" style="margin-top:12px" hidden>
+        <b>自定义接口（OpenAI 兼容 /audio/speech）</b>
+        <div class="lbl" style="margin-top:8px">Base URL</div>
+        <input type="text" id="rsTtsBaseUrl" class="rsel" placeholder="https://api.openai.com/v1" style="width:100%">
+        <div class="lbl">API Key（仅本机保存，掩码显示）</div>
+        <input type="password" id="rsTtsApiKey" class="rsel" placeholder="留空表示不修改" style="width:100%" autocomplete="off">
+        <div class="grid2">
+          <div>
+            <div class="lbl">Model</div>
+            <input type="text" id="rsTtsModel" class="rsel" placeholder="tts-1" style="width:100%">
+          </div>
+          <div>
+            <div class="lbl">Voice</div>
+            <input type="text" id="rsTtsCustomVoice" class="rsel" placeholder="alloy" style="width:100%">
+          </div>
+        </div>
+        <div class="opts" style="margin-top:8px"><button id="rsTtsTest">测试合成「你好」</button></div>
+        <div class="tip" id="rsTtsTestMsg" hidden></div>
+      </div>
+      <div class="tip">系统语音离线可用，跟随本机中文语音；Edge TTS 免费在线、需联网，失败会自动提示并可切回系统；自定义接口填兼容 <code>/audio/speech</code> 的服务。朗读与自动翻页互斥，同一时间只跑一个。PDF / 漫画无文字层，暂不支持朗读。</div>
+    </div>
     <div class="pane" data-pane="aux">
       <div class="other-box">
         <b>设置保存在本机</b><br>
@@ -1629,7 +1671,7 @@
       <div class="other-box" style="margin-top:10px">
         <b>后续功能（入口已预留）</b>
         <div class="opts opts4" style="margin-top:8px">
-          <button disabled title="后续版本接入">语音朗读</button>
+          <button id="rsOpenTts" title="打开朗读设置">语音朗读</button>
           <button disabled title="后续版本接入">划词翻译</button>
           <button disabled title="后续版本接入">阅读同步</button>
           <button disabled title="后续版本接入">字体管理</button>

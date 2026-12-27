@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 mod assoc;
+mod tts;
 
 use bookshelf_core::naming::{
     archive_preview_names, preview_names, NamingRules, PreviewItem, PreviewRow,
@@ -8824,6 +8825,7 @@ fn main() {
             search_index_book,
             search_rebuild_index,
             search_library_fulltext,
+            tts::tts_synthesize,
             purge_local_files,
             pick_backup_file,
             backup_restore_external,

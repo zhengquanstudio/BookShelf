@@ -447,6 +447,21 @@
   .rset .rcheck input { width: auto; }
   .rset .other-box { border: 1px solid var(--line); border-radius: 9px; background: var(--soft); padding: 12px 14px; font-size: 12px; color: var(--ink-2); line-height: 1.8; }
   .rset .rf { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--line); background: var(--panel); }
+  /* 0.2.12 朗读：未配置的引擎选项置灰 */
+  .rset .opts button.disabled { opacity: .5; }
+  /* 0.2.12 朗读迷你控制条：阅读区底部居中，状态 + 暂停/继续 + 停止 */
+  .tts-bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    z-index: 60; display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); box-shadow: 0 4px 16px rgba(20,16,10,.16);
+    font-size: 12px; color: var(--ink-2); max-width: 90%; }
+  .tts-bar[hidden] { display: none; }
+  .tts-bar-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+  .tts-bar button { border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+    border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+  .tts-bar button:hover { background: var(--hover); }
+  .tts-bar .tts-bar-stop { border-color: var(--accent); color: var(--accent); }
+  #ttsBtn.running { color: var(--accent); }
 
   /* 阅读纸面：10 套主题 + 纯黑，只改阅读器作用域内的 token，不动书库。
      0.2.7：同一套 token 同时覆盖 #pdfx，PDF 顶栏/底栏/目录/结果面板跟随主题。 */
