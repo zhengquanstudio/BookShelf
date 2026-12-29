@@ -277,6 +277,8 @@ pub struct DictInfo {
     pub dir_path: String,
     pub entry_count: i64,
     pub enabled: bool,
+    pub kind: String,
+    pub builtin: bool,
     pub created_at: String,
 }
 
@@ -288,11 +290,13 @@ fn row_to_info(r: &rusqlite::Row) -> rusqlite::Result<DictInfo> {
         dir_path: r.get(3)?,
         entry_count: r.get(4)?,
         enabled: r.get::<_, i64>(5)? != 0,
-        created_at: r.get(6)?,
+        kind: r.get(6)?,
+        builtin: r.get::<_, i64>(7)? != 0,
+        created_at: r.get(8)?,
     })
 }
 
-const DICT_COLS: &str = "id,name,format,dir_path,entry_count,enabled,created_at";
+const DICT_COLS: &str = "id,name,format,dir_path,entry_count,enabled,kind,builtin,created_at";
 
 #[tauri::command]
 pub fn dict_list() -> Result<Vec<DictInfo>, String> {
@@ -322,19 +326,25 @@ pub fn dict_toggle(id: i64, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn dict_delete(id: i64) -> Result<(), String> {
     let conn = open_conn()?;
-    let dir: Option<String> = conn
-        .query_row("SELECT dir_path FROM dictionaries WHERE id=?1", [id], |r| {
-            r.get(0)
-        })
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT dir_path, builtin FROM dictionaries WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .ok();
+    let Some((dir, builtin)) = row else {
+        return Err("词典不存在".into());
+    };
+    if builtin != 0 {
+        return Err("内置词典不可删除，可禁用；如需重置请用「恢复默认」".into());
+    }
     conn.execute("DELETE FROM dictionaries WHERE id=?1", [id])
         .map_err(|e| e.to_string())?;
     // 只删 dicts/ 下的目录，绝不碰其它路径。
-    if let Some(d) = dir {
-        let p = PathBuf::from(&d);
-        if p.starts_with(dicts_root()) && p.is_dir() {
-            let _ = std::fs::remove_dir_all(&p);
-        }
+    let p = PathBuf::from(&dir);
+    if p.starts_with(dicts_root()) && p.is_dir() {
+        let _ = std::fs::remove_dir_all(&p);
     }
     invalidate_dict_cache();
     Ok(())
@@ -358,14 +368,31 @@ pub async fn dict_pick_file(app: tauri::AppHandle) -> Result<Option<String>, Str
 }
 
 /// 导入词典：path 指向 .ifo（StarDict）或 .tsv/.txt（TSV），也可指向含这些文件的目录。
+/// 同名重复导入提示「已存在」；用户导入 builtin=0。
 #[tauri::command]
-pub fn dict_import(path: String, name: Option<String>) -> Result<DictInfo, String> {
+pub fn dict_import(
+    path: String,
+    name: Option<String>,
+    kind: Option<String>,
+) -> Result<DictInfo, String> {
     let src = PathBuf::from(&path);
     if !src.exists() {
         return Err("路径不存在".into());
     }
     let (format, files, base_name) = detect_dict_source(&src)?;
     let name = name.filter(|s| !s.trim().is_empty()).unwrap_or(base_name);
+    let kind = kind
+        .filter(|k| ["pronunciation", "definition", "translation"].contains(&k.as_str()))
+        .unwrap_or_else(|| "definition".into());
+    let conn = open_conn()?;
+    let dup: Option<i64> = conn
+        .query_row("SELECT id FROM dictionaries WHERE name=?1", [&name], |r| {
+            r.get(0)
+        })
+        .ok();
+    if dup.is_some() {
+        return Err(format!("词典「{name}」已存在"));
+    }
     let safe = sanitize_name(&name);
     let dest = dicts_root().join(&safe);
     std::fs::create_dir_all(&dest).map_err(|e| format!("建词典目录失败: {e}"))?;
@@ -374,23 +401,46 @@ pub fn dict_import(path: String, name: Option<String>) -> Result<DictInfo, Strin
         std::fs::copy(f, &target).map_err(|e| format!("复制词典文件失败: {e}"))?;
     }
     let count = count_entries(&dest, &format)?;
-    let conn = open_conn()?;
+    let info = insert_dict_row(&conn, &name, &format, &dest, count, &kind, false)?;
+    invalidate_dict_cache();
+    Ok(info)
+}
+
+/// 写一行词典注册（导入 / 内置 / 下载共用）。
+fn insert_dict_row(
+    conn: &rusqlite::Connection,
+    name: &str,
+    format: &str,
+    dest: &Path,
+    count: i64,
+    kind: &str,
+    builtin: bool,
+) -> Result<DictInfo, String> {
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
-        "INSERT INTO dictionaries(name,format,dir_path,entry_count,enabled,created_at)
-         VALUES(?1,?2,?3,?4,1,?5)",
-        rusqlite::params![name, format, dest.to_string_lossy(), count, now],
+        "INSERT INTO dictionaries(name,format,dir_path,entry_count,enabled,kind,builtin,created_at)
+         VALUES(?1,?2,?3,?4,1,?5,?6,?7)",
+        rusqlite::params![
+            name,
+            format,
+            dest.to_string_lossy(),
+            count,
+            kind,
+            builtin as i64,
+            now
+        ],
     )
     .map_err(|e| e.to_string())?;
     let id = conn.last_insert_rowid();
-    invalidate_dict_cache();
     Ok(DictInfo {
         id,
-        name,
-        format,
+        name: name.to_string(),
+        format: format.to_string(),
         dir_path: dest.to_string_lossy().into_owned(),
         entry_count: count,
         enabled: true,
+        kind: kind.to_string(),
+        builtin,
         created_at: now,
     })
 }
@@ -474,11 +524,25 @@ fn count_entries(dir: &Path, format: &str) -> Result<i64, String> {
             let raw = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
             Ok(raw.lines().filter(|l| l.contains('\t')).count() as i64)
         }
+        "jsonl" => {
+            let f = find_jsonl(dir)?;
+            let raw = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
+            Ok(raw.lines().filter(|l| !l.trim().is_empty()).count() as i64)
+        }
         _ => {
             let sd = load_stardict(dir)?;
             Ok(sd.idx.len() as i64)
         }
     }
+}
+
+fn find_jsonl(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
+        .ok_or_else(|| "词典目录里没有 JSONL 文件".into())
 }
 
 fn find_tsv(dir: &Path) -> Result<PathBuf, String> {
@@ -505,6 +569,14 @@ struct StarDict {
 enum LoadedDict {
     Star(StarDict),
     Tsv(Vec<(String, String)>),
+    Jsonl(Vec<JsonlEntry>),
+}
+
+/// 内置词典 JSONL 一行：词 / 音标 / 释义 / 词性。拼音词典释义为空、音标位放读音。
+struct JsonlEntry {
+    word: String,
+    phonetic: String,
+    definition: String,
 }
 
 static DICT_CACHE: OnceLock<Mutex<HashMap<String, Arc<LoadedDict>>>> = OnceLock::new();
@@ -540,6 +612,38 @@ fn load_dict(dir: &Path, format: &str) -> Result<Arc<LoadedDict>, String> {
                 }
             }
             LoadedDict::Tsv(v)
+        }
+        "jsonl" => {
+            let f = find_jsonl(dir)?;
+            let raw = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
+            let mut v = Vec::new();
+            for line in raw.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let Ok(j) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                let w = j.get("w").and_then(|x| x.as_str()).unwrap_or("").trim();
+                if w.is_empty() {
+                    continue;
+                }
+                v.push(JsonlEntry {
+                    word: w.to_string(),
+                    phonetic: j
+                        .get("p")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    definition: j
+                        .get("d")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                });
+            }
+            LoadedDict::Jsonl(v)
         }
         _ => LoadedDict::Star(load_stardict(dir)?),
     };
@@ -714,6 +818,10 @@ pub struct DictHit {
     pub dict: String,
     pub word: String,
     pub definition: String,
+    pub kind: String,
+    pub phonetic: String,
+    pub pinyin: Vec<String>,
+    pub license: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -723,9 +831,72 @@ pub struct DictLookupResult {
     pub exact: Vec<DictHit>,
     pub prefix: Vec<DictHit>,
     pub online: Option<String>,
+    /// 单汉字读音兜底（Unihan 缺失时用 pinyin crate）。
+    pub pinyin: Vec<String>,
+    /// 当前启用的词典本数：前端据此区分「无该词条」与「未导入/启用词典」。
+    pub enabled_count: usize,
 }
 
-fn lookup_one(loaded: &LoadedDict, name: &str, word: &str) -> (Vec<DictHit>, Vec<DictHit>) {
+/// 拼音清洗：去空、按出现顺序去重；轻声（无声调符号）与同底带调读音并存时只留带调的
+/// （Unihan 的 kHanyuPinlu 常把「个」记成 gè 与 ge 两条，展示上不应重复）。
+fn clean_pinyin(vals: Vec<String>) -> Vec<String> {
+    fn base(s: &str) -> String {
+        s.chars()
+            .map(|c| match c {
+                'ā' | 'á' | 'ǎ' | 'à' => 'a',
+                'ē' | 'é' | 'ě' | 'è' => 'e',
+                'ī' | 'í' | 'ǐ' | 'ì' => 'i',
+                'ō' | 'ó' | 'ǒ' | 'ò' => 'o',
+                'ū' | 'ú' | 'ǔ' | 'ù' => 'u',
+                'ǖ' | 'ǘ' | 'ǚ' | 'ǜ' => 'ü',
+                _ => c,
+            })
+            .collect()
+    }
+    let mut out: Vec<String> = Vec::new();
+    for v in vals {
+        let v = v.trim().to_string();
+        if v.is_empty() || out.iter().any(|x| x == &v) {
+            continue;
+        }
+        out.push(v);
+    }
+    let toned: Vec<String> = out
+        .iter()
+        .filter(|s| base(s) != **s)
+        .map(|s| base(s))
+        .collect();
+    out.retain(|s| base(s) != *s || !toned.iter().any(|b| b == &base(s)));
+    out
+}
+
+fn mk_hit(
+    name: &str,
+    kind: &str,
+    license: &str,
+    word: &str,
+    definition: &str,
+    phonetic: &str,
+    pinyin: Vec<String>,
+) -> DictHit {
+    DictHit {
+        dict: name.into(),
+        word: word.into(),
+        definition: definition.into(),
+        kind: kind.into(),
+        phonetic: phonetic.into(),
+        pinyin,
+        license: license.into(),
+    }
+}
+
+fn lookup_one(
+    loaded: &LoadedDict,
+    name: &str,
+    kind: &str,
+    license: &str,
+    word: &str,
+) -> (Vec<DictHit>, Vec<DictHit>) {
     let wl = word.to_lowercase();
     let mut exact = Vec::new();
     let mut prefix = Vec::new();
@@ -734,17 +905,45 @@ fn lookup_one(loaded: &LoadedDict, name: &str, word: &str) -> (Vec<DictHit>, Vec
             for (w, d) in v {
                 let lw = w.to_lowercase();
                 if lw == wl {
-                    exact.push(DictHit {
-                        dict: name.into(),
-                        word: w.clone(),
-                        definition: d.clone(),
-                    });
+                    exact.push(mk_hit(name, kind, license, w, d, "", Vec::new()));
                 } else if lw.starts_with(&wl) && prefix.len() < PREFIX_LIMIT {
-                    prefix.push(DictHit {
-                        dict: name.into(),
-                        word: w.clone(),
-                        definition: d.clone(),
-                    });
+                    prefix.push(mk_hit(name, kind, license, w, d, "", Vec::new()));
+                }
+            }
+        }
+        LoadedDict::Jsonl(v) => {
+            for e in v {
+                let lw = e.word.to_lowercase();
+                let py = if kind == "pronunciation" {
+                    clean_pinyin(
+                        e.phonetic
+                            .split_whitespace()
+                            .map(|s| s.to_string())
+                            .collect(),
+                    )
+                } else {
+                    Vec::new()
+                };
+                if lw == wl {
+                    exact.push(mk_hit(
+                        name,
+                        kind,
+                        license,
+                        &e.word,
+                        &e.definition,
+                        &e.phonetic,
+                        py,
+                    ));
+                } else if lw.starts_with(&wl) && prefix.len() < PREFIX_LIMIT {
+                    prefix.push(mk_hit(
+                        name,
+                        kind,
+                        license,
+                        &e.word,
+                        &e.definition,
+                        &e.phonetic,
+                        Vec::new(),
+                    ));
                 }
             }
         }
@@ -756,11 +955,15 @@ fn lookup_one(loaded: &LoadedDict, name: &str, word: &str) -> (Vec<DictHit>, Vec
             match pos {
                 Ok(i) => {
                     let (w, off, sz) = &sd.idx[i];
-                    exact.push(DictHit {
-                        dict: name.into(),
-                        word: w.clone(),
-                        definition: extract_definition(sd, *off, *sz),
-                    });
+                    exact.push(mk_hit(
+                        name,
+                        kind,
+                        license,
+                        w,
+                        &extract_definition(sd, *off, *sz),
+                        "",
+                        Vec::new(),
+                    ));
                 }
                 Err(i) => {
                     for (w, off, sz) in sd.idx.iter().skip(i) {
@@ -770,11 +973,15 @@ fn lookup_one(loaded: &LoadedDict, name: &str, word: &str) -> (Vec<DictHit>, Vec
                         if !w.to_lowercase().starts_with(&wl) {
                             break;
                         }
-                        prefix.push(DictHit {
-                            dict: name.into(),
-                            word: w.clone(),
-                            definition: extract_definition(sd, *off, *sz),
-                        });
+                        prefix.push(mk_hit(
+                            name,
+                            kind,
+                            license,
+                            w,
+                            &extract_definition(sd, *off, *sz),
+                            "",
+                            Vec::new(),
+                        ));
                     }
                 }
             }
@@ -819,6 +1026,33 @@ fn online_dictionary(word: &str) -> Option<String> {
     }
 }
 
+fn license_for(name: &str, builtin: bool) -> String {
+    if !builtin {
+        return String::new();
+    }
+    match name {
+        "unihan-pinyin" => "Unicode License".into(),
+        "ecdict-mini" => "MIT (ECDICT)".into(),
+        _ => String::new(),
+    }
+}
+
+/// 单汉字读音兜底：Unihan 之外用 pinyin crate 取带调拼音（多音字以 Unihan 为准）。
+fn pinyin_fallback(word: &str) -> Vec<String> {
+    use pinyin::ToPinyin;
+    let mut chars = word.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return Vec::new();
+    };
+    if !('\u{4e00}'..='\u{9fff}').contains(&c) {
+        return Vec::new();
+    }
+    match c.to_pinyin() {
+        Some(py) => vec![py.with_tone().to_string()],
+        None => Vec::new(),
+    }
+}
+
 fn dict_lookup_blocking(word: String) -> Result<DictLookupResult, String> {
     let word = word.trim().to_string();
     if word.is_empty() {
@@ -827,7 +1061,7 @@ fn dict_lookup_blocking(word: String) -> Result<DictLookupResult, String> {
     let conn = open_conn()?;
     let mut stmt = conn
         .prepare(&format!(
-            "SELECT {DICT_COLS} FROM dictionaries WHERE enabled=1 ORDER BY id"
+            "SELECT {DICT_COLS} FROM dictionaries WHERE enabled=1 ORDER BY builtin DESC, id"
         ))
         .map_err(|e| e.to_string())?;
     let dicts: Vec<DictInfo> = stmt
@@ -845,7 +1079,8 @@ fn dict_lookup_blocking(word: String) -> Result<DictLookupResult, String> {
         let Ok(loaded) = load_dict(&dir, &d.format) else {
             continue;
         };
-        let (e, p) = lookup_one(&loaded, &d.name, &word);
+        let license = license_for(&d.name, d.builtin);
+        let (e, p) = lookup_one(&loaded, &d.name, &d.kind, &license, &word);
         exact.extend(e);
         for h in p {
             if prefix.len() < PREFIX_LIMIT {
@@ -853,6 +1088,15 @@ fn dict_lookup_blocking(word: String) -> Result<DictLookupResult, String> {
             }
         }
     }
+    // 单汉字：本地无读音命中时用 pinyin crate 兜底。
+    let has_pron = exact
+        .iter()
+        .any(|h| h.kind == "pronunciation" && !h.pinyin.is_empty());
+    let pinyin = if !has_pron {
+        pinyin_fallback(&word)
+    } else {
+        Vec::new()
+    };
     // 在线回退：本地无精确命中、且是纯英文短词时查 dictionaryapi.dev。
     let online = if exact.is_empty() && is_english_word(&word) {
         online_dictionary(&word)
@@ -864,6 +1108,8 @@ fn dict_lookup_blocking(word: String) -> Result<DictLookupResult, String> {
         exact,
         prefix,
         online,
+        pinyin,
+        enabled_count: dicts.len(),
     })
 }
 
@@ -880,6 +1126,536 @@ pub async fn dict_lookup(word: String) -> Result<DictLookupResult, String> {
     tauri::async_runtime::spawn_blocking(move || dict_lookup_blocking(word))
         .await
         .map_err(|e| format!("查词任务失败: {e}"))?
+}
+
+// ---------------------------------------------------------------- 内置词典 seeding / 下载
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// 内置词典资源目录：优先环境变量（测试覆盖），其次 Tauri resource_dir/dicts/builtin。
+fn builtin_src(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("BOOKSHELF_BUILTIN_DIR") {
+        let pb = PathBuf::from(p);
+        if pb.is_dir() {
+            return Some(pb);
+        }
+    }
+    let rd = app.path().resource_dir().ok()?;
+    let p = rd.join("dicts").join("builtin");
+    if p.is_dir() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+fn builtin_kind(name: &str) -> &'static str {
+    if name.contains("pinyin") || name.contains("unihan") {
+        "pronunciation"
+    } else {
+        "definition"
+    }
+}
+
+fn dir_has_ext(dir: &Path, ext: &str) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut d| {
+            d.any(|e| {
+                e.map(|x| x.path().extension().and_then(|s| s.to_str()) == Some(ext))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// 首启把随包内置词典复制到数据目录并登记（builtin=1）；幂等，已存在则跳过。
+#[tauri::command]
+pub fn dict_seed_builtin(app: AppHandle) -> Result<i64, String> {
+    let Some(src) = builtin_src(&app) else {
+        return Ok(0);
+    };
+    let conn = open_conn()?;
+    let mut seeded = 0i64;
+    let entries = std::fs::read_dir(&src).map_err(|e| e.to_string())?;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let name = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM dictionaries WHERE name=?1",
+                rusqlite::params![name],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())?
+            > 0;
+        let dest_dir = dicts_root().join("builtin").join(&name);
+        std::fs::create_dir_all(&dest_dir).map_err(|e| format!("创建内置词典目录失败: {e}"))?;
+        let dest_file = dest_dir.join(format!("{name}.jsonl"));
+        // 文件缺失或大小变化时重新复制（升级覆盖）。
+        let need_copy = !dest_file.exists()
+            || std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
+                != std::fs::metadata(&dest_file)
+                    .map(|m| m.len())
+                    .unwrap_or(u64::MAX);
+        if need_copy {
+            std::fs::copy(&p, &dest_file).map_err(|e| format!("复制内置词典失败: {e}"))?;
+            invalidate_dict_cache();
+        }
+        if exists {
+            continue;
+        }
+        let count = count_entries(&dest_dir, "jsonl").unwrap_or(0);
+        insert_dict_row(
+            &conn,
+            &name,
+            "jsonl",
+            &dest_dir,
+            count,
+            builtin_kind(&name),
+            true,
+        )?;
+        seeded += 1;
+    }
+    Ok(seeded)
+}
+
+/// 恢复内置词典：删除 builtin 登记与目录后重新 seeding。
+#[tauri::command]
+pub fn dict_reset_builtin(app: AppHandle) -> Result<i64, String> {
+    {
+        let conn = open_conn()?;
+        let dirs: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT dir_path FROM dictionaries WHERE builtin=1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        conn.execute("DELETE FROM dictionaries WHERE builtin=1", [])
+            .map_err(|e| e.to_string())?;
+        for d in dirs {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        invalidate_dict_cache();
+    }
+    dict_seed_builtin(app)
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub format: String,
+    pub download_url: String,
+    /// 主地址失败时按序重试的镜像（内容与主地址一致，SHA256 相同）。
+    #[serde(default)]
+    pub mirrors: Vec<String>,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub license: String,
+    pub source_url: String,
+    pub verified: bool,
+}
+
+fn catalog_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("BOOKSHELF_DICT_CATALOG") {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    let rd = app.path().resource_dir().ok()?;
+    let p = rd.join("dicts").join("catalog.json");
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+pub fn dict_catalog(app: AppHandle) -> Result<Vec<CatalogEntry>, String> {
+    let Some(p) = catalog_path(&app) else {
+        return Ok(Vec::new());
+    };
+    let raw = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    serde_json::from_str(&raw).map_err(|e| format!("catalog 解析失败: {e}"))
+}
+
+static DL_CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn dict_download_cancel() {
+    DL_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// 下载大词典：流式下载 → 大小/SHA256 校验 → 路径守卫 → 解压安装 → 登记。
+/// 进度经 "dict-download-progress" 事件推送；可经 dict_download_cancel 取消。
+#[tauri::command]
+pub async fn dict_download(app: AppHandle, id: String) -> Result<DictInfo, String> {
+    DL_CANCEL.store(false, Ordering::SeqCst);
+    let cat = dict_catalog(app.clone())?;
+    let entry = cat
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| "catalog 里没有该词典".to_string())?;
+    if entry.download_url.is_empty() || !entry.verified {
+        return Err("该词典下载地址尚未核实，暂不可下载".into());
+    }
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || download_blocking(app2, entry))
+        .await
+        .map_err(|e| format!("下载任务失败: {e}"))?
+}
+
+/// 解压上限：防止恶意/损坏的压缩包把磁盘撑爆（正常大词典解压后 < 300MB）。
+const MAX_DECOMPRESSED: u64 = 512 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 4096;
+
+/// CC-CEDICT 行 `漢字 汉字 [pin1 yin1] /释义1/释义2/` → 项目 JSONL。
+/// 同简体词的多条（多音字/多义）合并：拼音去重并列、释义合并；繁体与简体不同时另出一条。
+fn cedict_to_jsonl(text: &str) -> (String, usize) {
+    use std::collections::BTreeMap;
+    #[derive(Default)]
+    struct Agg {
+        py: Vec<String>,
+        defs: Vec<String>,
+    }
+    let mut map: BTreeMap<String, Agg> = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(ob) = line.find(" [") else { continue };
+        let Some(cb) = line[ob..].find(']') else {
+            continue;
+        };
+        let cb = ob + cb;
+        let head = &line[..ob];
+        let pinyin = line[ob + 2..cb].trim().to_string();
+        let mut it = head.split_whitespace();
+        let (Some(trad), Some(simp)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let defs: Vec<String> = line[cb + 1..]
+            .split('/')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if defs.is_empty() {
+            continue;
+        }
+        for w in [simp, trad] {
+            let e = map.entry(w.to_string()).or_default();
+            if !pinyin.is_empty() && !e.py.contains(&pinyin) {
+                e.py.push(pinyin.clone());
+            }
+            for d in &defs {
+                if !e.defs.contains(d) {
+                    e.defs.push(d.clone());
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut n = 0usize;
+    for (w, agg) in &map {
+        let rec = serde_json::json!({"w": w, "p": agg.py.join(" ; "), "d": agg.defs.join("\n")});
+        out.push_str(&rec.to_string());
+        out.push('\n');
+        n += 1;
+    }
+    (out, n)
+}
+
+/// ECDICT 官方 CSV → 项目 JSONL（全量，剔除空释义）。translation 里的字面 `\n` 还原为换行。
+fn ecdict_csv_to_jsonl(bytes: &[u8]) -> Result<(String, usize), String> {
+    let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let headers = rdr
+        .headers()
+        .map_err(|e| format!("CSV 表头解析失败: {e}"))?
+        .clone();
+    let idx = |name: &str| headers.iter().position(|h| h == name);
+    let (Some(iw), Some(it)) = (idx("word"), idx("translation")) else {
+        return Err("CSV 缺少 word/translation 列，不是 ECDICT 格式".into());
+    };
+    let ip = idx("phonetic");
+    let ips = idx("pos");
+    let mut out = String::new();
+    let mut n = 0usize;
+    for rec in rdr.records() {
+        let rec = rec.map_err(|e| format!("CSV 行解析失败: {e}"))?;
+        let w = rec.get(iw).unwrap_or("").trim();
+        let tr = rec
+            .get(it)
+            .unwrap_or("")
+            .replace("\\n", "\n")
+            .trim()
+            .to_string();
+        if w.is_empty() || tr.is_empty() {
+            continue;
+        }
+        let ph = ip.and_then(|i| rec.get(i)).unwrap_or("").trim();
+        let pos = ips.and_then(|i| rec.get(i)).unwrap_or("").trim();
+        let j = serde_json::json!({"w": w, "p": ph, "d": tr, "pos": pos});
+        out.push_str(&j.to_string());
+        out.push('\n');
+        n += 1;
+    }
+    Ok((out, n))
+}
+
+/// gzip 魔数开头则解压（带解压上限），否则原样返回。
+fn maybe_gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
+        return Ok(bytes.to_vec());
+    }
+    use std::io::Read;
+    let mut dec = flate2::read::GzDecoder::new(bytes);
+    let mut out = Vec::new();
+    dec.by_ref()
+        .take(MAX_DECOMPRESSED + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("gz 解压失败: {e}"))?;
+    if out.len() as u64 > MAX_DECOMPRESSED {
+        return Err("解压后超过 512MB 上限，已拒绝".into());
+    }
+    Ok(out)
+}
+
+/// 依次尝试主地址与镜像，流式下载到临时文件；返回字节。任何一步失败都清理临时文件。
+fn fetch_with_mirrors(
+    app: &AppHandle,
+    entry: &CatalogEntry,
+    tmp: &Path,
+) -> Result<Vec<u8>, String> {
+    let urls: Vec<&str> = std::iter::once(entry.download_url.as_str())
+        .chain(entry.mirrors.iter().map(|s| s.as_str()))
+        .collect();
+    let mut last_err = String::from("没有可用下载地址");
+    for url in urls {
+        if url.is_empty() {
+            continue;
+        }
+        match fetch_one(app, entry, tmp, url) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => {
+                last_err = format!("{url} → {e}");
+                let _ = std::fs::remove_file(tmp);
+                if DL_CANCEL.load(Ordering::SeqCst) {
+                    return Err("已取消下载".into());
+                }
+            }
+        }
+    }
+    Err(format!("下载失败（已尝试主地址与镜像）：{last_err}"))
+}
+
+fn fetch_one(
+    app: &AppHandle,
+    entry: &CatalogEntry,
+    tmp: &Path,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    let resp = agent()
+        .get(url)
+        .timeout(std::time::Duration::from_secs(600))
+        .call()
+        .map_err(|e| format!("连接失败: {e}"))?;
+    let total = entry.size_bytes.max(0);
+    let mut file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
+    let mut reader = resp.into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    let mut received = 0i64;
+    use std::io::{Read, Write};
+    loop {
+        if DL_CANCEL.load(Ordering::SeqCst) {
+            drop(file);
+            let _ = std::fs::remove_file(tmp);
+            return Err("已取消下载".into());
+        }
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("读取失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        received += n as i64;
+        let _ = app.emit(
+            "dict-download-progress",
+            serde_json::json!({"id": entry.id, "received": received, "total": total}),
+        );
+    }
+    drop(file);
+    let bytes = std::fs::read(tmp).map_err(|e| e.to_string())?;
+    if total > 0 && bytes.len() as i64 != total {
+        return Err(format!("大小不符：期望 {total}，实际 {}", bytes.len()));
+    }
+    let sha = sha256_hex(&bytes);
+    if !entry.sha256.is_empty() && !sha.eq_ignore_ascii_case(&entry.sha256) {
+        return Err("SHA256 校验失败，文件可能损坏或被篡改".into());
+    }
+    Ok(bytes)
+}
+
+fn download_blocking(app: AppHandle, entry: CatalogEntry) -> Result<DictInfo, String> {
+    let dl_dir = dicts_root().join("downloads");
+    std::fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
+    let tmp = dl_dir.join(format!("{}.part", entry.id));
+    let bytes = fetch_with_mirrors(&app, &entry, &tmp)?;
+    // 安装目录路径守卫：必须落在 dicts_root 内，禁止穿越。
+    let dest = dicts_root().join(&entry.id);
+    let root = dicts_root();
+    if !dest.starts_with(&root)
+        || entry.id.contains("..")
+        || entry.id.contains('/')
+        || entry.id.contains('\\')
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("非法安装路径".into());
+    }
+    // 不覆盖已有词典：同名已登记时拒绝，提示先删除。
+    {
+        let conn = open_conn()?;
+        let exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM dictionaries WHERE name=?1",
+                rusqlite::params![entry.name],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())?
+            > 0;
+        if exists {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "已存在同名词典「{}」，请先在词典列表删除后再下载",
+                entry.name
+            ));
+        }
+    }
+    let install = install_payload(&entry, &bytes, &dest);
+    let _ = std::fs::remove_file(&tmp);
+    let (fmt, count) = match install {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(e);
+        }
+    };
+    invalidate_dict_cache();
+    let conn = open_conn()?;
+    let info = insert_dict_row(&conn, &entry.name, &fmt, &dest, count, &entry.kind, false)?;
+    Ok(info)
+}
+
+/// 把校验过的字节安装到 dest：gz 解压 / CEDICT、CSV 转 JSONL / zip 安全解压 / 裸文件。
+/// 返回 (登记格式, 词条数)。失败由调用方清理目录。
+fn install_payload(
+    entry: &CatalogEntry,
+    bytes: &[u8],
+    dest: &Path,
+) -> Result<(String, i64), String> {
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let payload = maybe_gunzip(bytes)?;
+    match entry.format.as_str() {
+        "cedict" => {
+            let text =
+                String::from_utf8(payload).map_err(|_| "CEDICT 内容不是 UTF-8".to_string())?;
+            let (jsonl, n) = cedict_to_jsonl(&text);
+            if n == 0 {
+                return Err("CEDICT 解析结果为空，文件可能不对".into());
+            }
+            std::fs::write(dest.join(format!("{}.jsonl", entry.id)), jsonl)
+                .map_err(|e| e.to_string())?;
+            Ok(("jsonl".into(), n as i64))
+        }
+        "csv" => {
+            let (jsonl, n) = ecdict_csv_to_jsonl(&payload)?;
+            if n == 0 {
+                return Err("ECDICT CSV 解析结果为空".into());
+            }
+            std::fs::write(dest.join(format!("{}.jsonl", entry.id)), jsonl)
+                .map_err(|e| e.to_string())?;
+            Ok(("jsonl".into(), n as i64))
+        }
+        "zip" => {
+            let cursor = std::io::Cursor::new(bytes);
+            let mut zip = zip::ZipArchive::new(cursor).map_err(|e| format!("解压失败: {e}"))?;
+            if zip.len() > MAX_ZIP_ENTRIES {
+                return Err(format!("压缩包条目超过 {} 上限", MAX_ZIP_ENTRIES));
+            }
+            let mut written: u64 = 0;
+            for i in 0..zip.len() {
+                let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+                let Some(rel) = f.enclosed_name() else {
+                    continue; // 跳过含 .. 的恶意条目
+                };
+                let out = dest.join(rel);
+                if !out.starts_with(dest) {
+                    continue;
+                }
+                if f.is_dir() {
+                    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                } else {
+                    written += f.size();
+                    if written > MAX_DECOMPRESSED {
+                        return Err("解压后超过 512MB 上限，已拒绝".into());
+                    }
+                    if let Some(parent) = out.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut f, &mut o).map_err(|e| e.to_string())?;
+                }
+            }
+            let fmt = if dir_has_ext(dest, "jsonl") {
+                "jsonl"
+            } else if dir_has_ext(dest, "ifo") {
+                "stardict"
+            } else {
+                "tsv"
+            };
+            let count = count_entries(dest, fmt).unwrap_or(0);
+            Ok((fmt.into(), count))
+        }
+        _ => {
+            // 裸文件（jsonl/tsv）直接落盘。
+            let fname = entry
+                .download_url
+                .rsplit('/')
+                .next()
+                .unwrap_or("dict.dat")
+                .trim_end_matches(".gz")
+                .to_string();
+            std::fs::write(dest.join(fname), &payload).map_err(|e| e.to_string())?;
+            let fmt = if dir_has_ext(dest, "jsonl") {
+                "jsonl"
+            } else if dir_has_ext(dest, "ifo") {
+                "stardict"
+            } else {
+                "tsv"
+            };
+            let count = count_entries(dest, fmt).unwrap_or(0);
+            Ok((fmt.into(), count))
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 单测
@@ -971,12 +1747,59 @@ mod tests {
             ("application".into(), "应用".into()),
             ("apply".into(), "申请".into()),
         ]);
-        let (e, p) = lookup_one(&loaded, "测试", "app");
+        let (e, p) = lookup_one(&loaded, "测试", "definition", "", "app");
         assert!(e.is_empty());
         assert_eq!(p.len(), 3);
-        let (e2, _) = lookup_one(&loaded, "测试", "apple");
+        let (e2, _) = lookup_one(&loaded, "测试", "definition", "", "apple");
         assert_eq!(e2.len(), 1);
         assert_eq!(e2[0].definition, "苹果");
+        assert_eq!(e2[0].kind, "definition");
+    }
+
+    #[test]
+    fn jsonl_lookup_pronunciation_and_definition() {
+        let loaded = LoadedDict::Jsonl(vec![
+            JsonlEntry {
+                word: "好".into(),
+                phonetic: "hǎo hào".into(),
+                definition: String::new(),
+            },
+            JsonlEntry {
+                word: "apple".into(),
+                phonetic: "ˈæpl".into(),
+                definition: "苹果".into(),
+            },
+        ]);
+        let (e, _) = lookup_one(
+            &loaded,
+            "unihan-pinyin",
+            "pronunciation",
+            "Unicode License",
+            "好",
+        );
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].pinyin, vec!["hǎo".to_string(), "hào".to_string()]);
+        assert_eq!(e[0].license, "Unicode License");
+        let (e2, _) = lookup_one(&loaded, "ecdict-mini", "definition", "MIT", "apple");
+        assert_eq!(e2.len(), 1);
+        assert_eq!(e2[0].phonetic, "ˈæpl");
+        assert!(e2[0].pinyin.is_empty());
+    }
+
+    #[test]
+    fn pinyin_fallback_single_char() {
+        assert!(!pinyin_fallback("好").is_empty());
+        assert!(pinyin_fallback("apple").is_empty()); // 非单汉字
+        assert!(pinyin_fallback("你好").is_empty()); // 多字不兜底
+    }
+
+    #[test]
+    fn builtin_kind_and_license() {
+        assert_eq!(builtin_kind("unihan-pinyin"), "pronunciation");
+        assert_eq!(builtin_kind("ecdict-mini"), "definition");
+        assert_eq!(license_for("unihan-pinyin", true), "Unicode License");
+        assert_eq!(license_for("ecdict-mini", true), "MIT (ECDICT)");
+        assert_eq!(license_for("my-dict", false), "");
     }
 
     #[test]
@@ -985,5 +1808,74 @@ mod tests {
         assert!(!sanitize_name("").is_empty());
         assert_eq!(sanitize_name("oxford-dict"), "oxford-dict");
         assert!(sanitize_name("..").starts_with("dict_"));
+    }
+
+    #[test]
+    fn clean_pinyin_dedup_and_neutral_merge() {
+        // 「个」：gè 与轻声 ge 并存只留 gè；完全重复去掉；顺序保留。
+        assert_eq!(
+            clean_pinyin(vec![
+                "gè".into(),
+                "ge".into(),
+                "gè".into(),
+                "gě".into(),
+                "gàn".into()
+            ]),
+            vec!["gè".to_string(), "gě".to_string(), "gàn".to_string()]
+        );
+        // 「好」：合法多音字保留。
+        assert_eq!(
+            clean_pinyin(vec!["hǎo".into(), "hào".into(), "hǎo".into()]),
+            vec!["hǎo".to_string(), "hào".to_string()]
+        );
+        // 只有轻声读音时不丢。
+        assert_eq!(
+            clean_pinyin(vec!["de".into(), "de".into()]),
+            vec!["de".to_string()]
+        );
+        // 空串剔除。
+        assert_eq!(
+            clean_pinyin(vec!["".into(), "  ".into(), "ma".into()]),
+            vec!["ma".to_string()]
+        );
+    }
+
+    #[test]
+    fn cedict_parse_merge_and_traditional() {
+        let src = "# comment\n中國 中国 [Zhong1 guo2] /China/Chinese/\n中國 中国 [Zhong1 guo2] /PRC/\n个 個 [ge4] /individual/\n";
+        let (jsonl, n) = cedict_to_jsonl(src);
+        // 中国/中國/个/個 四条；「中国」两条释义合并、拼音不重复。
+        assert_eq!(n, 4);
+        let zh: serde_json::Value = jsonl
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .find(|v: &serde_json::Value| v["w"] == "中国")
+            .unwrap();
+        assert_eq!(zh["p"], "Zhong1 guo2");
+        assert!(zh["d"].as_str().unwrap().contains("China"));
+        assert!(zh["d"].as_str().unwrap().contains("PRC"));
+        assert!(jsonl.lines().any(|l| l.contains("\"w\":\"個\"")));
+    }
+
+    #[test]
+    fn ecdict_csv_convert_skips_empty_translation() {
+        let csv = "word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange,detail,audio\napple,ˈæpl,,苹果,n.,3,1,,,,,,\nzzz,,,,,0,0,,,,,,\n";
+        let (jsonl, n) = ecdict_csv_to_jsonl(csv.as_bytes()).unwrap();
+        assert_eq!(n, 1);
+        assert!(jsonl.contains("\"w\":\"apple\""));
+        assert!(jsonl.contains("苹果"));
+        assert!(ecdict_csv_to_jsonl(b"foo,bar\n1,2\n").is_err());
+    }
+
+    #[test]
+    fn gunzip_roundtrip_and_passthrough() {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all("你好 hello".as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+        assert_eq!(maybe_gunzip(&gz).unwrap(), "你好 hello".as_bytes());
+        assert_eq!(maybe_gunzip(b"plain").unwrap(), b"plain");
+        // 损坏的 gz 报错而不是 panic。
+        assert!(maybe_gunzip(&[0x1f, 0x8b, 0x00, 0xff]).is_err());
     }
 }

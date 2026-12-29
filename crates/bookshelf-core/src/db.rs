@@ -19,7 +19,7 @@ use std::path::Path;
 /// v10 = 元数据清洗留原值 `original_*`（0.1.85）；
 /// v9 = 书库目录落库 `library_roots`（0.1.74）；
 /// v8 = 设置可同步化：`app_settings` 补 `updated_at` 并播种 device_id（0.1.73）。
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// 打开后立刻要设的连接参数。读写库与只读库都要一致——
 /// 只读库以前不设 `busy_timeout`，另一个进程正在写时直接 `database is locked` 报错。
@@ -128,7 +128,26 @@ pub const MIGRATIONS: &[MigrationStep] = &[
     (14, m_v14_locator_columns),
     (15, m_v15_fulltext),
     (16, m_v16_dictionaries),
+    (17, m_v17_dict_kind_builtin),
 ];
+
+/// v17（0.2.12 功能4）：词典注册表加 `kind`（pronunciation/definition/translation）与
+/// `builtin`（内置词典标记，默认可禁用不可删）。幂等补列，老库重跑无副作用。
+fn m_v17_dict_kind_builtin(conn: &Connection) -> Result<()> {
+    ensure_column(
+        conn,
+        "dictionaries",
+        "kind",
+        "TEXT NOT NULL DEFAULT 'definition'",
+    )?;
+    ensure_column(
+        conn,
+        "dictionaries",
+        "builtin",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    Ok(())
+}
 
 /// v16（0.2.12）：离线词典注册表。每本导入的词典一行，文件本体落在
 /// `data_dir/dicts/<name>/`，这里只存元数据（格式 / 路径 / 词条数 / 启用）。
@@ -147,6 +166,8 @@ pub fn ensure_dictionaries_table(conn: &Connection) -> Result<()> {
             dir_path TEXT NOT NULL,
             entry_count INTEGER NOT NULL DEFAULT 0,
             enabled INTEGER NOT NULL DEFAULT 1,
+            kind TEXT NOT NULL DEFAULT 'definition',
+            builtin INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );",
     )?;

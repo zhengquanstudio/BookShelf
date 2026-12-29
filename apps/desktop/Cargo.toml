@@ -32,6 +32,9 @@ sha2 = { workspace = true }
 tungstenite = { workspace = true }
 ureq = { workspace = true }
 flate2 = { workspace = true }
+pinyin = { workspace = true }
+zip = { workspace = true }
+csv = { workspace = true }
 tauri-plugin-dialog = "2"
 
 [target.'cfg(windows)'.dependencies]

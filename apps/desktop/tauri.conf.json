@@ -20,7 +20,9 @@
   "bundle": {
     "active": true,
     "resources": {
-      "ui/dist/": "ui/"
+      "ui/dist/": "ui/",
+      "resources/dicts/": "dicts/",
+      "resources/fonts/": "fonts/"
     },
     "targets": [
       "nsis"

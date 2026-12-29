@@ -31,6 +31,7 @@ tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 pinyin = "0.10"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 flate2 = "1"
+csv = "1"
 
 [profile.release]
 lto = "thin"
