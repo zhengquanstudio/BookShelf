@@ -308,6 +308,8 @@
   }
   .selbar .act:hover { background: var(--hover, rgba(127,127,127,.18)); }
   .selbar .sep { width: 1px; height: 14px; flex: none; background: var(--line, rgba(127,127,127,.3)); margin: 0 2px; }
+  /* 0.2.12 功能4：无高亮能力的格式（MOBI/AZW3）隐藏高亮色点，仍保留复制/查词/翻译 */
+  .selbar.no-hl .lab, .selbar.no-hl .dot, .selbar.no-hl .sep { display: none; }
 
   /* ---------- 0.2.2 点已有高亮：笔记查看 / 编辑 / 删除 ---------- */
   .annpop {

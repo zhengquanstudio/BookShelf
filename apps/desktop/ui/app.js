@@ -4884,7 +4884,8 @@ function pdfSelectionSpot() {
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
   const text = sel.toString().replace(/\s+/g, " ").trim();
-  if (text.length < 2) return null;
+  // 0.2.12 功能4：单字即可触发；纯空白/标点不弹。
+  if (!text || !/[\u4e00-\u9fffA-Za-z0-9]/.test(text)) return null;
   const range = sel.getRangeAt(0);
   let node = range.startContainer;
   if (node.nodeType !== 1) node = node.parentElement;
@@ -5588,6 +5589,17 @@ for (const evt of ["mouseup", "keyup"]) $("pxStage").addEventListener(evt, () =>
   }
 });
 if (document.selection) document.addEventListener("selectionchange", scheduleSelCheck);
+// 0.2.12 功能4：CBZ 漫画无文字层，划词时明确提示（节流，避免每次 mouseup 都弹）。
+let comicNoTextTipAt = 0;
+$("comic") && $("comic").addEventListener("mouseup", () => {
+  if (!comic || $("comic").hidden) return;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+  if (Date.now() - comicNoTextTipAt > 2500) {
+    comicNoTextTipAt = Date.now();
+    toast("漫画页面不支持划词");
+  }
+});
 $("pxStage").addEventListener("mousedown", (ev) => {
   if (!ev.target.closest || !ev.target.closest("#selBar")) hideSelBtn();
 });
@@ -8528,7 +8540,8 @@ function selectionSpot() {
   const sel = readerSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
   const text = sel.toString().replace(/\s+/g, " ").trim();
-  if (text.length < 2) return null;
+  // 0.2.12 功能4：单字（汉字/字母/数字）即可触发；纯空白/标点不弹。
+  if (!text || !/[\u4e00-\u9fffA-Za-z0-9]/.test(text)) return null;
   const root = $("bookHost").shadowRoot;
   const range = sel.getRangeAt(0);
   let node = range.startContainer;
@@ -8572,12 +8585,10 @@ function selectionSpot() {
 
 function updateSelBtn() {
   const inPdf = !!(pdfx && !$("pdfx").hidden);
+  const inComic = !!(comic && !$("comic").hidden);
+  // 0.2.12 功能4：CBZ 漫画无文字层，不支持划词（提示由 comic mouseup 节流给出）。
+  if (inComic) return hideSelBtn();
   if (!inPdf && !$("reader").classList.contains("on")) return hideSelBtn();
-  if (!inPdf && capOf("highlight") === false) {
-    hideSelBtn();
-    capToast("highlight");
-    return;
-  }
   const spot = inPdf ? pdfSelectionSpot() : selectionSpot();
   if (!spot) return hideSelBtn();
   selSpot = spot;
@@ -8585,6 +8596,8 @@ function updateSelBtn() {
   if (!sel || !sel.rangeCount) return hideSelBtn();
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   const bar = $("selBar");
+  // 无高亮能力的格式（MOBI/AZW3）仍可复制/查词/翻译，仅隐藏高亮色点。
+  bar.classList.toggle("no-hl", capOf("highlight") === false);
   bar.classList.add("on");
   const w = bar.offsetWidth || 280;
   const h = bar.offsetHeight || 34;
@@ -8663,7 +8676,7 @@ $("selCopy").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
   hideSelBtn();
-  toast((await copyText(spot.text)) ? "已复制" : "复制失败，请手动 Ctrl+C");
+  toast((await copyText(spot.text)) ? "已复制到剪贴板" : "复制失败，请手动复制");
 };
 $("selQuote").onclick = async () => {
   const spot = selSpot;
@@ -9260,6 +9273,12 @@ try {
 } catch (e) {}
 if (!["free", "openai"].includes(translateCfg.engine)) translateCfg.engine = "free";
 if (!["auto", "zh-CN", "en"].includes(translateCfg.targetLang)) translateCfg.targetLang = "auto";
+// 0.2.12 功能4：清理测试 mock 残留（127.0.0.1 / localhost 临时端点），迁移为空并回退免费引擎。
+if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(translateCfg.openai.baseUrl || "")) {
+  translateCfg.openai.baseUrl = "";
+  if (translateCfg.engine === "openai") translateCfg.engine = "free";
+  saveTranslateCfg();
+}
 function saveTranslateCfg() {
   try { localStorage.setItem(TR_KEY, JSON.stringify(translateCfg)); } catch (e) {}
 }
@@ -9367,7 +9386,7 @@ $("lookupRetranslate").onclick = () => runLookup();
 $("lookupCopy").onclick = async () => {
   const txt = lookupPlainText();
   if (!txt) { toast("暂无可复制的结果"); return; }
-  toast((await copyText(txt)) ? "已复制" : "复制失败");
+  toast((await copyText(txt)) ? "已复制到剪贴板" : "复制失败，请手动复制");
 };
 document.addEventListener("mousedown", (ev) => {
   if (!$("lookupPanel").hidden && !ev.target.closest("#lookupPanel") && !ev.target.closest("#selBar")) closeLookup();
@@ -15529,7 +15548,13 @@ function fillTranslatePane() {
   $("trApiKey").value = "";
   $("trApiKey").placeholder = translateCfg.openai.apiKey ? "已保存（留空不修改）" : "sk-...";
   $("trModel").value = translateCfg.openai.model || "gpt-4o-mini";
+  refreshTrOpenaiWarn();
   renderDictList();
+}
+// 自定义引擎缺 Base URL / API Key 时给出禁用提示。
+function refreshTrOpenaiWarn() {
+  const missing = !translateCfg.openai.baseUrl || !translateCfg.openai.apiKey;
+  $("trOpenaiWarn").hidden = !(translateCfg.engine === "openai" && missing);
 }
 async function renderDictList() {
   const box = $("trDictList");
@@ -15561,12 +15586,13 @@ $("trEngine").onchange = () => {
   translateCfg.engine = $("trEngine").value;
   $("trOpenaiBox").hidden = translateCfg.engine !== "openai";
   saveTranslateCfg();
+  refreshTrOpenaiWarn();
 };
 $("trTarget").onchange = () => { translateCfg.targetLang = $("trTarget").value; saveTranslateCfg(); };
-$("trBaseUrl").onchange = () => { translateCfg.openai.baseUrl = $("trBaseUrl").value.trim(); saveTranslateCfg(); };
+$("trBaseUrl").onchange = () => { translateCfg.openai.baseUrl = $("trBaseUrl").value.trim(); saveTranslateCfg(); refreshTrOpenaiWarn(); };
 $("trApiKey").onchange = () => {
   const v = $("trApiKey").value.trim();
-  if (v) { translateCfg.openai.apiKey = v; saveTranslateCfg(); $("trApiKey").value = ""; $("trApiKey").placeholder = "已保存（留空不修改）"; }
+  if (v) { translateCfg.openai.apiKey = v; saveTranslateCfg(); $("trApiKey").value = ""; $("trApiKey").placeholder = "已保存（留空不修改）"; refreshTrOpenaiWarn(); }
 };
 $("trModel").onchange = () => { translateCfg.openai.model = $("trModel").value.trim() || "gpt-4o-mini"; saveTranslateCfg(); };
 $("trDictRefresh").onclick = () => renderDictList();
@@ -15580,7 +15606,6 @@ $("trDictImport").onclick = async () => {
     renderDictList();
   } catch (e) { toast("导入失败：" + e); }
 };
-$("gotoTranslate").onclick = () => switchUiPane("translate");
 // 0.2.0：设置改为下拉，settingsBtn 的开合由 bindTopMenu 接管；具体动作挂在菜单项上
 $("miPref").onclick = () => { openUiSettings(); switchUiPane("lib"); };
 $("miSyncBackup").onclick = () => { openUiSettings(); switchUiPane("sync"); };

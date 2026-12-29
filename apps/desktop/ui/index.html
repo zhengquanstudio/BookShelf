@@ -777,10 +777,6 @@
             <div class="k"><b>朗读引擎</b><div>系统语音（离线）/ Edge TTS（免费在线）/ 自定义 OpenAI 兼容接口</div></div>
             <div class="uihint">打开书 → 顶栏耳机按钮开始；阅读设置 → 朗读 调整选项。PDF / 漫画无文字层，暂不支持。</div>
           </div>
-          <div class="uiset">
-            <div class="k"><b>翻译与词典</b><div>划词查词 / 翻译、离线词典导入已移到独立设置页</div></div>
-            <div class="uiact"><button id="gotoTranslate">打开「翻译与词典」</button></div>
-          </div>
         </section>
 
         <section class="uipane" data-p="translate">
@@ -801,6 +797,7 @@
               <label>API Key<input id="trApiKey" type="password" spellcheck="false" placeholder="sk-..."></label>
               <label>模型<input id="trModel" type="text" spellcheck="false" placeholder="gpt-4o-mini"></label>
             </div>
+            <div class="uihint" id="trOpenaiWarn" hidden>未填写 Base URL 或 API Key，自定义引擎暂不可用；请补齐配置，或切回免费 MyMemory。</div>
           </div>
           <div class="uiset">
             <div class="k"><b>离线词典</b><div>导入 TSV（每行「词&#9;释义」）或 StarDict（.ifo + .idx + .dict/.dict.dz）</div></div>
