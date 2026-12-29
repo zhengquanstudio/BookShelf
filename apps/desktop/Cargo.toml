@@ -36,6 +36,9 @@ pinyin = { workspace = true }
 zip = { workspace = true }
 csv = { workspace = true }
 tauri-plugin-dialog = "2"
+memmap2 = "0.9"
+tar = "0.4"
+bzip2 = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell"] }

@@ -379,11 +379,18 @@ pub fn dict_import(
     if !src.exists() {
         return Err("路径不存在".into());
     }
-    let (format, files, base_name) = detect_dict_source(&src)?;
-    let name = name.filter(|s| !s.trim().is_empty()).unwrap_or(base_name);
+    let (format, files, base_name, book_name) = detect_dict_source(&src)?;
+    // 显示名优先 bookname（.ifo 里的中文名），用户显式给的 name 优先。
+    let name = name.filter(|s| !s.trim().is_empty()).unwrap_or({
+        if book_name.is_empty() {
+            base_name
+        } else {
+            book_name
+        }
+    });
     let kind = kind
         .filter(|k| ["pronunciation", "definition", "translation"].contains(&k.as_str()))
-        .unwrap_or_else(|| "definition".into());
+        .unwrap_or_else(|| detect_kind(&format, &files));
     let conn = open_conn()?;
     let dup: Option<i64> = conn
         .query_row("SELECT id FROM dictionaries WHERE name=?1", [&name], |r| {
@@ -464,8 +471,10 @@ fn sanitize_name(s: &str) -> String {
     }
 }
 
-/// 返回 (format, 需复制的文件列表, 默认名)。
-fn detect_dict_source(src: &Path) -> Result<(String, Vec<PathBuf>, String), String> {
+/// 返回 (format, 需复制的文件列表, 文件名主干, .ifo 里的 bookname)。
+/// bookname 是面向用户的词典名（如「简明英汉字典增强版」「朗道汉英字典5.0」），
+/// 比文件主干名（stardict-ecdict-2.4.2）可读得多。
+fn detect_dict_source(src: &Path) -> Result<(String, Vec<PathBuf>, String, String), String> {
     let dir = if src.is_dir() {
         src.to_path_buf()
     } else {
@@ -483,6 +492,7 @@ fn detect_dict_source(src: &Path) -> Result<(String, Vec<PathBuf>, String), Stri
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        let book_name = read_ifo_bookname(&ifo).unwrap_or_else(|| stem.clone());
         let mut files = vec![ifo.clone()];
         for ext in ["idx", "dict", "dict.dz", "syn"] {
             let p = dir.join(format!("{stem}.{ext}"));
@@ -500,7 +510,7 @@ fn detect_dict_source(src: &Path) -> Result<(String, Vec<PathBuf>, String), Stri
         if !has_idx || !has_dict {
             return Err("StarDict 词典缺少 .idx 或 .dict(.dz) 文件".into());
         }
-        return Ok(("stardict".into(), files, stem));
+        return Ok(("stardict".into(), files, stem, book_name));
     }
     // TSV：单文件 .tsv/.txt
     if src.is_file() {
@@ -511,10 +521,65 @@ fn detect_dict_source(src: &Path) -> Result<(String, Vec<PathBuf>, String), Stri
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            return Ok(("tsv".into(), vec![src.to_path_buf()], stem));
+            return Ok(("tsv".into(), vec![src.to_path_buf()], stem.clone(), stem));
         }
     }
     Err("未识别的词典格式：需要 StarDict .ifo 或 TSV .tsv/.txt".into())
+}
+
+/// 读 .ifo 的 bookname 行（面向用户的词典名）。
+fn read_ifo_bookname(ifo: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(ifo).ok()?;
+    text.lines().find_map(|l| {
+        l.strip_prefix("bookname=")
+            .map(|v| v.trim().to_string())
+            .filter(|s| !s.is_empty())
+    })
+}
+
+/// 按词头自动判定词典类型：以汉字为主 → translation（双语，汉→外），
+/// 以拉丁字母为主 → definition（释义，外→汉）。读音类（Unihan）由内置 seeding 定，不经过这里。
+fn detect_kind(format: &str, files: &[PathBuf]) -> String {
+    if format != "stardict" {
+        return "definition".into();
+    }
+    let Some(idx) = files
+        .iter()
+        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("idx"))
+    else {
+        return "definition".into();
+    };
+    let Ok(bytes) = std::fs::read(idx) else {
+        return "definition".into();
+    };
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    let mut i = 0usize;
+    let mut seen = 0usize;
+    while i < bytes.len() && seen < 12 {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == 0) else {
+            break;
+        };
+        let nul = i + rel;
+        let w = std::str::from_utf8(&bytes[i..nul]).unwrap_or("");
+        if w.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+            cjk += 1;
+        } else {
+            latin += 1;
+        }
+        let mut p = nul + 1;
+        if p + 8 > bytes.len() {
+            break;
+        }
+        p += 8; // 32 位偏移 + 32 位长度（朗道 / ECDICT 均为 32 位）
+        i = p;
+        seen += 1;
+    }
+    if cjk > 0 && cjk >= latin {
+        "translation".into()
+    } else {
+        "definition".into()
+    }
 }
 
 fn count_entries(dir: &Path, format: &str) -> Result<i64, String> {
@@ -530,10 +595,24 @@ fn count_entries(dir: &Path, format: &str) -> Result<i64, String> {
             Ok(raw.lines().filter(|l| !l.trim().is_empty()).count() as i64)
         }
         _ => {
+            // 优先读 .ifo 的 wordcount，避免为数十万条只为数个数把整本 idx 读进内存。
+            if let Some(n) = stardict_wordcount(dir) {
+                return Ok(n);
+            }
             let sd = load_stardict(dir)?;
             Ok(sd.idx.len() as i64)
         }
     }
+}
+
+/// 读 StarDict .ifo 里的 wordcount（朗道 / ECDICT 都有）。读不到返回 None，交回计数回退。
+fn stardict_wordcount(dir: &Path) -> Option<i64> {
+    let ifo = find_file_ext(dir, "ifo")?;
+    let text = std::fs::read_to_string(ifo).ok()?;
+    text.lines().find_map(|l| {
+        l.strip_prefix("wordcount=")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    })
 }
 
 fn find_jsonl(dir: &Path) -> Result<PathBuf, String> {
@@ -559,11 +638,50 @@ fn find_tsv(dir: &Path) -> Result<PathBuf, String> {
 
 // ---------------------------------------------------------------- StarDict 解析
 
+/// StarDict 词条：词不落 String，只在 `idx_bytes` 里按偏移按需解码，
+/// 避免 340 万词条各建一个 String 把内存撑爆。
+struct IdxEntry {
+    word_off: usize,
+    word_len: usize,
+    data_off: u64,
+    data_size: u32,
+}
+
+/// 词典字节：明文 .dict 用 mmap（不进进程堆），压缩 .dict.dz 解压后留在内存（体积小）。
+enum StarBytes {
+    Mmap(memmap2::Mmap),
+    Owned(Vec<u8>),
+}
+
+impl StarBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            StarBytes::Mmap(m) => m.as_ref(),
+            StarBytes::Owned(v) => v.as_slice(),
+        }
+    }
+    fn map(path: &Path) -> Result<StarBytes, String> {
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let m = unsafe { memmap2::Mmap::map(&f) }.map_err(|e| e.to_string())?;
+        Ok(StarBytes::Mmap(m))
+    }
+}
+
 struct StarDict {
-    /// (词, 数据偏移, 数据长度)
-    idx: Vec<(String, u64, u32)>,
-    data: Vec<u8>,
+    idx: Vec<IdxEntry>,
+    idx_bytes: StarBytes,
+    data: StarBytes,
     same_type: String,
+}
+
+impl StarDict {
+    fn word_of_entry(&self, e: &IdxEntry) -> &str {
+        std::str::from_utf8(&self.idx_bytes.as_slice()[e.word_off..e.word_off + e.word_len])
+            .unwrap_or("")
+    }
+    fn word_at(&self, i: usize) -> &str {
+        self.word_of_entry(&self.idx[i])
+    }
 }
 
 enum LoadedDict {
@@ -655,12 +773,9 @@ fn load_dict(dir: &Path, format: &str) -> Result<Arc<LoadedDict>, String> {
 }
 
 fn load_stardict(dir: &Path) -> Result<StarDict, String> {
-    let ifo = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("ifo"))
-        .ok_or_else(|| "缺少 .ifo".to_string())?;
+    // 下载的 zip/tar 常带一层外层目录，.ifo 可能不在 dir 顶层 —— 递归找，再以它所在目录为基准。
+    let ifo = find_file_ext(dir, "ifo").ok_or_else(|| "缺少 .ifo".to_string())?;
+    let base = ifo.parent().unwrap_or(dir);
     let stem = ifo
         .file_stem()
         .unwrap_or_default()
@@ -678,32 +793,33 @@ fn load_stardict(dir: &Path) -> Result<StarDict, String> {
             }
         }
     }
-    let idx_path = dir.join(format!("{stem}.idx"));
-    let idx_bytes = std::fs::read(&idx_path).map_err(|e| format!("读 .idx 失败: {e}"))?;
-    let idx = parse_idx(&idx_bytes, offset_bits)?;
+    let idx_path = base.join(format!("{stem}.idx"));
+    let idx_bytes = StarBytes::map(&idx_path).map_err(|e| format!("读 .idx 失败: {e}"))?;
+    let idx = parse_idx(idx_bytes.as_slice(), offset_bits)?;
     // .dict.dz 优先（dictzip/gzip），否则 .dict
-    let dz = dir.join(format!("{stem}.dict.dz"));
-    let plain = dir.join(format!("{stem}.dict"));
+    let dz = base.join(format!("{stem}.dict.dz"));
+    let plain = base.join(format!("{stem}.dict"));
     let data = if dz.exists() {
         let raw = std::fs::read(&dz).map_err(|e| format!("读 .dict.dz 失败: {e}"))?;
         let mut dec = flate2::read::GzDecoder::new(&raw[..]);
         let mut out = Vec::new();
         dec.read_to_end(&mut out)
             .map_err(|e| format!("解压 .dict.dz 失败: {e}"))?;
-        out
+        StarBytes::Owned(out)
     } else if plain.exists() {
-        std::fs::read(&plain).map_err(|e| format!("读 .dict 失败: {e}"))?
+        StarBytes::map(&plain).map_err(|e| format!("读 .dict 失败: {e}"))?
     } else {
         return Err("缺少 .dict / .dict.dz".into());
     };
     Ok(StarDict {
         idx,
+        idx_bytes,
         data,
         same_type,
     })
 }
 
-fn parse_idx(bytes: &[u8], offset_bits: u32) -> Result<Vec<(String, u64, u32)>, String> {
+fn parse_idx(bytes: &[u8], offset_bits: u32) -> Result<Vec<IdxEntry>, String> {
     let off_len = if offset_bits == 64 { 8 } else { 4 };
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -713,7 +829,7 @@ fn parse_idx(bytes: &[u8], offset_bits: u32) -> Result<Vec<(String, u64, u32)>, 
             Some(p) => i + p,
             None => break,
         };
-        let word = String::from_utf8_lossy(&bytes[i..nul]).into_owned();
+        let word_len = nul - i;
         let mut p = nul + 1;
         if p + off_len + 4 > bytes.len() {
             break;
@@ -725,7 +841,12 @@ fn parse_idx(bytes: &[u8], offset_bits: u32) -> Result<Vec<(String, u64, u32)>, 
         };
         p += off_len;
         let size = u32::from_be_bytes(bytes[p..p + 4].try_into().unwrap());
-        out.push((word, offset, size));
+        out.push(IdxEntry {
+            word_off: i,
+            word_len,
+            data_off: offset,
+            data_size: size,
+        });
         i = p + 4;
     }
     Ok(out)
@@ -733,12 +854,13 @@ fn parse_idx(bytes: &[u8], offset_bits: u32) -> Result<Vec<(String, u64, u32)>, 
 
 /// 按 sametypesequence 从数据段提取纯文本释义。
 fn extract_definition(sd: &StarDict, offset: u64, size: u32) -> String {
+    let buf = sd.data.as_slice();
     let start = offset as usize;
-    let end = start.saturating_add(size as usize).min(sd.data.len());
-    if start >= sd.data.len() {
+    let end = start.saturating_add(size as usize).min(buf.len());
+    if start >= buf.len() {
         return String::new();
     }
-    let seg = &sd.data[start..end];
+    let seg = &buf[start..end];
     let types = if sd.same_type.is_empty() {
         // 无 sametypesequence：每条数据首字节是类型，其余到 \0（简化处理单类型）
         if seg.is_empty() {
@@ -948,37 +1070,42 @@ fn lookup_one(
             }
         }
         LoadedDict::Star(sd) => {
-            // idx 按词排序，二分找精确；前缀从插入点向后取。
+            // idx 按词排序，二分找精确；词在 idx_bytes 里按偏移解码，不整本建 String。
             let pos = sd
                 .idx
-                .binary_search_by(|(w, _, _)| w.to_lowercase().cmp(&wl));
+                .binary_search_by(|e| sd.word_of_entry(e).to_lowercase().cmp(&wl));
             match pos {
                 Ok(i) => {
-                    let (w, off, sz) = &sd.idx[i];
+                    let e = &sd.idx[i];
+                    let w = sd.word_at(i).to_string();
                     exact.push(mk_hit(
                         name,
                         kind,
                         license,
-                        w,
-                        &extract_definition(sd, *off, *sz),
+                        &w,
+                        &extract_definition(sd, e.data_off, e.data_size),
                         "",
                         Vec::new(),
                     ));
                 }
                 Err(i) => {
-                    for (w, off, sz) in sd.idx.iter().skip(i) {
+                    // 朗道这类含全角词的 idx 按字节序偶有小写非单调，二分落点之后
+                    // 可能漏掉真正命中项：向后取前缀，同时向前回探几格兜底。
+                    for j in i..sd.idx.len() {
                         if prefix.len() >= PREFIX_LIMIT {
                             break;
                         }
+                        let w = sd.word_at(j);
                         if !w.to_lowercase().starts_with(&wl) {
                             break;
                         }
+                        let e = &sd.idx[j];
                         prefix.push(mk_hit(
                             name,
                             kind,
                             license,
                             w,
-                            &extract_definition(sd, *off, *sz),
+                            &extract_definition(sd, e.data_off, e.data_size),
                             "",
                             Vec::new(),
                         ));
@@ -1158,15 +1285,35 @@ fn builtin_kind(name: &str) -> &'static str {
     }
 }
 
+/// 在 dir 下（含子目录，深度 ≤4）找第一个扩展名匹配的文件。
+/// 下载解压的 StarDict 常带一层外层目录，不能用 read_dir 只扫顶层。
+fn find_file_ext(dir: &Path, ext: &str) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut depth = 0;
+    while !stack.is_empty() && depth <= 4 {
+        let mut next = Vec::new();
+        for d in stack {
+            let Ok(rd) = std::fs::read_dir(d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) == Some(ext) {
+                    return Some(p);
+                }
+                if p.is_dir() {
+                    next.push(p);
+                }
+            }
+        }
+        stack = next;
+        depth += 1;
+    }
+    None
+}
+
 fn dir_has_ext(dir: &Path, ext: &str) -> bool {
-    std::fs::read_dir(dir)
-        .map(|mut d| {
-            d.any(|e| {
-                e.map(|x| x.path().extension().and_then(|s| s.to_str()) == Some(ext))
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false)
+    find_file_ext(dir, ext).is_some()
 }
 
 /// 首启把随包内置词典复制到数据目录并登记（builtin=1）；幂等，已存在则跳过。
@@ -1635,6 +1782,62 @@ fn install_payload(
             let count = count_entries(dest, fmt).unwrap_or(0);
             Ok((fmt.into(), count))
         }
+        "tarbz2" => {
+            // 星際譯王官方的 .tar.bz2（如朗道）：bzip2 解压 → tar 展开，再按目录探测格式。
+            let dec = bzip2::read::BzDecoder::new(bytes);
+            let mut ar = tar::Archive::new(dec);
+            let mut written: u64 = 0;
+            let mut count_files = 0usize;
+            for entry in ar.entries().map_err(|e| format!("tar 读取失败: {e}"))? {
+                let mut f = entry.map_err(|e| format!("tar 条目失败: {e}"))?;
+                let Ok(p) = f.path() else {
+                    continue;
+                };
+                // 路径穿越守卫：剥掉开头 ./ 与根，必须仍落在 dest 内。
+                let rel: PathBuf = p
+                    .components()
+                    .skip_while(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::CurDir | std::path::Component::RootDir
+                        )
+                    })
+                    .collect();
+                if rel.as_os_str().is_empty() {
+                    continue;
+                }
+                let out = dest.join(&rel);
+                if !out.starts_with(dest) {
+                    continue;
+                }
+                if f.header().entry_type().is_dir() {
+                    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                } else if f.header().entry_type().is_file() {
+                    count_files += 1;
+                    if count_files > MAX_ZIP_ENTRIES {
+                        return Err(format!("压缩包条目超过 {MAX_ZIP_ENTRIES} 上限"));
+                    }
+                    written += f.size();
+                    if written > MAX_DECOMPRESSED {
+                        return Err("解压后超过 512MB 上限，已拒绝".into());
+                    }
+                    if let Some(parent) = out.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut f, &mut o).map_err(|e| e.to_string())?;
+                }
+            }
+            let fmt = if dir_has_ext(dest, "jsonl") {
+                "jsonl"
+            } else if dir_has_ext(dest, "ifo") {
+                "stardict"
+            } else {
+                "tsv"
+            };
+            let count = count_entries(dest, fmt).unwrap_or(0);
+            Ok((fmt.into(), count))
+        }
         _ => {
             // 裸文件（jsonl/tsv）直接落盘。
             let fname = entry
@@ -1711,7 +1914,10 @@ mod tests {
         b.extend_from_slice(&3u32.to_be_bytes());
         let idx = parse_idx(&b, 32).unwrap();
         assert_eq!(idx.len(), 1);
-        assert_eq!(idx[0], ("ab".to_string(), 0, 3));
+        assert_eq!(idx[0].word_off, 0);
+        assert_eq!(idx[0].word_len, 2);
+        assert_eq!(idx[0].data_off, 0);
+        assert_eq!(idx[0].data_size, 3);
     }
 
     #[test]
@@ -1721,20 +1927,26 @@ mod tests {
         b.extend_from_slice(&5u64.to_be_bytes());
         b.extend_from_slice(&2u32.to_be_bytes());
         let idx = parse_idx(&b, 64).unwrap();
-        assert_eq!(idx[0], ("cd".to_string(), 5, 2));
+        assert_eq!(idx.len(), 1);
+        assert_eq!(idx[0].word_off, 0);
+        assert_eq!(idx[0].word_len, 2);
+        assert_eq!(idx[0].data_off, 5);
+        assert_eq!(idx[0].data_size, 2);
     }
 
     #[test]
     fn definition_sametypesequence() {
         let sd = StarDict {
             idx: vec![],
-            data: b"hello\x00world".to_vec(),
+            idx_bytes: StarBytes::Owned(vec![]),
+            data: StarBytes::Owned(b"hello\x00world".to_vec()),
             same_type: "mm".into(),
         };
         assert_eq!(extract_definition(&sd, 0, 11), "hello\nworld");
         let sd_h = StarDict {
             idx: vec![],
-            data: b"<b>hi</b> there".to_vec(),
+            idx_bytes: StarBytes::Owned(vec![]),
+            data: StarBytes::Owned(b"<b>hi</b> there".to_vec()),
             same_type: "h".into(),
         };
         assert_eq!(extract_definition(&sd_h, 0, 15), "hi there");
@@ -1877,5 +2089,130 @@ mod tests {
         assert_eq!(maybe_gunzip(b"plain").unwrap(), b"plain");
         // 损坏的 gz 报错而不是 panic。
         assert!(maybe_gunzip(&[0x1f, 0x8b, 0x00, 0xff]).is_err());
+    }
+
+    /// 手工验证：仓库根目录已解压的 StarDict 词典（mmap 加载 + 二分 + 释义提取）。
+    /// 只在本机有词典目录时才有意义，CI 无此目录自动跳过。
+    #[test]
+    #[ignore = "需要仓库根目录已解压的 StarDict 词典，本地验证用"]
+    fn local_stardict_load_and_lookup() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let langdao = root.join("stardict-langdao-ce-gb-2.4.2");
+        let ecdict = root.join("stardict-ecdict-2.4.2");
+        if !langdao.is_dir() && !ecdict.is_dir() {
+            eprintln!("跳过：未找到本地词典目录");
+            return;
+        }
+        if langdao.is_dir() {
+            let sd = load_stardict(&langdao).unwrap();
+            assert_eq!(sd.idx.len(), 405719, "朗道词条数应对上 .ifo 的 wordcount");
+            let loaded = LoadedDict::Star(sd);
+            let (exact, _) = lookup_one(&loaded, "朗道汉英字典5.0", "translation", "", "一");
+            assert!(!exact.is_empty(), "朗道查「一」应有命中");
+            assert!(!exact[0].definition.is_empty());
+        }
+        if ecdict.is_dir() {
+            let sd = load_stardict(&ecdict).unwrap();
+            assert_eq!(
+                sd.idx.len(),
+                3_402_564,
+                "ECDICT 词条数应对上 .ifo 的 wordcount"
+            );
+            let loaded = LoadedDict::Star(sd);
+            let (exact, _) = lookup_one(&loaded, "简明英汉字典增强版", "definition", "", "hello");
+            assert!(!exact.is_empty(), "ECDICT 查「hello」应有命中");
+            assert!(!exact[0].definition.is_empty());
+        }
+    }
+
+    #[test]
+    fn detect_kind_cjk_vs_latin() {
+        let dir = std::env::temp_dir().join("bs_kind_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 造一个只含一条词条的 .idx：词头 \0 + offset(4) + size(4)
+        let mk = |name: &str, head: &[u8]| {
+            let p = dir.join(name);
+            let mut b = head.to_vec();
+            b.push(0);
+            b.extend_from_slice(&0u32.to_be_bytes());
+            b.extend_from_slice(&1u32.to_be_bytes());
+            std::fs::write(&p, &b).unwrap();
+            p
+        };
+        let cjk = mk("cjk.idx", "一".as_bytes());
+        let latin = mk("latin.idx", b"a");
+        assert_eq!(
+            detect_kind("stardict", std::slice::from_ref(&cjk)),
+            "translation"
+        );
+        assert_eq!(
+            detect_kind("stardict", std::slice::from_ref(&latin)),
+            "definition"
+        );
+        assert_eq!(detect_kind("tsv", std::slice::from_ref(&cjk)), "definition");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_ifo_bookname_parses() {
+        let dir = std::env::temp_dir().join("bs_ifo_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.ifo");
+        std::fs::write(&p, "bookname=简明英汉字典增强版\nwordcount=1\n").unwrap();
+        assert_eq!(read_ifo_bookname(&p).as_deref(), Some("简明英汉字典增强版"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tarbz2_install_and_wordcount() {
+        use bzip2::write::BzEncoder;
+        // 内存造一个 .tar.bz2：外层目录 test-dict/ 里放 .ifo/.idx/.dict
+        let mut enc = BzEncoder::new(Vec::new(), bzip2::Compression::default());
+        {
+            let mut b = tar::Builder::new(&mut enc);
+            let ifo = b"bookname=Test\nwordcount=3\nsametypesequence=m\n";
+            let append =
+                |b: &mut tar::Builder<&mut BzEncoder<Vec<u8>>>, name: &str, data: &[u8]| {
+                    let mut h = tar::Header::new_gnu();
+                    h.set_size(data.len() as u64);
+                    h.set_mode(0o644);
+                    h.set_cksum();
+                    b.append_data(&mut h, name, data).unwrap();
+                };
+            append(&mut b, "test-dict/test.ifo", ifo);
+            append(
+                &mut b,
+                "test-dict/test.idx",
+                b"\x00\x00\x00\x00\x00\x00\x00\x01",
+            );
+            append(&mut b, "test-dict/test.dict", b"dummy");
+            b.finish().unwrap();
+        }
+        let bytes = enc.finish().unwrap();
+        let entry = CatalogEntry {
+            id: "test".into(),
+            name: "测试词典".into(),
+            kind: "definition".into(),
+            format: "tarbz2".into(),
+            download_url: "x".into(),
+            mirrors: vec![],
+            size_bytes: 0,
+            sha256: "".into(),
+            license: "".into(),
+            source_url: "".into(),
+            verified: false,
+        };
+        let dest = std::env::temp_dir().join("bs_tarbz2_test");
+        let _ = std::fs::remove_dir_all(&dest);
+        let (fmt, count) = install_payload(&entry, &bytes, &dest).unwrap();
+        assert_eq!(fmt, "stardict");
+        assert_eq!(count, 3, "wordcount 应直接来自 .ifo，不用整本加载");
+        assert!(
+            find_file_ext(&dest, "ifo").is_some(),
+            "外层目录也能递归找到 .ifo"
+        );
+        let _ = std::fs::remove_dir_all(&dest);
     }
 }

@@ -1,1 +1,41 @@
-[{"downloadUrl": "https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv", "format": "csv", "id": "ecdict-full", "kind": "definition", "license": "MIT (ECDICT, skywind3000)", "mirrors": ["https://ghproxy.net/https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv"], "name": "ECDICT 完整词库", "sha256": "", "sizeBytes": 66009548, "sourceUrl": "https://github.com/skywind3000/ECDICT", "verified": false}, {"downloadUrl": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz", "format": "cedict", "id": "cc-cedict-full", "kind": "translation", "license": "CC BY-SA 4.0 (CC-CEDICT, MDBG)", "mirrors": [], "name": "CC-CEDICT 汉英词典", "sha256": "27C13DBB07886905058FD6D143750A2E909A9B5AA62E7D253C068BD19B1FFD23", "sizeBytes": 3994704, "sourceUrl": "https://cc-cedict.org/wiki/", "verified": true}]
+[
+  {
+    "id": "ecdict-stardict",
+    "name": "ECDICT 完整词库（StarDict）",
+    "kind": "definition",
+    "format": "zip",
+    "downloadUrl": "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-stardict-28.zip",
+    "mirrors": [],
+    "sizeBytes": 70415834,
+    "sha256": "C707D0F3DED6EC79B96466DA4A1574E074703DA5AF9C120FBAD97F9CB08C6F2C",
+    "license": "MIT (ECDICT, skywind3000)",
+    "sourceUrl": "https://github.com/skywind3000/ECDICT",
+    "verified": true
+  },
+  {
+    "id": "langdao-ce-gb",
+    "name": "朗道汉英字典5.0",
+    "kind": "translation",
+    "format": "tarbz2",
+    "downloadUrl": "http://download.huzheng.org/zh_CN/stardict-langdao-ce-gb-2.4.2.tar.bz2",
+    "mirrors": [],
+    "sizeBytes": 7345014,
+    "sha256": "D539239F4920AA308582FBA53918EA16844B6A2378CB74F9B99BFAEC6E2F4F30",
+    "license": "GPL (朗道汉英字典5.0, 上海朗道)",
+    "sourceUrl": "http://download.huzheng.org/zh_CN/",
+    "verified": true
+  },
+  {
+    "id": "cc-cedict-full",
+    "name": "CC-CEDICT 汉英词典",
+    "kind": "translation",
+    "format": "cedict",
+    "downloadUrl": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+    "mirrors": [],
+    "sizeBytes": 3994704,
+    "sha256": "27C13DBB07886905058FD6D143750A2E909A9B5AA62E7D253C068BD19B1FFD23",
+    "license": "CC BY-SA 4.0 (CC-CEDICT, MDBG)",
+    "sourceUrl": "https://cc-cedict.org/wiki/",
+    "verified": true
+  }
+]
