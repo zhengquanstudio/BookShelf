@@ -3095,6 +3095,8 @@ let listResizeRaf = 0;
 // 0.2.10 收口：本模块执行期间若窗口大小先变化，回调里用到的 homeOpen 等变量还没初始化，
 // 会报“无法在初始化前访问”。改为等 DOM 就绪后再挂 resize 监听（模块脚本先于该事件执行完）。
 window.addEventListener("DOMContentLoaded", () => {
+  // 首启把随包内置词典（Unihan 拼音 / ECDICT 精简）登记到数据目录；幂等。
+  invoke("dict_seed_builtin").catch(() => {});
   window.addEventListener("resize", () => {
     if (listResizeRaf) return;
     listResizeRaf = requestAnimationFrame(() => {
@@ -9172,6 +9174,8 @@ const RS_DEF = {
 };
 const RS_FONT = {
   wenkai: '"LXGW WenKai","霞鹜文楷","LXGW WenKai GB","Noto Serif SC","Source Han Serif SC",serif',
+  sarasa: '"Sarasa Gothic SC","更纱黑体","Microsoft YaHei","Noto Sans SC",sans-serif',
+  sourcehan: '"Source Han Sans CN","思源黑体","Microsoft YaHei","Noto Sans SC",sans-serif',
   songti: '"Songti SC","SimSun","Noto Serif SC",serif',
   heiti: '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
   system: 'system-ui,"Segoe UI","Microsoft YaHei",sans-serif',
@@ -9313,17 +9317,44 @@ async function runLookup() {
   lookupState.dict = null; lookupState.trans = ""; lookupState.transErr = "";
   body.innerHTML = '<div class="lookup-load">查询中…</div>';
   const wantDict = w.length <= 40; // 长句只翻译，不查词典
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
   const jobs = [];
   if (wantDict) {
     jobs.push(invoke("dict_lookup", { word: w })
-      .then((r) => { lookupState.dict = r; })
-      .catch((e) => { lookupState.dict = { error: String(e) }; }));
+      .then((r) => { lookupState.dict = r; renderLookup(); }) // 本地词典先渲染
+      .catch((e) => { lookupState.dict = { error: String(e) }; renderLookup(); }));
   }
-  jobs.push(invoke("translate_text", { req: trRequest(w, lookupState.target) })
-    .then((t) => { lookupState.trans = t; })
-    .catch((e) => { lookupState.transErr = String(e); }));
+  if (offline) {
+    lookupState.transErr = "当前离线：已优先显示本地词典结果，联网后可重试翻译。";
+    renderLookup();
+  } else {
+    jobs.push(invoke("translate_text", { req: trRequest(w, lookupState.target) })
+      .then((t) => { lookupState.trans = t; renderLookup(); })
+      .catch((e) => { lookupState.transErr = String(e); renderLookup(); }));
+  }
   await Promise.all(jobs);
   renderLookup();
+}
+function speakWord(w) {
+  const text = String(w || "").trim();
+  if (!text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = /[\u4e00-\u9fff]/.test(text) ? "zh-CN" : "en-US";
+    u.rate = 0.9;
+    window.speechSynthesis.speak(u);
+  } catch (e) { toast("发音失败：" + e); }
+}
+const KIND_LABEL = { pronunciation: "读音", definition: "释义", translation: "双语" };
+function hitHtml(hit) {
+  const py = (hit.pinyin && hit.pinyin.length)
+    ? `<div class="lk-py">${hit.pinyin.map((p) => `<span class="lk-pychip">${escHtml(p)}</span>`).join("")}</div>` : "";
+  const ph = (hit.phonetic && hit.kind !== "pronunciation")
+    ? `<div class="lk-ph">${escHtml(hit.phonetic)}</div>` : "";
+  const def = hit.definition ? `<div class="lk-def">${escHtml(hit.definition).replace(/\n/g, "<br>")}</div>` : "";
+  const lic = hit.license ? `<span class="lk-lic">${escHtml(hit.license)}</span>` : "";
+  return `<div class="lk-entry"><div class="lk-word">${escHtml(hit.word)}<span class="lk-dict">${escHtml(hit.dict)}</span>${lic}<button class="lk-speak" data-speak="${escHtml(hit.word)}" title="发音">🔊</button></div>${py}${ph}${def}</div>`;
 }
 function dictSectionHtml() {
   const d = lookupState.dict;
@@ -9332,16 +9363,27 @@ function dictSectionHtml() {
   let h = '<div class="lk-sec"><div class="lk-h">词典</div>';
   const exact = d.exact || [];
   const prefix = d.prefix || [];
-  if (exact.length) {
-    for (const hit of exact) {
-      h += `<div class="lk-entry"><div class="lk-word">${escHtml(hit.word)}<span class="lk-dict">${escHtml(hit.dict)}</span></div><div class="lk-def">${escHtml(hit.definition).replace(/\n/g, "<br>")}</div></div>`;
-    }
+  // 按 kind 分组：读音 → 释义 → 双语 → 其它。
+  const order = ["pronunciation", "definition", "translation"];
+  const groups = {};
+  for (const hit of exact) (groups[hit.kind || "definition"] ||= []).push(hit);
+  const kinds = order.filter((k) => groups[k]).concat(Object.keys(groups).filter((k) => !order.includes(k)));
+  for (const k of kinds) {
+    h += `<div class="lk-kind">${escHtml(KIND_LABEL[k] || k)}</div>`;
+    for (const hit of groups[k]) h += hitHtml(hit);
+  }
+  // 单汉字拼音兜底（无词典命中时）。
+  if (!exact.length && d.pinyin && d.pinyin.length) {
+    h += `<div class="lk-kind">读音</div><div class="lk-entry"><div class="lk-word">${escHtml(d.word)}<span class="lk-dict">拼音兜底</span><button class="lk-speak" data-speak="${escHtml(d.word)}" title="发音">🔊</button></div><div class="lk-py">${d.pinyin.map((p) => `<span class="lk-pychip">${escHtml(p)}</span>`).join("")}</div></div>`;
   }
   if (d.online) {
     h += `<div class="lk-entry"><div class="lk-word">在线词典<span class="lk-dict">dictionaryapi.dev</span></div><div class="lk-def">${escHtml(d.online).replace(/\n/g, "<br>")}</div></div>`;
   }
-  if (!exact.length && !d.online) {
-    h += '<div class="lk-empty">本地词典无精确命中</div>';
+  if (!exact.length && !d.online && !(d.pinyin && d.pinyin.length)) {
+    // 有启用词典但没查到 ≠ 没装词典：两种空态分开提示。
+    h += (d.enabledCount > 0)
+      ? '<div class="lk-empty">本地词典无该词条，可看下方翻译结果，或在 设置→翻译与词典 下载更大的词典</div>'
+      : '<div class="lk-empty">未导入或启用词典，可在 设置→翻译与词典 导入/启用内置词典</div>';
   }
   if (prefix.length) {
     h += '<div class="lk-prefix">前缀：' + prefix.map((p) => `<button class="lk-pf" data-w="${escHtml(p.word)}">${escHtml(p.word)}</button>`).join("") + "</div>";
@@ -9350,29 +9392,53 @@ function dictSectionHtml() {
   return h;
 }
 function transSectionHtml() {
-  const engineLabel = translateCfg.engine === "openai" ? "自定义接口" : "MyMemory";
-  let h = `<div class="lk-sec"><div class="lk-h">翻译<span class="lk-dict">${engineLabel}</span></div>`;
-  if (lookupState.transErr) h += `<div class="lk-err">${escHtml(lookupState.transErr)}</div>`;
-  else if (lookupState.trans) h += `<div class="lk-def lk-trans">${escHtml(lookupState.trans).replace(/\n/g, "<br>")}</div>`;
-  else h += '<div class="lk-empty">无译文</div>';
+  const engineLabel = translateCfg.engine === "openai" ? "自定义接口" : "免费 MyMemory";
+  // 中文词本地词典无命中时，翻译就是兜底来源，明确标出来。
+  const d = lookupState.dict;
+  const fallback = d && !d.error && !(d.exact || []).length && /[\u4e00-\u9fff]/.test(lookupState.word);
+  let h = `<div class="lk-sec"><div class="lk-h">翻译<span class="lk-dict">${engineLabel}</span>${fallback ? '<span class="lk-dict">翻译兜底</span>' : ""}</div>`;
+  if (lookupState.transErr) {
+    h += `<div class="lk-err">${escHtml(lookupState.transErr)}</div>`;
+    h += '<div class="lk-errbtns"><button class="lk-mini" id="lkRetry">重试</button><button class="lk-mini" id="lkSwitch">切换引擎</button><button class="lk-mini" id="lkOpenSet">打开设置</button></div>';
+  } else if (lookupState.trans) {
+    h += `<div class="lk-def lk-trans">${escHtml(lookupState.trans).replace(/\n/g, "<br>")}</div>`;
+  } else {
+    h += '<div class="lk-empty">翻译中…</div>';
+  }
   h += "</div>";
   return h;
 }
+function isSingleToken(s) {
+  const t = String(s || "").trim();
+  if (/^[\u4e00-\u9fff]$/.test(t)) return true; // 单汉字
+  return /^[A-Za-z][A-Za-z'-]*$/.test(t); // 单个英文单词
+}
 function renderLookup() {
-  const shortEn = isShortEnglish(lookupState.word);
-  // 英文短词：词典在前；其余：翻译在前。
-  $("lookupBody").innerHTML = shortEn
+  // 单字/单词：词典在前；短语/句子：翻译在前。
+  const dictFirst = isSingleToken(lookupState.word) || isShortEnglish(lookupState.word);
+  $("lookupBody").innerHTML = dictFirst
     ? dictSectionHtml() + transSectionHtml()
     : transSectionHtml() + dictSectionHtml();
   for (const b of $("lookupBody").querySelectorAll(".lk-pf")) {
     b.onclick = () => { lookupState.word = b.dataset.w; $("lookupWord").textContent = b.dataset.w; runLookup(); };
   }
+  for (const b of $("lookupBody").querySelectorAll(".lk-speak")) {
+    b.onclick = () => speakWord(b.dataset.speak);
+  }
+  const retry = $("lkRetry"); if (retry) retry.onclick = () => runLookup();
+  const sw = $("lkSwitch"); if (sw) sw.onclick = () => { translateCfg.engine = translateCfg.engine === "openai" ? "free" : "openai"; saveTranslateCfg(); runLookup(); };
+  const os = $("lkOpenSet"); if (os) os.onclick = () => { closeLookup(); openUiSettings(); switchUiPane("translate"); };
 }
 function lookupPlainText() {
   const parts = [];
   const d = lookupState.dict;
   if (d && !d.error) {
-    for (const hit of d.exact || []) parts.push(`【${hit.dict}】${hit.word}\n${hit.definition}`);
+    for (const hit of d.exact || []) {
+      const py = (hit.pinyin && hit.pinyin.length) ? " " + hit.pinyin.join(" ") : "";
+      const ph = hit.phonetic ? " " + hit.phonetic : "";
+      parts.push(`【${hit.dict}】${hit.word}${ph}${py}\n${hit.definition}`);
+    }
+    if (d.pinyin && d.pinyin.length && !(d.exact || []).length) parts.push(`【拼音】${d.word} ${d.pinyin.join(" ")}`);
     if (d.online) parts.push(`【在线词典】\n${d.online}`);
   }
   if (lookupState.trans) parts.push(`【翻译】\n${lookupState.trans}`);
@@ -15556,31 +15622,98 @@ function refreshTrOpenaiWarn() {
   const missing = !translateCfg.openai.baseUrl || !translateCfg.openai.apiKey;
   $("trOpenaiWarn").hidden = !(translateCfg.engine === "openai" && missing);
 }
+const FMT_LABEL = { stardict: "StarDict", tsv: "TSV", jsonl: "JSONL" };
+const KIND_BADGE = { pronunciation: "读音", definition: "释义", translation: "双语" };
 async function renderDictList() {
   const box = $("trDictList");
   let list = [];
   try { list = await invoke("dict_list"); }
   catch (e) { box.innerHTML = '<div class="uihint">词典列表读取失败：' + escHtml(String(e)) + "</div>"; return; }
-  if (!list.length) { box.innerHTML = '<div class="uihint">尚未导入词典。导入后划词即可离线查词。</div>'; return; }
   box.innerHTML = "";
+  if (!list.length) {
+    box.innerHTML = '<div class="uihint">尚未启用词典。可点下方「恢复内置词典」启用随包词典，或导入自己的 TSV / StarDict。</div>';
+  }
   for (const d of list) {
     const row = document.createElement("div");
     row.className = "dictrow";
+    const badge = (d.builtin ? '<span class="dict-builtin">内置</span>' : "") +
+      (KIND_BADGE[d.kind] ? '<span class="dict-kind">' + KIND_BADGE[d.kind] + "</span>" : "");
+    const delBtn = d.builtin
+      ? '<span class="dict-lock" title="内置词典不可删除，可停用或恢复">🔒</span>'
+      : '<button class="dict-del" title="删除词典（含文件）">删除</button>';
     row.innerHTML =
       '<label class="dict-en" title="启用 / 停用"><input type="checkbox" ' + (d.enabled ? "checked" : "") + "></label>" +
-      '<div class="dict-meta"><b>' + escHtml(d.name) + "</b><span>" +
-      (d.format === "stardict" ? "StarDict" : "TSV") + " · " + d.entryCount + " 词条</span></div>" +
-      '<button class="dict-del" title="删除词典（含文件）">删除</button>';
+      '<div class="dict-meta"><b>' + escHtml(d.name) + "</b>" + badge + "<span>" +
+      (FMT_LABEL[d.format] || d.format) + " · " + d.entryCount + " 词条</span></div>" + delBtn;
     row.querySelector("input").onchange = (ev) => {
       invoke("dict_toggle", { id: d.id, enabled: ev.target.checked }).catch((e) => toast(String(e)));
     };
-    row.querySelector(".dict-del").onclick = async () => {
+    const del = row.querySelector(".dict-del");
+    if (del) del.onclick = async () => {
       if (!confirm(`删除词典「${d.name}」？词典文件将一并移除。`)) return;
       try { await invoke("dict_delete", { id: d.id }); toast("已删除词典"); renderDictList(); }
       catch (e) { toast(String(e)); }
     };
     box.appendChild(row);
   }
+  // 恢复内置词典
+  const reset = document.createElement("div");
+  reset.className = "dict-actions";
+  reset.innerHTML = '<button class="dict-reset">恢复内置词典</button>';
+  reset.querySelector(".dict-reset").onclick = async () => {
+    try { const n = await invoke("dict_reset_builtin"); toast(n > 0 ? `已恢复 ${n} 本内置词典` : "内置词典已是最新"); renderDictList(); }
+    catch (e) { toast("恢复失败：" + e); }
+  };
+  box.appendChild(reset);
+  renderCatalog(box);
+}
+// 可下载大词典目录
+async function renderCatalog(box) {
+  let cat = [];
+  try { cat = await invoke("dict_catalog"); } catch (e) { return; }
+  if (!cat.length) return;
+  const sec = document.createElement("div");
+  sec.className = "dict-catalog";
+  sec.innerHTML = '<div class="dict-cat-h">可下载词典</div>';
+  for (const c of cat) {
+    const row = document.createElement("div");
+    row.className = "dictrow";
+    const size = c.sizeBytes > 0 ? (c.sizeBytes / 1048576).toFixed(1) + " MB" : "体积待核实";
+    const status = c.verified ? "" : '<span class="dict-unverified">地址待核实</span>';
+    row.innerHTML =
+      '<div class="dict-meta"><b>' + escHtml(c.name) + "</b>" + status + "<span>" +
+      escHtml(c.license || "") + " · " + size + "</span></div>" +
+      '<button class="dict-dl"' + (c.verified ? "" : " disabled") + ">" + (c.verified ? "下载" : "不可用") + "</button>";
+    const btn = row.querySelector(".dict-dl");
+    // 下载中在旁边给一个取消按钮；失败后按钮变「重试」。
+    const cancel = document.createElement("button");
+    cancel.className = "dict-dl-cancel";
+    cancel.textContent = "取消";
+    cancel.hidden = true;
+    cancel.onclick = () => { invoke("dict_download_cancel").catch(() => {}); cancel.disabled = true; cancel.textContent = "取消中…"; };
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = "下载中…";
+      cancel.hidden = false; cancel.disabled = false; cancel.textContent = "取消";
+      const stop = await listen("dict-download-progress", (ev) => {
+        const p = ev.payload || {};
+        if (p.id !== c.id) return;
+        const pct = p.total > 0 ? Math.round((p.received / p.total) * 100) : 0;
+        btn.textContent = p.total > 0 ? pct + "%" : "下载中…";
+      });
+      try {
+        const info = await invoke("dict_download", { id: c.id });
+        toast(`已下载「${info.name}」（${info.entryCount} 词条）`);
+        btn.textContent = "已安装";
+        renderDictList();
+      } catch (e) {
+        toast("下载失败：" + e);
+        btn.disabled = false; btn.textContent = "重试";
+      } finally { stop(); cancel.hidden = true; }
+    };
+    row.appendChild(cancel);
+    sec.appendChild(row);
+  }
+  box.appendChild(sec);
 }
 $("trEngine").onchange = () => {
   translateCfg.engine = $("trEngine").value;

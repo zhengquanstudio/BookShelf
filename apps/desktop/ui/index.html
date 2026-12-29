@@ -6,6 +6,7 @@
 <title>书格</title>
 <script src="boot.js"></script>
 <link rel="stylesheet" href="fonts/lxgw-wenkai.css">
+<link rel="stylesheet" href="fonts/embedded.css">
   <link rel="stylesheet" href="styles/base.css">
   <link rel="stylesheet" href="styles/shell.css">
   <link rel="stylesheet" href="styles/reader.css">
@@ -1496,10 +1497,10 @@
     <div class="pane" data-pane="fontlayout">
       <div class="lbl">正文字体</div>
       <select class="rsel" id="rsetFont">
-        <option value="wenkai">霞鹜文楷（内置）</option>
-        <option value="songti">宋体</option>
-        <option value="heiti">黑体</option>
         <option value="system">系统默认</option>
+        <option value="wenkai">霞鹜文楷（内置）</option>
+        <option value="sarasa">更纱黑体（内置）</option>
+        <option value="sourcehan">思源黑体（内置）</option>
       </select>
       <div class="lbl">字号 <span id="rsFsV">17 px</span></div>
       <input type="range" id="rsFs" min="13" max="28" step="1">
@@ -1828,6 +1829,8 @@
       <details class="ablic">
         <summary>第三方许可与致谢</summary>
         <div>pdf.js（Apache-2.0）· Tauri（Apache-2.0 / MIT）· Rust 生态组件（各自 MIT / Apache-2.0）· 感谢所有开源贡献者。</div>
+        <div style="margin-top:6px">内嵌字体（SIL OFL 1.1）：霞鹜文楷 LXGW WenKai © LXGW · 更纱黑体 Sarasa Gothic © Be5invis · 思源黑体 Source Han Sans © Adobe（保留字体名 Source）。完整许可见安装目录 fonts/OFL.txt。</div>
+        <div style="margin-top:6px">内置词典：Unihan 拼音索引 © Unicode（Unicode License）· ECDICT 精简词库 © skywind3000（MIT）· 英文在线释义 dictionaryapi.dev · 免费翻译 MyMemory。</div>
       </details>
       <div class="abcopy">© 2026 书格 · 本地电子书库与阅读器</div>
       <div class="abdesc">所有书籍、元数据与阅读记录都保存在本机，不上传、不联网；扫描与阅读均离线完成。</div>
