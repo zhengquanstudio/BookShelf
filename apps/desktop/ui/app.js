@@ -14925,6 +14925,13 @@ $("pages").addEventListener("click", (ev) => {
   } catch (e) {
     console.warn("pending_open 失败", e);
   }
+  // 冷启动文件打开失败（不支持格式等）→ 明确提示，不静默停在主页
+  try {
+    const perr = await invoke("pending_open_error");
+    if (perr) toast(`无法打开：${perr}`);
+  } catch (e) {
+    console.warn("pending_open_error 失败", e);
+  }
   // R7 B4-03：程序已经在跑时又双击了文件，第二个实例把路径转过来，这里直接翻开
   try {
     await listen("open-file", async (e) => {
@@ -14936,6 +14943,14 @@ $("pages").addEventListener("click", (ev) => {
     });
   } catch (e) {
     console.warn("open-file 监听失败", e);
+  }
+  // 已运行实例又双击了不支持的文件 → 提示，不静默
+  try {
+    await listen("open-file-error", (e) => {
+      if (e && e.payload) toast(`无法打开：${e.payload}`);
+    });
+  } catch (e) {
+    console.warn("open-file-error 监听失败", e);
   }
   try {
     undoAvail = await invoke("batch_undo_available");
@@ -15852,7 +15867,77 @@ $("setNaming").onclick = () => uiThen(() => openNaming());
 
 // ---------- 0.1.86 文件关联 ----------
 let assocCache = [];
-const ASSOC_TIER = { default: "推荐", optional: "可选", limited: "仅打开（能力有限）" };
+const ASSOC_TIER = { recommended: "推荐", optional: "可选", reserved: "后续支持" };
+
+// 把 ProgID 转成可读的程序名；转换不出回退到首段，全都没有返回空串。
+function friendlyOwner(pid) {
+  if (!pid) return "";
+  const p = String(pid).toLowerCase();
+  if (p.includes("wps")) return "WPS";
+  if (p.includes("acroexch") || p.includes("acrobat") || p.startsWith("acro")) return "Adobe Acrobat";
+  if (p.includes("word.document") || p.includes("docxfile")) return "Microsoft Word";
+  if (p.includes("excel")) return "Microsoft Excel";
+  if (p.includes("powerpoint")) return "Microsoft PowerPoint";
+  if (p.includes("chrome")) return "Chrome";
+  if (p.includes("msedge") || p.includes("edge")) return "Edge";
+  if (p.includes("firefox")) return "Firefox";
+  if (p.includes("foxit")) return "Foxit";
+  if (p.includes("notepad")) return "记事本";
+  const seg = String(pid).split(/[./\\]/)[0];
+  return seg || "";
+}
+
+function assocRow(it) {
+  const row = document.createElement("div");
+  row.className = "assocrow" + (it.tier === "reserved" ? " reserved" : "");
+  const e = document.createElement("span");
+  e.className = "ae";
+  e.textContent = `.${it.ext}`;
+  const n = document.createElement("div");
+  n.className = "an";
+  const lb = document.createElement("div");
+  lb.textContent = it.label;
+  const tier = document.createElement("div");
+  tier.className = "at";
+  tier.textContent = ASSOC_TIER[it.tier] || it.tier;
+  n.append(lb, tier);
+  const st = document.createElement("span");
+  const on = it.status === "已关联";
+  const taken = it.status === "被其他程序占用";
+  if (it.tier === "reserved") {
+    st.className = "as muted";
+    st.textContent = "暂不支持";
+  } else {
+    st.className = "as" + (on ? " on" : taken ? " taken" : "");
+    if (on) {
+      st.textContent = "已关联";
+    } else if (taken) {
+      const name = friendlyOwner(it.owner);
+      st.textContent = name ? `当前默认：其他程序（${name}）` : "当前默认：其他程序";
+    } else {
+      st.textContent = "未关联";
+    }
+    st.title = it.owner || "";
+  }
+  row.append(e, n, st);
+  if (it.tier !== "reserved") {
+    const btn = document.createElement("button");
+    btn.textContent = on ? "取消" : "关联";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await invoke("file_assoc_set", { exts: [it.ext], on: !on });
+        toast(`${on ? "已取消" : "已关联"} .${it.ext}`);
+      } catch (err) {
+        toast("操作失败：" + err);
+      } finally {
+        renderAssocList();
+      }
+    };
+    row.appendChild(btn);
+  }
+  return row;
+}
 
 async function renderAssocList() {
   const box = $("assocList");
@@ -15861,44 +15946,23 @@ async function renderAssocList() {
   try {
     assocCache = (await invoke("file_assoc_list")) || [];
     box.innerHTML = "";
-    for (const it of assocCache) {
-      const row = document.createElement("div");
-      row.className = "assocrow";
-      const e = document.createElement("span");
-      e.className = "ae";
-      e.textContent = `.${it.ext}`;
-      const n = document.createElement("div");
-      n.className = "an";
-      const lb = document.createElement("div");
-      lb.textContent = it.label;
-      const tier = document.createElement("div");
-      tier.className = "at";
-      tier.textContent = ASSOC_TIER[it.tier] || it.tier;
-      n.append(lb, tier);
-      const st = document.createElement("span");
-      const on = it.status === "已关联";
-      st.className = "as" + (on ? " on" : it.status === "被其他程序占用" ? " taken" : "");
-      st.textContent = on ? "已关联" : it.status === "被其他程序占用" ? `被占用：${it.owner}` : "未关联";
-      st.title = it.owner || "";
-      const btn = document.createElement("button");
-      btn.textContent = on ? "取消" : "关联";
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          await invoke("file_assoc_set", { exts: [it.ext], on: !on });
-          toast(`${on ? "已取消" : "已关联"} .${it.ext}`);
-        } catch (err) {
-          toast("操作失败：" + err);
-        } finally {
-          renderAssocList();
-        }
-      };
-      row.append(e, n, st, btn);
-      box.appendChild(row);
+    const groups = [
+      ["recommended", "推荐格式"],
+      ["optional", "可选格式"],
+      ["reserved", "后续支持"],
+    ];
+    for (const [tier, title] of groups) {
+      const items = assocCache.filter((x) => x.tier === tier);
+      if (!items.length) continue;
+      const gh = document.createElement("div");
+      gh.className = "assocgroup";
+      gh.textContent = title;
+      box.appendChild(gh);
+      for (const it of items) box.appendChild(assocRow(it));
     }
     $("assocHint").textContent = assocCache.some((x) => x.status === "已关联")
       ? "已关联的格式双击会用书格打开；被其他程序占用的格式需要先在系统设置里改回来。"
-      : "当前没有关联任何格式；推荐先关联 EPUB / PDF / MOBI / AZW3 / TXT。";
+      : "当前没有关联任何格式；推荐先关联 EPUB / KEPUB / MOBI / AZW3 / AZW / FB2。";
   } catch (e) {
     box.innerHTML = `<div class="uihint">读取失败：${e}</div>`;
   }
@@ -15907,15 +15971,9 @@ async function renderAssocList() {
 async function assocQuick(kind) {
   try {
     if (kind === "recommended") await invoke("file_assoc_recommended", { on: true });
-    else if (kind === "reset") await invoke("file_assoc_reset");
-    else if (kind === "cleanup") {
-      if (!confirm("删除书格写过的全部关联键？删除程序目录前建议先清理。")) return;
-      await invoke("file_assoc_cleanup");
-    } else if (kind === "off") {
-      const exts = (assocCache.length ? assocCache : await invoke("file_assoc_list")).map((x) => x.ext);
-      await invoke("file_assoc_set", { exts, on: false });
-    }
-    toast("已更新文件关联");
+    else if (kind === "off") await invoke("file_assoc_clear_all");
+    else if (kind === "refresh") await invoke("file_assoc_refresh_icons");
+    toast(kind === "refresh" ? "已清理残留并刷新图标缓存" : "已更新文件关联");
   } catch (e) {
     toast("操作失败：" + e);
   }
@@ -15923,8 +15981,7 @@ async function assocQuick(kind) {
 }
 $("assocRecommended").onclick = () => assocQuick("recommended");
 $("assocDisableAll").onclick = () => assocQuick("off");
-$("assocReset").onclick = () => assocQuick("reset");
-$("assocCleanup").onclick = () => assocQuick("cleanup");
+$("assocRefreshIcons").onclick = () => assocQuick("refresh");
 
 // 绿色版首次启动向导：只弹一次；安装版在安装时已登记候选，直接记跳过。
 async function maybeAssocWizard() {

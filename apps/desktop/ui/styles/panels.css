@@ -1014,4 +1014,10 @@
 .assocrow .as { font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
 .assocrow .as.on { color: var(--ok); }
 .assocrow .as.taken { color: var(--warn, #b07b1e); }
+.assocrow .as.muted { color: var(--muted-2); }
 .assocrow button { padding: 3px 9px; font-size: 11.5px; }
+.assocrow.reserved { opacity: 0.55; }
+.assocgroup {
+  font-size: 11px; font-weight: 600; color: var(--muted);
+  padding: 10px 2px 4px; letter-spacing: 0.4px;
+}

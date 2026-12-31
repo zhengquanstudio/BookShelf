@@ -719,12 +719,11 @@
           <h4>文件关联</h4>
           <p class="pd">双击电子书时用书格打开。按当前用户登记，不需要管理员权限；改完立即生效，不用重启。</p>
           <div class="uiset">
-            <div class="k"><b>快捷操作</b><div>推荐：EPUB / PDF / MOBI / AZW3 / TXT</div></div>
+            <div class="k"><b>快捷操作</b><div>推荐：EPUB / KEPUB / MOBI / AZW3 / AZW / FB2</div></div>
             <div class="uiact">
-              <button id="assocRecommended">关联全部推荐格式</button>
+              <button id="assocRecommended">关联推荐格式</button>
               <button id="assocDisableAll">取消全部关联</button>
-              <button id="assocReset">恢复默认</button>
-              <button id="assocCleanup">清理关联</button>
+              <button id="assocRefreshIcons">刷新图标缓存 / 清理残留</button>
             </div>
           </div>
           <div class="uihint" id="assocHint">安装版已在安装时登记「打开方式」候选；绿色版首次启动可选择一键关联。</div>
@@ -939,7 +938,7 @@
     <div class="mh"><b>设置文件关联</b></div>
     <div class="mb">
       <p class="pd">把下面这些格式交给书格打开？只登记当前用户，不需要管理员权限。</p>
-      <div class="uihint" id="assocWizardList">EPUB · PDF · MOBI · AZW3 · TXT</div>
+      <div class="uihint" id="assocWizardList">EPUB · KEPUB · MOBI · AZW3 · AZW · FB2</div>
       <div class="uihint">之后可在「设置 → 文件关联」里逐项修改，或清理关联。</div>
     </div>
     <div class="mf">
