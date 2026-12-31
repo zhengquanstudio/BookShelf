@@ -5049,6 +5049,21 @@ fn pending_open() -> Option<ImportedBook> {
         .take()
 }
 
+/// 冷启动带进来的文件导入失败（如不支持格式）时的错误，前端启动时取一次并提示。
+fn pending_open_error_slot() -> &'static Mutex<Option<String>> {
+    static SLOT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// 前端启动时取一次：有错误就提示，取完清空。
+#[tauri::command(async)]
+fn pending_open_error() -> Option<String> {
+    pending_open_error_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
 /// 扫目录（异步）：重活丢到阻塞线程池，窗口不卡。
 #[tauri::command]
 async fn scan_books(root: String) -> Result<Vec<BookCard>, String> {
@@ -8631,7 +8646,12 @@ fn main() {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(r)
             }
-            Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
+            Err(e) => {
+                eprintln!("[open] {p} 导入失败: {e}");
+                *pending_open_error_slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(e);
+            }
         }
     }
     // 启动就把阅读位置从库 / 老的 JSON 载进来，顺带对齐库里的阅读状态
@@ -8730,7 +8750,12 @@ fn main() {
                         eprintln!("[open] 事件发不出去，前端可能还没就绪");
                     }
                 }
-                Err(e) => eprintln!("[open] {p} 导入失败: {e}"),
+                Err(e) => {
+                    eprintln!("[open] {p} 导入失败: {e}");
+                    if app.emit("open-file-error", &e).is_err() {
+                        eprintln!("[open] 错误事件发不出去");
+                    }
+                }
             }
         }))
         .manage(root.clone())
@@ -8767,8 +8792,8 @@ fn main() {
             assoc::file_assoc_list,
             assoc::file_assoc_set,
             assoc::file_assoc_recommended,
-            assoc::file_assoc_reset,
-            assoc::file_assoc_cleanup,
+            assoc::file_assoc_clear_all,
+            assoc::file_assoc_refresh_icons,
             assoc::file_assoc_portable,
             batch_state,
             batch_favorite,
@@ -8871,6 +8896,7 @@ fn main() {
             recent_opens,
             recent_clear,
             pending_open,
+            pending_open_error,
             open_book,
             book_body,
             save_position,
