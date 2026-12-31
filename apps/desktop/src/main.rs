@@ -8678,7 +8678,7 @@ fn main() {
             let (init_w, init_h) = clamped_initial_size(app);
             let mut main_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("书格")
+                    .title("书格 BookShelf")
                     .inner_size(init_w, init_h)
                     .min_inner_size(900.0, 560.0)
                     .resizable(true)
