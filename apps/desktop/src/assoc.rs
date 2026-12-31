@@ -13,7 +13,7 @@
 //!   由用户手动勾选；CBR / CB7 标注「能力有限」。
 //! - 预留：AZW4 / CHM / DJVU / KFX 等，暂不注册、不显示为可关联。
 //!   后续启用方式：把对应扩展名从 `RESERVED_FORMATS` 移到 `OPTIONAL_FORMATS`，
-//!   并确认 `resources/icons/formats/<EXT>.ico` 已生成即可。
+//!   并确认 `icons/formats/<EXT>.ico` 已生成即可。
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -80,6 +80,7 @@ pub const RESERVED_FORMATS: &[(&str, &str)] = &[
     ("txtz", "TXTZ 电子书"),
     ("oeb", "OEB 电子书"),
     ("opml", "OPML 书目"),
+    ("xhtml", "XHTML 网页"),
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,7 +116,7 @@ fn exe_path() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
 
-/// 每个格式的专属图标：安装包把 `resources/icons/formats/` 释放到
+/// 每个格式的专属图标：安装包把 `icons/formats/` 释放到
 /// `<安装目录>\icons\formats\`。绿色版没带图标时回退到 exe 内嵌图标。
 fn format_icon_path(ext: &str) -> Option<PathBuf> {
     let exe = exe_path()?;
@@ -241,7 +242,7 @@ fn enable_one(ext: &str, label: &str) -> Result<(), String> {
     let exe_s = exe.display().to_string();
     let pid = prog_id(ext);
     let base = format!("HKCU\\Software\\Classes\\{pid}");
-    reg_add(&base, None, &format!("书格 · {label}"))?;
+    reg_add(&base, None, &format!("书格 BookShelf · {label}"))?;
     // DefaultIcon 优先用 `<安装目录>\icons\formats\<EXT>.ico`；绿色版缺文件时回退 exe 内嵌图标。
     let default_icon = match format_icon_path(ext) {
         Some(p) => format!("\"{}\"", p.display()),
@@ -255,17 +256,17 @@ fn enable_one(ext: &str, label: &str) -> Result<(), String> {
     )?;
     // 「打开方式 → 更多应用」里能看到书格
     let _ = reg_add(
-        "HKCU\\Software\\Classes\\Applications\\BookShelf.exe",
+        "HKCU\\Software\\Classes\\Applications\\bookshelf-desktop.exe",
         Some("FriendlyAppName"),
-        "书格",
+        "书格 BookShelf",
     );
     let _ = reg_add(
-        "HKCU\\Software\\Classes\\Applications\\BookShelf.exe\\shell\\open\\command",
+        "HKCU\\Software\\Classes\\Applications\\bookshelf-desktop.exe\\shell\\open\\command",
         None,
         &format!("\"{exe_s}\" \"%1\""),
     );
     let _ = reg_add(
-        "HKCU\\Software\\Classes\\Applications\\BookShelf.exe\\SupportedTypes",
+        "HKCU\\Software\\Classes\\Applications\\bookshelf-desktop.exe\\SupportedTypes",
         Some(&format!(".{ext}")),
         "",
     );
