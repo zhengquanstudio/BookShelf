@@ -275,9 +275,12 @@ fn extract_to(zip_path: &Path, name: &str, target: &Path) -> Result<bool> {
 }
 
 fn validate_db(path: &Path) -> Result<(i64, i64)> {
+    // 0.2.12：这里校验的是刚解压出来的临时副本（用完即删），必须用读写方式打开——
+    // v15 起库里有 FTS5 表，`PRAGMA integrity_check` 验证倒排索引需要建临时结构，
+    // 只读连接会报 "attempt to write a readonly database"。不 CREATE：文件缺失照常报错。
     let conn = Connection::open_with_flags(
         path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )?;
     let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if ok != "ok" {

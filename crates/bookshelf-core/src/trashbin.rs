@@ -220,6 +220,8 @@ fn purge_one(conn: &mut Connection, entry: &TrashEntry) -> Result<bool> {
         "DELETE FROM book_tags WHERE book_id = ?1",
         rusqlite::params![entry.id],
     )?;
+    // 0.2.12：彻底删除时正文与全文索引同步清理
+    crate::fulltext::drop_book(&tx, &entry.key)?;
     tx.execute(
         "DELETE FROM books WHERE id = ?1",
         rusqlite::params![entry.id],

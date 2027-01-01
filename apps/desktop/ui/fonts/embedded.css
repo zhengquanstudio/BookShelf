@@ -1,0 +1,8 @@
+/* 内嵌 OFL 字体（书格 v0.2.12）。许可见关于页与 resources/fonts/OFL.txt */
+@font-face{font-family:'LXGW WenKai';font-style:normal;font-weight:400;font-display:swap;src:url('./files/bs-wenkai-regular.woff2') format('woff2')}
+@font-face{font-family:'LXGW WenKai';font-style:normal;font-weight:500;font-display:swap;src:url('./files/bs-wenkai-medium.woff2') format('woff2')}
+@font-face{font-family:'Sarasa Gothic SC';font-style:normal;font-weight:400;font-display:swap;src:url('./files/bs-sarasa-regular.woff2') format('woff2')}
+@font-face{font-family:'Sarasa Gothic SC';font-style:normal;font-weight:600;font-display:swap;src:url('./files/bs-sarasa-semibold.woff2') format('woff2')}
+@font-face{font-family:'Sarasa Gothic SC';font-style:normal;font-weight:700;font-display:swap;src:url('./files/bs-sarasa-bold.woff2') format('woff2')}
+@font-face{font-family:'Source Han Sans CN';font-style:normal;font-weight:400;font-display:swap;src:url('./files/bs-sourcehan-regular.woff2') format('woff2')}
+@font-face{font-family:'Source Han Sans CN';font-style:normal;font-weight:700;font-display:swap;src:url('./files/bs-sourcehan-bold.woff2') format('woff2')}

@@ -444,11 +444,13 @@ async function runRowWiseImport() {
   updateTally();
 
   const imported = state.progress.imported;
-  const summary = `入库完成：成功 ${imported}，跳过 ${state.progress.skipped}，失败 ${state.progress.failed}`;
+  const skipped = state.progress.skipped;
+  const failed = state.progress.failed;
+  const summary = `导入完成：成功 ${imported}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`;
   if (imported > 0) setHint(summary, false);
 
   close();
-  if (lastOnDone) lastOnDone(imported);
+  if (lastOnDone) lastOnDone(imported, skipped, failed);
 }
 
 function bindControls() {

@@ -308,6 +308,8 @@
   }
   .selbar .act:hover { background: var(--hover, rgba(127,127,127,.18)); }
   .selbar .sep { width: 1px; height: 14px; flex: none; background: var(--line, rgba(127,127,127,.3)); margin: 0 2px; }
+  /* 0.2.12 功能4：无高亮能力的格式（MOBI/AZW3）隐藏高亮色点，仍保留复制/查词/翻译 */
+  .selbar.no-hl .lab, .selbar.no-hl .dot, .selbar.no-hl .sep { display: none; }
 
   /* ---------- 0.2.2 点已有高亮：笔记查看 / 编辑 / 删除 ---------- */
   .annpop {
@@ -447,6 +449,21 @@
   .rset .rcheck input { width: auto; }
   .rset .other-box { border: 1px solid var(--line); border-radius: 9px; background: var(--soft); padding: 12px 14px; font-size: 12px; color: var(--ink-2); line-height: 1.8; }
   .rset .rf { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--line); background: var(--panel); }
+  /* 0.2.12 朗读：未配置的引擎选项置灰 */
+  .rset .opts button.disabled { opacity: .5; }
+  /* 0.2.12 朗读迷你控制条：阅读区底部居中，状态 + 暂停/继续 + 停止 */
+  .tts-bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    z-index: 60; display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); box-shadow: 0 4px 16px rgba(20,16,10,.16);
+    font-size: 12px; color: var(--ink-2); max-width: 90%; }
+  .tts-bar[hidden] { display: none; }
+  .tts-bar-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+  .tts-bar button { border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+    border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+  .tts-bar button:hover { background: var(--hover); }
+  .tts-bar .tts-bar-stop { border-color: var(--accent); color: var(--accent); }
+  #ttsBtn.running { color: var(--accent); }
 
   /* 阅读纸面：10 套主题 + 纯黑，只改阅读器作用域内的 token，不动书库。
      0.2.7：同一套 token 同时覆盖 #pdfx，PDF 顶栏/底栏/目录/结果面板跟随主题。 */
@@ -1188,6 +1205,14 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on.windows-mode .rsb { position: static; }
 /* 0.2.7：#back 已隐藏，仅保留给脚本调用；顶栏信息区与 PDF 同构 */
 #reader #back[hidden] { display: none !important; }
+/* 0.2.12 窗口模式：原窗口内打开时 #back 是可见的「返回书库」文字按钮；
+   顶栏图标按钮统一 32px 宽会裁掉文字，这里按文字按钮放宽并给 hover */
+#reader #back:not([hidden]) {
+  width: auto; min-width: 34px; padding: 4px 12px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: var(--muted); font-size: 12.5px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+#reader #back:not([hidden]):hover { color: var(--ink); background: var(--hover-2); }
 .rd-rsb-book { max-width: 28vw; }
 #reader.on header .px-rsb-book { flex: 0 1 auto; }
 .pnav button:disabled { opacity: .35; cursor: default; }
@@ -1309,6 +1334,31 @@ body.win-reader #batchbar { display: none !important; }
   font-variant-numeric: tabular-nums;
 }
 .auto-badge[hidden] { display: none; }
+/* 0.2.12 窄窗 ⋯ 溢出菜单：宽屏隐藏 ⋯，窄窗把 .optional 次要图标收进下拉而非直接消失 */
+#reader.on header { position: relative; }
+#reader.on header #rdMore { display: none; }
+#reader.on header .more-menu {
+  position: absolute; top: calc(100% + 6px); right: 8px; z-index: 70;
+  min-width: 176px; max-width: min(248px, calc(100vw - 16px));
+  max-height: min(64vh, 400px); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border-radius: 10px;
+  background: var(--panel, var(--card, #fff));
+  color: var(--ink, var(--r-fg, #26221c));
+  border: 1px solid var(--line, #d9d2c4);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .24);
+}
+#reader.on header .more-menu[hidden] { display: none; }
+#reader.on header .more-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  min-height: 32px; padding: 5px 8px; box-sizing: border-box;
+  border: 0; background: transparent; border-radius: 7px;
+  color: inherit; font-size: 13px; line-height: 1.25; text-align: left; cursor: pointer;
+}
+#reader.on header .more-item:hover { background: var(--hover, #e7e1d3); }
+#reader.on header .more-item svg { width: 18px; height: 18px; flex: none; pointer-events: none; }
+#reader.on header .more-item.disabled { opacity: .42; cursor: not-allowed; }
+#reader.on header .more-item.disabled:hover { background: transparent; }
 /* 窄窗口：隐藏次要图标，标题让出空间，图标间距收紧到 4px */
 @media (max-width: 900px) {
   #reader.on header { column-gap: 4px; padding-left: 8px; padding-right: 8px; }
@@ -1319,6 +1369,7 @@ body.win-reader #batchbar { display: none !important; }
   #reader.on header .vmodes button { width: 28px; height: 28px; }
   #reader.on header .winactions button { width: 28px; height: 28px; }
   #reader.on header .winactions { gap: 4px; }
+  #reader.on header #rdMore { display: inline-flex; }
 }
 
 /* 0.2.10 收口：PDF 顶栏与 EPUB 顶栏同一套三栏图标布局 */
@@ -1518,3 +1569,45 @@ body.win-reader #batchbar { display: none !important; }
   .comic > header.reader-header .optional { display: none !important; }
   .comic > header.reader-header button, .comic > header .winactions button { width: 28px; height: 28px; }
 }
+
+/* ---------- 0.2.12 功能3：统一查词 / 翻译面板 ---------- */
+.lookup {
+  position: fixed; z-index: 120; top: 64px; right: 18px; width: min(380px, calc(100vw - 36px));
+  max-height: calc(100vh - 96px); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.28); overflow: hidden;
+}
+.lookup[hidden] { display: none; }
+.lookup-h { display: flex; align-items: center; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.lookup-h b { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.lookup-sp { flex: 1; }
+.lookup-h select { font: inherit; font-size: 11.5px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+.lookup-x { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 13px; }
+.lookup-x:hover { background: var(--hover-bg-2); border-color: var(--line-2); }
+.lookup-body { padding: 10px 12px; overflow-y: auto; font-size: 12.5px; line-height: 1.6; }
+.lookup-load, .lk-empty { color: var(--muted); padding: 6px 0; }
+.lk-sec { margin-bottom: 12px; }
+.lk-sec:last-child { margin-bottom: 0; }
+.lk-h { font-size: 11px; letter-spacing: .06em; color: var(--accent); font-weight: 700; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+.lk-dict { font-size: 10.5px; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+.lk-entry { margin-bottom: 8px; }
+.lk-word { font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.lk-def { color: var(--ink-2); margin-top: 2px; word-break: break-word; }
+.lk-trans { color: var(--ink); }
+.lk-err { color: #c0392b; font-size: 12px; }
+.lk-prefix { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; color: var(--muted); font-size: 11.5px; }
+.lk-pf { padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.lk-pf:hover { border-color: var(--accent); color: var(--accent); }
+.lk-kind { font-size: 10.5px; color: var(--muted); font-weight: 700; letter-spacing: .04em; margin: 6px 0 3px; }
+.lk-py { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.lk-pychip { padding: 1px 8px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); color: var(--accent); font-size: 12px; }
+.lk-ph { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.lk-lic { font-size: 9.5px; color: var(--muted); opacity: .7; }
+.lk-speak { border: none; background: none; cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 1; opacity: .75; }
+.lk-speak:hover { opacity: 1; }
+.lk-errbtns { display: flex; gap: 6px; margin-top: 6px; }
+.lk-mini { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink-2); font: inherit; font-size: 11px; cursor: pointer; }
+.lk-mini:hover { border-color: var(--accent); color: var(--accent); }
+.lookup-f { display: flex; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.lookup-f button { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.lookup-f button:hover { border-color: var(--accent); color: var(--accent); }

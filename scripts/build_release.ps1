@@ -40,7 +40,7 @@ if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
 Write-Host "-- 生成便携版 zip"
 $stage = Join-Path $env:TEMP ("bookshelf-portable-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item "target/release/bookshelf-desktop.exe" (Join-Path $stage "BookShelf.exe")
+Copy-Item "target/release/bookshelf-desktop.exe" (Join-Path $stage "bookshelf-desktop.exe")
 Copy-Item "target/release/ui" (Join-Path $stage "ui") -Recurse -Force
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $portableZip -Force
 Remove-Item $stage -Recurse -Force

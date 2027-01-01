@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>书格</title>
+<title>书格 BookShelf</title>
 <script src="boot.js"></script>
 <link rel="stylesheet" href="fonts/lxgw-wenkai.css">
+<link rel="stylesheet" href="fonts/embedded.css">
   <link rel="stylesheet" href="styles/base.css">
   <link rel="stylesheet" href="styles/shell.css">
   <link rel="stylesheet" href="styles/reader.css">
@@ -78,7 +79,13 @@
     <div class="search" id="searchBox">
       <span class="ic">⌕</span>
       <input id="q" type="text" spellcheck="false" placeholder="搜索书名、作者、标签或 ISBN...">
+      <!-- 0.2.12：搜索模式切换：书名作者 / 书内全文（FTS5） -->
+      <button class="qmode" id="qmode" title="当前：搜书名 / 作者（点击切换为书内全文）">书名</button>
       <button class="clr" id="qclear" title="清空">✕</button>
+      <div class="ft-panel" id="ftPanel" hidden>
+        <div class="ft-list" id="ftList"></div>
+        <div class="ft-status" id="ftStatus"></div>
+      </div>
     </div>
   </div>
 </header>
@@ -358,7 +365,7 @@
       <h4>文件信息</h4>
       <div class="meta-row"><span class="meta-label">文件大小</span><span class="meta-val" id="detail-size">—</span></div>
       <div class="meta-row"><span class="meta-label">添加时间</span><span class="meta-val" id="detail-add-time">—</span></div>
-      <button class="btn btn-sec insp-move" id="btn-move-file">移动文件位置</button>
+      <button class="btn btn-sec insp-move" id="btn-move-file" title="移动本书文件到归档目录（不移动数据目录；阅读进度与封面不丢失）">移动书籍文件</button>
     </div>
     <div class="insp-actions">
       <div class="insp-action-row">
@@ -610,10 +617,12 @@
         <button data-p="meta">元数据</button>
         <div class="g">阅读</div>
         <button data-p="reader">阅读与外观</button>
-        <button data-p="tts">朗读与翻译</button>
+        <button data-p="tts">朗读</button>
+        <button data-p="translate">翻译与词典</button>
         <div class="g">系统</div>
         <button data-p="assoc">文件关联</button>
         <button data-p="sync">同步与备份</button>
+        <button data-p="storage">数据目录</button>
         <button data-p="perf">性能与缓存</button>
       </nav>
       <div class="uipanes">
@@ -633,7 +642,7 @@
           </div>
           <div class="uiset">
             <div class="k"><b>扫描</b><div>递归目录，增量比对新增与变更文件</div></div>
-            <div class="uiact"><button id="setScan">立即扫描</button><button id="setDataDir">数据目录</button></div>
+            <div class="uiact"><button id="setScan">立即扫描</button></div>
           </div>
           <div class="uiset">
             <div class="k"><b>扫描规则</b><div>隐藏文件过滤 / 体积上下限 / 增量比对</div></div>
@@ -711,12 +720,11 @@
           <h4>文件关联</h4>
           <p class="pd">双击电子书时用书格打开。按当前用户登记，不需要管理员权限；改完立即生效，不用重启。</p>
           <div class="uiset">
-            <div class="k"><b>快捷操作</b><div>推荐：EPUB / PDF / MOBI / AZW3 / TXT</div></div>
+            <div class="k"><b>快捷操作</b><div>推荐：EPUB / KEPUB / MOBI / AZW3 / AZW / FB2</div></div>
             <div class="uiact">
-              <button id="assocRecommended">关联全部推荐格式</button>
+              <button id="assocRecommended">关联推荐格式</button>
               <button id="assocDisableAll">取消全部关联</button>
-              <button id="assocReset">恢复默认</button>
-              <button id="assocCleanup">清理关联</button>
+              <button id="assocRefreshIcons">刷新图标缓存 / 清理残留</button>
             </div>
           </div>
           <div class="uihint" id="assocHint">安装版已在安装时登记「打开方式」候选；绿色版首次启动可选择一键关联。</div>
@@ -761,19 +769,49 @@
               <button data-fx="shadow">投影</button>
             </div>
           </div>
+          <div class="uiset">
+            <div class="k"><b>阅读器打开方式</b><div>独立窗口：点「开始阅读」时新开阅读窗口；原窗口内打开：在当前窗口阅读、点左上角返回书库</div></div>
+            <div class="uiseg" id="uiWinMode">
+              <button data-winmode="separate">独立窗口</button>
+              <button data-winmode="inline">原窗口内打开</button>
+            </div>
+          </div>
         </section>
 
         <section class="uipane" data-p="tts">
-          <h4>朗读与翻译</h4>
-          <p class="pd">系统朗读与划词翻译将在后续版本接入，位置先预留。</p>
+          <h4>朗读</h4>
+          <p class="pd">朗读（TTS）已接入：打开任意电子书后，点阅读器顶栏耳机按钮即可朗读，引擎 / 语音 / 语速 / 音高 / 自定义接口在「阅读设置 → 朗读」里配置。</p>
           <div class="uiset">
-            <div class="k"><b>朗读引擎</b><div>开发中：系统 TTS（离线）</div></div>
-            <div><select disabled><option>开发中</option></select></div>
+            <div class="k"><b>朗读引擎</b><div>系统语音（离线）/ Edge TTS（免费在线）/ 自定义 OpenAI 兼容接口</div></div>
+            <div class="uihint">打开书 → 顶栏耳机按钮开始；阅读设置 → 朗读 调整选项。PDF / 漫画无文字层，暂不支持。</div>
+          </div>
+        </section>
+
+        <section class="uipane" data-p="translate">
+          <h4>翻译与词典</h4>
+          <p class="pd">阅读时划词，点浮层「查词 / 翻译」即可使用：英文短词优先查离线词典，长句优先在线翻译；本地无命中且为英文词时自动回退在线词典。</p>
+          <div class="uiset">
+            <div class="k"><b>翻译引擎</b><div>免费 MyMemory（在线，无需配置）/ 自定义 OpenAI 兼容接口</div></div>
+            <div><select id="trEngine"><option value="free">免费 MyMemory</option><option value="openai">自定义 OpenAI 兼容</option></select></div>
           </div>
           <div class="uiset">
-            <div class="k"><b>翻译引擎</b><div>开发中：离线词典 / 在线翻译</div></div>
-            <div><select disabled><option>开发中</option></select></div>
+            <div class="k"><b>目标语言</b><div>自动（中英互译）/ 中文 / 英文</div></div>
+            <div><select id="trTarget"><option value="auto">自动（中英互译）</option><option value="zh-CN">中文</option><option value="en">英文</option></select></div>
           </div>
+          <div class="uiset" id="trOpenaiBox" hidden>
+            <div class="k"><b>自定义接口</b><div>OpenAI 兼容 /chat/completions；API Key 仅本机保存，留空不修改</div></div>
+            <div class="tr-form">
+              <label>Base URL<input id="trBaseUrl" type="text" spellcheck="false" placeholder="https://api.openai.com/v1"></label>
+              <label>API Key<input id="trApiKey" type="password" spellcheck="false" placeholder="sk-..."></label>
+              <label>模型<input id="trModel" type="text" spellcheck="false" placeholder="gpt-4o-mini"></label>
+            </div>
+            <div class="uihint" id="trOpenaiWarn" hidden>未填写 Base URL 或 API Key，自定义引擎暂不可用；请补齐配置，或切回免费 MyMemory。</div>
+          </div>
+          <div class="uiset">
+            <div class="k"><b>离线词典</b><div>导入 TSV（每行「词&#9;释义」）或 StarDict（.ifo + .idx + .dict/.dict.dz）</div></div>
+            <div class="uiact"><button id="trDictImport">导入词典…</button><button id="trDictRefresh">刷新列表</button></div>
+          </div>
+          <div class="dictlist" id="trDictList"><div class="uihint">尚未导入词典。导入后划词即可离线查词。</div></div>
         </section>
 
         <section class="uipane" data-p="sync">
@@ -833,6 +871,20 @@
             <div class="uihint">已启用：网格与列表在 120 本以上只挂载可视区节点，1 万本也不会一次建满 DOM。</div>
           </div>
           <p class="uihint uimore">更多高级选项将在后续版本开放</p>
+        </section>
+        <section class="uipane" data-p="storage">
+          <h4>数据目录</h4>
+          <p class="pd">书库索引、设置、封面缩略图、备份与回收站的存放位置；切换后需重启软件生效，不自动上传或同步。</p>
+          <div class="uiset">
+            <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div><div class="muted" id="dataDirUsage">占用：计算中…</div></div>
+            <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
+          </div>
+          <div class="mtout muted" id="dataDirOut"></div>
+          <div class="mtout" id="dataDirMig" hidden></div>
+          <div class="uiact" id="dataDirMigBtns" hidden>
+            <button id="dataDirMigrate">迁移到新目录</button>
+            <button id="dataDirSkip">暂不迁移，继续使用旧目录</button>
+          </div>
         </section>
       </div>
     </div>
@@ -908,7 +960,7 @@
     <div class="mh"><b>设置文件关联</b></div>
     <div class="mb">
       <p class="pd">把下面这些格式交给书格打开？只登记当前用户，不需要管理员权限。</p>
-      <div class="uihint" id="assocWizardList">EPUB · PDF · MOBI · AZW3 · TXT</div>
+      <div class="uihint" id="assocWizardList">EPUB · KEPUB · MOBI · AZW3 · AZW · FB2</div>
       <div class="uihint">之后可在「设置 → 文件关联」里逐项修改，或清理关联。</div>
     </div>
     <div class="mf">
@@ -1113,7 +1165,7 @@
       <button id="findBtn" data-cap="search" title="全书搜索（Ctrl+F）" aria-label="全书搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
       <button id="bmBtn" data-cap="bm" title="书签列表" aria-label="书签列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg></button>
       <button id="npBtn" data-cap="np" title="笔记与摘录" aria-label="笔记与摘录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-      <button id="trBtn" class="optional" data-cap="translate" title="翻译（后续版本支持）" aria-label="翻译"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
+      <button id="trBtn" class="optional" data-cap="translate" title="查词 / 翻译选中文字" aria-label="查词或翻译"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></button>
       <!-- 0.2.11 第2步：快速跳转是阅读工具，从窗口控制组移到左侧工具组 -->
       <button id="rdJump" title="快速跳转（Ctrl+G）" aria-label="快速跳转"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/></svg></button>
       <button id="rulerBtn" class="optional" title="阅读尺（快捷键 R）" aria-label="阅读尺"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg></button>
@@ -1128,6 +1180,7 @@
       <button id="autoBtn" class="optional" title="自动翻页" aria-label="自动翻页"></button>
       <button id="ttsBtn" class="optional" data-cap="tts" title="朗读（后续版本支持）" aria-label="朗读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg></button>
       <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置" aria-label="阅读设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+      <button id="rdMore" title="更多操作" aria-label="更多操作"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
       <div class="winactions" id="winActions">
         <button id="rdFull" title="全屏 / 还原（F11）" aria-label="全屏或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
         <button id="rdMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -1135,6 +1188,7 @@
         <button id="rdClose" title="关闭（Ctrl+W）" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
+    <div class="more-menu" id="rdMoreMenu" hidden></div>
   </header>
   <div class="body">
     <aside class="rsb" id="rsb">
@@ -1435,6 +1489,7 @@
     <button data-tab="theme" class="on">主题</button>
     <button data-tab="fontlayout">字体与版面</button>
     <button data-tab="turn">翻页与动画</button>
+    <button data-tab="tts">朗读</button>
     <button data-tab="aux">辅助</button>
   </div>
   <div class="panes">
@@ -1465,10 +1520,10 @@
     <div class="pane" data-pane="fontlayout">
       <div class="lbl">正文字体</div>
       <select class="rsel" id="rsetFont">
-        <option value="wenkai">霞鹜文楷（内置）</option>
-        <option value="songti">宋体</option>
-        <option value="heiti">黑体</option>
         <option value="system">系统默认</option>
+        <option value="wenkai">霞鹜文楷（内置）</option>
+        <option value="sarasa">更纱黑体（内置）</option>
+        <option value="sourcehan">思源黑体（内置）</option>
       </select>
       <div class="lbl">字号 <span id="rsFsV">17 px</span></div>
       <input type="range" id="rsFs" min="13" max="28" step="1">
@@ -1611,6 +1666,47 @@
       </div>
       <div class="tip">竖排只支持连续滚动，切到单页 / 双页会自动回到横排；竖排下滚轮与点击左右区域按横向翻动。触控板双指滑动按系统滚轮处理；连续滚动模式不受“滚轮翻页”开关影响。</div>
     </div>
+    <div class="pane" data-pane="tts">
+      <div class="lbl">朗读引擎</div>
+      <div class="opts" id="rsTtsEngine">
+        <button data-val="system" class="on">系统语音 · 离线</button>
+        <button data-val="edge">Edge TTS · 免费在线</button>
+        <button data-val="custom">自定义 · OpenAI 兼容</button>
+      </div>
+      <div class="lbl">语音</div>
+      <select class="rsel" id="rsTtsVoice"></select>
+      <div class="grid2">
+        <div>
+          <div class="lbl">语速 <span id="rsTtsRateV">1.0×</span></div>
+          <input type="range" id="rsTtsRate" min="0.5" max="2" step="0.1">
+        </div>
+        <div>
+          <div class="lbl">音高 <span id="rsTtsPitchV">1.0×</span></div>
+          <input type="range" id="rsTtsPitch" min="0.5" max="2" step="0.1">
+        </div>
+      </div>
+      <label class="rcheck"><input type="checkbox" id="rsTtsAutoTurn" checked> 朗读时自动翻页 / 滚动跟随</label>
+      <div class="other-box" id="rsTtsCustom" style="margin-top:12px" hidden>
+        <b>自定义接口（OpenAI 兼容 /audio/speech）</b>
+        <div class="lbl" style="margin-top:8px">Base URL</div>
+        <input type="text" id="rsTtsBaseUrl" class="rsel" placeholder="https://api.openai.com/v1" style="width:100%">
+        <div class="lbl">API Key（仅本机保存，掩码显示）</div>
+        <input type="password" id="rsTtsApiKey" class="rsel" placeholder="留空表示不修改" style="width:100%" autocomplete="off">
+        <div class="grid2">
+          <div>
+            <div class="lbl">Model</div>
+            <input type="text" id="rsTtsModel" class="rsel" placeholder="tts-1" style="width:100%">
+          </div>
+          <div>
+            <div class="lbl">Voice</div>
+            <input type="text" id="rsTtsCustomVoice" class="rsel" placeholder="alloy" style="width:100%">
+          </div>
+        </div>
+        <div class="opts" style="margin-top:8px"><button id="rsTtsTest">测试合成「你好」</button></div>
+        <div class="tip" id="rsTtsTestMsg" hidden></div>
+      </div>
+      <div class="tip">系统语音离线可用，跟随本机中文语音；Edge TTS 免费在线、需联网，失败会自动提示并可切回系统；自定义接口填兼容 <code>/audio/speech</code> 的服务。朗读与自动翻页互斥，同一时间只跑一个。PDF / 漫画无文字层，暂不支持朗读。</div>
+    </div>
     <div class="pane" data-pane="aux">
       <div class="other-box">
         <b>设置保存在本机</b><br>
@@ -1623,8 +1719,8 @@
       <div class="other-box" style="margin-top:10px">
         <b>后续功能（入口已预留）</b>
         <div class="opts opts4" style="margin-top:8px">
-          <button disabled title="后续版本接入">语音朗读</button>
-          <button disabled title="后续版本接入">划词翻译</button>
+          <button id="rsOpenTts" title="打开朗读设置">语音朗读</button>
+          <button id="rsOpenTranslate" title="打开翻译与词典设置">划词翻译</button>
           <button disabled title="后续版本接入">阅读同步</button>
           <button disabled title="后续版本接入">字体管理</button>
         </div>
@@ -1654,8 +1750,27 @@
   <button class="act" id="selCopy" title="复制选中文字">复制文本</button>
   <button class="act" id="selQuote" title="复制带书名与章节的引用">复制引用</button>
   <button class="act" id="selWriteNote" title="在选中位置写笔记（入库）">✎ 笔记</button>
-  <button class="act" id="selTranslate" title="划词翻译（规划中）">翻译</button>
+  <button class="act" id="selTranslate" title="查词 / 翻译选中文字">查词/翻译</button>
   <button class="act" id="selBookmark" title="在此处加书签">★ 书签</button>
+</div>
+<!-- 0.2.12 功能3：统一查词 / 翻译面板 -->
+<div class="lookup" id="lookupPanel" hidden>
+  <div class="lookup-h">
+    <b id="lookupWord"></b>
+    <span class="lookup-sp"></span>
+    <select id="lookupTarget" title="目标语言">
+      <option value="auto">自动</option>
+      <option value="zh-CN">中文</option>
+      <option value="en">英文</option>
+    </select>
+    <button class="lookup-x" id="lookupSettings" title="翻译与词典设置">⚙</button>
+    <button class="lookup-x" id="lookupClose" title="关闭">✕</button>
+  </div>
+  <div class="lookup-body" id="lookupBody"></div>
+  <div class="lookup-f">
+    <button id="lookupCopy">复制结果</button>
+    <button id="lookupRetranslate">重新翻译</button>
+  </div>
 </div>
 <div class="annpop" id="annPop" hidden>
   <div class="annpop-h"><b id="annPopKind">摘录</b><button class="annpop-x" id="annPopClose" title="关闭">✕</button></div>
@@ -1737,28 +1852,11 @@
       <details class="ablic">
         <summary>第三方许可与致谢</summary>
         <div>pdf.js（Apache-2.0）· Tauri（Apache-2.0 / MIT）· Rust 生态组件（各自 MIT / Apache-2.0）· 感谢所有开源贡献者。</div>
+        <div style="margin-top:6px">内嵌字体（SIL OFL 1.1）：霞鹜文楷 LXGW WenKai © LXGW · 更纱黑体 Sarasa Gothic © Be5invis · 思源黑体 Source Han Sans © Adobe（保留字体名 Source）。完整许可见安装目录 fonts/OFL.txt。</div>
+        <div style="margin-top:6px">内置词典：Unihan 拼音索引 © Unicode（Unicode License）· ECDICT 精简词库 © skywind3000（MIT）· 英文在线释义 dictionaryapi.dev · 免费翻译 MyMemory。</div>
       </details>
       <div class="abcopy">© 2026 书格 · 本地电子书库与阅读器</div>
       <div class="abdesc">所有书籍、元数据与阅读记录都保存在本机，不上传、不联网；扫描与阅读均离线完成。</div>
-    </div>
-  </div>
-</div>
-
-<div class="modal" id="dataDirModal">
-  <div class="modalbox dirdbox">
-    <div class="mh"><b>数据目录</b><button class="x" id="dataDirClose" title="关闭">✕</button></div>
-    <div class="mb">
-      <div class="uiset">
-        <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div></div>
-        <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
-      </div>
-      <div class="mtout muted" id="dataDirOut"></div>
-      <div class="mtout" id="dataDirMig" hidden></div>
-      <div class="uiact" id="dataDirMigBtns" hidden>
-        <button id="dataDirMigrate">迁移到新目录</button>
-        <button id="dataDirSkip">暂不迁移，继续使用旧目录</button>
-      </div>
-      <p class="uihint uimore">数据目录存放书库索引、设置、封面缩略图、备份与回收站；切换后需重启软件生效，不自动上传或同步。</p>
     </div>
   </div>
 </div>

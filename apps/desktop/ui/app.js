@@ -25,6 +25,22 @@ import {
   scanSections, noteIdFromHref, isFootnoteRef, isNoteContainer, findNoteInHtml,
 } from "./js/reader-extras.js";
 
+// 0.2.12 功能3：整条顶栏可拖动窗口。WebView2 下 data-tauri-drag-region 只对直接命中
+// 属性的元素生效，顶栏被子元素铺满时只剩边缘 1–2px 可拖；改用 mousedown 冒泡到顶栏
+// 容器统一调 start_dragging，排除交互元素，主窗口与阅读窗口通用。
+function bindWindowDrag(el) {
+  if (!el || el.__dragBound) return;
+  el.__dragBound = true;
+  el.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("button,input,select,textarea,a,[role='button'],.tmenu")) return;
+    e.preventDefault();
+    invoke("plugin:window|start_dragging").catch(() => {});
+  });
+}
+bindWindowDrag(document.querySelector("header.topbar"));
+document.querySelectorAll(".reader-header").forEach(bindWindowDrag);
+
 // 0.1.74：模块级 let 必须放文件头 —— 启动 IIFE / initNavGroups 可能在
 // 定义之前就触发渲染，放后面会踩 TDZ（0.1.72 第二轮真实踩过）。
 let rootsView = [];
@@ -258,11 +274,16 @@ function readerActive() {
 
 // 空格分词，全部命中才算（书名 / 作者 / 文件名任一字段即可）
 /// 重新按当前的分类 + 搜索词 + 筛选条件筛一遍，排好序再渲染
+// 0.2.12：搜索模式（meta = 书名 / 作者；fulltext = 书内全文），放在 refresh 之前避免 TDZ
+let searchMode = "meta";
+try { searchMode = localStorage.getItem("bs.searchMode") === "fulltext" ? "fulltext" : "meta"; } catch (e) {}
+
 function refresh() {
   const q = $("q").value.trim();
 
   let list = baseBooks;
-  if (q) list = list.filter((b) => matchQuery(b, q));
+  // 0.2.12：全文模式下书架不按输入过滤，结果在搜索框下方的面板里
+  if (q && searchMode !== "fulltext") list = list.filter((b) => matchQuery(b, q));
   // R7 B2-02：格式 / 状态 / 标签都改成多选，命中任一即可
   if (filterState.fmt.length) {
     const set = new Set(filterState.fmt);
@@ -1039,7 +1060,7 @@ async function rescan() {
     bgTaskText = "";
     setLastScan();
     updateStatus();
-    toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added}${dup ? ` · 跳过重复 ${dup}` : ""} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
+    toast(`扫描完成：新增 ${added}，更新 ${changed}，跳过 ${dup} · 移除 ${removed} · 共扫 ${scanned} 本${failed ? ` · ${failed} 个失败` : ""}`);
     await loadLibrary();
     return;
   }
@@ -1056,7 +1077,7 @@ async function rescan() {
     const r = await invoke("rescan_library", { root });
     libInfo = { kind: "增量扫描", ms: r.ms };
     if (boot) boot.remove();
-    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added}${r.duplicates ? ` · 跳过重复 ${r.duplicates}` : ""} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · 跳过 ${r.skip_total}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · ${r.ms} ms`);
+    toast(`扫描完成：新增 ${r.added}，更新 ${r.changed}，跳过 ${(Number(r.duplicates) || 0) + (Number(r.skip_total) || 0)}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · 移除 ${r.removed} · 未变 ${r.unchanged} · 共扫 ${r.scanned} 本 · ${r.ms} ms`);
     await loadLibrary();
   } catch (e) {
     console.warn("rescan_library 失败，退回全量扫描", e);
@@ -3074,6 +3095,8 @@ let listResizeRaf = 0;
 // 0.2.10 收口：本模块执行期间若窗口大小先变化，回调里用到的 homeOpen 等变量还没初始化，
 // 会报“无法在初始化前访问”。改为等 DOM 就绪后再挂 resize 监听（模块脚本先于该事件执行完）。
 window.addEventListener("DOMContentLoaded", () => {
+  // 首启把随包内置词典（Unihan 拼音 / ECDICT 精简）登记到数据目录；幂等。
+  invoke("dict_seed_builtin").catch(() => {});
   window.addEventListener("resize", () => {
     if (listResizeRaf) return;
     listResizeRaf = requestAnimationFrame(() => {
@@ -3320,9 +3343,14 @@ function renderInspector(b, d, stats) {
   const tags = Array.isArray(d.tags) && d.tags.length ? d.tags : (b.tags || []);
 
   $("detail-title").textContent = title;
-  $("detail-author").textContent = authorLabel({ author, nationality });
+  $("detail-title").title = title;
+  const detailAuthor = authorLabel({ author, nationality });
+  $("detail-author").textContent = detailAuthor;
+  $("detail-author").title = detailAuthor;
   $("detail-fmt").textContent = formatLabel(d.format || b.fmt || "epub");
-  $("detail-desc").textContent = d.description || "暂无简介。";
+  const detailDesc = d.description || "暂无简介。";
+  $("detail-desc").textContent = detailDesc;
+  $("detail-desc").title = detailDesc;
   $("detail-progress").textContent = pageCount
     ? `${percent}% (约 ${currentPage} / ${pageCount} 页)`
     : `${percent}%`;
@@ -3361,6 +3389,12 @@ function renderInspector(b, d, stats) {
     tag.className = "tag";
     tag.textContent = name;
     tagBox.appendChild(tag);
+  }
+  // 0.2.12：纯图片漫画（CBZ/CBR/CB7）没有文本层，翻译/朗读按钮禁用并提示
+  const noText = ["cbz", "cbr", "cb7"].includes(String(fmt).toLowerCase());
+  for (const [id, tip] of [["btn-translate", "当前格式不支持翻译"], ["btn-tts", "当前格式不支持朗读"]]) {
+    const btn = $(id);
+    if (btn) { btn.disabled = noText; btn.title = noText ? tip : ""; }
   }
 }
 
@@ -3401,8 +3435,28 @@ $("btn-move-file").onclick = () => {
   syncNmActions();
   openNaming([detailBook.key]);
 };
-$("btn-translate").onclick = () => toast("划词翻译将在后续版本接入");
-$("btn-tts").onclick = () => toast("语音朗读将在后续版本接入");
+$("btn-translate").onclick = () => {
+  if (!detailBook) return;
+  const desc = String((detailData && detailData.description) || "").trim();
+  if (!desc) { toast("暂无简介可翻译"); return; }
+  openLookup(desc);
+};
+$("btn-tts").onclick = async () => {
+  if (!detailBook) return;
+  const target = detailBook;
+  // 0.2.12：原窗口内打开时直接在当前窗口读并朗读，不再另开窗口（避免同书双窗口）
+  if (readerWindowMode() === "inline") {
+    await openBook(target);
+    ttsStart();
+    return;
+  }
+  // 0.2.12：打开（或聚焦）阅读窗口并自动开始朗读；窗口已开着时由 Rust 侧发 reader-tts 事件
+  invoke("open_reader_window", { key: target.key, title: target.title || "", autott: true }).catch(async (e) => {
+    console.warn("阅读窗口开不出来，退回内嵌", e);
+    await openBook(target);
+    ttsStart();
+  });
+};
 
 window.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
@@ -3627,12 +3681,19 @@ $("mSave").onclick = async () => {
 };
 
 // 0.1.72：书库窗口点书 → 开一个独立的阅读窗口（一窗一书，可以同时开多本）；
+// 0.2.12 窗口模式双轨：阅读器打开方式（独立窗口 separate / 原窗口内打开 inline），默认独立窗口
+function readerWindowMode() {
+  try { return localStorage.getItem("bookshelf.reader.windowMode") || "separate"; }
+  catch (e) { return "separate"; }
+}
+
 // 阅读窗口内部 → 直接在当前窗口里把书读出来。
 // 窗口开不出来（极少见）就退回内嵌阅读，至少别让人点不动。
-async function openBook(b) {
-  if (READER_MODE) return openBookInPlace(b);
+async function openBook(b, findQ) {
+  if (READER_MODE || readerWindowMode() === "inline") return openBookInPlace(b);
   try {
-    await invoke("open_reader_window", { key: b.key, title: b.title || "" });
+    // 0.2.12：全文搜索点进来时带上查询词，阅读窗口打开后自动书内搜索并跳到第一个命中
+    await invoke("open_reader_window", { key: b.key, title: b.title || "", find: findQ || null });
     renderRecent();
     return;
   } catch (e) {
@@ -3687,6 +3748,11 @@ async function openBookInPlace(b) {
   bindReaderInfo();
   setRstatTitle(b.title || "");
   $("reader").classList.add("on");
+  // 0.2.12 窗口模式：原窗口内打开时显示「返回书库」；独立阅读窗口保持隐藏
+  if (!READER_MODE) {
+    const back = $("back");
+    if (back) { back.textContent = "← 书库"; back.hidden = false; }
+  }
   // 0.2.11 第2步：当前格式写入 data-format，并按能力表给不支持的按钮加禁用态
   $("reader").dataset.format = normFormat(b.fmt);
   applyFormatCaps($("reader"));
@@ -3703,6 +3769,7 @@ async function openBookInPlace(b) {
   // 0.2.10 收口：切书时清掉上一本的自动翻页计时器与倒计时，避免倒计时残留到下一本书；
   // 是否重新开始自动翻页仍由阅读设置里的开关决定（loadBookPrefs → applyRset 会重新调度）
   stopAuto();
+  ttsStop(); // 0.2.12：切书停止朗读、清高亮与音频
   // 0.1.72 补全：拉一次这本书的阅读节奏，底栏把「约剩 N 页」换算成分钟
   invoke("reading_pace", { key: curKey })
     .then((p) => { paceSec = p && p.sec_per_page > 0 ? p.sec_per_page : 0; })
@@ -4855,7 +4922,8 @@ function pdfSelectionSpot() {
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
   const text = sel.toString().replace(/\s+/g, " ").trim();
-  if (text.length < 2) return null;
+  // 0.2.12 功能4：单字即可触发；纯空白/标点不弹。
+  if (!text || !/[\u4e00-\u9fffA-Za-z0-9]/.test(text)) return null;
   const range = sel.getRangeAt(0);
   let node = range.startContainer;
   if (node.nodeType !== 1) node = node.parentElement;
@@ -5559,6 +5627,17 @@ for (const evt of ["mouseup", "keyup"]) $("pxStage").addEventListener(evt, () =>
   }
 });
 if (document.selection) document.addEventListener("selectionchange", scheduleSelCheck);
+// 0.2.12 功能4：CBZ 漫画无文字层，划词时明确提示（节流，避免每次 mouseup 都弹）。
+let comicNoTextTipAt = 0;
+$("comic") && $("comic").addEventListener("mouseup", () => {
+  if (!comic || $("comic").hidden) return;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+  if (Date.now() - comicNoTextTipAt > 2500) {
+    comicNoTextTipAt = Date.now();
+    toast("漫画页面不支持划词");
+  }
+});
 $("pxStage").addEventListener("mousedown", (ev) => {
   if (!ev.target.closest || !ev.target.closest("#selBar")) hideSelBtn();
 });
@@ -5666,6 +5745,9 @@ const FLOW_CSS = `
       color:var(--r-link, #9a6b34); text-decoration:none; border-bottom:1px dotted currentColor;
       padding:0 1px; cursor:pointer; }
     .chap a.fnref:hover, .chap a.fnref.on { background:rgba(242,200,107,.34); border-radius:3px; }
+    /* 0.2.12 朗读高亮：当前朗读块底色 + 左侧强调条，跟随主题高亮色（浅/深/纸黄通用） */
+    .tts-sentence { background: var(--r-hl, #ffe08a); border-radius: 4px;
+      box-shadow: -3px 0 0 0 var(--r-link, #9a6b34); }
 `;
 
 const PAGE_CSS = `
@@ -5852,6 +5934,9 @@ const PAGE_CSS = `
       color:var(--r-link, #9a6b34); text-decoration:none; border-bottom:1px dotted currentColor;
       padding:0 1px; cursor:pointer; }
     .chap a.fnref:hover, .chap a.fnref.on { background:rgba(242,200,107,.34); border-radius:3px; }
+    /* 0.2.12 朗读高亮：当前朗读块底色 + 左侧强调条，跟随主题高亮色（浅/深/纸黄通用） */
+    .tts-sentence { background: var(--r-hl, #ffe08a); border-radius: 4px;
+      box-shadow: -3px 0 0 0 var(--r-link, #9a6b34); }
 `;
 
 function prepareShadow(paged) {
@@ -7027,12 +7112,12 @@ const Progress = {
 // true = 支持；false = 该格式不具备（按钮禁用，title 说明原因）；"later" = 功能后续版本上线。
 // 每种视图打开时把格式写进 data-format，再由 applyFormatCaps 统一处理带 data-cap 的按钮。
 const FORMAT_CAPS = {
-  epub: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: "later" },
-  mobi: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: "later" },
-  azw3: { toc: true, search: true, bm: true, np: true, highlight: false, translate: "later", tts: "later" },
-  txt: { toc: true, search: true, bm: true, np: true, highlight: true, translate: "later", tts: "later" },
-  pdf: { toc: true, search: true, bm: true, np: true, highlight: true },
-  cbz: { toc: false, search: false, bm: false, np: false, highlight: false, translate: false },
+  epub: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: true },
+  mobi: { toc: true, search: true, bm: true, np: true, highlight: false, translate: true, tts: true },
+  azw3: { toc: true, search: true, bm: true, np: true, highlight: false, translate: true, tts: true },
+  txt: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: true },
+  pdf: { toc: true, search: true, bm: true, np: true, highlight: true, translate: true, tts: false },
+  cbz: { toc: false, search: false, bm: false, np: false, highlight: false, translate: false, tts: false },
 };
 const CAP_REASON = {
   toc: "没有目录",
@@ -7041,7 +7126,7 @@ const CAP_REASON = {
   np: "暂不支持笔记与摘录",
   highlight: "暂不支持划线摘录",
   translate: "后续版本支持",
-  tts: "后续版本支持",
+  tts: "暂不支持朗读（无文字层）",
 };
 const FORMAT_LABEL = { epub: "EPUB", mobi: "MOBI", azw3: "AZW3", txt: "TXT", pdf: "PDF", cbz: "漫画" };
 function normFormat(f) {
@@ -8493,7 +8578,8 @@ function selectionSpot() {
   const sel = readerSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
   const text = sel.toString().replace(/\s+/g, " ").trim();
-  if (text.length < 2) return null;
+  // 0.2.12 功能4：单字（汉字/字母/数字）即可触发；纯空白/标点不弹。
+  if (!text || !/[\u4e00-\u9fffA-Za-z0-9]/.test(text)) return null;
   const root = $("bookHost").shadowRoot;
   const range = sel.getRangeAt(0);
   let node = range.startContainer;
@@ -8537,12 +8623,10 @@ function selectionSpot() {
 
 function updateSelBtn() {
   const inPdf = !!(pdfx && !$("pdfx").hidden);
+  const inComic = !!(comic && !$("comic").hidden);
+  // 0.2.12 功能4：CBZ 漫画无文字层，不支持划词（提示由 comic mouseup 节流给出）。
+  if (inComic) return hideSelBtn();
   if (!inPdf && !$("reader").classList.contains("on")) return hideSelBtn();
-  if (!inPdf && capOf("highlight") === false) {
-    hideSelBtn();
-    capToast("highlight");
-    return;
-  }
   const spot = inPdf ? pdfSelectionSpot() : selectionSpot();
   if (!spot) return hideSelBtn();
   selSpot = spot;
@@ -8550,6 +8634,8 @@ function updateSelBtn() {
   if (!sel || !sel.rangeCount) return hideSelBtn();
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   const bar = $("selBar");
+  // 无高亮能力的格式（MOBI/AZW3）仍可复制/查词/翻译，仅隐藏高亮色点。
+  bar.classList.toggle("no-hl", capOf("highlight") === false);
   bar.classList.add("on");
   const w = bar.offsetWidth || 280;
   const h = bar.offsetHeight || 34;
@@ -8628,7 +8714,7 @@ $("selCopy").onclick = async () => {
   const spot = selSpot;
   if (!spot) return;
   hideSelBtn();
-  toast((await copyText(spot.text)) ? "已复制" : "复制失败，请手动 Ctrl+C");
+  toast((await copyText(spot.text)) ? "已复制到剪贴板" : "复制失败，请手动复制");
 };
 $("selQuote").onclick = async () => {
   const spot = selSpot;
@@ -8654,10 +8740,11 @@ $("selWriteNote").onclick = async () => {
   const y = rect ? rect.bottom : window.innerHeight / 2;
   openNotePopNew(spot, x, y);
 };
-// 翻译占位：菜单先留位置，后续接入
+// 0.2.12 功能3：划词「查词/翻译」打开统一面板（实际绑定在功能3代码块，此处保留入口语义）
 $("selTranslate") && ($("selTranslate").onclick = () => {
+  const spot = selSpot;
   hideSelBtn();
-  toast("划词翻译将在后续版本接入");
+  openLookup(spot ? spot.text : "");
 });
 // 选区浮层只保留复制、高亮、书签与笔记读后感。
 $("selBookmark").onclick = async () => {
@@ -9123,6 +9210,8 @@ const RS_DEF = {
 };
 const RS_FONT = {
   wenkai: '"LXGW WenKai","霞鹜文楷","LXGW WenKai GB","Noto Serif SC","Source Han Serif SC",serif',
+  sarasa: '"Sarasa Gothic SC","更纱黑体","Microsoft YaHei","Noto Sans SC",sans-serif',
+  sourcehan: '"Source Han Sans CN","思源黑体","Microsoft YaHei","Noto Sans SC",sans-serif',
   songti: '"Songti SC","SimSun","Noto Serif SC",serif',
   heiti: '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
   system: 'system-ui,"Segoe UI","Microsoft YaHei",sans-serif',
@@ -9180,6 +9269,243 @@ try {
 // R5-09 自动翻页的计时器状态先声明，避免 applyRset() 初始化时踩到暂时性死区
 let autoTimer = null;
 let autoLeft = 0;
+
+// ---------- 0.2.12 朗读 TTS 设置 ----------
+// 全局偏好（引擎/语音/语速/音高/自定义接口），存 localStorage `bookshelf.tts`，
+// 由现有 setItem 拦截随备份同步到 app_settings。API Key 仅本机保存，UI 掩码显示。
+const TTS_KEY = "bookshelf.tts";
+const TTS_DEF = {
+  engine: "system", // system | edge | custom
+  voice: "",
+  rate: 1.0,
+  pitch: 1.0,
+  autoTurn: true,
+  custom: { baseUrl: "", apiKey: "", model: "tts-1", voice: "alloy" },
+};
+const TTS_EDGE_VOICES = [
+  { id: "zh-CN-XiaoxiaoNeural", name: "晓晓（女·温柔）" },
+  { id: "zh-CN-YunxiNeural", name: "云希（男·阳光）" },
+  { id: "zh-CN-XiaoyiNeural", name: "晓伊（女·活泼）" },
+  { id: "zh-CN-YunjianNeural", name: "云健（男·沉稳）" },
+];
+let ttsCfg = { ...TTS_DEF, custom: { ...TTS_DEF.custom } };
+try {
+  const saved = JSON.parse(localStorage.getItem(TTS_KEY) || "{}");
+  Object.assign(ttsCfg, saved || {});
+  ttsCfg.custom = { ...TTS_DEF.custom, ...(saved && saved.custom ? saved.custom : {}) };
+} catch (e) {}
+if (!["system", "edge", "custom"].includes(ttsCfg.engine)) ttsCfg.engine = "system";
+ttsCfg.rate = Math.min(2, Math.max(0.5, +ttsCfg.rate || 1));
+ttsCfg.pitch = Math.min(2, Math.max(0.5, +ttsCfg.pitch || 1));
+function saveTtsCfg() {
+  try { localStorage.setItem(TTS_KEY, JSON.stringify(ttsCfg)); } catch (e) {}
+}
+
+// ===== 0.2.12 功能3：翻译 + 离线词典（统一查词/翻译面板 + 设置中心「翻译与词典」） =====
+// 偏好存 localStorage `bookshelf.translate`，随既有 setItem 拦截同步到 app_settings。
+const TR_KEY = "bookshelf.translate";
+const TR_DEF = { engine: "free", targetLang: "auto", openai: { baseUrl: "", apiKey: "", model: "gpt-4o-mini" } };
+let translateCfg = { ...TR_DEF, openai: { ...TR_DEF.openai } };
+try {
+  const s = JSON.parse(localStorage.getItem(TR_KEY) || "{}");
+  Object.assign(translateCfg, s || {});
+  translateCfg.openai = { ...TR_DEF.openai, ...(s && s.openai ? s.openai : {}) };
+} catch (e) {}
+if (!["free", "openai"].includes(translateCfg.engine)) translateCfg.engine = "free";
+if (!["auto", "zh-CN", "en"].includes(translateCfg.targetLang)) translateCfg.targetLang = "auto";
+// 0.2.12 功能4：清理测试 mock 残留（127.0.0.1 / localhost 临时端点），迁移为空并回退免费引擎。
+if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(translateCfg.openai.baseUrl || "")) {
+  translateCfg.openai.baseUrl = "";
+  if (translateCfg.engine === "openai") translateCfg.engine = "free";
+  saveTranslateCfg();
+}
+function saveTranslateCfg() {
+  try { localStorage.setItem(TR_KEY, JSON.stringify(translateCfg)); } catch (e) {}
+}
+function trRequest(text, dstOverride) {
+  return {
+    text, engine: translateCfg.engine, src: "auto", dst: dstOverride || translateCfg.targetLang,
+    baseUrl: translateCfg.openai.baseUrl || undefined,
+    apiKey: translateCfg.openai.apiKey || undefined,
+    model: translateCfg.openai.model || undefined,
+  };
+}
+/// 英文短词（优先词典）：无中文、≤40 字符、以字母开头、只含字母/连字符/单空格。
+function isShortEnglish(s) {
+  const t = s.trim();
+  return t.length > 0 && t.length <= 40 && /^[A-Za-z][A-Za-z\- ]*$/.test(t) && !/ {2,}/.test(t);
+}
+const lookupState = { word: "", target: "auto", dict: null, trans: "", transErr: "" };
+function openLookup(text) {
+  const w = String(text || "").trim();
+  if (!w) { toast("请先选中要查的词或句子"); return; }
+  lookupState.word = w;
+  lookupState.target = translateCfg.targetLang;
+  $("lookupWord").textContent = w.length > 60 ? w.slice(0, 60) + "…" : w;
+  $("lookupTarget").value = lookupState.target;
+  $("lookupPanel").hidden = false;
+  runLookup();
+}
+function closeLookup() { $("lookupPanel").hidden = true; }
+async function runLookup() {
+  const w = lookupState.word;
+  const body = $("lookupBody");
+  lookupState.dict = null; lookupState.trans = ""; lookupState.transErr = "";
+  body.innerHTML = '<div class="lookup-load">查询中…</div>';
+  const wantDict = w.length <= 40; // 长句只翻译，不查词典
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const jobs = [];
+  if (wantDict) {
+    jobs.push(invoke("dict_lookup", { word: w })
+      .then((r) => { lookupState.dict = r; renderLookup(); }) // 本地词典先渲染
+      .catch((e) => { lookupState.dict = { error: String(e) }; renderLookup(); }));
+  }
+  if (offline) {
+    lookupState.transErr = "当前离线：已优先显示本地词典结果，联网后可重试翻译。";
+    renderLookup();
+  } else {
+    jobs.push(invoke("translate_text", { req: trRequest(w, lookupState.target) })
+      .then((t) => { lookupState.trans = t; renderLookup(); })
+      .catch((e) => { lookupState.transErr = String(e); renderLookup(); }));
+  }
+  await Promise.all(jobs);
+  renderLookup();
+}
+function speakWord(w) {
+  const text = String(w || "").trim();
+  if (!text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = /[\u4e00-\u9fff]/.test(text) ? "zh-CN" : "en-US";
+    u.rate = 0.9;
+    window.speechSynthesis.speak(u);
+  } catch (e) { toast("发音失败：" + e); }
+}
+const KIND_LABEL = { pronunciation: "读音", definition: "释义", translation: "双语" };
+function hitHtml(hit) {
+  const py = (hit.pinyin && hit.pinyin.length)
+    ? `<div class="lk-py">${hit.pinyin.map((p) => `<span class="lk-pychip">${escHtml(p)}</span>`).join("")}</div>` : "";
+  const ph = (hit.phonetic && hit.kind !== "pronunciation")
+    ? `<div class="lk-ph">${escHtml(hit.phonetic)}</div>` : "";
+  const def = hit.definition ? `<div class="lk-def">${escHtml(hit.definition).replace(/\n/g, "<br>")}</div>` : "";
+  const lic = hit.license ? `<span class="lk-lic">${escHtml(hit.license)}</span>` : "";
+  return `<div class="lk-entry"><div class="lk-word">${escHtml(hit.word)}<span class="lk-dict">${escHtml(hit.dict)}</span>${lic}<button class="lk-speak" data-speak="${escHtml(hit.word)}" title="发音">🔊</button></div>${py}${ph}${def}</div>`;
+}
+function dictSectionHtml() {
+  const d = lookupState.dict;
+  if (!d) return "";
+  if (d.error) return `<div class="lk-sec"><div class="lk-h">词典</div><div class="lk-err">${escHtml(d.error)}</div></div>`;
+  let h = '<div class="lk-sec"><div class="lk-h">词典</div>';
+  const exact = d.exact || [];
+  const prefix = d.prefix || [];
+  // 按 kind 分组：读音 → 释义 → 双语 → 其它。
+  const order = ["pronunciation", "definition", "translation"];
+  const groups = {};
+  for (const hit of exact) (groups[hit.kind || "definition"] ||= []).push(hit);
+  const kinds = order.filter((k) => groups[k]).concat(Object.keys(groups).filter((k) => !order.includes(k)));
+  for (const k of kinds) {
+    h += `<div class="lk-kind">${escHtml(KIND_LABEL[k] || k)}</div>`;
+    for (const hit of groups[k]) h += hitHtml(hit);
+  }
+  // 单汉字拼音兜底（无词典命中时）。
+  if (!exact.length && d.pinyin && d.pinyin.length) {
+    h += `<div class="lk-kind">读音</div><div class="lk-entry"><div class="lk-word">${escHtml(d.word)}<span class="lk-dict">拼音兜底</span><button class="lk-speak" data-speak="${escHtml(d.word)}" title="发音">🔊</button></div><div class="lk-py">${d.pinyin.map((p) => `<span class="lk-pychip">${escHtml(p)}</span>`).join("")}</div></div>`;
+  }
+  if (d.online) {
+    h += `<div class="lk-entry"><div class="lk-word">在线词典<span class="lk-dict">dictionaryapi.dev</span></div><div class="lk-def">${escHtml(d.online).replace(/\n/g, "<br>")}</div></div>`;
+  }
+  if (!exact.length && !d.online && !(d.pinyin && d.pinyin.length)) {
+    // 有启用词典但没查到 ≠ 没装词典：两种空态分开提示。
+    h += (d.enabledCount > 0)
+      ? '<div class="lk-empty">本地词典无该词条，可看下方翻译结果，或在 设置→翻译与词典 下载更大的词典</div>'
+      : '<div class="lk-empty">未导入或启用词典，可在 设置→翻译与词典 导入/启用内置词典</div>';
+  }
+  if (prefix.length) {
+    h += '<div class="lk-prefix">前缀：' + prefix.map((p) => `<button class="lk-pf" data-w="${escHtml(p.word)}">${escHtml(p.word)}</button>`).join("") + "</div>";
+  }
+  h += "</div>";
+  return h;
+}
+function transSectionHtml() {
+  const engineLabel = translateCfg.engine === "openai" ? "自定义接口" : "免费 MyMemory";
+  // 中文词本地词典无命中时，翻译就是兜底来源，明确标出来。
+  const d = lookupState.dict;
+  const fallback = d && !d.error && !(d.exact || []).length && /[\u4e00-\u9fff]/.test(lookupState.word);
+  let h = `<div class="lk-sec"><div class="lk-h">翻译<span class="lk-dict">${engineLabel}</span>${fallback ? '<span class="lk-dict">翻译兜底</span>' : ""}</div>`;
+  if (lookupState.transErr) {
+    h += `<div class="lk-err">${escHtml(lookupState.transErr)}</div>`;
+    h += '<div class="lk-errbtns"><button class="lk-mini" id="lkRetry">重试</button><button class="lk-mini" id="lkSwitch">切换引擎</button><button class="lk-mini" id="lkOpenSet">打开设置</button></div>';
+  } else if (lookupState.trans) {
+    h += `<div class="lk-def lk-trans">${escHtml(lookupState.trans).replace(/\n/g, "<br>")}</div>`;
+  } else {
+    h += '<div class="lk-empty">翻译中…</div>';
+  }
+  h += "</div>";
+  return h;
+}
+function isSingleToken(s) {
+  const t = String(s || "").trim();
+  if (/^[\u4e00-\u9fff]$/.test(t)) return true; // 单汉字
+  return /^[A-Za-z][A-Za-z'-]*$/.test(t); // 单个英文单词
+}
+function renderLookup() {
+  // 单字/单词：词典在前；短语/句子：翻译在前。
+  const dictFirst = isSingleToken(lookupState.word) || isShortEnglish(lookupState.word);
+  $("lookupBody").innerHTML = dictFirst
+    ? dictSectionHtml() + transSectionHtml()
+    : transSectionHtml() + dictSectionHtml();
+  for (const b of $("lookupBody").querySelectorAll(".lk-pf")) {
+    b.onclick = () => { lookupState.word = b.dataset.w; $("lookupWord").textContent = b.dataset.w; runLookup(); };
+  }
+  for (const b of $("lookupBody").querySelectorAll(".lk-speak")) {
+    b.onclick = () => speakWord(b.dataset.speak);
+  }
+  const retry = $("lkRetry"); if (retry) retry.onclick = () => runLookup();
+  const sw = $("lkSwitch"); if (sw) sw.onclick = () => { translateCfg.engine = translateCfg.engine === "openai" ? "free" : "openai"; saveTranslateCfg(); runLookup(); };
+  const os = $("lkOpenSet"); if (os) os.onclick = () => { closeLookup(); openUiSettings(); switchUiPane("translate"); };
+}
+function lookupPlainText() {
+  const parts = [];
+  const d = lookupState.dict;
+  if (d && !d.error) {
+    for (const hit of d.exact || []) {
+      const py = (hit.pinyin && hit.pinyin.length) ? " " + hit.pinyin.join(" ") : "";
+      const ph = hit.phonetic ? " " + hit.phonetic : "";
+      parts.push(`【${hit.dict}】${hit.word}${ph}${py}\n${hit.definition}`);
+    }
+    if (d.pinyin && d.pinyin.length && !(d.exact || []).length) parts.push(`【拼音】${d.word} ${d.pinyin.join(" ")}`);
+    if (d.online) parts.push(`【在线词典】\n${d.online}`);
+  }
+  if (lookupState.trans) parts.push(`【翻译】\n${lookupState.trans}`);
+  return parts.join("\n\n");
+}
+// 面板按钮
+$("lookupClose").onclick = closeLookup;
+$("lookupSettings").onclick = () => { closeLookup(); openUiSettings(); switchUiPane("translate"); };
+$("lookupTarget").onchange = () => { lookupState.target = $("lookupTarget").value; runLookup(); };
+$("lookupRetranslate").onclick = () => runLookup();
+$("lookupCopy").onclick = async () => {
+  const txt = lookupPlainText();
+  if (!txt) { toast("暂无可复制的结果"); return; }
+  toast((await copyText(txt)) ? "已复制到剪贴板" : "复制失败，请手动复制");
+};
+document.addEventListener("mousedown", (ev) => {
+  if (!$("lookupPanel").hidden && !ev.target.closest("#lookupPanel") && !ev.target.closest("#selBar")) closeLookup();
+});
+// 划词浮层「查词/翻译」入口
+$("selTranslate") && ($("selTranslate").onclick = () => {
+  const spot = selSpot;
+  hideSelBtn();
+  openLookup(spot ? spot.text : "");
+});
+// 朗读运行时状态（提前声明，自动翻页互斥会在初始化期读到它）。
+// abortToken：停止/切书/切章时自增，旧回调凭它作废，防止旧 onended 推进新队列。
+const ttsState = {
+  active: false, paused: false, loading: false, engine: "system",
+  queue: [], idx: 0, chapIdx: 0, currentEl: null,
+  audio: null, audioUrl: null, utter: null, prefetch: null, abortToken: 0,
+};
 
 // ---------- R7 B3-04 每本书独立设置 ----------
 // globalRset = 全局（localStorage），rset = 当前生效；本开关打开后改设置只写这本书
@@ -9670,7 +9996,97 @@ $("rsetTabs").onclick = (ev) => {
   for (const x of $("rsetTabs").children) x.classList.toggle("on", x === b);
   for (const p of $("rsetPanel").querySelectorAll(".pane"))
     p.classList.toggle("on", p.dataset.pane === b.dataset.tab);
+  if (b.dataset.tab === "tts") fillTtsSettings();
 };
+
+// ---------- 0.2.12 朗读设置面板 ----------
+function ttsFillVoiceSelect() {
+  const sel = $("rsTtsVoice");
+  if (!sel) return;
+  sel.innerHTML = "";
+  const eng = ttsCfg.engine;
+  if (eng === "system") {
+    let vs = [];
+    try { vs = (window.speechSynthesis.getVoices() || []).filter((v) => /^zh/i.test(v.lang)); } catch (e) {}
+    if (!vs.length) { const o = document.createElement("option"); o.value = ""; o.textContent = "系统默认中文语音"; sel.appendChild(o); }
+    for (const v of vs) { const o = document.createElement("option"); o.value = v.name; o.textContent = `${v.name}（${v.lang}）`; sel.appendChild(o); }
+    sel.disabled = false;
+  } else if (eng === "edge") {
+    for (const v of TTS_EDGE_VOICES) { const o = document.createElement("option"); o.value = v.id; o.textContent = v.name; sel.appendChild(o); }
+    sel.disabled = false;
+  } else {
+    const o = document.createElement("option"); o.value = ttsCfg.custom.voice || "alloy"; o.textContent = `自定义：${ttsCfg.custom.voice || "alloy"}（在下方填写）`; sel.appendChild(o);
+    sel.disabled = true;
+  }
+  sel.value = ttsCfg.voice || (sel.options[0] ? sel.options[0].value : "");
+}
+
+function fillTtsSettings() {
+  for (const b of $("rsTtsEngine").children) b.classList.toggle("on", b.dataset.val === ttsCfg.engine);
+  ttsFillVoiceSelect();
+  $("rsTtsRate").value = ttsCfg.rate;
+  $("rsTtsRateV").textContent = ttsCfg.rate.toFixed(1) + "×";
+  $("rsTtsPitch").value = ttsCfg.pitch;
+  $("rsTtsPitchV").textContent = ttsCfg.pitch.toFixed(1) + "×";
+  $("rsTtsAutoTurn").checked = !!ttsCfg.autoTurn;
+  $("rsTtsCustom").hidden = ttsCfg.engine !== "custom";
+  $("rsTtsBaseUrl").value = ttsCfg.custom.baseUrl || "";
+  $("rsTtsApiKey").value = "";
+  $("rsTtsApiKey").placeholder = ttsCfg.custom.apiKey ? "已保存（留空不修改）" : "sk-...";
+  $("rsTtsModel").value = ttsCfg.custom.model || "tts-1";
+  $("rsTtsCustomVoice").value = ttsCfg.custom.voice || "alloy";
+  // 未配置 custom 时禁用自定义引擎选项并说明原因
+  const customBtn = $("rsTtsEngine").querySelector('[data-val="custom"]');
+  const ready = !!(ttsCfg.custom.baseUrl && ttsCfg.custom.apiKey);
+  if (customBtn) {
+    customBtn.title = ready ? "自定义 OpenAI 兼容接口" : "需先在下方填写 Base URL 与 API Key";
+    customBtn.classList.toggle("disabled", !ready && ttsCfg.engine !== "custom");
+  }
+}
+
+$("rsTtsEngine").onclick = (ev) => {
+  const b = ev.target.closest("button[data-val]");
+  if (!b) return;
+  ttsCfg.engine = b.dataset.val;
+  if (ttsCfg.engine === "edge" && !ttsCfg.voice) ttsCfg.voice = TTS_EDGE_VOICES[0].id;
+  if (ttsCfg.engine === "system") ttsCfg.voice = "";
+  saveTtsCfg(); fillTtsSettings();
+};
+$("rsTtsVoice").onchange = () => { ttsCfg.voice = $("rsTtsVoice").value; saveTtsCfg(); };
+$("rsTtsRate").oninput = () => { ttsCfg.rate = +$("rsTtsRate").value; $("rsTtsRateV").textContent = ttsCfg.rate.toFixed(1) + "×"; saveTtsCfg(); };
+$("rsTtsPitch").oninput = () => { ttsCfg.pitch = +$("rsTtsPitch").value; $("rsTtsPitchV").textContent = ttsCfg.pitch.toFixed(1) + "×"; saveTtsCfg(); };
+$("rsTtsAutoTurn").onchange = () => { ttsCfg.autoTurn = $("rsTtsAutoTurn").checked; saveTtsCfg(); };
+$("rsTtsBaseUrl").onchange = () => { ttsCfg.custom.baseUrl = $("rsTtsBaseUrl").value.trim(); saveTtsCfg(); fillTtsSettings(); };
+$("rsTtsApiKey").onchange = () => { const v = $("rsTtsApiKey").value.trim(); if (v) { ttsCfg.custom.apiKey = v; saveTtsCfg(); } $("rsTtsApiKey").value = ""; fillTtsSettings(); };
+$("rsTtsModel").onchange = () => { ttsCfg.custom.model = $("rsTtsModel").value.trim() || "tts-1"; saveTtsCfg(); };
+$("rsTtsCustomVoice").onchange = () => { ttsCfg.custom.voice = $("rsTtsCustomVoice").value.trim() || "alloy"; saveTtsCfg(); ttsFillVoiceSelect(); };
+$("rsTtsTest").onclick = async () => {
+  const msg = $("rsTtsTestMsg");
+  msg.hidden = false; msg.textContent = "正在合成「你好」…";
+  try {
+    const buf = await invoke("tts_synthesize", { req: {
+      engine: "custom", text: "你好，欢迎使用书格朗读。",
+      voice: ttsCfg.custom.voice || "alloy", rate: ttsCfg.rate, pitch: ttsCfg.pitch,
+      baseUrl: ttsCfg.custom.baseUrl, apiKey: ttsCfg.custom.apiKey, model: ttsCfg.custom.model || "tts-1",
+    } });
+    const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
+    const a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    await a.play();
+    msg.textContent = "测试成功：已播放合成音频。";
+  } catch (e) {
+    msg.textContent = "测试失败：" + String((e && e.message) || e);
+  }
+};
+// 系统语音列表异步就绪后刷新下拉
+try { window.speechSynthesis.addEventListener("voiceschanged", () => { if (ttsCfg.engine === "system" && $("rsTtsVoice")) ttsFillVoiceSelect(); }); } catch (e) {}
+// 辅助面板里的「语音朗读」入口：跳到朗读 tab
+$("rsOpenTts") && ($("rsOpenTts").onclick = () => {
+  for (const x of $("rsetTabs").children) x.classList.toggle("on", x.dataset.tab === "tts");
+  for (const p of $("rsetPanel").querySelectorAll(".pane")) p.classList.toggle("on", p.dataset.pane === "tts");
+  fillTtsSettings();
+});
+$("rsOpenTranslate") && ($("rsOpenTranslate").onclick = () => { openUiSettings(); switchUiPane("translate"); });
 $("rsetFont").onchange = () => {
   rset.font = $("rsetFont").value;
   applyRset();
@@ -9789,7 +10205,7 @@ $("rsetRCol").onclick = (ev) => {
   rset.rulerCol = b.dataset.val;
   applyRset();
 };
-$("rsAuto").onchange = () => { rset.auto = $("rsAuto").checked; applyRset(); };
+$("rsAuto").onchange = () => { rset.auto = $("rsAuto").checked; if (rset.auto && ttsState.active) ttsStop(); applyRset(); };
 $("rsAs").oninput = () => {
   rset.autoSec = +$("rsAs").value;
   autoLeft = rset.autoSec;
@@ -9901,10 +10317,14 @@ $("rulerBtn").onclick = () => {
   applyRset();
 };
 
-// 0.2.10：TTS 耳机占位——功能后续接入，先给入口并提示
-$("ttsBtn") && ($("ttsBtn").onclick = () => toast("朗读将在后续版本支持"));
+// 0.2.12：TTS 耳机按钮 ——  idle 开始朗读，playing 暂停，paused 继续（停止在迷你控制条）
+$("ttsBtn") && ($("ttsBtn").onclick = () => ttsToggle());
 // 0.2.10 任务B：翻译入口占位（与朗读一样，功能留到后续版本）
-$("trBtn") && ($("trBtn").onclick = () => toast("翻译将在后续版本支持"));
+$("trBtn") && ($("trBtn").onclick = () => {
+  const inPdf = !!(pdfx && !$("pdfx").hidden);
+  const sel = inPdf ? window.getSelection() : readerSelection();
+  openLookup(sel ? String(sel).trim() : "");
+});
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "r" && ev.key !== "R") return;
@@ -10373,6 +10793,7 @@ function autoNudge(faster) {
 function startAuto() {
   stopAuto();
   if (!rset.auto || !curKey) return syncAutoBtn();
+  if (ttsState.active) ttsStop(); // 自动翻页启动时停掉朗读，避免两个定时器同时翻页
   const pxOn = $("pdfx") && !$("pdfx").hidden;
   if (pxOn || isPaged()) {
     // 0.2.5：PDF 与 EPUB 分页一样走「每 N 秒翻一页」离散定时器，共用速度设置
@@ -10420,6 +10841,7 @@ function resetAutoClock(ev) {
 
 $("autoBtn").onclick = () => {
   rset.auto = !rset.auto;
+  if (rset.auto && ttsState.active) ttsStop(); // 与朗读互斥
   applyRset();
 };
 
@@ -10432,6 +10854,320 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "[") autoNudge(true);
   else if (ev.key === "]") autoNudge(false);
 });
+
+// ---------- 0.2.12 朗读 TTS 引擎 ----------
+// 三引擎统一播放接口：system 走 speechSynthesis（离线）；edge/custom 走后端
+// tts_synthesize 拿 mp3 二进制 → Blob → Audio。切句排队、高亮跟随、自动翻页互斥。
+const ttsSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function ttsSectionOf(idx) {
+  const root = $("bookHost").shadowRoot;
+  return root ? root.querySelector(`.chap[data-idx="${idx}"]`) : null;
+}
+
+// 取一节里的「叶子朗读块」：候选块中不含其它候选块的那些，避免 li>p 重复朗读。
+function ttsBlocksOf(sec) {
+  if (!sec) return [];
+  const all = Array.from(sec.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,figcaption,dt,dd,td,th"));
+  const out = [];
+  for (const el of all) {
+    if (el.closest("title,style,script,head")) continue;
+    if (all.some((o) => o !== el && el.contains(o))) continue;
+    const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+    if (text) out.push({ el, text });
+  }
+  return out;
+}
+
+// 按 。！？!?；;\n 切句，单句 ≤ 200 字；过长再按逗号/空格硬切。
+function ttsSplit(text) {
+  const parts = text.split(/(?<=[。！？!?；;\n])/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  for (let p of parts) {
+    while (p.length > 200) {
+      let cut = p.lastIndexOf("，", 200);
+      if (cut < 80) cut = p.lastIndexOf(",", 200);
+      if (cut < 80) cut = p.lastIndexOf(" ", 200);
+      if (cut < 80) cut = 200;
+      out.push(p.slice(0, cut + 1).trim());
+      p = p.slice(cut + 1).trim();
+    }
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+function ttsQueueChapter(idx, fromBlock) {
+  const blocks = ttsBlocksOf(ttsSectionOf(idx));
+  const q = [];
+  blocks.forEach((b, bi) => {
+    if (bi < (fromBlock || 0)) return;
+    for (const s of ttsSplit(b.text)) q.push({ el: b.el, text: s, chap: idx });
+  });
+  return q;
+}
+
+function ttsCurrentChapIdx() {
+  if (isPaged()) return paged.idx;
+  const sec = curSection || ttsSectionOf(0);
+  const i = sec ? Number(sec.dataset.idx) : 0;
+  return Number.isFinite(i) ? i : 0;
+}
+
+function ttsBlockPage(el) {
+  const root = $("bookHost").shadowRoot;
+  const flow = root && root.querySelector(".flow");
+  if (!flow || !paged.step) return 0;
+  const x = el.getBoundingClientRect().left - flow.getBoundingClientRect().left;
+  return Math.floor(Math.max(0, x) / paged.step);
+}
+
+// 从当前阅读位置所在块开始：分页取当前页第一块，滚动取视口顶部第一块。
+function ttsStartBlock(idx) {
+  const blocks = ttsBlocksOf(ttsSectionOf(idx));
+  if (!blocks.length) return 0;
+  if (isPaged()) {
+    for (let i = 0; i < blocks.length; i++) if (ttsBlockPage(blocks[i].el) >= paged.page) return i;
+    return 0;
+  }
+  const top = $("pages").getBoundingClientRect().top;
+  for (let i = 0; i < blocks.length; i++) if (blocks[i].el.getBoundingClientRect().bottom >= top + 4) return i;
+  return 0;
+}
+
+function ttsPickSystemVoice() {
+  try {
+    const vs = window.speechSynthesis.getVoices() || [];
+    if (ttsCfg.voice) { const m = vs.find((v) => v.name === ttsCfg.voice); if (m) return m; }
+    return vs.find((v) => /zh[-_]CN/i.test(v.lang)) || vs.find((v) => /^zh/i.test(v.lang)) || null;
+  } catch (e) { return null; }
+}
+
+function ttsHighlight(el) {
+  ttsClearHighlight();
+  if (el) { el.classList.add("tts-sentence"); ttsState.currentEl = el; }
+}
+function ttsClearHighlight() {
+  if (ttsState.currentEl) { try { ttsState.currentEl.classList.remove("tts-sentence"); } catch (e) {} ttsState.currentEl = null; }
+}
+
+function ttsEnsureVisible(el) {
+  if (!el || !ttsCfg.autoTurn) return;
+  if (isPaged()) {
+    const pg = ttsBlockPage(el);
+    if (pg !== paged.page && pg >= 0 && pg < paged.total) goPage(pg, true);
+  } else {
+    try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+  }
+}
+
+// 后端合成（edge/custom），返回 ArrayBuffer。
+async function ttsFetch(text) {
+  const eng = ttsState.engine;
+  const args = {
+    engine: eng, text,
+    voice: eng === "edge" ? (ttsCfg.voice || "zh-CN-XiaoxiaoNeural") : (ttsCfg.custom.voice || "alloy"),
+    rate: ttsCfg.rate, pitch: ttsCfg.pitch,
+  };
+  if (eng === "custom") {
+    args.baseUrl = ttsCfg.custom.baseUrl;
+    args.apiKey = ttsCfg.custom.apiKey;
+    args.model = ttsCfg.custom.model;
+  }
+  return await invoke("tts_synthesize", { req: args });
+}
+
+function ttsPrefetch(idx, token) {
+  if (ttsState.engine === "system") return;
+  const item = ttsState.queue[idx];
+  if (!item) return;
+  ttsFetch(item.text).then((buf) => {
+    if (token === ttsState.abortToken) ttsState.prefetch = { idx, buf };
+  }).catch(() => {});
+}
+
+function ttsPlaySystem(item, token) {
+  try { window.speechSynthesis.cancel(); } catch (e) {}
+  const u = new SpeechSynthesisUtterance(item.text);
+  u.lang = "zh-CN"; u.rate = ttsCfg.rate; u.pitch = ttsCfg.pitch;
+  const v = ttsPickSystemVoice(); if (v) u.voice = v;
+  u.onend = () => { if (token === ttsState.abortToken) ttsNext(); };
+  u.onerror = (e) => {
+    if (token !== ttsState.abortToken) return;
+    if (e && (e.error === "interrupted" || e.error === "canceled")) return;
+    ttsNext();
+  };
+  ttsState.utter = u;
+  try { window.speechSynthesis.speak(u); } catch (e) { toast("系统朗读不可用"); ttsStop(); }
+}
+
+async function ttsPlayRemote(item, token) {
+  ttsState.loading = true; ttsSyncBtn();
+  try {
+    let buf = null;
+    if (ttsState.prefetch && ttsState.prefetch.idx === ttsState.idx) { buf = ttsState.prefetch.buf; ttsState.prefetch = null; }
+    if (!buf) buf = await ttsFetch(item.text);
+    if (token !== ttsState.abortToken || !ttsState.active) return;
+    ttsState.loading = false;
+    const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
+    const audio = new Audio(url);
+    ttsState.audio = audio; ttsState.audioUrl = url;
+    audio.onended = () => { if (token === ttsState.abortToken) ttsNext(); };
+    audio.onerror = () => { if (token === ttsState.abortToken) { toast("音频播放失败"); ttsNext(); } };
+    await audio.play();
+    ttsSyncBtn();
+  } catch (e) {
+    if (token !== ttsState.abortToken) return;
+    ttsState.loading = false;
+    const msg = String((e && e.message) || e);
+    if (ttsState.engine !== "system") {
+      ttsState.engine = "system";
+      toast(`${msg}；已临时切到系统朗读`);
+      ttsSyncBtn();
+      ttsPlaySystem(item, token);
+    } else { toast(msg); ttsStop(); }
+  }
+}
+
+function ttsPlayCurrent() {
+  const token = ttsState.abortToken;
+  if (!ttsState.active || ttsState.paused) return;
+  const item = ttsState.queue[ttsState.idx];
+  if (!item) { ttsAdvanceChapter(); return; }
+  ttsHighlight(item.el);
+  ttsEnsureVisible(item.el);
+  if (ttsState.engine === "system") ttsPlaySystem(item, token);
+  else { ttsPlayRemote(item, token); ttsPrefetch(ttsState.idx + 1, token); }
+  ttsSyncBar();
+}
+
+function ttsNext() {
+  if (!ttsState.active || ttsState.paused) return;
+  ttsState.idx++;
+  if (ttsState.idx >= ttsState.queue.length) { ttsAdvanceChapter(); return; }
+  ttsPlayCurrent();
+}
+
+async function ttsAdvanceChapter() {
+  const token = ttsState.abortToken;
+  let next = ttsState.chapIdx + 1;
+  while (next < chapters.length) {
+    // 空章（扉页/封面/空白）直接跳过，不渲染不等待，避免逐章 450ms 拖慢起播
+    if (!chapterPlain(next).trim()) { next++; continue; }
+    ttsState.chapIdx = next;
+    if (isPaged()) { buildPagedChapter(next, 0); await ttsSleep(450); }
+    else { scrollToHref(chapters[next].href, 0); await ttsSleep(120); }
+    if (token !== ttsState.abortToken || !ttsState.active) return;
+    const q = ttsQueueChapter(next, 0);
+    if (q.length) { ttsState.queue = q; ttsState.idx = 0; ttsSyncBtn(); ttsShowBar(); ttsPlayCurrent(); return; }
+    next++;
+  }
+  toast("已朗读到全书末尾");
+  ttsStop();
+}
+
+async function ttsStart() {
+  if (!curKey || !readerActive()) return;
+  if (capOf("tts") !== true) { capToast("tts"); return; }
+  if (rset.auto) { rset.auto = false; stopAuto(); applyRset(); } // 与自动翻页互斥
+  ttsStop(true);
+  const token = ++ttsState.abortToken;
+  ttsState.active = true; ttsState.paused = false; ttsState.engine = ttsCfg.engine;
+  const idx = ttsCurrentChapIdx();
+  if (isPaged()) { if (paged.idx !== idx) { buildPagedChapter(idx, 0); await ttsSleep(420); } }
+  else await ensureFlowBuilt();
+  if (token !== ttsState.abortToken || !ttsState.active) return;
+  ttsState.chapIdx = idx;
+  ttsState.queue = ttsQueueChapter(idx, ttsStartBlock(idx));
+  ttsState.idx = 0;
+  if (!ttsState.queue.length) { ttsAdvanceChapter(); return; } // 当前章无文字（扉页/封面）→ 向后找有正文的章
+  ttsSyncBtn(); ttsShowBar();
+  ttsPlayCurrent();
+}
+
+function ttsPause() {
+  if (!ttsState.active || ttsState.paused) return;
+  ttsState.paused = true;
+  if (ttsState.engine === "system") {
+    // 系统引擎的 pause()/resume() 在部分 WebView2 环境不可靠（resume 后无续播甚至卡死）。
+    // 改为取消当前句并记住句索引：abortToken++ 让被 cancel 的旧 onend/onerror 全部失效，
+    // 继续时从当前句重新 speak()，不丢句、不串回调。
+    ttsState.abortToken++;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    ttsState.utter = null;
+  } else if (ttsState.audio) ttsState.audio.pause();
+  ttsSyncBtn(); ttsSyncBar();
+}
+function ttsResume() {
+  if (!ttsState.active || !ttsState.paused) return;
+  ttsState.paused = false;
+  if (ttsState.engine === "system") {
+    // 清掉任何残留语音后，从 ttsState.idx 指向的当前句重新起播（ttsPlayCurrent 会取新 token）。
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    ttsPlayCurrent();
+  } else if (ttsState.audio) ttsState.audio.play().catch(() => {});
+  ttsSyncBtn(); ttsSyncBar();
+}
+
+function ttsStop() {
+  ttsState.abortToken++;
+  ttsState.active = false; ttsState.paused = false; ttsState.loading = false;
+  ttsState.queue = []; ttsState.idx = 0; ttsState.prefetch = null; ttsState.utter = null;
+  try { window.speechSynthesis.cancel(); } catch (e) {}
+  if (ttsState.audio) { try { ttsState.audio.pause(); } catch (e) {} ttsState.audio = null; }
+  if (ttsState.audioUrl) { try { URL.revokeObjectURL(ttsState.audioUrl); } catch (e) {} ttsState.audioUrl = null; }
+  ttsClearHighlight();
+  ttsSyncBtn(); ttsHideBar();
+}
+
+function ttsToggle() {
+  if (capOf("tts") !== true) { capToast("tts"); return; }
+  if (!ttsState.active) { ttsStart(); return; }
+  if (ttsState.paused) ttsResume(); else ttsPause();
+}
+
+// 顶栏耳机按钮图标随状态切换：idle 耳机 / playing 暂停 / paused 播放 / loading  spinner。
+const TTS_ICO_HEADPHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>';
+const TTS_ICO_PAUSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="8.5" y1="5" x2="8.5" y2="19"/><line x1="15.5" y1="5" x2="15.5" y2="19"/></svg>';
+const TTS_ICO_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>';
+function ttsSyncBtn() {
+  const b = $("ttsBtn");
+  if (!b) return;
+  const on = ttsState.active;
+  b.classList.toggle("on", on);
+  b.classList.toggle("running", on && !ttsState.paused);
+  let title = "朗读", ico = TTS_ICO_HEADPHONE;
+  if (on && ttsState.loading) { title = "朗读合成中…"; ico = TTS_ICO_PAUSE; }
+  else if (on && ttsState.paused) { title = "继续朗读"; ico = TTS_ICO_PLAY; }
+  else if (on) { title = "暂停朗读"; ico = TTS_ICO_PAUSE; }
+  b.title = title; b.setAttribute("aria-label", title);
+  b.innerHTML = ico;
+}
+
+// 迷你控制条：状态 + 暂停/继续 + 停止（动态创建，挂在阅读区底部）。
+function ttsBarEl() {
+  let bar = $("ttsBar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "ttsBar"; bar.className = "tts-bar"; bar.hidden = true;
+    bar.innerHTML = '<span class="tts-bar-state"></span><button class="tts-bar-toggle" title="暂停/继续"></button><button class="tts-bar-stop" title="停止朗读">停止</button>';
+    const host = $("reader");
+    if (host) host.appendChild(bar);
+    bar.querySelector(".tts-bar-toggle").onclick = () => ttsToggle();
+    bar.querySelector(".tts-bar-stop").onclick = () => ttsStop();
+  }
+  return bar;
+}
+function ttsShowBar() { const b = ttsBarEl(); if (b) b.hidden = false; ttsSyncBar(); }
+function ttsHideBar() { const b = $("ttsBar"); if (b) b.hidden = true; }
+function ttsSyncBar() {
+  const b = $("ttsBar");
+  if (!b || b.hidden) return;
+  const engName = { system: "系统语音", edge: "Edge TTS", custom: "自定义接口" }[ttsState.engine] || ttsState.engine;
+  const st = ttsState.loading ? "合成中…" : (ttsState.paused ? "已暂停" : "朗读中");
+  b.querySelector(".tts-bar-state").textContent = `${st} · ${engName} · 第 ${ttsState.chapIdx + 1} 章`;
+  b.querySelector(".tts-bar-toggle").textContent = ttsState.paused ? "继续" : "暂停";
+}
 
 // ---------- 全书搜索：单个文档直接扫文本，跨章命中 ----------
 let findHits = [];
@@ -11925,6 +12661,15 @@ function np2Locate(key, title, href, ratio) {
     arg.href = String(href).split("#char_offset=")[0];
     arg.ratio = Number(ratio) || 0;
   }
+  // 0.2.12：原窗口内打开时直接内嵌定位，不另开窗口（与退回内嵌分支同一套 openBook+seek）
+  if (readerWindowMode() === "inline") {
+    if (!bk) return;
+    closeNotes();
+    openBook(bk).then(() => {
+      if (arg.href) applyReaderSeek({ href: arg.href, ratio: arg.ratio });
+    });
+    return;
+  }
   invoke("open_reader_window", arg).catch(async (e) => {
     console.warn("阅读窗口开不出来，退回内嵌", e);
     if (bk) {
@@ -12313,6 +13058,10 @@ $("np2ClearSel") && ($("np2ClearSel").onclick = () => {
 let qTimer = 0;
 $("q").addEventListener("input", () => {
   clearTimeout(qTimer);
+  if (searchMode === "fulltext") {
+    qTimer = setTimeout(() => { qTimer = 0; runFullTextSearch(); }, 250);
+    return;
+  }
   qTimer = setTimeout(() => { qTimer = 0; refresh(); }, 180);
 });
 $("q").addEventListener("keydown", (ev) => {
@@ -12320,10 +13069,12 @@ $("q").addEventListener("keydown", (ev) => {
     clearTimeout(qTimer);
     qTimer = 0;
     $("q").value = "";
+    if (searchMode === "fulltext") { $("ftPanel").hidden = true; $("searchBox").classList.remove("has"); refresh(); return; }
     refresh();
   } else if (ev.key === "Enter") {
     clearTimeout(qTimer);
     qTimer = 0;
+    if (searchMode === "fulltext") { runFullTextSearch(); return; }
     refresh(); // 回车立即搜索，不等防抖
     // 只有一本命中时直接打开，省一次点击
     if (books.length === 1) openBook(books[0]);
@@ -12333,8 +13084,144 @@ $("qclear").onclick = () => {
   clearTimeout(qTimer);
   $("q").value = "";
   $("q").focus();
+  if (searchMode === "fulltext") { $("ftPanel").hidden = true; $("searchBox").classList.remove("has"); refresh(); return; }
   refresh();
 };
+
+// ---------- 0.2.12 书内全文搜索（FTS5 trigram，2 字走 LIKE 回退） ----------
+// 模式按钮在输入框右侧；全文模式不改变书架过滤，结果列在输入框下方的面板里。
+// 片段里的 `<mark>` 是后端加的高亮标记，前端先整体转义再把这一对标签放回来。
+let ftTimer = 0, ftSeq = 0, ftIndexing = false;
+
+function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function renderMark(s) {
+  return escHtml(s).replace(/&lt;(\/?)mark&gt;/g, "<$1mark>");
+}
+
+function applySearchMode() {
+  const full = searchMode === "fulltext";
+  const m = $("qmode");
+  if (m) {
+    m.classList.toggle("on", full);
+    m.textContent = full ? "全文" : "书名";
+    m.title = full ? "当前：搜书内全文（点击切回书名 / 作者）" : "当前：搜书名 / 作者（点击切换为书内全文）";
+  }
+  $("q").placeholder = full ? "搜索书内全文（至少 2 个字）..." : "搜索书名、作者、标签或 ISBN...";
+  $("ftPanel").hidden = true;
+  if (full) runFullTextSearch();
+  else if (baseBooks.length) refresh();
+}
+
+async function fetchIndexStatus() {
+  try { return await invoke("search_index_status"); } catch (e) { return null; }
+}
+
+function renderFtStatus(st) {
+  const el = $("ftStatus");
+  if (!st) { el.innerHTML = ""; return; }
+  const parts = [];
+  if (st.indexed > 0) parts.push(`已建索引 <b>${st.indexed}</b> / ${st.eligible} 本${st.chars ? `，正文 ${st.chars > 1e6 ? (st.chars / 1e6).toFixed(1) + " M" : Math.round(st.chars / 1e3) + " k"} 字` : ""}`);
+  else parts.push(`还没有建索引（PDF / 漫画不索引）`);
+  if (st.empty) parts.push(`· ${st.empty} 本抽不出正文`);
+  let action = "";
+  if (st.pending > 0) action = st.indexed > 0 ? ` · 待建 ${st.pending} 本 <a id="ftBuild">继续建索引</a>` : ` <a id="ftBuild">立即建索引</a>`;
+  else if (st.indexed > 0 && st.eligible > 0) action = ` · <a id="ftRebuild">重建</a>`;
+  el.innerHTML = `<span>${parts.join(" ")}${action}</span>`;
+  const build = $("ftBuild");
+  if (build) build.onclick = () => buildFullTextIndex(false);
+  const rebuild = $("ftRebuild");
+  if (rebuild) rebuild.onclick = () => buildFullTextIndex(true);
+}
+
+// 建索引：一批 24 本循环到没有待建；rebuild=true 先清空。期间面板底部显示进度。
+async function buildFullTextIndex(rebuild) {
+  if (ftIndexing) return;
+  ftIndexing = true;
+  const el = $("ftStatus");
+  try {
+    if (rebuild) {
+      el.innerHTML = `<span>正在清空并重建索引…</span>`;
+      const r = await invoke("search_rebuild_index");
+      toast(`全文索引重建完成：${r.indexed} 本（${(r.ms / 1000).toFixed(1)} s）`);
+    } else {
+      for (let i = 0; i < 200; i++) {
+        const r = await invoke("search_index_batch", { limit: 24 });
+        const st = await fetchIndexStatus();
+        el.innerHTML = `<span>正在建索引… 本批 ${r.items.length} 本，剩余 ${r.remaining} 本</span>`;
+        if (!st || st.pending <= 0 || r.items.length === 0) break;
+        await new Promise((res) => setTimeout(res, 60));
+      }
+      toast("全文索引建好了");
+    }
+  } catch (e) {
+    toast(`建索引失败：${e}`);
+  }
+  ftIndexing = false;
+  await runFullTextSearch(true);
+}
+
+async function runFullTextSearch(keepQuery) {
+  if (searchMode !== "fulltext") return;
+  const panel = $("ftPanel"), list = $("ftList");
+  const q = (keepQuery ? $("q").value : $("q").value).trim();
+  $("searchBox").classList.toggle("has", !!q);
+  if (q.length < 2) {
+    panel.hidden = true;
+    return;
+  }
+  const seq = ++ftSeq;
+  panel.hidden = false;
+  list.innerHTML = `<div class="ft-empty">正在搜索书内全文…</div>`;
+  const st = await fetchIndexStatus();
+  if (st && st.indexed === 0) {
+    list.innerHTML = `<div class="ft-empty">还没有建全文索引。<br>点下方「立即建索引」，PDF / 漫画会自动跳过。</div>`;
+    renderFtStatus(st);
+    return;
+  }
+  let r;
+  try {
+    r = await invoke("search_library_fulltext", { query: q, limit: 200 });
+  } catch (e) {
+    if (seq !== ftSeq) return;
+    list.innerHTML = `<div class="ft-empty">搜索失败：${escHtml(String(e))}</div>`;
+    renderFtStatus(st);
+    return;
+  }
+  if (seq !== ftSeq) return;
+  if (!r.hits.length) {
+    list.innerHTML = `<div class="ft-empty">没有找到包含「${escHtml(q)}」的书内正文${q.length < 3 ? "（2 个字只能逐字匹配）" : ""}</div>`;
+  } else {
+    list.innerHTML = r.hits
+      .map((h) => `<div class="ft-item" data-key="${escHtml(h.book_key)}" title="点击打开《${escHtml(h.title)}》">
+        <div class="ft-head"><span class="ft-title">${renderMark(h.title) || "(无标题)"}</span><span class="ft-author">${renderMark(h.author)}</span><span class="ft-src">${escHtml(h.source)}</span></div>
+        <div class="ft-snip">${renderMark(h.snippet)}</div></div>`)
+      .join("") + (r.has_more ? `<div class="ft-empty">只显示前 ${r.hits.length} 条（共 ${r.total} 条），换个更具体的词试试</div>` : "");
+    list.querySelectorAll(".ft-item").forEach((el) => {
+      el.onclick = () => {
+        const b = baseBooks.find((x) => x.key === el.dataset.key);
+        if (b) openBook(b, q);
+        else toast("这本书不在当前书架里（可能已移出书库）");
+      };
+    });
+  }
+  renderFtStatus(st);
+}
+
+$("qmode").onclick = () => {
+  searchMode = searchMode === "fulltext" ? "meta" : "fulltext";
+  try { localStorage.setItem("bs.searchMode", searchMode); } catch (e) {}
+  applySearchMode();
+  $("q").focus();
+};
+// 点到面板外面就收起
+document.addEventListener("click", (ev) => {
+  if (searchMode !== "fulltext") return;
+  if ($("searchBox").contains(ev.target)) return;
+  $("ftPanel").hidden = true;
+});
+applySearchMode();
 window.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
     ev.preventDefault();
@@ -12411,6 +13298,7 @@ $("back").onclick = () => {
   clearTimeout(barTimer);
   $("reader").classList.remove("on");
   $("reader").classList.remove("bar-idle");
+  $("back").hidden = true;
   applyRuler();
   stopAuto();
   if (obs) obs.disconnect();
@@ -12595,8 +13483,9 @@ function renderRootNeeded() {
   grid.innerHTML = '<div class="emptybox"><b>还没有电子书主目录</b><div>选择主目录后，导入的书会默认复制进去；取消不会创建任何目录。</div><button id="rootEmptyPick" class="primary">设置主目录</button></div>';
   $("rootEmptyPick").onclick = openRootOnboarding;
 }
+let bootDefaultLibrary = "";
 function openRootOnboarding() {
-  $("rootOnboardPath").value = defaultRoot()?.path || "";
+  $("rootOnboardPath").value = defaultRoot()?.path || bootDefaultLibrary || "";
   $("rootOnboardModal").classList.add("on");
 }
 $("rootOnboardBrowse").onclick = async () => {
@@ -12643,9 +13532,9 @@ $("miFolder").onclick = async () => {
     return;
   }
   if (!Array.isArray(picked) || !picked.length) return;
-  await openImportStage(picked, async (okCount) => {
+  await openImportStage(picked, async (okCount, skipped = 0, failed = 0) => {
     if (okCount) {
-      toast(`已从文件夹入库 ${okCount} 本到默认主库`);
+      toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
       await reloadCurrent();
     } else {
       toast("暂存区没有入库任何书");
@@ -12661,9 +13550,9 @@ $("miFile").onclick = async () => {
     // 0.2.6：先选路径进暂存区确认，不再直接入库
     const paths = await invoke("pick_files_paths");
     if (!Array.isArray(paths) || !paths.length) return;
-    await openImportStage(paths, async (okCount) => {
+    await openImportStage(paths, async (okCount, skipped = 0, failed = 0) => {
       if (okCount) {
-        toast(`已入库 ${okCount} 本到默认主库`);
+        toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
         await reloadCurrent();
       } else {
         toast("暂存区没有入库任何书");
@@ -12693,9 +13582,9 @@ $("pasteOk").onclick = async () => {
     // 0.2.6：剪贴板先落盘进暂存区，确认后再入库
     const path = await invoke("import_stage_paste", { title, text });
     $("pasteModal").classList.remove("on");
-    await openImportStage([path], async (okCount) => {
+    await openImportStage([path], async (okCount, skipped = 0, failed = 0) => {
       if (okCount) {
-        toast(`已入库 ${okCount} 本`);
+        toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
         await reloadCurrent();
       }
     });
@@ -12735,6 +13624,8 @@ async function loadDataDir() {
   const outEl = $("dataDirOut");
   const migEl = $("dataDirMig");
   const btnsEl = $("dataDirMigBtns");
+  const usageEl = $("dataDirUsage");
+  if (usageEl) usageEl.textContent = "占用：计算中…";
   try {
     const st = await invoke("migration_status");
     pathEl.textContent = st.target_dir || "未知";
@@ -12754,12 +13645,17 @@ async function loadDataDir() {
     outEl.className = "mtout bad";
     outEl.textContent = "读取数据目录失败：" + e;
   }
+  // 0.2.12：只读统计数据目录占用（不含书库根目录），失败不阻塞页面
+  try {
+    const u = await invoke("data_dir_usage");
+    if (usageEl) {
+      usageEl.textContent = `占用约 ${fmtSize(u.bytes)} · ${u.files} 个文件${u.capped ? "（已截断统计）" : ""}`;
+      usageEl.title = `统计目录：${u.path}`;
+    }
+  } catch (e) {
+    if (usageEl) usageEl.textContent = "占用：无法统计";
+  }
 }
-function openDataDir() {
-  $("dataDirModal").classList.add("on");
-  loadDataDir();
-}
-$("dataDirClose").onclick = () => $("dataDirModal").classList.remove("on");
 $("dataDirOpen").onclick = async () => {
   try { const p = await invoke("data_dir_open_dir"); toast("已打开：" + p); }
   catch (e) { toast("打开失败：" + e); }
@@ -13355,7 +14251,33 @@ async function bootReaderWindow() {
     rsbTab = "toc";
     paintSidebar();
   } catch (e) {}
+  // 0.2.12：书库全文搜索点进来（URL 带 find，或窗口已开着时收 reader-find 事件）：
+  // 打开侧栏的书内搜索并跳到第一个命中，等于「定位到命中所在章节」。
+  // 放在默认 toc 之后并 await，避免被 toc 重置盖掉。
+  try {
+    await listen("reader-find", (e) => readerOpenFind(e && e.payload && e.payload.q));
+  } catch (e) {}
+  const find0 = b64urlText((URL_Q.get("find") || "").trim());
+  if (find0) await readerOpenFind(find0);
+  // 0.2.12：详情页「语音朗读」入口打开时自动开始朗读；窗口已开着则收 reader-tts 事件
+  try {
+    await listen("reader-tts", () => { ttsStart(); });
+  } catch (e) {}
+  if (URL_Q.get("autott") === "1") setTimeout(() => ttsStart(), 420);
   // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
+}
+
+/// 0.2.12：打开侧栏书内搜索并跳到第一个命中（全文搜索点进来时用）。
+/// 正文可能还在铺，等一拍再搜；PDF / 漫画没有书内搜索，静默跳过。
+async function readerOpenFind(q) {
+  q = String(q || "").trim();
+  if (!q || !curKey) return;
+  if (!$("findInput") || $("reader").dataset.format === "pdf" || $("reader").dataset.format === "cbz") return;
+  try {
+    await openSidebar("find");
+    $("findInput").value = q;
+    await runFind();
+  } catch (e) {}
 }
 
 /// 0.2.2：URL 里的 href 用 base64url 传（章节地址可能含空格 / 中文）
@@ -13440,6 +14362,7 @@ async function closeReaderWindow() {
   try {
     stopAuto();
   } catch (e) {}
+  try { ttsStop(); } catch (e) {} // 0.2.12：关阅读窗口停止朗读
   // 0.1.72 补全：窗口化退出时把尺寸位置记下来，下次开书恢复；全屏则保持默认
   invoke("save_window_geom", {
     w: window.innerWidth, h: window.innerHeight,
@@ -13870,6 +14793,63 @@ if ($("rdClose")) {
   };
 }
 
+// ---------------------------------------------------------------- 0.2.12 窄窗 ⋯ 溢出菜单
+// 窄窗口下把带 .optional 的次要图标收进下拉菜单，避免直接 display:none 导致无法操作。
+function rdMoreItems() {
+  const head = document.querySelector("#reader.on header");
+  if (!head) return [];
+  return [...head.querySelectorAll("button.optional")];
+}
+function closeRdMore() {
+  const m = $("rdMoreMenu");
+  if (m) m.hidden = true;
+  const b = $("rdMore");
+  if (b) b.setAttribute("aria-expanded", "false");
+}
+function buildRdMore() {
+  const menu = $("rdMoreMenu");
+  if (!menu) return;
+  menu.replaceChildren();
+  for (const btn of rdMoreItems()) {
+    const dis = btn.disabled || btn.getAttribute("aria-disabled") === "true";
+    // 克隆当前图标（含自动翻页的实时状态），去掉绝对定位的倒计时角标避免在菜单里错位
+    const clone = btn.cloneNode(true);
+    clone.querySelectorAll(".auto-badge").forEach((n) => n.remove());
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "more-item";
+    item.title = btn.title || btn.getAttribute("aria-label") || "";
+    if (dis) { item.classList.add("disabled"); item.setAttribute("aria-disabled", "true"); }
+    const label = btn.getAttribute("aria-label") || btn.title || "";
+    item.innerHTML = clone.innerHTML + `<span>${escHtml(label)}</span>`;
+    item.onclick = (ev) => {
+      ev.stopPropagation();
+      if (item.getAttribute("aria-disabled") === "true") return;
+      closeRdMore();
+      btn.click();
+    };
+    menu.appendChild(item);
+  }
+}
+if ($("rdMore")) {
+  $("rdMore").onclick = (ev) => {
+    ev.stopPropagation();
+    const menu = $("rdMoreMenu");
+    if (!menu.hidden) { closeRdMore(); return; }
+    buildRdMore();
+    menu.hidden = false;
+    $("rdMore").setAttribute("aria-expanded", "true");
+  };
+}
+document.addEventListener("click", (ev) => {
+  const menu = $("rdMoreMenu");
+  if (!menu || menu.hidden) return;
+  if (!menu.contains(ev.target) && ev.target !== $("rdMore")) closeRdMore();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeRdMore();
+});
+
 // ---------------------------------------------------------------- 鼠标 / 键盘：点两侧翻页
 let lastPageClick = 0;
 $("pages").addEventListener("click", (ev) => {
@@ -13974,6 +14954,7 @@ $("pages").addEventListener("click", (ev) => {
     markBoot("应用信息");
     info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
+    bootDefaultLibrary = (info && info.default_library) || "";
     needsRoot = !libRoots().length && !(info && info.root);
     // 命令行 --root 优先，其次多目录模式，最后上次输入的目录
     if (info && info.root) {
@@ -14048,9 +15029,9 @@ $("pages").addEventListener("click", (ev) => {
       const paths = (p && Array.isArray(p.paths) && p.paths) ||
         (p && p.payload && Array.isArray(p.payload.paths) && p.payload.paths) || [];
       if (!paths.length) return;
-      openImportStage(paths, async (okCount) => {
+      openImportStage(paths, async (okCount, skipped = 0, failed = 0) => {
         if (okCount) {
-          toast(`已入库 ${okCount} 本到默认主库`);
+          toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
           await reloadCurrent();
         }
       });
@@ -14070,6 +15051,13 @@ $("pages").addEventListener("click", (ev) => {
   } catch (e) {
     console.warn("pending_open 失败", e);
   }
+  // 冷启动文件打开失败（不支持格式等）→ 明确提示，不静默停在主页
+  try {
+    const perr = await invoke("pending_open_error");
+    if (perr) toast(`无法打开：${perr}`);
+  } catch (e) {
+    console.warn("pending_open_error 失败", e);
+  }
   // R7 B4-03：程序已经在跑时又双击了文件，第二个实例把路径转过来，这里直接翻开
   try {
     await listen("open-file", async (e) => {
@@ -14081,6 +15069,14 @@ $("pages").addEventListener("click", (ev) => {
     });
   } catch (e) {
     console.warn("open-file 监听失败", e);
+  }
+  // 已运行实例又双击了不支持的文件 → 提示，不静默
+  try {
+    await listen("open-file-error", (e) => {
+      if (e && e.payload) toast(`无法打开：${e.payload}`);
+    });
+  } catch (e) {
+    console.warn("open-file-error 监听失败", e);
   }
   try {
     undoAvail = await invoke("batch_undo_available");
@@ -14724,6 +15720,7 @@ function fillUiModal() {
   const cv = getCvOpt();
   for (const b of $("uiCvFit").children) b.classList.toggle("on", b.dataset.fit === cv.fit);
   for (const b of $("uiCvFx").children) b.classList.toggle("on", cv[b.dataset.fx] === "on");
+  for (const b of $("uiWinMode").children) b.classList.toggle("on", b.dataset.winmode === readerWindowMode());
   $("uiRoot").value = $("root").value.trim() || defaultRoot()?.path || DEFAULT_ROOT;
 }
 // 0.1.80：设置中心九组，左侧切换分组
@@ -14736,6 +15733,8 @@ function switchUiPane(p) {
     s.classList.toggle("on", s.dataset.p === p);
   if (p === "assoc") renderAssocList();
   if (p === "perf") loadPerfStats();
+  if (p === "translate") fillTranslatePane();
+  if (p === "storage") loadDataDir();
 }
 $("uiTree").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-p]");
@@ -14749,6 +15748,140 @@ function openUiSettings() {
 function closeUiSettings() {
   $("uiModal").classList.remove("on");
 }
+// 0.2.12 功能3：设置中心「翻译与词典」页
+function fillTranslatePane() {
+  $("trEngine").value = translateCfg.engine;
+  $("trTarget").value = translateCfg.targetLang;
+  $("trOpenaiBox").hidden = translateCfg.engine !== "openai";
+  $("trBaseUrl").value = translateCfg.openai.baseUrl || "";
+  $("trApiKey").value = "";
+  $("trApiKey").placeholder = translateCfg.openai.apiKey ? "已保存（留空不修改）" : "sk-...";
+  $("trModel").value = translateCfg.openai.model || "gpt-4o-mini";
+  refreshTrOpenaiWarn();
+  renderDictList();
+}
+// 自定义引擎缺 Base URL / API Key 时给出禁用提示。
+function refreshTrOpenaiWarn() {
+  const missing = !translateCfg.openai.baseUrl || !translateCfg.openai.apiKey;
+  $("trOpenaiWarn").hidden = !(translateCfg.engine === "openai" && missing);
+}
+const FMT_LABEL = { stardict: "StarDict", tsv: "TSV", jsonl: "JSONL" };
+const KIND_BADGE = { pronunciation: "读音", definition: "释义", translation: "双语" };
+async function renderDictList() {
+  const box = $("trDictList");
+  let list = [];
+  try { list = await invoke("dict_list"); }
+  catch (e) { box.innerHTML = '<div class="uihint">词典列表读取失败：' + escHtml(String(e)) + "</div>"; return; }
+  box.innerHTML = "";
+  if (!list.length) {
+    box.innerHTML = '<div class="uihint">尚未启用词典。可点下方「恢复内置词典」启用随包词典，或导入自己的 TSV / StarDict。</div>';
+  }
+  for (const d of list) {
+    const row = document.createElement("div");
+    row.className = "dictrow";
+    const badge = (d.builtin ? '<span class="dict-builtin">内置</span>' : "") +
+      (KIND_BADGE[d.kind] ? '<span class="dict-kind">' + KIND_BADGE[d.kind] + "</span>" : "");
+    const delBtn = d.builtin
+      ? '<span class="dict-lock" title="内置词典不可删除，可停用或恢复">🔒</span>'
+      : '<button class="dict-del" title="删除词典（含文件）">删除</button>';
+    row.innerHTML =
+      '<label class="dict-en" title="启用 / 停用"><input type="checkbox" ' + (d.enabled ? "checked" : "") + "></label>" +
+      '<div class="dict-meta"><b>' + escHtml(d.name) + "</b>" + badge + "<span>" +
+      (FMT_LABEL[d.format] || d.format) + " · " + d.entryCount + " 词条</span></div>" + delBtn;
+    row.querySelector("input").onchange = (ev) => {
+      invoke("dict_toggle", { id: d.id, enabled: ev.target.checked }).catch((e) => toast(String(e)));
+    };
+    const del = row.querySelector(".dict-del");
+    if (del) del.onclick = async () => {
+      if (!confirm(`删除词典「${d.name}」？词典文件将一并移除。`)) return;
+      try { await invoke("dict_delete", { id: d.id }); toast("已删除词典"); renderDictList(); }
+      catch (e) { toast(String(e)); }
+    };
+    box.appendChild(row);
+  }
+  // 恢复内置词典
+  const reset = document.createElement("div");
+  reset.className = "dict-actions";
+  reset.innerHTML = '<button class="dict-reset">恢复内置词典</button>';
+  reset.querySelector(".dict-reset").onclick = async () => {
+    try { const n = await invoke("dict_reset_builtin"); toast(n > 0 ? `已恢复 ${n} 本内置词典` : "内置词典已是最新"); renderDictList(); }
+    catch (e) { toast("恢复失败：" + e); }
+  };
+  box.appendChild(reset);
+  renderCatalog(box);
+}
+// 可下载大词典目录
+async function renderCatalog(box) {
+  let cat = [];
+  try { cat = await invoke("dict_catalog"); } catch (e) { return; }
+  if (!cat.length) return;
+  const sec = document.createElement("div");
+  sec.className = "dict-catalog";
+  sec.innerHTML = '<div class="dict-cat-h">可下载词典</div>';
+  for (const c of cat) {
+    const row = document.createElement("div");
+    row.className = "dictrow";
+    const size = c.sizeBytes > 0 ? (c.sizeBytes / 1048576).toFixed(1) + " MB" : "体积待核实";
+    const status = c.verified ? "" : '<span class="dict-unverified">地址待核实</span>';
+    row.innerHTML =
+      '<div class="dict-meta"><b>' + escHtml(c.name) + "</b>" + status + "<span>" +
+      escHtml(c.license || "") + " · " + size + "</span></div>" +
+      '<button class="dict-dl"' + (c.verified ? "" : " disabled") + ">" + (c.verified ? "下载" : "不可用") + "</button>";
+    const btn = row.querySelector(".dict-dl");
+    // 下载中在旁边给一个取消按钮；失败后按钮变「重试」。
+    const cancel = document.createElement("button");
+    cancel.className = "dict-dl-cancel";
+    cancel.textContent = "取消";
+    cancel.hidden = true;
+    cancel.onclick = () => { invoke("dict_download_cancel").catch(() => {}); cancel.disabled = true; cancel.textContent = "取消中…"; };
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = "下载中…";
+      cancel.hidden = false; cancel.disabled = false; cancel.textContent = "取消";
+      const stop = await listen("dict-download-progress", (ev) => {
+        const p = ev.payload || {};
+        if (p.id !== c.id) return;
+        const pct = p.total > 0 ? Math.round((p.received / p.total) * 100) : 0;
+        btn.textContent = p.total > 0 ? pct + "%" : "下载中…";
+      });
+      try {
+        const info = await invoke("dict_download", { id: c.id });
+        toast(`已下载「${info.name}」（${info.entryCount} 词条）`);
+        btn.textContent = "已安装";
+        renderDictList();
+      } catch (e) {
+        toast("下载失败：" + e);
+        btn.disabled = false; btn.textContent = "重试";
+      } finally { stop(); cancel.hidden = true; }
+    };
+    row.appendChild(cancel);
+    sec.appendChild(row);
+  }
+  box.appendChild(sec);
+}
+$("trEngine").onchange = () => {
+  translateCfg.engine = $("trEngine").value;
+  $("trOpenaiBox").hidden = translateCfg.engine !== "openai";
+  saveTranslateCfg();
+  refreshTrOpenaiWarn();
+};
+$("trTarget").onchange = () => { translateCfg.targetLang = $("trTarget").value; saveTranslateCfg(); };
+$("trBaseUrl").onchange = () => { translateCfg.openai.baseUrl = $("trBaseUrl").value.trim(); saveTranslateCfg(); refreshTrOpenaiWarn(); };
+$("trApiKey").onchange = () => {
+  const v = $("trApiKey").value.trim();
+  if (v) { translateCfg.openai.apiKey = v; saveTranslateCfg(); $("trApiKey").value = ""; $("trApiKey").placeholder = "已保存（留空不修改）"; refreshTrOpenaiWarn(); }
+};
+$("trModel").onchange = () => { translateCfg.openai.model = $("trModel").value.trim() || "gpt-4o-mini"; saveTranslateCfg(); };
+$("trDictRefresh").onclick = () => renderDictList();
+$("trDictImport").onclick = async () => {
+  let path = null;
+  try { path = await invoke("dict_pick_file"); } catch (e) { toast(String(e)); return; }
+  if (!path) return;
+  try {
+    const info = await invoke("dict_import", { path });
+    toast(`已导入「${info.name}」（${info.entryCount} 词条）`);
+    renderDictList();
+  } catch (e) { toast("导入失败：" + e); }
+};
 // 0.2.0：设置改为下拉，settingsBtn 的开合由 bindTopMenu 接管；具体动作挂在菜单项上
 $("miPref").onclick = () => { openUiSettings(); switchUiPane("lib"); };
 $("miSyncBackup").onclick = () => { openUiSettings(); switchUiPane("sync"); };
@@ -14763,6 +15896,13 @@ $("uiViews").addEventListener("click", (ev) => {
   b.classList.add("on");
   // 0.1.76：启动视图即时生效，并与主页共用同一状态
   if (b.dataset.view !== viewMode) setViewMode(b.dataset.view);
+});
+// 0.2.12 窗口模式：独立窗口 / 原窗口内打开，点选即时生效（下次开始阅读时读取）
+$("uiWinMode").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  for (const x of $("uiWinMode").children) x.classList.toggle("on", x === b);
+  localStorage.setItem("bookshelf.reader.windowMode", b.dataset.winmode);
 });
 // 0.1.76：封面大小三档，点选即时生效并落库
 $("uiCardSize").addEventListener("click", (ev) => {
@@ -14856,13 +15996,82 @@ $("uiRootMigrate").onclick = async () => {
 // 0.1.80：设置中心里的动作统一「先关设置，再转调既有入口」
 const uiThen = (fn) => { closeUiSettings(); fn(); };
 $("setScan").onclick = () => uiThen(() => $("rescan").click());
-$("setDataDir").onclick = () => uiThen(() => openDataDir());
 $("setArchive").onclick = () => uiThen(() => openArchiveModal());
 $("setNaming").onclick = () => uiThen(() => openNaming());
 
 // ---------- 0.1.86 文件关联 ----------
 let assocCache = [];
-const ASSOC_TIER = { default: "推荐", optional: "可选", limited: "仅打开（能力有限）" };
+const ASSOC_TIER = { recommended: "推荐", optional: "可选", reserved: "后续支持" };
+
+// 把 ProgID 转成可读的程序名；转换不出回退到首段，全都没有返回空串。
+function friendlyOwner(pid) {
+  if (!pid) return "";
+  const p = String(pid).toLowerCase();
+  if (p.includes("wps")) return "WPS";
+  if (p.includes("acroexch") || p.includes("acrobat") || p.startsWith("acro")) return "Adobe Acrobat";
+  if (p.includes("word.document") || p.includes("docxfile")) return "Microsoft Word";
+  if (p.includes("excel")) return "Microsoft Excel";
+  if (p.includes("powerpoint")) return "Microsoft PowerPoint";
+  if (p.includes("chrome")) return "Chrome";
+  if (p.includes("msedge") || p.includes("edge")) return "Edge";
+  if (p.includes("firefox")) return "Firefox";
+  if (p.includes("foxit")) return "Foxit";
+  if (p.includes("notepad")) return "记事本";
+  const seg = String(pid).split(/[./\\]/)[0];
+  return seg || "";
+}
+
+function assocRow(it) {
+  const row = document.createElement("div");
+  row.className = "assocrow" + (it.tier === "reserved" ? " reserved" : "");
+  const e = document.createElement("span");
+  e.className = "ae";
+  e.textContent = `.${it.ext}`;
+  const n = document.createElement("div");
+  n.className = "an";
+  const lb = document.createElement("div");
+  lb.textContent = it.label;
+  const tier = document.createElement("div");
+  tier.className = "at";
+  tier.textContent = ASSOC_TIER[it.tier] || it.tier;
+  n.append(lb, tier);
+  const st = document.createElement("span");
+  const on = it.status === "已关联";
+  const taken = it.status === "被其他程序占用";
+  if (it.tier === "reserved") {
+    st.className = "as muted";
+    st.textContent = "暂不支持";
+  } else {
+    st.className = "as" + (on ? " on" : taken ? " taken" : "");
+    if (on) {
+      st.textContent = "已关联";
+    } else if (taken) {
+      const name = friendlyOwner(it.owner);
+      st.textContent = name ? `当前默认：其他程序（${name}）` : "当前默认：其他程序";
+    } else {
+      st.textContent = "未关联";
+    }
+    st.title = it.owner || "";
+  }
+  row.append(e, n, st);
+  if (it.tier !== "reserved") {
+    const btn = document.createElement("button");
+    btn.textContent = on ? "取消" : "关联";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await invoke("file_assoc_set", { exts: [it.ext], on: !on });
+        toast(`${on ? "已取消" : "已关联"} .${it.ext}`);
+      } catch (err) {
+        toast("操作失败：" + err);
+      } finally {
+        renderAssocList();
+      }
+    };
+    row.appendChild(btn);
+  }
+  return row;
+}
 
 async function renderAssocList() {
   const box = $("assocList");
@@ -14871,44 +16080,23 @@ async function renderAssocList() {
   try {
     assocCache = (await invoke("file_assoc_list")) || [];
     box.innerHTML = "";
-    for (const it of assocCache) {
-      const row = document.createElement("div");
-      row.className = "assocrow";
-      const e = document.createElement("span");
-      e.className = "ae";
-      e.textContent = `.${it.ext}`;
-      const n = document.createElement("div");
-      n.className = "an";
-      const lb = document.createElement("div");
-      lb.textContent = it.label;
-      const tier = document.createElement("div");
-      tier.className = "at";
-      tier.textContent = ASSOC_TIER[it.tier] || it.tier;
-      n.append(lb, tier);
-      const st = document.createElement("span");
-      const on = it.status === "已关联";
-      st.className = "as" + (on ? " on" : it.status === "被其他程序占用" ? " taken" : "");
-      st.textContent = on ? "已关联" : it.status === "被其他程序占用" ? `被占用：${it.owner}` : "未关联";
-      st.title = it.owner || "";
-      const btn = document.createElement("button");
-      btn.textContent = on ? "取消" : "关联";
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          await invoke("file_assoc_set", { exts: [it.ext], on: !on });
-          toast(`${on ? "已取消" : "已关联"} .${it.ext}`);
-        } catch (err) {
-          toast("操作失败：" + err);
-        } finally {
-          renderAssocList();
-        }
-      };
-      row.append(e, n, st, btn);
-      box.appendChild(row);
+    const groups = [
+      ["recommended", "推荐格式"],
+      ["optional", "可选格式"],
+      ["reserved", "后续支持"],
+    ];
+    for (const [tier, title] of groups) {
+      const items = assocCache.filter((x) => x.tier === tier);
+      if (!items.length) continue;
+      const gh = document.createElement("div");
+      gh.className = "assocgroup";
+      gh.textContent = title;
+      box.appendChild(gh);
+      for (const it of items) box.appendChild(assocRow(it));
     }
     $("assocHint").textContent = assocCache.some((x) => x.status === "已关联")
       ? "已关联的格式双击会用书格打开；被其他程序占用的格式需要先在系统设置里改回来。"
-      : "当前没有关联任何格式；推荐先关联 EPUB / PDF / MOBI / AZW3 / TXT。";
+      : "当前没有关联任何格式；推荐先关联 EPUB / KEPUB / MOBI / AZW3 / AZW / FB2。";
   } catch (e) {
     box.innerHTML = `<div class="uihint">读取失败：${e}</div>`;
   }
@@ -14917,15 +16105,9 @@ async function renderAssocList() {
 async function assocQuick(kind) {
   try {
     if (kind === "recommended") await invoke("file_assoc_recommended", { on: true });
-    else if (kind === "reset") await invoke("file_assoc_reset");
-    else if (kind === "cleanup") {
-      if (!confirm("删除书格写过的全部关联键？删除程序目录前建议先清理。")) return;
-      await invoke("file_assoc_cleanup");
-    } else if (kind === "off") {
-      const exts = (assocCache.length ? assocCache : await invoke("file_assoc_list")).map((x) => x.ext);
-      await invoke("file_assoc_set", { exts, on: false });
-    }
-    toast("已更新文件关联");
+    else if (kind === "off") await invoke("file_assoc_clear_all");
+    else if (kind === "refresh") await invoke("file_assoc_refresh_icons");
+    toast(kind === "refresh" ? "已清理残留并刷新图标缓存" : "已更新文件关联");
   } catch (e) {
     toast("操作失败：" + e);
   }
@@ -14933,8 +16115,7 @@ async function assocQuick(kind) {
 }
 $("assocRecommended").onclick = () => assocQuick("recommended");
 $("assocDisableAll").onclick = () => assocQuick("off");
-$("assocReset").onclick = () => assocQuick("reset");
-$("assocCleanup").onclick = () => assocQuick("cleanup");
+$("assocRefreshIcons").onclick = () => assocQuick("refresh");
 
 // 绿色版首次启动向导：只弹一次；安装版在安装时已登记候选，直接记跳过。
 async function maybeAssocWizard() {
