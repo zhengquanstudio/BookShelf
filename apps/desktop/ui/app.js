@@ -1060,7 +1060,7 @@ async function rescan() {
     bgTaskText = "";
     setLastScan();
     updateStatus();
-    toast(`增量扫描 ${libRoots().length - failed} 个目录 · ${scanned} 本 · 新增 ${added}${dup ? ` · 跳过重复 ${dup}` : ""} · 变更 ${changed} · 移除 ${removed}${failed ? ` · ${failed} 个失败` : ""}`);
+    toast(`扫描完成：新增 ${added}，更新 ${changed}，跳过 ${dup} · 移除 ${removed} · 共扫 ${scanned} 本${failed ? ` · ${failed} 个失败` : ""}`);
     await loadLibrary();
     return;
   }
@@ -1077,7 +1077,7 @@ async function rescan() {
     const r = await invoke("rescan_library", { root });
     libInfo = { kind: "增量扫描", ms: r.ms };
     if (boot) boot.remove();
-    toast(`扫描 ${r.scanned} 本 · 新增 ${r.added}${r.duplicates ? ` · 跳过重复 ${r.duplicates}` : ""} · 变更 ${r.changed} · 移除 ${r.removed} · 未变 ${r.unchanged} · 跳过 ${r.skip_total}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · ${r.ms} ms`);
+    toast(`扫描完成：新增 ${r.added}，更新 ${r.changed}，跳过 ${(Number(r.duplicates) || 0) + (Number(r.skip_total) || 0)}${r.skip_detail && r.skip_detail !== "无" ? `（${r.skip_detail}）` : ""} · 移除 ${r.removed} · 未变 ${r.unchanged} · 共扫 ${r.scanned} 本 · ${r.ms} ms`);
     await loadLibrary();
   } catch (e) {
     console.warn("rescan_library 失败，退回全量扫描", e);
@@ -13496,9 +13496,9 @@ $("miFolder").onclick = async () => {
     return;
   }
   if (!Array.isArray(picked) || !picked.length) return;
-  await openImportStage(picked, async (okCount) => {
+  await openImportStage(picked, async (okCount, skipped = 0, failed = 0) => {
     if (okCount) {
-      toast(`已从文件夹入库 ${okCount} 本到默认主库`);
+      toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
       await reloadCurrent();
     } else {
       toast("暂存区没有入库任何书");
@@ -13514,9 +13514,9 @@ $("miFile").onclick = async () => {
     // 0.2.6：先选路径进暂存区确认，不再直接入库
     const paths = await invoke("pick_files_paths");
     if (!Array.isArray(paths) || !paths.length) return;
-    await openImportStage(paths, async (okCount) => {
+    await openImportStage(paths, async (okCount, skipped = 0, failed = 0) => {
       if (okCount) {
-        toast(`已入库 ${okCount} 本到默认主库`);
+        toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
         await reloadCurrent();
       } else {
         toast("暂存区没有入库任何书");
@@ -13546,9 +13546,9 @@ $("pasteOk").onclick = async () => {
     // 0.2.6：剪贴板先落盘进暂存区，确认后再入库
     const path = await invoke("import_stage_paste", { title, text });
     $("pasteModal").classList.remove("on");
-    await openImportStage([path], async (okCount) => {
+    await openImportStage([path], async (okCount, skipped = 0, failed = 0) => {
       if (okCount) {
-        toast(`已入库 ${okCount} 本`);
+        toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
         await reloadCurrent();
       }
     });
@@ -14924,9 +14924,9 @@ $("pages").addEventListener("click", (ev) => {
       const paths = (p && Array.isArray(p.paths) && p.paths) ||
         (p && p.payload && Array.isArray(p.payload.paths) && p.payload.paths) || [];
       if (!paths.length) return;
-      openImportStage(paths, async (okCount) => {
+      openImportStage(paths, async (okCount, skipped = 0, failed = 0) => {
         if (okCount) {
-          toast(`已入库 ${okCount} 本到默认主库`);
+          toast(`导入完成：成功 ${okCount}，跳过 ${skipped}${failed ? `，失败 ${failed}` : ""}`);
           await reloadCurrent();
         }
       });
