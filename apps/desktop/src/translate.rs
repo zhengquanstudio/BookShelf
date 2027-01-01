@@ -1160,6 +1160,7 @@ fn license_for(name: &str, builtin: bool) -> String {
     match name {
         "unihan-pinyin" => "Unicode License".into(),
         "ecdict-mini" => "MIT (ECDICT)".into(),
+        "cc-cedict-mini" => "CC BY-SA 4.0 (CC-CEDICT, MDBG)".into(),
         _ => String::new(),
     }
 }
@@ -1280,6 +1281,8 @@ fn builtin_src(app: &AppHandle) -> Option<PathBuf> {
 fn builtin_kind(name: &str) -> &'static str {
     if name.contains("pinyin") || name.contains("unihan") {
         "pronunciation"
+    } else if name.contains("cedict") {
+        "translation"
     } else {
         "definition"
     }
@@ -1359,10 +1362,21 @@ pub fn dict_seed_builtin(app: AppHandle) -> Result<i64, String> {
             std::fs::copy(&p, &dest_file).map_err(|e| format!("复制内置词典失败: {e}"))?;
             invalidate_dict_cache();
         }
+        let count = count_entries(&dest_dir, "jsonl").unwrap_or(0);
         if exists {
+            // 0.2.12：内置词典已登记时，每次启动对齐真实词条数与 kind（修复历史 seed 计数不准）
+            conn.execute(
+                "UPDATE dictionaries SET entry_count=?1, dir_path=?2, format='jsonl', kind=?3 WHERE name=?4",
+                rusqlite::params![
+                    count,
+                    dest_dir.to_string_lossy(),
+                    builtin_kind(&name),
+                    name
+                ],
+            )
+            .map_err(|e| format!("更新内置词典登记失败: {e}"))?;
             continue;
         }
-        let count = count_entries(&dest_dir, "jsonl").unwrap_or(0);
         insert_dict_row(
             &conn,
             &name,
