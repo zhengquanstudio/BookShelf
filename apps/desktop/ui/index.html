@@ -622,6 +622,7 @@
         <div class="g">系统</div>
         <button data-p="assoc">文件关联</button>
         <button data-p="sync">同步与备份</button>
+        <button data-p="storage">数据目录</button>
         <button data-p="perf">性能与缓存</button>
       </nav>
       <div class="uipanes">
@@ -641,7 +642,7 @@
           </div>
           <div class="uiset">
             <div class="k"><b>扫描</b><div>递归目录，增量比对新增与变更文件</div></div>
-            <div class="uiact"><button id="setScan">立即扫描</button><button id="setDataDir">数据目录</button></div>
+            <div class="uiact"><button id="setScan">立即扫描</button></div>
           </div>
           <div class="uiset">
             <div class="k"><b>扫描规则</b><div>隐藏文件过滤 / 体积上下限 / 增量比对</div></div>
@@ -863,6 +864,20 @@
             <div class="uihint">已启用：网格与列表在 120 本以上只挂载可视区节点，1 万本也不会一次建满 DOM。</div>
           </div>
           <p class="uihint uimore">更多高级选项将在后续版本开放</p>
+        </section>
+        <section class="uipane" data-p="storage">
+          <h4>数据目录</h4>
+          <p class="pd">书库索引、设置、封面缩略图、备份与回收站的存放位置；切换后需重启软件生效，不自动上传或同步。</p>
+          <div class="uiset">
+            <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div></div>
+            <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
+          </div>
+          <div class="mtout muted" id="dataDirOut"></div>
+          <div class="mtout" id="dataDirMig" hidden></div>
+          <div class="uiact" id="dataDirMigBtns" hidden>
+            <button id="dataDirMigrate">迁移到新目录</button>
+            <button id="dataDirSkip">暂不迁移，继续使用旧目录</button>
+          </div>
         </section>
       </div>
     </div>
@@ -1833,25 +1848,6 @@
       </details>
       <div class="abcopy">© 2026 书格 · 本地电子书库与阅读器</div>
       <div class="abdesc">所有书籍、元数据与阅读记录都保存在本机，不上传、不联网；扫描与阅读均离线完成。</div>
-    </div>
-  </div>
-</div>
-
-<div class="modal" id="dataDirModal">
-  <div class="modalbox dirdbox">
-    <div class="mh"><b>数据目录</b><button class="x" id="dataDirClose" title="关闭">✕</button></div>
-    <div class="mb">
-      <div class="uiset">
-        <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div></div>
-        <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
-      </div>
-      <div class="mtout muted" id="dataDirOut"></div>
-      <div class="mtout" id="dataDirMig" hidden></div>
-      <div class="uiact" id="dataDirMigBtns" hidden>
-        <button id="dataDirMigrate">迁移到新目录</button>
-        <button id="dataDirSkip">暂不迁移，继续使用旧目录</button>
-      </div>
-      <p class="uihint uimore">数据目录存放书库索引、设置、封面缩略图、备份与回收站；切换后需重启软件生效，不自动上传或同步。</p>
     </div>
   </div>
 </div>

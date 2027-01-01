@@ -13594,11 +13594,6 @@ async function loadDataDir() {
     outEl.textContent = "读取数据目录失败：" + e;
   }
 }
-function openDataDir() {
-  $("dataDirModal").classList.add("on");
-  loadDataDir();
-}
-$("dataDirClose").onclick = () => $("dataDirModal").classList.remove("on");
 $("dataDirOpen").onclick = async () => {
   try { const p = await invoke("data_dir_open_dir"); toast("已打开：" + p); }
   catch (e) { toast("打开失败：" + e); }
@@ -15614,6 +15609,7 @@ function switchUiPane(p) {
   if (p === "assoc") renderAssocList();
   if (p === "perf") loadPerfStats();
   if (p === "translate") fillTranslatePane();
+  if (p === "storage") loadDataDir();
 }
 $("uiTree").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-p]");
@@ -15868,7 +15864,6 @@ $("uiRootMigrate").onclick = async () => {
 // 0.1.80：设置中心里的动作统一「先关设置，再转调既有入口」
 const uiThen = (fn) => { closeUiSettings(); fn(); };
 $("setScan").onclick = () => uiThen(() => $("rescan").click());
-$("setDataDir").onclick = () => uiThen(() => openDataDir());
 $("setArchive").onclick = () => uiThen(() => openArchiveModal());
 $("setNaming").onclick = () => uiThen(() => openNaming());
 
