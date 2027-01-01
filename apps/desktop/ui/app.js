@@ -3343,9 +3343,14 @@ function renderInspector(b, d, stats) {
   const tags = Array.isArray(d.tags) && d.tags.length ? d.tags : (b.tags || []);
 
   $("detail-title").textContent = title;
-  $("detail-author").textContent = authorLabel({ author, nationality });
+  $("detail-title").title = title;
+  const detailAuthor = authorLabel({ author, nationality });
+  $("detail-author").textContent = detailAuthor;
+  $("detail-author").title = detailAuthor;
   $("detail-fmt").textContent = formatLabel(d.format || b.fmt || "epub");
-  $("detail-desc").textContent = d.description || "暂无简介。";
+  const detailDesc = d.description || "暂无简介。";
+  $("detail-desc").textContent = detailDesc;
+  $("detail-desc").title = detailDesc;
   $("detail-progress").textContent = pageCount
     ? `${percent}% (约 ${currentPage} / ${pageCount} 页)`
     : `${percent}%`;

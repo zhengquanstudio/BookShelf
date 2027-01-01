@@ -361,8 +361,12 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     const cover = makeCover(pick, "hero-cover");
     $("heroCover").replaceWith(cover);
     cover.id = "heroCover";
-    setText("heroTitle", pick.title || "(无标题)");
-    setText("heroAuthor", authorText(pick));
+    const heroTitle = pick.title || "(无标题)";
+    setText("heroTitle", heroTitle);
+    $("heroTitle").title = heroTitle;
+    const heroAuthor = authorText(pick);
+    setText("heroAuthor", heroAuthor);
+    $("heroAuthor").title = heroAuthor;
     const tags = $("heroTags");
     tags.replaceChildren();
     for (const label of [(pick.fmt || "epub").toUpperCase(), sizeText(pick.size), `已读 ${percentOf(pick)}%`]) {
@@ -381,9 +385,16 @@ export function createMainHome({ coverUrl, onOpenBook, onShowDetail, initialView
     $("heroDetail").onclick = () => onShowDetail(pick);
     try {
       const detail = await invoke("book_detail", { key: pick.key });
-      if (opened && request === heroRequest) setText("heroDesc", detail?.description || "暂无简介。");
+      if (opened && request === heroRequest) {
+        const desc = detail?.description || "暂无简介。";
+        setText("heroDesc", desc);
+        $("heroDesc").title = desc;
+      }
     } catch {
-      if (opened && request === heroRequest) setText("heroDesc", "暂无简介。");
+      if (opened && request === heroRequest) {
+        setText("heroDesc", "暂无简介。");
+        $("heroDesc").title = "暂无简介。";
+      }
     }
   }
 

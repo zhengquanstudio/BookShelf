@@ -488,13 +488,23 @@
   }
   .insp-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
   .insp-info { min-width: 0; }
-  .insp-info h2 { margin: 0 0 5px; font: 18px/1.35 var(--font-serif); overflow-wrap: anywhere; }
-  .insp-info .author { font-size: 12px; color: var(--ink-mute); margin-bottom: 8px; overflow-wrap: anywhere; }
+  .insp-info h2 {
+    margin: 0 0 5px; font: 18px/1.35 var(--font-serif);
+    min-width: 0; overflow: hidden; overflow-wrap: anywhere; word-break: break-word;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  .insp-info .author {
+    font-size: 12px; color: var(--ink-mute); margin-bottom: 8px;
+    min-width: 0; overflow: hidden; overflow-wrap: anywhere; word-break: break-word;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
   .insp-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
   .insp-tags:empty { margin-bottom: 0; }
   .insp-desc {
     font-size: 12px; color: var(--ink-mute); line-height: 1.6; background: var(--bg-base);
-    padding: 12px; border-radius: 6px; margin-bottom: 20px; white-space: pre-wrap; overflow-wrap: anywhere;
+    padding: 12px; border-radius: 6px; margin-bottom: 20px;
+    min-width: 0; overflow: hidden; overflow-wrap: anywhere; word-break: break-word;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
   }
   .insp-section { margin-bottom: 20px; }
   .insp-section h4 {
