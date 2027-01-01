@@ -11089,7 +11089,7 @@ function ttsToggle() {
 // 顶栏耳机按钮图标随状态切换：idle 耳机 / playing 暂停 / paused 播放 / loading  spinner。
 const TTS_ICO_HEADPHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>';
 const TTS_ICO_PAUSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="8.5" y1="5" x2="8.5" y2="19"/><line x1="15.5" y1="5" x2="15.5" y2="19"/></svg>';
-const TTS_ICO_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+const TTS_ICO_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>';
 function ttsSyncBtn() {
   const b = $("ttsBtn");
   if (!b) return;
@@ -13433,8 +13433,9 @@ function renderRootNeeded() {
   grid.innerHTML = '<div class="emptybox"><b>还没有电子书主目录</b><div>选择主目录后，导入的书会默认复制进去；取消不会创建任何目录。</div><button id="rootEmptyPick" class="primary">设置主目录</button></div>';
   $("rootEmptyPick").onclick = openRootOnboarding;
 }
+let bootDefaultLibrary = "";
 function openRootOnboarding() {
-  $("rootOnboardPath").value = defaultRoot()?.path || "";
+  $("rootOnboardPath").value = defaultRoot()?.path || bootDefaultLibrary || "";
   $("rootOnboardModal").classList.add("on");
 }
 $("rootOnboardBrowse").onclick = async () => {
@@ -14834,6 +14835,7 @@ $("pages").addEventListener("click", (ev) => {
     markBoot("应用信息");
     info = await invoke("app_info");
     if (info && info.base) BASE = info.base;
+    bootDefaultLibrary = (info && info.default_library) || "";
     needsRoot = !libRoots().length && !(info && info.root);
     // 命令行 --root 优先，其次多目录模式，最后上次输入的目录
     if (info && info.root) {
