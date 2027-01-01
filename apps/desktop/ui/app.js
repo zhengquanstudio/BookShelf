@@ -3441,9 +3441,15 @@ $("btn-translate").onclick = () => {
   if (!desc) { toast("暂无简介可翻译"); return; }
   openLookup(desc);
 };
-$("btn-tts").onclick = () => {
+$("btn-tts").onclick = async () => {
   if (!detailBook) return;
   const target = detailBook;
+  // 0.2.12：原窗口内打开时直接在当前窗口读并朗读，不再另开窗口（避免同书双窗口）
+  if (readerWindowMode() === "inline") {
+    await openBook(target);
+    ttsStart();
+    return;
+  }
   // 0.2.12：打开（或聚焦）阅读窗口并自动开始朗读；窗口已开着时由 Rust 侧发 reader-tts 事件
   invoke("open_reader_window", { key: target.key, title: target.title || "", autott: true }).catch(async (e) => {
     console.warn("阅读窗口开不出来，退回内嵌", e);
@@ -3675,10 +3681,16 @@ $("mSave").onclick = async () => {
 };
 
 // 0.1.72：书库窗口点书 → 开一个独立的阅读窗口（一窗一书，可以同时开多本）；
+// 0.2.12 窗口模式双轨：阅读器打开方式（独立窗口 separate / 原窗口内打开 inline），默认独立窗口
+function readerWindowMode() {
+  try { return localStorage.getItem("bookshelf.reader.windowMode") || "separate"; }
+  catch (e) { return "separate"; }
+}
+
 // 阅读窗口内部 → 直接在当前窗口里把书读出来。
 // 窗口开不出来（极少见）就退回内嵌阅读，至少别让人点不动。
 async function openBook(b, findQ) {
-  if (READER_MODE) return openBookInPlace(b);
+  if (READER_MODE || readerWindowMode() === "inline") return openBookInPlace(b);
   try {
     // 0.2.12：全文搜索点进来时带上查询词，阅读窗口打开后自动书内搜索并跳到第一个命中
     await invoke("open_reader_window", { key: b.key, title: b.title || "", find: findQ || null });
@@ -3736,6 +3748,11 @@ async function openBookInPlace(b) {
   bindReaderInfo();
   setRstatTitle(b.title || "");
   $("reader").classList.add("on");
+  // 0.2.12 窗口模式：原窗口内打开时显示「返回书库」；独立阅读窗口保持隐藏
+  if (!READER_MODE) {
+    const back = $("back");
+    if (back) { back.textContent = "← 书库"; back.hidden = false; }
+  }
   // 0.2.11 第2步：当前格式写入 data-format，并按能力表给不支持的按钮加禁用态
   $("reader").dataset.format = normFormat(b.fmt);
   applyFormatCaps($("reader"));
@@ -12635,6 +12652,15 @@ function np2Locate(key, title, href, ratio) {
     arg.href = String(href).split("#char_offset=")[0];
     arg.ratio = Number(ratio) || 0;
   }
+  // 0.2.12：原窗口内打开时直接内嵌定位，不另开窗口（与退回内嵌分支同一套 openBook+seek）
+  if (readerWindowMode() === "inline") {
+    if (!bk) return;
+    closeNotes();
+    openBook(bk).then(() => {
+      if (arg.href) applyReaderSeek({ href: arg.href, ratio: arg.ratio });
+    });
+    return;
+  }
   invoke("open_reader_window", arg).catch(async (e) => {
     console.warn("阅读窗口开不出来，退回内嵌", e);
     if (bk) {
@@ -13263,6 +13289,7 @@ $("back").onclick = () => {
   clearTimeout(barTimer);
   $("reader").classList.remove("on");
   $("reader").classList.remove("bar-idle");
+  $("back").hidden = true;
   applyRuler();
   stopAuto();
   if (obs) obs.disconnect();
@@ -13588,6 +13615,8 @@ async function loadDataDir() {
   const outEl = $("dataDirOut");
   const migEl = $("dataDirMig");
   const btnsEl = $("dataDirMigBtns");
+  const usageEl = $("dataDirUsage");
+  if (usageEl) usageEl.textContent = "占用：计算中…";
   try {
     const st = await invoke("migration_status");
     pathEl.textContent = st.target_dir || "未知";
@@ -13606,6 +13635,16 @@ async function loadDataDir() {
     pathEl.textContent = "读取失败";
     outEl.className = "mtout bad";
     outEl.textContent = "读取数据目录失败：" + e;
+  }
+  // 0.2.12：只读统计数据目录占用（不含书库根目录），失败不阻塞页面
+  try {
+    const u = await invoke("data_dir_usage");
+    if (usageEl) {
+      usageEl.textContent = `占用约 ${fmtSize(u.bytes)} · ${u.files} 个文件${u.capped ? "（已截断统计）" : ""}`;
+      usageEl.title = `统计目录：${u.path}`;
+    }
+  } catch (e) {
+    if (usageEl) usageEl.textContent = "占用：无法统计";
   }
 }
 $("dataDirOpen").onclick = async () => {
@@ -14745,6 +14784,63 @@ if ($("rdClose")) {
   };
 }
 
+// ---------------------------------------------------------------- 0.2.12 窄窗 ⋯ 溢出菜单
+// 窄窗口下把带 .optional 的次要图标收进下拉菜单，避免直接 display:none 导致无法操作。
+function rdMoreItems() {
+  const head = document.querySelector("#reader.on header");
+  if (!head) return [];
+  return [...head.querySelectorAll("button.optional")];
+}
+function closeRdMore() {
+  const m = $("rdMoreMenu");
+  if (m) m.hidden = true;
+  const b = $("rdMore");
+  if (b) b.setAttribute("aria-expanded", "false");
+}
+function buildRdMore() {
+  const menu = $("rdMoreMenu");
+  if (!menu) return;
+  menu.replaceChildren();
+  for (const btn of rdMoreItems()) {
+    const dis = btn.disabled || btn.getAttribute("aria-disabled") === "true";
+    // 克隆当前图标（含自动翻页的实时状态），去掉绝对定位的倒计时角标避免在菜单里错位
+    const clone = btn.cloneNode(true);
+    clone.querySelectorAll(".auto-badge").forEach((n) => n.remove());
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "more-item";
+    item.title = btn.title || btn.getAttribute("aria-label") || "";
+    if (dis) { item.classList.add("disabled"); item.setAttribute("aria-disabled", "true"); }
+    const label = btn.getAttribute("aria-label") || btn.title || "";
+    item.innerHTML = clone.innerHTML + `<span>${escHtml(label)}</span>`;
+    item.onclick = (ev) => {
+      ev.stopPropagation();
+      if (item.getAttribute("aria-disabled") === "true") return;
+      closeRdMore();
+      btn.click();
+    };
+    menu.appendChild(item);
+  }
+}
+if ($("rdMore")) {
+  $("rdMore").onclick = (ev) => {
+    ev.stopPropagation();
+    const menu = $("rdMoreMenu");
+    if (!menu.hidden) { closeRdMore(); return; }
+    buildRdMore();
+    menu.hidden = false;
+    $("rdMore").setAttribute("aria-expanded", "true");
+  };
+}
+document.addEventListener("click", (ev) => {
+  const menu = $("rdMoreMenu");
+  if (!menu || menu.hidden) return;
+  if (!menu.contains(ev.target) && ev.target !== $("rdMore")) closeRdMore();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeRdMore();
+});
+
 // ---------------------------------------------------------------- 鼠标 / 键盘：点两侧翻页
 let lastPageClick = 0;
 $("pages").addEventListener("click", (ev) => {
@@ -15615,6 +15711,7 @@ function fillUiModal() {
   const cv = getCvOpt();
   for (const b of $("uiCvFit").children) b.classList.toggle("on", b.dataset.fit === cv.fit);
   for (const b of $("uiCvFx").children) b.classList.toggle("on", cv[b.dataset.fx] === "on");
+  for (const b of $("uiWinMode").children) b.classList.toggle("on", b.dataset.winmode === readerWindowMode());
   $("uiRoot").value = $("root").value.trim() || defaultRoot()?.path || DEFAULT_ROOT;
 }
 // 0.1.80：设置中心九组，左侧切换分组
@@ -15790,6 +15887,13 @@ $("uiViews").addEventListener("click", (ev) => {
   b.classList.add("on");
   // 0.1.76：启动视图即时生效，并与主页共用同一状态
   if (b.dataset.view !== viewMode) setViewMode(b.dataset.view);
+});
+// 0.2.12 窗口模式：独立窗口 / 原窗口内打开，点选即时生效（下次开始阅读时读取）
+$("uiWinMode").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  for (const x of $("uiWinMode").children) x.classList.toggle("on", x === b);
+  localStorage.setItem("bookshelf.reader.windowMode", b.dataset.winmode);
 });
 // 0.1.76：封面大小三档，点选即时生效并落库
 $("uiCardSize").addEventListener("click", (ev) => {

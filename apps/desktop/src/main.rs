@@ -680,6 +680,71 @@ fn data_dir_open_dir() -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
+#[derive(Serialize)]
+struct DataDirUsage {
+    path: String,
+    bytes: u64,
+    files: u64,
+    capped: bool,
+}
+
+/// 只读统计当前数据目录占用：递归累加文件大小与数量，限制最大深度/条目数防极端卡顿。
+/// 不统计书库根目录（那是用户书籍目录，不属于数据目录）。
+#[tauri::command]
+async fn data_dir_usage() -> Result<DataDirUsage, String> {
+    tauri::async_runtime::spawn_blocking(|| -> Result<DataDirUsage, String> {
+        let dir = platform::data_dir();
+        let (bytes, files, capped) = dir_usage_scan(&dir);
+        Ok(DataDirUsage {
+            path: dir.display().to_string(),
+            bytes,
+            files,
+            capped,
+        })
+    })
+    .await
+    .map_err(|e| format!("统计失败: {e:#}"))?
+}
+
+const DIR_USAGE_MAX_ENTRIES: usize = 50_000;
+const DIR_USAGE_MAX_DEPTH: usize = 12;
+
+fn dir_usage_scan(root: &Path) -> (u64, u64, bool) {
+    let mut bytes: u64 = 0;
+    let mut files: u64 = 0;
+    let mut capped = false;
+    let mut visited: usize = 0;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > DIR_USAGE_MAX_DEPTH {
+            capped = true;
+            break;
+        }
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for ent in rd.flatten() {
+            visited += 1;
+            if visited > DIR_USAGE_MAX_ENTRIES {
+                capped = true;
+                break;
+            }
+            let meta = match ent.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.is_dir() {
+                stack.push((ent.path(), depth + 1));
+            } else if meta.is_file() {
+                bytes += meta.len();
+                files += 1;
+            }
+        }
+    }
+    (bytes, files, capped)
+}
+
 // ---------------------------------------------------------------- P1 / 0.1.73 设置可同步化
 
 /// 从库里读全部 `bookshelf.*` 偏好。写打开以顺手跑一次 v8 迁移（幂等）。
@@ -8887,6 +8952,7 @@ fn main() {
             data_dir_recognize,
             data_dir_switch,
             data_dir_open_dir,
+            data_dir_usage,
             export_selective_package,
             import_selective_package,
             scan_copyright,

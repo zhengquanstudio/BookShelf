@@ -1205,6 +1205,14 @@ body.win-reader #batchbar { display: none !important; }
 #reader.on.windows-mode .rsb { position: static; }
 /* 0.2.7：#back 已隐藏，仅保留给脚本调用；顶栏信息区与 PDF 同构 */
 #reader #back[hidden] { display: none !important; }
+/* 0.2.12 窗口模式：原窗口内打开时 #back 是可见的「返回书库」文字按钮；
+   顶栏图标按钮统一 32px 宽会裁掉文字，这里按文字按钮放宽并给 hover */
+#reader #back:not([hidden]) {
+  width: auto; min-width: 34px; padding: 4px 12px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: var(--muted); font-size: 12.5px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+#reader #back:not([hidden]):hover { color: var(--ink); background: var(--hover-2); }
 .rd-rsb-book { max-width: 28vw; }
 #reader.on header .px-rsb-book { flex: 0 1 auto; }
 .pnav button:disabled { opacity: .35; cursor: default; }
@@ -1326,6 +1334,31 @@ body.win-reader #batchbar { display: none !important; }
   font-variant-numeric: tabular-nums;
 }
 .auto-badge[hidden] { display: none; }
+/* 0.2.12 窄窗 ⋯ 溢出菜单：宽屏隐藏 ⋯，窄窗把 .optional 次要图标收进下拉而非直接消失 */
+#reader.on header { position: relative; }
+#reader.on header #rdMore { display: none; }
+#reader.on header .more-menu {
+  position: absolute; top: calc(100% + 6px); right: 8px; z-index: 70;
+  min-width: 176px; max-width: min(248px, calc(100vw - 16px));
+  max-height: min(64vh, 400px); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border-radius: 10px;
+  background: var(--panel, var(--card, #fff));
+  color: var(--ink, var(--r-fg, #26221c));
+  border: 1px solid var(--line, #d9d2c4);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .24);
+}
+#reader.on header .more-menu[hidden] { display: none; }
+#reader.on header .more-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  min-height: 32px; padding: 5px 8px; box-sizing: border-box;
+  border: 0; background: transparent; border-radius: 7px;
+  color: inherit; font-size: 13px; line-height: 1.25; text-align: left; cursor: pointer;
+}
+#reader.on header .more-item:hover { background: var(--hover, #e7e1d3); }
+#reader.on header .more-item svg { width: 18px; height: 18px; flex: none; pointer-events: none; }
+#reader.on header .more-item.disabled { opacity: .42; cursor: not-allowed; }
+#reader.on header .more-item.disabled:hover { background: transparent; }
 /* 窄窗口：隐藏次要图标，标题让出空间，图标间距收紧到 4px */
 @media (max-width: 900px) {
   #reader.on header { column-gap: 4px; padding-left: 8px; padding-right: 8px; }
@@ -1336,6 +1369,7 @@ body.win-reader #batchbar { display: none !important; }
   #reader.on header .vmodes button { width: 28px; height: 28px; }
   #reader.on header .winactions button { width: 28px; height: 28px; }
   #reader.on header .winactions { gap: 4px; }
+  #reader.on header #rdMore { display: inline-flex; }
 }
 
 /* 0.2.10 收口：PDF 顶栏与 EPUB 顶栏同一套三栏图标布局 */

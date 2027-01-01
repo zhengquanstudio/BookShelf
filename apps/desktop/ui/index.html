@@ -365,7 +365,7 @@
       <h4>文件信息</h4>
       <div class="meta-row"><span class="meta-label">文件大小</span><span class="meta-val" id="detail-size">—</span></div>
       <div class="meta-row"><span class="meta-label">添加时间</span><span class="meta-val" id="detail-add-time">—</span></div>
-      <button class="btn btn-sec insp-move" id="btn-move-file">移动文件位置</button>
+      <button class="btn btn-sec insp-move" id="btn-move-file" title="移动本书文件到归档目录（不移动数据目录；阅读进度与封面不丢失）">移动书籍文件</button>
     </div>
     <div class="insp-actions">
       <div class="insp-action-row">
@@ -769,6 +769,13 @@
               <button data-fx="shadow">投影</button>
             </div>
           </div>
+          <div class="uiset">
+            <div class="k"><b>阅读器打开方式</b><div>独立窗口：点「开始阅读」时新开阅读窗口；原窗口内打开：在当前窗口阅读、点左上角返回书库</div></div>
+            <div class="uiseg" id="uiWinMode">
+              <button data-winmode="separate">独立窗口</button>
+              <button data-winmode="inline">原窗口内打开</button>
+            </div>
+          </div>
         </section>
 
         <section class="uipane" data-p="tts">
@@ -869,7 +876,7 @@
           <h4>数据目录</h4>
           <p class="pd">书库索引、设置、封面缩略图、备份与回收站的存放位置；切换后需重启软件生效，不自动上传或同步。</p>
           <div class="uiset">
-            <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div></div>
+            <div class="k"><b>当前数据目录</b><div id="dataDirPath">读取中…</div><div class="muted" id="dataDirUsage">占用：计算中…</div></div>
             <div class="uiact"><button id="dataDirOpen">打开目录</button><button id="dataDirChange">更改位置…</button></div>
           </div>
           <div class="mtout muted" id="dataDirOut"></div>
@@ -1173,6 +1180,7 @@
       <button id="autoBtn" class="optional" title="自动翻页" aria-label="自动翻页"></button>
       <button id="ttsBtn" class="optional" data-cap="tts" title="朗读（后续版本支持）" aria-label="朗读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg></button>
       <button id="rsetBtn" title="字号 / 行距 / 主题等阅读设置" aria-label="阅读设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+      <button id="rdMore" title="更多操作" aria-label="更多操作"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
       <div class="winactions" id="winActions">
         <button id="rdFull" title="全屏 / 还原（F11）" aria-label="全屏或还原"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
         <button id="rdMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -1180,6 +1188,7 @@
         <button id="rdClose" title="关闭（Ctrl+W）" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
+    <div class="more-menu" id="rdMoreMenu" hidden></div>
   </header>
   <div class="body">
     <aside class="rsb" id="rsb">
