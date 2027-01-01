@@ -1,6 +1,6 @@
 # 书格 BookShelf
 
-[![版本](https://img.shields.io/badge/version-0.2.11-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11)
+[![版本](https://img.shields.io/badge/version-0.2.12-blue.svg)](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.12)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d4.svg)](https://github.com/zhengquanstudio/BookShelf/releases)
 [![CI](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/zhengquanstudio/BookShelf/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
@@ -15,7 +15,7 @@
 
 技术栈为 **Rust 核心 + Tauri 2 桌面壳 + 纯静态 Web 前端**，单个安装包约 19 MB，不依赖额外运行时。新账号 / 新会话接手先读：[技术路线规约（LOCKED）](docs/01-总纲与规约/书格-技术路线与跨端开发规约-v1-2026-12-06.md) · [版本日志索引](docs/版本日志/README.md) · [开发目录规范](docs/开发目录规范.md) · [项目硬约束](PROJECT_CONSTRAINTS.md)。
 
-## 界面预览（v0.2.10 截图，v0.2.11 沿用同一套外壳）
+## 界面预览（v0.2.10 截图，v0.2.12 沿用同一套外壳）
 
 上图首页之外，阅读界面如下（截图取自 v0.2.10 实际运行界面，窗口 1600×900）。
 
@@ -28,6 +28,17 @@
 | --- |
 | ![PDF 阅读](docs/09-截图与素材/screenshots/v0.2.10-04-pdf.png) |
 | PDF 与电子书共用同一套顶栏，右上角为最小化 / 最大化 / 关闭 |
+
+## v0.2.12 更新内容
+
+- **书库级全文搜索**：搜索框新增「书名 / 全文」双模式；全文模式搜进每本书正文，命中句子带高亮片段，点一下打开书并跳到命中章节；中文按 3 字符切分索引，不引入分词依赖。
+- **朗读 TTS**：阅读器顶栏耳机按钮一键朗读，支持系统语音（离线）、Edge TTS（免费在线）、自定义 OpenAI 兼容接口三种引擎，逐句高亮跟随、自动翻页 / 滚动，与自动翻页互斥。
+- **查词与翻译**：划词打开统一面板，英文短词优先查离线词典（内置 ECDICT 精简词库 + Unihan 拼音，可下载完整词典）、长句优先在线翻译；设置中心新增「翻译与词典」页。
+- **窗口拖动修复**：主窗口与阅读窗口顶栏整栏可拖，不再只剩顶部边缘 1–2px。
+- **全格式划词**：选中单个字即可弹出划词条；MOBI / AZW3 不支持高亮但仍可复制、查词、翻译；漫画划词明确提示不支持。
+- **本轮修复**：阅读器顶栏图标在独立窗口 / 内嵌模式下位置统一；TTS 暂停后继续播放更稳定；拖拽 / 双击外部电子书自动登记并打开阅读器；新导入书籍出现在「最近添加」；Hero 封面与文字自适应。
+
+完整说明与验收记录见 [v0.2.12 更新说明](docs/版本日志/v0.2.12.md)；上一版内容见 [v0.2.11 更新说明](docs/版本日志/v0.2.11.md)。
 
 ## v0.2.11 更新内容
 
@@ -107,9 +118,9 @@
 
 ### 下载运行
 
-到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11) 下载当前版本安装包 `BookShelf-Windows-v0.2.11-Setup.exe`；绿色版用 `BookShelf-Windows-v0.2.11-Portable.zip`（解压后运行 `BookShelf.exe`）。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.11/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
+到 [Releases](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.12) 下载当前版本安装包 `BookShelf-Windows-v0.2.12-Setup.exe`；绿色版用 `BookShelf-Windows-v0.2.12-Portable.zip`（解压后运行 `bookshelf-desktop.exe`）。校验和与构建清单见 Release 附件 `SHA256SUMS` / `BUILD-MANIFEST.json`，本地归档在 `dist/v0.2.12/`。全机安装（`installMode: perMachine`），全程离线，不需要登录。
 
-> 当前版本 v0.2.11（已发布，tag `v0.2.11`）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.11)。
+> 当前版本 v0.2.12（已发布，tag `v0.2.12`）。见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases/tag/v0.2.12)。
 
 ### 从源码构建
 
@@ -119,8 +130,8 @@ npm i -g @tauri-apps/cli@2
 cd apps/desktop
 node ui/build.mjs          # 生成 ui/dist（frontendDist 指向它）
 tauri build --bundles nsis
-# 产物：target/release/bundle/nsis/BookShelf_0.2.11_x64-setup.exe
-# 发布脚本 scripts\build_release.ps1 会重命名为 BookShelf-Windows-v0.2.11-Setup.exe 并生成便携包 / 校验和
+# 产物：target/release/bundle/nsis/BookShelf_0.2.12_x64-setup.exe
+# 发布脚本 scripts\build_release.ps1 会重命名为 BookShelf-Windows-v0.2.12-Setup.exe 并生成便携包 / 校验和
 ```
 
 > 改了 `apps/desktop/ui/` 下任何一行，都必须先 `node ui/build.mjs` 再 `tauri build`——前端在编译期嵌入，`ui/dist` 不会自动刷新。CI 已加「测试前先构建 ui/dist」这一步。
@@ -193,12 +204,12 @@ cargo test --workspace
 - CBR / CHM / RTF / OCR 暂缓；FB2（含 .fb2.zip）与 HTML 已可完整阅读，CBZ 走漫画视图（无划词）。
 - 网盘 / 云同步、跨平台（macOS / Linux / Web）尚未实现；目前只发布 Windows x64 安装包。
 - 同内容多副本在批量操作中仍会一起处理，尚未支持按副本独立选中。
-- 语音朗读与划词翻译当前仅为界面占位。
+- 语音朗读依赖本机中文语音（系统引擎）或联网（Edge TTS / 自定义接口）；PDF / 漫画无文字层，不支持朗读。
 - 数据目录切换或迁移后需重启软件生效（不做运行中热切换）；取消旧数据迁移会重启并继续使用旧数据目录。
 - 「修复缺失路径」尚未实现，体检目前只报告缺失文件数量，不做自动重定位。
 - 切换数据目录时按安全默认自动处理：空目录复制当前数据过去，已有数据目录直接加载，不提供手动二选一。
 - 启动偶发白屏的问题在 v0.2.10 未能复现，根因未确认；已加入启动耗时日志和首屏超时提示，便于下次出现时定位。
-- 当前版本为 v0.2.11（tag `v0.2.11`）；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
+- 当前版本为 v0.2.12（tag `v0.2.12`）；历史版本见 [Release 页](https://github.com/zhengquanstudio/BookShelf/releases)。
 
 ## 许可证与致谢
 

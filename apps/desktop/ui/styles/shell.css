@@ -1376,6 +1376,10 @@ aside.nav .row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; m
 .hero-side .widget { padding: 12px 16px 10px; min-width: 0; }
 .hero-side .widget h3 { margin-bottom: 8px; }
 .hero-side .mini-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* 窄窗下右侧卡片移到 Hero 下方一行，四个统计改两列，避免挤成一竖条 */
+@media (max-width: 1360px) {
+  .hero-side .mini-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .hero-side .mini-stat { padding: 6px 8px; }
 .hero-side .mini-stat .ms-val { font-size: 16px; }
 .hero-side .recent-item { margin-bottom: 5px; }

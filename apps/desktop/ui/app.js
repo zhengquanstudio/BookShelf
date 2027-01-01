@@ -11088,15 +11088,24 @@ async function ttsStart() {
 function ttsPause() {
   if (!ttsState.active || ttsState.paused) return;
   ttsState.paused = true;
-  if (ttsState.engine === "system") { try { window.speechSynthesis.pause(); } catch (e) {} }
-  else if (ttsState.audio) ttsState.audio.pause();
+  if (ttsState.engine === "system") {
+    // 系统引擎的 pause()/resume() 在部分 WebView2 环境不可靠（resume 后无续播甚至卡死）。
+    // 改为取消当前句并记住句索引：abortToken++ 让被 cancel 的旧 onend/onerror 全部失效，
+    // 继续时从当前句重新 speak()，不丢句、不串回调。
+    ttsState.abortToken++;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    ttsState.utter = null;
+  } else if (ttsState.audio) ttsState.audio.pause();
   ttsSyncBtn(); ttsSyncBar();
 }
 function ttsResume() {
   if (!ttsState.active || !ttsState.paused) return;
   ttsState.paused = false;
-  if (ttsState.engine === "system") { try { window.speechSynthesis.resume(); } catch (e) {} }
-  else if (ttsState.audio) ttsState.audio.play().catch(() => {});
+  if (ttsState.engine === "system") {
+    // 清掉任何残留语音后，从 ttsState.idx 指向的当前句重新起播（ttsPlayCurrent 会取新 token）。
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    ttsPlayCurrent();
+  } else if (ttsState.audio) ttsState.audio.play().catch(() => {});
   ttsSyncBtn(); ttsSyncBar();
 }
 
