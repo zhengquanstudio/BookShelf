@@ -7494,7 +7494,7 @@ mod tests {
 }
 
 fn default_root() -> String {
-    // 优先级：--root= 参数 → 上次打开过的库 → 默认根 → 老库反推 → 已存在的文档\书格。
+    // 优先级：--root= 参数 → 上次打开过的库 → 库表默认根 → 老库反推 → 文档\BookShelf Library → 文档\书格(旧)。
     // 全新安装返回空串，由前端显示主目录引导；启动流程不再擅自创建目录。
     if let Some(arg) =
         std::env::args().find_map(|a| a.strip_prefix("--root=").map(|s| s.to_string()))
@@ -7518,7 +7518,7 @@ fn default_root() -> String {
     if let Some(from_db) = root_from_library_db() {
         return from_db;
     }
-    // 0.1.83：默认书库固定为 %USERPROFILE%\Documents\BookShelf\Library
+    // 0.2.12：默认书库根目录固定为 %USERPROFILE%\Documents\BookShelf Library
     if let Some(docs) = default_library_path() {
         if docs.is_dir() {
             return docs.display().to_string();
@@ -7533,10 +7533,10 @@ fn default_root() -> String {
     String::new()
 }
 
-/// 0.1.83：默认书库完整路径 `%USERPROFILE%\Documents\BookShelf\Library`。
-/// 安装目录下不再创建 Library，配置文件与数据库都放在 `%APPDATA%\BookShelf`。
+/// 0.2.12：默认书库根目录 `%USERPROFILE%\Documents\BookShelf Library`（与数据目录
+/// `Documents\BookShelf` 平级，避免把书库建进数据目录）。仅无 root 配置时兜底。
 fn default_library_path() -> Option<std::path::PathBuf> {
-    dirs_documents().map(|d| d.join("BookShelf").join("Library"))
+    dirs_documents().map(|d| d.join("BookShelf Library"))
 }
 
 /// 安装目录下遗留的旧 `Library`（只用于提示，不自动搬移、不自动删除）。
