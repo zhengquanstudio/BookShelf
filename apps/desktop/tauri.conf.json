@@ -47,7 +47,9 @@
           "SimpChinese"
         ],
         "displayLanguageSelector": false,
-        "compression": "lzma"
+        "compression": "lzma",
+        "installerIcon": "icons/app/icon.ico",
+        "uninstallerIcon": "icons/app/icon.ico"
       }
     }
   }
