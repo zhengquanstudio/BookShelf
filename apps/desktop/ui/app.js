@@ -3390,6 +3390,12 @@ function renderInspector(b, d, stats) {
     tag.textContent = name;
     tagBox.appendChild(tag);
   }
+  // 0.2.12：纯图片漫画（CBZ/CBR/CB7）没有文本层，翻译/朗读按钮禁用并提示
+  const noText = ["cbz", "cbr", "cb7"].includes(String(fmt).toLowerCase());
+  for (const [id, tip] of [["btn-translate", "当前格式不支持翻译"], ["btn-tts", "当前格式不支持朗读"]]) {
+    const btn = $(id);
+    if (btn) { btn.disabled = noText; btn.title = noText ? tip : ""; }
+  }
 }
 
 async function showDetail(b, opts) {
@@ -3429,13 +3435,21 @@ $("btn-move-file").onclick = () => {
   syncNmActions();
   openNaming([detailBook.key]);
 };
-$("btn-translate").onclick = () => { openUiSettings(); switchUiPane("translate"); };
+$("btn-translate").onclick = () => {
+  if (!detailBook) return;
+  const desc = String((detailData && detailData.description) || "").trim();
+  if (!desc) { toast("暂无简介可翻译"); return; }
+  openLookup(desc);
+};
 $("btn-tts").onclick = () => {
   if (!detailBook) return;
   const target = detailBook;
-  closeDetail();
-  openBook(target);
-  toast("书已打开，点阅读器顶栏耳机按钮开始朗读");
+  // 0.2.12：打开（或聚焦）阅读窗口并自动开始朗读；窗口已开着时由 Rust 侧发 reader-tts 事件
+  invoke("open_reader_window", { key: target.key, title: target.title || "", autott: true }).catch(async (e) => {
+    console.warn("阅读窗口开不出来，退回内嵌", e);
+    await openBook(target);
+    ttsStart();
+  });
 };
 
 window.addEventListener("keydown", (ev) => {
@@ -14197,6 +14211,11 @@ async function bootReaderWindow() {
   } catch (e) {}
   const find0 = b64urlText((URL_Q.get("find") || "").trim());
   if (find0) await readerOpenFind(find0);
+  // 0.2.12：详情页「语音朗读」入口打开时自动开始朗读；窗口已开着则收 reader-tts 事件
+  try {
+    await listen("reader-tts", () => { ttsStart(); });
+  } catch (e) {}
+  if (URL_Q.get("autott") === "1") setTimeout(() => ttsStart(), 420);
   // 默认不主动弹出顶部工具栏：鼠标移到屏幕上边缘再出来
 }
 

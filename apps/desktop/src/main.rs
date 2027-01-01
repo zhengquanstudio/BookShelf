@@ -7770,6 +7770,7 @@ async fn open_reader_window(
     href: Option<String>,
     ratio: Option<f64>,
     find: Option<String>,
+    autott: Option<bool>,
 ) -> Result<String, String> {
     let label = reader_label(&key);
     if let Some(w) = app.get_webview_window(&label) {
@@ -7787,6 +7788,11 @@ async fn open_reader_window(
         if let Some(q) = find.filter(|q| !q.trim().is_empty()) {
             use tauri::Emitter;
             let _ = w.emit("reader-find", serde_json::json!({ "q": q }));
+        }
+        // 0.2.12：详情页「语音朗读」点进来时，让已开着的阅读页直接开始朗读
+        if autott == Some(true) {
+            use tauri::Emitter;
+            let _ = w.emit("reader-tts", serde_json::json!({}));
         }
         return Ok(label);
     }
@@ -7815,6 +7821,10 @@ async fn open_reader_window(
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(q.as_bytes());
         url.push_str("&find=");
         url.push_str(&enc);
+    }
+    // 0.2.12：详情页「语音朗读」打开时自动开始朗读
+    if autott == Some(true) {
+        url.push_str("&autott=1");
     }
     let url = WebviewUrl::App(url.into());
     let name = title.unwrap_or_default();
