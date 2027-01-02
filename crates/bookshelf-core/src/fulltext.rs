@@ -87,7 +87,12 @@ pub fn drop_book(conn: &Connection, book_key: &str) -> Result<()> {
 }
 
 /// 清空整张索引（重建第一步）。
+///
+/// 0.2.13：先做一次 `wal_checkpoint(PASSIVE)`，把之前批次留在 `-wal` 里的写入落盘，
+/// 再全表清空。WAL 模式下反复 DELETE 全表会不断追加到 wal 文件，索引越建越大、
+/// 盘上越占地方；重建前 checkpoint 一次能显著压小中间产物。PASSIVE 不阻塞并发读写。
 pub fn clear_all(conn: &Connection) -> Result<usize> {
+    let _ = conn.pragma_update(None, "wal_checkpoint", "PASSIVE");
     let n = conn.execute("DELETE FROM book_fts", [])?;
     conn.execute("DELETE FROM book_text", [])?;
     Ok(n)

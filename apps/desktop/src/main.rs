@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 mod assoc;
@@ -8925,6 +8926,7 @@ fn main() {
             search_index_batch,
             search_index_book,
             search_rebuild_index,
+            search_index_cancel,
             search_library_fulltext,
             tts::tts_synthesize,
             translate::translate_text,
@@ -9352,39 +9354,141 @@ async fn search_index_book(key: String) -> Result<FullTextIndexReport, String> {
     .map_err(|e| format!("索引线程失败: {e:#}"))?
 }
 
-/// 重建：清空 `book_text` / `book_fts`，然后分批重建到没有待建为止。
+/// 全文索引后台任务状态：当前是否有重建/建索引任务在跑，及其 job_id。
+static FT_INDEX_CANCEL: AtomicBool = AtomicBool::new(false);
+static FT_INDEX_JOB: Mutex<Option<u64>> = Mutex::new(None);
+static FT_JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn ft_job_id() -> u64 {
+    FT_JOB_SEQ.fetch_add(1, Ordering::SeqCst)
+}
+
+/// 请求取消正在进行的后台建索引 / 重建。worker 每批检查一次，取消后保留已完成部分。
 #[tauri::command]
-async fn search_rebuild_index() -> Result<FullTextIndexReport, String> {
-    let db_path = library_db();
-    tauri::async_runtime::spawn_blocking(move || {
+fn search_index_cancel() {
+    FT_INDEX_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// 重建：立即返回 job_id，真正的清空 + 逐批重建放到后台 worker 里跑，
+/// 进度经 `search-index-progress` 事件推给前端（`{ job_id, done, total, current, stage }`）。
+///
+/// 0.2.13：原来这里是「清空后同步循环到建完才 resolve」，前端 `await` 一直挂到结束，
+/// 期间没有任何进度反馈、也无法取消；改为后台任务后前端立即拿到 job_id，可继续操作界面。
+/// 清空重建才全表 DELETE（`clear_all` 内部先 `wal_checkpoint(PASSIVE)`），
+/// 之后仍按 `book_key` 逐本短事务写入，不把整库锁住。
+#[tauri::command]
+async fn search_rebuild_index(app: tauri::AppHandle) -> Result<u64, String> {
+    use tauri::Emitter;
+    let job_id = ft_job_id();
+    FT_INDEX_CANCEL.store(false, Ordering::SeqCst);
+    *FT_INDEX_JOB
+        .lock()
+        .map_err(|_| "索引任务锁中毒".to_string())? = Some(job_id);
+
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
         let t0 = std::time::Instant::now();
-        let mut total = FullTextIndexReport::default();
-        if !db_path.exists() {
-            return Ok(total);
-        }
-        {
-            let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
-            bookshelf_core::fulltext::clear_all(&conn)
-                .map_err(|e| format!("清空索引失败: {e:#}"))?;
-        }
-        for _ in 0..2000 {
-            let r = fulltext_index_batch_at(&db_path, 24)?;
-            total.indexed += r.indexed;
-            total.empty += r.empty;
-            total.failed += r.failed;
-            let done = r.remaining <= 0 || r.items.is_empty();
-            total.items.extend(r.items);
-            if done {
-                break;
+        // 清空 + 后台重建整段放 spawn_blocking，不占异步线程
+        let emit_app = app2.clone();
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            let db_path = library_db();
+            if !db_path.exists() {
+                return Ok((0, 0, 0, 0));
             }
-            std::thread::sleep(std::time::Duration::from_millis(40));
+            {
+                let conn = db::open_readwrite(&db_path).map_err(|e| format!("库打不开: {e:#}"))?;
+                bookshelf_core::fulltext::clear_all(&conn)
+                    .map_err(|e| format!("清空索引失败: {e:#}"))?;
+            }
+            let mut indexed = 0usize;
+            let mut empty = 0usize;
+            let mut failed = 0usize;
+            for batch_no in 0..2000u32 {
+                if FT_INDEX_CANCEL.load(Ordering::SeqCst) {
+                    break;
+                }
+                let r = fulltext_index_batch_at(&db_path, 24)?;
+                indexed += r.indexed;
+                empty += r.empty;
+                failed += r.failed;
+                let done = r.remaining <= 0 || r.items.is_empty();
+                // 每批后把进度推给前端（done/total 用剩余量估算）
+                let _ = emit_app.emit(
+                    "search-index-progress",
+                    serde_json::json!({
+                        "job_id": job_id,
+                        "stage": "running",
+                        "done": indexed,
+                        "total": indexed + r.remaining as usize,
+                        "current": r.items.last().map(|i| i.title.clone()).unwrap_or_default(),
+                        "batch": batch_no,
+                    }),
+                );
+                if done {
+                    break;
+                }
+                // 批间让出线程，也给取消留窗口
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            Ok((indexed, empty, failed, 0))
+        })
+        .await;
+        let outcome: Result<(usize, usize, usize, usize), String> = match outcome {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = app2.emit(
+                    "search-index-progress",
+                    serde_json::json!({
+                        "job_id": job_id,
+                        "stage": "error",
+                        "error": format!("重建线程失败: {e:#}"),
+                    }),
+                );
+                if let Ok(mut g) = FT_INDEX_JOB.lock() {
+                    if *g == Some(job_id) {
+                        *g = None;
+                    }
+                }
+                return;
+            }
+        };
+
+        match outcome {
+            Ok((indexed, empty, failed, _)) => {
+                let cancelled = FT_INDEX_CANCEL.load(Ordering::SeqCst);
+                let _ = app2.emit(
+                    "search-index-progress",
+                    serde_json::json!({
+                        "job_id": job_id,
+                        "stage": if cancelled { "cancelled" } else { "done" },
+                        "done": indexed,
+                        "total": indexed,
+                        "ms": t0.elapsed().as_millis(),
+                        "indexed": indexed,
+                        "empty": empty,
+                        "failed": failed,
+                    }),
+                );
+            }
+            Err(e) => {
+                let _ = app2.emit(
+                    "search-index-progress",
+                    serde_json::json!({
+                        "job_id": job_id,
+                        "stage": "error",
+                        "error": e,
+                    }),
+                );
+            }
         }
-        total.remaining = 0;
-        total.ms = t0.elapsed().as_millis();
-        Ok(total)
-    })
-    .await
-    .map_err(|e| format!("重建线程失败: {e:#}"))?
+        if let Ok(mut g) = FT_INDEX_JOB.lock() {
+            if *g == Some(job_id) {
+                *g = None;
+            }
+        }
+    });
+
+    Ok(job_id)
 }
 
 /// 书库级全文搜索：≥3 字走 FTS5 trigram，2 字走 LIKE 回退；最多 200 条。

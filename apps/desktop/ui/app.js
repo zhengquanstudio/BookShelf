@@ -13091,7 +13091,7 @@ $("qclear").onclick = () => {
 // ---------- 0.2.12 书内全文搜索（FTS5 trigram，2 字走 LIKE 回退） ----------
 // 模式按钮在输入框右侧；全文模式不改变书架过滤，结果列在输入框下方的面板里。
 // 片段里的 `<mark>` 是后端加的高亮标记，前端先整体转义再把这一对标签放回来。
-let ftTimer = 0, ftSeq = 0, ftIndexing = false;
+let ftTimer = 0, ftSeq = 0, ftIndexing = false, ftJobId = 0;
 
 function escHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -13135,32 +13135,86 @@ function renderFtStatus(st) {
   if (rebuild) rebuild.onclick = () => buildFullTextIndex(true);
 }
 
-// 建索引：一批 24 本循环到没有待建；rebuild=true 先清空。期间面板底部显示进度。
+// 建索引：一批 24 本循环到没有待建；rebuild=true 先清空再后台重建。
+// 0.2.13：rebuild 走后台任务（search_rebuild_index 立即返回 job_id，进度经
+// search-index-progress 事件推送，可取消）；continue 仍逐批调用 search_index_batch。
+// 期间面板底部显示进度条 + 取消按钮，界面其余部分可继续操作。
 async function buildFullTextIndex(rebuild) {
   if (ftIndexing) return;
   ftIndexing = true;
   const el = $("ftStatus");
+  const paintProgress = (html) => {
+    if (el) el.innerHTML = `<div class="ft-progress">${html}</div>`;
+  };
+  const cancelBtn = `<a id="ftCancel">取消</a>`;
   try {
     if (rebuild) {
-      el.innerHTML = `<span>正在清空并重建索引…</span>`;
-      const r = await invoke("search_rebuild_index");
-      toast(`全文索引重建完成：${r.indexed} 本（${(r.ms / 1000).toFixed(1)} s）`);
-    } else {
-      for (let i = 0; i < 200; i++) {
-        const r = await invoke("search_index_batch", { limit: 24 });
-        const st = await fetchIndexStatus();
-        el.innerHTML = `<span>正在建索引… 本批 ${r.items.length} 本，剩余 ${r.remaining} 本</span>`;
-        if (!st || st.pending <= 0 || r.items.length === 0) break;
-        await new Promise((res) => setTimeout(res, 60));
-      }
-      toast("全文索引建好了");
+      paintProgress(`正在清空并重建索引… ${cancelBtn}`);
+      const c = $("ftCancel");
+      if (c) c.onclick = () => { invoke("search_index_cancel").catch(() => {}); };
+      const jobId = await invoke("search_rebuild_index");
+      ftJobId = jobId;
+      // 后续由 search-index-progress 事件驱动完成；这里 await 只等拿到 job_id，不阻塞 UI
+      return;
     }
+    for (let i = 0; i < 200; i++) {
+      paintProgress(`正在建索引… ${cancelBtn}`);
+      const c = $("ftCancel");
+      if (c) c.onclick = () => { invoke("search_index_cancel").catch(() => {}); };
+      const r = await invoke("search_index_batch", { limit: 24 });
+      const st = await fetchIndexStatus();
+      paintProgress(`正在建索引… 本批 ${r.items.length} 本，剩余 ${r.remaining} 本 ${cancelBtn}`);
+      if (!st || st.pending <= 0 || r.items.length === 0) break;
+      await new Promise((res) => setTimeout(res, 60));
+    }
+    toast("全文索引建好了");
   } catch (e) {
     toast(`建索引失败：${e}`);
   }
   ftIndexing = false;
   await runFullTextSearch(true);
 }
+
+// 0.2.13：重建/建索引进度事件。stage = running / done / cancelled / error。
+function onIndexProgress(e) {
+  const p = (e && e.payload) || {};
+  if (p.job_id && ftJobId && p.job_id !== ftJobId) return; // 忽略过期任务的事件
+  const el = $("ftStatus");
+  if (!el) return;
+  if (p.stage === "running") {
+    const total = Number(p.total) || 0;
+    const done = Number(p.done) || 0;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const cur = p.current ? `，正在《${escHtml(p.current)}》` : "";
+    el.innerHTML = `<div class="ft-progress"><span class="ft-bar"><i style="width:${pct}%"></i></span>` +
+      `<span>已建 ${done} / ${total}${cur}</span><a id="ftCancel">取消</a></div>`;
+    const c = $("ftCancel");
+    if (c) c.onclick = () => { invoke("search_index_cancel").catch(() => {}); };
+  } else if (p.stage === "done") {
+    ftIndexing = false;
+    ftJobId = 0;
+    toast(`全文索引重建完成：${p.indexed ?? p.done ?? 0} 本（${((p.ms || 0) / 1000).toFixed(1)} s）`);
+    finishIndexRefresh();
+  } else if (p.stage === "cancelled") {
+    ftIndexing = false;
+    ftJobId = 0;
+    toast("已取消重建，保留已完成部分");
+    finishIndexRefresh();
+  } else if (p.stage === "error") {
+    ftIndexing = false;
+    ftJobId = 0;
+    toast(`重建失败：${p.error || "未知错误"}`);
+    finishIndexRefresh();
+  }
+}
+// 建索引/重建收尾：拉最新索引状态刷新状态栏，再刷新搜索结果。
+// 不能只靠 runFullTextSearch——输入框为空时它会提前 return，状态栏就卡在进度条上。
+async function finishIndexRefresh() {
+  const st = await fetchIndexStatus();
+  if (st) renderFtStatus(st);
+  await runFullTextSearch(true);
+}
+try { listen("search-index-progress", onIndexProgress); } catch (e) { console.warn("索引进度订阅失败", e); }
 
 async function runFullTextSearch(keepQuery) {
   if (searchMode !== "fulltext") return;
