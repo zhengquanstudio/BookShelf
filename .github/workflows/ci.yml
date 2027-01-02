@@ -50,10 +50,15 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy（警告即失败）
-        run: cargo clippy -p bookshelf-core -p bookshelf-cli --all-targets -- -D warnings
+        # 0.2.13：覆盖整个 workspace（含 apps/desktop），与本地门禁同强度
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: 单元测试
-        run: cargo test -p bookshelf-core -p bookshelf-cli --all-targets
+        run: cargo test --workspace
+
+      - name: 前端语法检查（node --check）
+        # 0.2.13：对 ui 下源码 ES Module 逐个 node --check，排除 dist / node_modules
+        run: node scripts/check-frontend.mjs
 
       - name: 桌面壳类型检查
         # 不构建 NSIS，只确认 apps/desktop 还能编过；Windows runner 自带 WebView2
